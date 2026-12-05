@@ -94,7 +94,7 @@ class Order(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.order_number:
-            self.order_number = f"FOX-{uuid.uuid4().hex[:14].upper()}"
+            self.order_number = f"HAT-{uuid.uuid4().hex[:14].upper()}"
         super().save(*args, **kwargs)
 
     def transition_to(self, new_status, note=""):
@@ -106,6 +106,22 @@ class Order(models.Model):
             status=new_status,
             note=note or f"تغيرت الحالة من {old_status} إلى {new_status}"
         )
+        try:
+            from apps.notifications.services import publish_centrifugo_event
+            payload = {
+                'order_id': str(self.id),
+                'order_number': self.order_number,
+                'status': self.status,
+                'status_display': self.get_status_display(),
+            }
+            publish_centrifugo_event(f"orders:order_{self.id}", "STATUS_CHANGED", payload)
+            if self.customer_id:
+                publish_centrifugo_event(f"orders:user_{self.customer_id}", "STATUS_CHANGED", payload)
+            if self.restaurant_id and getattr(self.restaurant, 'owner_id', None):
+                publish_centrifugo_event(f"orders:merchant_{self.restaurant.owner_id}", "STATUS_CHANGED", payload)
+            publish_centrifugo_event("supervisor:operations", "ORDER_STATUS_CHANGED", payload)
+        except Exception:
+            pass
 
     def __str__(self):
         return f"{self.order_number} ({self.get_status_display()}) - {self.total_amount} {self.currency}"

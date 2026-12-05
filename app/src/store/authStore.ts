@@ -11,6 +11,7 @@ export interface User {
   last_name: string;
   phone_number: string;
   email?: string;
+  avatar?: string | null;
   role: string;
 }
 
@@ -31,12 +32,18 @@ interface AuthState {
     first_name: string;
     last_name: string;
   }) => Promise<boolean>;
-  updateProfile: (data: {
+  updateProfile: (data: FormData | {
+    username?: string;
     first_name?: string;
     last_name?: string;
     email?: string;
     phone_number?: string;
   }) => Promise<boolean>;
+  changePassword: (data: {
+    old_password: string;
+    new_password: string;
+    confirm_password: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
   loadStoredAuth: () => Promise<void>;
   clearError: () => void;
@@ -205,7 +212,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
     return false;
   },
 
-  updateProfile: async (data: {
+  updateProfile: async (data: FormData | {
+    username?: string;
     first_name?: string;
     last_name?: string;
     email?: string;
@@ -221,6 +229,19 @@ export const useAuthStore = create<AuthState>((set, get) => {
     }
     set({ isLoading: false, error: res.error || 'فشل تحديث البيانات' });
     return false;
+  },
+
+  changePassword: async (data: {
+    old_password: string;
+    new_password: string;
+    confirm_password: string;
+  }) => {
+    set({ error: null });
+    const res = await api.post('/api/v1/auth/change-password/', data);
+    if (res.status >= 200 && res.status < 300 && !res.error) {
+      return { ok: true };
+    }
+    return { ok: false, error: res.error || 'تعذر تغيير كلمة المرور' };
   },
 
   logout: async () => {

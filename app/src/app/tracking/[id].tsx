@@ -79,6 +79,7 @@ export default function OrderLiveTrackingScreen() {
   useEffect(() => {
     if (!id) return;
 
+    centrifugo.connect();
     const channel = `orders:order_${id}`;
     const unsubscribe = centrifugo.subscribe(channel, (data) => {
       // Driver GPS move event
@@ -92,7 +93,7 @@ export default function OrderLiveTrackingScreen() {
       }
 
       // Order or trip status change event
-      if (data?.status || data?.trip_status) {
+      if (data?.status || data?.trip_status || data?.event) {
         fetchOrder();
       }
     });

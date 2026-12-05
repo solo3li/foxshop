@@ -35,20 +35,12 @@ class IsOpsManagerOrAdmin(permissions.BasePermission):
 
 
 class IsSupervisorOrAbove(permissions.BasePermission):
-    """Allows access to authenticated staff, superusers, or users with role ADMIN, OPS_MANAGER, or SUPERVISOR."""
+    """Allows access strictly to authenticated users with role SUPERVISOR."""
     def has_permission(self, request, view):
         return bool(
             request.user and
             request.user.is_authenticated and
-            (
-                request.user.is_staff or
-                request.user.is_superuser or
-                getattr(request.user, 'role', '') in [
-                    User.Roles.ADMIN,
-                    User.Roles.OPS_MANAGER,
-                    User.Roles.SUPERVISOR
-                ]
-            )
+            getattr(request.user, 'role', '') == User.Roles.SUPERVISOR
         )
 
 
@@ -345,14 +337,15 @@ class SupervisorAuditLogView(APIView):
 
 
 class SupervisorPendingApprovalsView(APIView):
-    """Review and decide on cash settlements exceeding supervisor limits."""
-    permission_classes = [IsOpsManagerOrAdmin]
+    """Review and decide on cash settlements awaiting supervisor/ops approval."""
+    permission_classes = [IsSupervisorOrAbove]
 
     def get(self, request):
         pending_qs = DriverCashSettlement.objects.filter(
             status=DriverCashSettlement.Status.PENDING_APPROVAL
         ).select_related('driver', 'supervisor').order_by('-created_at')
 
+        from apps.support.services import build_support_attachment_url
         results = []
         for s in pending_qs:
             results.append({
@@ -365,6 +358,8 @@ class SupervisorPendingApprovalsView(APIView):
                 'amount': float(s.amount),
                 'balance_before': float(s.balance_before),
                 'balance_after': float(s.balance_after),
+                'reference_number': s.reference_number or '',
+                'receipt_screenshot_url': build_support_attachment_url(s.receipt_screenshot, request=request) if s.receipt_screenshot else None,
                 'notes': s.notes or '',
                 'created_at': s.created_at.strftime('%Y-%m-%d %H:%M:%S'),
             })
@@ -408,11 +403,13 @@ class SupervisorPendingApprovalsView(APIView):
                 return Response({'error': 'ملف الكابتن غير موجود'}, status=status.HTTP_404_NOT_FOUND)
 
             if action == 'approve':
-                balance_before = profile.cash_in_hand
-                balance_after = max(Decimal('0.00'), balance_before - settlement.amount)
-
-                profile.cash_in_hand = balance_after
-                profile.save(update_fields=['cash_in_hand'])
+                from apps.deliveries.services import apply_general_cash_settlement
+                balance_before, balance_after, surplus = apply_general_cash_settlement(
+                    driver_user=settlement.driver,
+                    profile=profile,
+                    amount=settlement.amount,
+                    reference_number=settlement.reference_number or f"SETTLE-{settlement.id}",
+                )
 
                 settlement.status = DriverCashSettlement.Status.APPROVED
                 settlement.balance_before = balance_before
@@ -442,7 +439,7 @@ class SupervisorPendingApprovalsView(APIView):
                 )
 
                 return Response({
-                    'message': f"تم اعتماد توريد مبلغ {settlement.amount} ج.م بنجاح وتحديث مديونية الكابتن 💵✅",
+                    'message': f"تم اعتماد توريد مبلغ {settlement.amount} ج.م بنجاح وتحديث مديونية الكابتن ✅",
                     'settlement_id': str(settlement.id),
                     'status': settlement.status,
                     'balance_after': float(balance_after)

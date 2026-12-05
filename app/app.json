@@ -1,16 +1,18 @@
 {
   "expo": {
-    "name": "foxshop",
-    "slug": "foxshop",
+    "name": "Hatly",
+    "slug": "hatly",
+    "owner": "solo3lihamed",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "foxshop",
+    "scheme": "hatly",
     "userInterfaceStyle": "light",
     "ios": {
       "icon": "./assets/images/icon.png"
     },
     "android": {
+      "package": "com.hatly.customer",
       "adaptiveIcon": {
         "backgroundColor": "#D70F64",
         "foregroundImage": "./assets/images/icon.png"

@@ -114,13 +114,15 @@ class ApiClient {
     }
   }
 
-  private async getHeaders(customHeaders: Record<string, string> = {}): Promise<Record<string, string>> {
+  private async getHeaders(customHeaders: Record<string, string> = {}, isFormData = false): Promise<Record<string, string>> {
     const token = await storage.getItem('foxshop_access_token');
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
       'Accept': 'application/json',
       ...customHeaders,
     };
+    if (!isFormData) {
+      headers['Content-Type'] = 'application/json';
+    }
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -134,7 +136,8 @@ class ApiClient {
   ): Promise<ApiResponse<T>> {
     try {
       const url = `${this.baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-      const headers = await this.getHeaders((options.headers as Record<string, string>) || {});
+      const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+      const headers = await this.getHeaders((options.headers as Record<string, string>) || {}, isFormData);
 
       const res = await fetch(url, { ...options, headers });
 
@@ -230,23 +233,26 @@ class ApiClient {
   }
 
   async post<T = any>(endpoint: string, body?: any): Promise<ApiResponse<T>> {
+    const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
     return this.request<T>(endpoint, {
       method: 'POST',
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
     });
   }
 
   async put<T = any>(endpoint: string, body?: any): Promise<ApiResponse<T>> {
+    const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
     return this.request<T>(endpoint, {
       method: 'PUT',
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
     });
   }
 
   async patch<T = any>(endpoint: string, body?: any): Promise<ApiResponse<T>> {
+    const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
     return this.request<T>(endpoint, {
       method: 'PATCH',
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
     });
   }
 

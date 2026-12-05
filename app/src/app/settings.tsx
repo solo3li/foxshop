@@ -8,6 +8,7 @@ import {
   Alert,
   Platform,
   Modal,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -30,7 +31,7 @@ import {
 import Animated, { FadeInUp } from 'react-native-reanimated';
 import { useTheme } from '../hooks/use-theme';
 import { useAuthStore } from '../store/authStore';
-import { EditProfileModal } from '../components/EditProfileModal';
+import { normalizeMediaUrl } from '../utils/media';
 import { EditProfileSvg } from '../components/DiscoveryIcons';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 
@@ -47,7 +48,6 @@ export default function SettingsScreen() {
   // Policy Modals
   const [modalContent, setModalContent] = useState<{ title: string; body: string } | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [showEditProfile, setShowEditProfile] = useState(false);
 
   const handleLogout = () => {
     if (Platform.OS === 'web') {
@@ -115,10 +115,18 @@ export default function SettingsScreen() {
             <TouchableOpacity
               style={[styles.profileCard, { backgroundColor: theme.card }]}
               activeOpacity={0.85}
-              onPress={() => setShowEditProfile(true)}
+              onPress={() => router.push('/profile/edit' as any)}
             >
-              <View style={[styles.avatarCircle, { backgroundColor: theme.primaryLight }]}>
-                <Text style={[styles.avatarText, { color: theme.primary }]}>{displayName.charAt(0).toUpperCase()}</Text>
+              <View style={[styles.avatarCircle, { backgroundColor: theme.primaryLight, overflow: 'hidden' }]}>
+                {user?.avatar ? (
+                  <Image
+                    source={{ uri: normalizeMediaUrl(user.avatar) }}
+                    style={{ width: '100%', height: '100%' }}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <Text style={[styles.avatarText, { color: theme.primary }]}>{displayName.charAt(0).toUpperCase()}</Text>
+                )}
               </View>
               <View style={styles.profileInfo}>
                 <View style={styles.nameRow}>
@@ -227,7 +235,7 @@ export default function SettingsScreen() {
                 setModalContent({
                   title: 'شروط وأحكام الخدمة',
                   body:
-                    'أهلاً بك في تطبيق فوكس شوب. باستخدامك للتطبيق فإنك توافق على الالتزام بجميع الشروط والسياسات الخاصة بالطلبات والتوصيل والدفع. يتم تجهيز جميع الوجبات بواسطة المطاعم الشريكة وتوصيلها بواسطة شبكة الكباتن المعتمدة مع ضمان أعلى معايير الجودة والأمان.',
+                    'أهلاً بك في تطبيق هاتلي. باستخدامك للتطبيق فإنك توافق على الالتزام بجميع الشروط والسياسات الخاصة بالطلبات والتوصيل والدفع. يتم تجهيز جميع الوجبات بواسطة المطاعم الشريكة وتوصيلها بواسطة شبكة الكباتن المعتمدة مع ضمان أعلى معايير الجودة والأمان.',
                 })
               }
               activeOpacity={0.7}
@@ -271,7 +279,7 @@ export default function SettingsScreen() {
               </View>
               <View style={styles.settingTextContainer}>
                 <Text style={[styles.settingTitle, { color: theme.text }]}>إصدار التطبيق</Text>
-                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>فوكس شوب • v1.0.0 (بناء 42 - مستقر)</Text>
+                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>هاتلي • v1.0.0 (بناء 42 - مستقر)</Text>
               </View>
             </View>
           </View>
@@ -360,11 +368,6 @@ export default function SettingsScreen() {
           </View>
         </View>
       </Modal>
-
-      <EditProfileModal
-        visible={showEditProfile}
-        onClose={() => setShowEditProfile(false)}
-      />
     </SafeAreaView>
   );
 }

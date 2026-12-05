@@ -76,7 +76,7 @@ export default function RegisterScreen() {
           {/* Welcome */}
           <View style={styles.welcomeSection}>
             <Text style={[styles.title, { color: theme.text }]}>إنشاء حساب جديد</Text>
-            <Text style={[styles.subtitle, { color: theme.textSecondary }]}>انضم إلى فوكس شوب واستمتع بأشهى الوجبات</Text>
+            <Text style={[styles.subtitle, { color: theme.textSecondary }]}>انضم إلى هاتلي واستمتع بأشهى الوجبات</Text>
           </View>
 
           {/* Error Banner */}

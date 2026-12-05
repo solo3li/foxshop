@@ -110,7 +110,7 @@ export const DriverSosModal: React.FC<DriverSosModalProps> = ({
             </Text>
           </TouchableOpacity>
 
-          {/* Action 2: Call FoxShop Ops */}
+          {/* Action 2: Call Hatly Ops */}
           <TouchableOpacity
             onPress={handleCallOperations}
             activeOpacity={0.8}
@@ -118,7 +118,7 @@ export const DriverSosModal: React.FC<DriverSosModalProps> = ({
           >
             <Headphones size={22} color="#FFFFFF" />
             <Text style={[styles.emergencyBtnText, { fontFamily: Fonts.bold }]}>
-              اتصال بغرفة عمليات فوكس شوب
+              اتصال بغرفة عمليات هاتلي
             </Text>
           </TouchableOpacity>
 

@@ -1,5 +1,5 @@
 /**
- * Below are the colors that are used in FoxShop app.
+ * Below are the colors that are used in Hatly app.
  * Follows Zero-Border Fluid Architecture and Unified Ruby Pink (#D70F64) Identity.
  */
 

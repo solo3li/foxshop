@@ -59,6 +59,7 @@ interface SupportState {
   sendMessage: (ticketId: string, messageText: string, file?: any) => Promise<boolean>;
   closeTicket: (ticketId: string) => Promise<boolean>;
   addIncomingMessage: (ticketId: string, message: TicketMessage) => void;
+  applyTicketEvent: (data: any) => void;
   clearActiveTicket: () => void;
 }
 
@@ -199,6 +200,21 @@ export const useSupportStore = create<SupportState>((set, get) => ({
           },
         });
       }
+    }
+  },
+
+  applyTicketEvent: (data: any) => {
+    const ticketId = data?.ticket_id;
+    if (!ticketId) return;
+    const currentActive = get().activeTicket;
+    if (currentActive && currentActive.id === ticketId && data?.status) {
+      set({
+        activeTicket: {
+          ...currentActive,
+          status: data.status,
+          status_display: data.status_display || currentActive.status_display,
+        },
+      });
     }
   },
 

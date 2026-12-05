@@ -11,7 +11,7 @@ interface DeliveryBoxIconProps {
  * Custom Isometric 3D Delivery Box Icon (Crafted with Pure SVG)
  * Features:
  *  - 3D isometric faceted cube with depth gradients
- *  - FoxShop signature brand ribbon/tape
+ *  - Hatly signature brand ribbon/tape
  *  - Dynamic active fill when side panel is opened
  */
 export const DeliveryBoxIcon: React.FC<DeliveryBoxIconProps> = ({

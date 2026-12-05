@@ -10,6 +10,7 @@ import {
   Modal,
   RefreshControl,
   ActivityIndicator,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -29,16 +30,14 @@ import {
   ShieldCheck,
   Bell,
   Wallet,
-  Sparkles,
   Store,
 } from 'lucide-react-native';
 import Animated, { FadeInUp } from 'react-native-reanimated';
 import { useTheme } from '../../hooks/use-theme';
 import { CURRENCY, formatCurrency } from '../../constants/config';
 import { useAuthStore } from '../../store/authStore';
-import { EditProfileModal } from '../../components/EditProfileModal';
+import { normalizeMediaUrl } from '../../utils/media';
 import { EditProfileSvg } from '../../components/DiscoveryIcons';
-import { AddressSelectorModal } from '../../components/AddressSelectorModal';
 import { orderService, isOrderActive } from '../../services/orderService';
 
 interface MenuItem {
@@ -69,8 +68,6 @@ export default function AccountScreen() {
     }, [isHydrated, isAuthenticated, router])
   );
 
-  const [showAddressModal, setShowAddressModal] = useState(false);
-  const [showEditProfile, setShowEditProfile] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState<number>(0);
   const [activeOrdersCount, setActiveOrdersCount] = useState<number>(0);
@@ -124,7 +121,7 @@ export default function AccountScreen() {
         router.push('/vouchers');
         break;
       case 'addresses':
-        setShowAddressModal(true);
+        router.push('/addresses' as any);
         break;
       case 'favorites':
         router.push('/favorites');
@@ -143,6 +140,9 @@ export default function AccountScreen() {
         break;
       case 'partner':
         router.push('/partner-apply' as any);
+        break;
+      case 'stores':
+        router.push('/stores' as any);
         break;
     }
   };
@@ -210,6 +210,7 @@ export default function AccountScreen() {
       id: 'support_and_info',
       title: 'الدعم والمعلومات',
       items: [
+        { id: 'stores', title: 'متاجري وإدارة المتجر', icon: Store, badge: null, requiresAuth: true },
         { id: 'partner', title: 'انضم كشريك (سجّل متجرك)', icon: Store, badge: null, requiresAuth: false },
         { id: 'help', title: 'مركز المساعدة', icon: HelpCircle, badge: null, requiresAuth: false },
         { id: 'terms', title: 'الشروط وسياسة الخصوصية', icon: ShieldCheck, badge: null, requiresAuth: false },
@@ -279,10 +280,17 @@ export default function AccountScreen() {
                     ? theme.primary
                     : 'rgba(215, 15, 100, 0.08)',
                   borderColor: theme.background,
+                  overflow: 'hidden',
                 },
               ]}
             >
-              {isAuthenticated ? (
+              {isAuthenticated && user?.avatar ? (
+                <Image
+                  source={{ uri: normalizeMediaUrl(user.avatar) }}
+                  style={{ width: '100%', height: '100%' }}
+                  resizeMode="cover"
+                />
+              ) : isAuthenticated ? (
                 <Text style={styles.avatarText}>{userInitial}</Text>
               ) : (
                 <UserIcon size={34} color={theme.primary} strokeWidth={2} />
@@ -292,7 +300,7 @@ export default function AccountScreen() {
 
           {/* User Name & Details */}
           <Text style={[styles.userName, { color: theme.text }]}>
-            {isAuthenticated ? displayName : 'مرحباً بك في فوكس شوب'}
+            {isAuthenticated ? displayName : 'مرحباً بك في هاتلي'}
           </Text>
           <Text style={[styles.userSubtitle, { color: theme.textSecondary }]}>
             {isAuthenticated
@@ -305,7 +313,7 @@ export default function AccountScreen() {
             <TouchableOpacity
               style={styles.editProfilePill}
               activeOpacity={0.75}
-              onPress={() => setShowEditProfile(true)}
+              onPress={() => router.push('/profile/edit' as any)}
             >
               <EditProfileSvg size={14} color={theme.primary} />
               <Text style={[styles.editProfilePillText, { color: theme.primary }]}>
@@ -355,29 +363,7 @@ export default function AccountScreen() {
             <Text style={[styles.statLabel, { color: theme.textSecondary }]}>المحفظة</Text>
           </TouchableOpacity>
 
-          {/* 2. Fox Points */}
-          <TouchableOpacity
-            style={[
-              styles.statPill,
-              {
-                backgroundColor: theme.isDark
-                  ? 'rgba(255, 255, 255, 0.04)'
-                  : 'rgba(0, 0, 0, 0.025)',
-              },
-            ]}
-            activeOpacity={0.7}
-            onPress={() => router.push('/vouchers')}
-          >
-            <View style={[styles.statIconWrap, { backgroundColor: 'rgba(245, 158, 11, 0.12)' }]}>
-              <Sparkles size={16} color="#F59E0B" strokeWidth={2} />
-            </View>
-            <Text style={[styles.statValue, { color: theme.text }]} numberOfLines={1}>
-              150 نقطة
-            </Text>
-            <Text style={[styles.statLabel, { color: theme.textSecondary }]}>نقاط فوكس</Text>
-          </TouchableOpacity>
-
-          {/* 3. Active Orders */}
+          {/* 2. Active Orders */}
           <TouchableOpacity
             style={[
               styles.statPill,
@@ -493,22 +479,10 @@ export default function AccountScreen() {
         {/* Brand Footer */}
         <View style={styles.footerContainer}>
           <Text style={[styles.footerText, { color: theme.textMuted }]}>
-            فوكس شوب • الإصدار 1.0.0
+            هاتلي • الإصدار 1.0.0
           </Text>
         </View>
       </ScrollView>
-
-      {/* Address Selector Modal */}
-      <AddressSelectorModal
-        visible={showAddressModal}
-        onClose={() => setShowAddressModal(false)}
-      />
-
-      {/* Edit Profile Modal */}
-      <EditProfileModal
-        visible={showEditProfile}
-        onClose={() => setShowEditProfile(false)}
-      />
 
       {/* Privacy Policy & Terms Modal */}
       <Modal
@@ -543,7 +517,7 @@ export default function AccountScreen() {
                 </Text>
               </View>
               <Text style={[styles.policyText, { color: theme.textSecondary }]}>
-                نحن في فوكس شوب نولي خصوصية بياناتك اهتماماً بالغاً. لا يتم استخدام بيانات موقعك
+                نحن في هاتلي نولي خصوصية بياناتك اهتماماً بالغاً. لا يتم استخدام بيانات موقعك
                 الجغرافي أو رقم هاتفك إلا لغرض إتمام وتوصيل الطلبات وتوفير أفضل تجربة مستخدم
                 ممكنة. يتم تشفير جميع المعاملات والبيانات الحساسة وفقاً لأعلى معايير الأمان
                 العالمية.
@@ -569,7 +543,7 @@ export default function AccountScreen() {
                 </Text>
               </View>
               <Text style={[styles.policyText, { color: theme.textSecondary }]}>
-                باستخدامك لتطبيق فوكس شوب، فإنك توافق على الالتزام بشروط الخدمة وسياسات التوصيل
+                باستخدامك لتطبيق هاتلي، فإنك توافق على الالتزام بشروط الخدمة وسياسات التوصيل
                 المعتمدة. نحرص دائماً على تقديم وجبات طازجة وسريعة بأعلى معايير الجودة ورضا
                 العملاء. في حال وجود أي استفسار أو شكوى يمكنك التواصل مباشرة مع مركز المساعدة.
               </Text>

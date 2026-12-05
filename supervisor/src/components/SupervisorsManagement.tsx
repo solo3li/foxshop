@@ -475,7 +475,7 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
-                    placeholder="ops@foxshop.com"
+                    placeholder="ops@hatly.com"
                   />
                 </div>
               </div>

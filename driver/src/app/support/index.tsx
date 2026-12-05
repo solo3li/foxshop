@@ -13,7 +13,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useSupportStore, SupportTicket } from '../../store/supportStore';
+import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
+import { centrifugo } from '../../services/centrifugo';
 import { Fonts, Radius, Spacing } from '../../constants/theme';
 import {
   Headphones,
@@ -43,6 +45,7 @@ const CATEGORIES = [
 export default function SupportHubScreen() {
   const router = useRouter();
   const { colors } = useThemeStore();
+  const { user } = useAuthStore();
   const { tickets, isLoading, isSending, fetchTickets, createTicket } = useSupportStore();
 
   const [activeTab, setActiveTab] = useState<'ALL' | 'ACTIVE' | 'CLOSED'>('ACTIVE');
@@ -55,6 +58,17 @@ export default function SupportHubScreen() {
   useEffect(() => {
     fetchTickets();
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    centrifugo.connect(user.id);
+    const unsubscribe = centrifugo.subscribe(`support:user_${user.id}`, () => {
+      fetchTickets();
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [user?.id]);
 
   const handleCreateTicket = async () => {
     if (!subject.trim()) {
@@ -109,7 +123,7 @@ export default function SupportHubScreen() {
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/settings'))}
           style={[styles.backBtn, { backgroundColor: colors.surface }]}
         >
           <ArrowRight size={20} color={colors.text} />

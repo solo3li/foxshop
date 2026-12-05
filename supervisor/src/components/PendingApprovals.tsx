@@ -225,6 +225,20 @@ export function PendingApprovals({ onNotify, onRefreshBadge }: PendingApprovalsP
                     <span>ملاحظات: {item.notes}</span>
                   </div>
                 )}
+                {item.receipt_screenshot_url && (
+                  <a
+                    href={item.receipt_screenshot_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block mt-2 rounded-xl overflow-hidden border border-slate-200 hover:opacity-90 transition"
+                  >
+                    <img
+                      src={item.receipt_screenshot_url}
+                      alt="إيصال التوريد"
+                      className="w-full max-h-40 object-cover"
+                    />
+                  </a>
+                )}
               </div>
 
               {/* Decision Buttons */}

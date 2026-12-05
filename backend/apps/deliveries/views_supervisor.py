@@ -14,9 +14,12 @@ from apps.deliveries.models import (
     DeliveryTrip,
     DeliveryOffer,
     DriverCashSettlement,
+    DriverPayoutRequest,
     DeliveryZone,
     SupervisorActionLog
 )
+from apps.payments.models import Wallet, Transaction
+from apps.support.services import build_support_attachment_url
 from apps.deliveries.dispatch import send_manual_offer_to_drivers
 from apps.notifications.services import publish_centrifugo_event, notify_driver_approved
 from apps.restaurants.models import haversine_distance_km
@@ -26,20 +29,12 @@ logger = logging.getLogger(__name__)
 
 
 class IsSupervisorOrAdmin(permissions.BasePermission):
-    """Allows access to authenticated staff, superusers, or users with role ADMIN, OPS_MANAGER, or SUPERVISOR."""
+    """Allows access strictly to authenticated users with role SUPERVISOR."""
     def has_permission(self, request, view):
         return bool(
             request.user and
             request.user.is_authenticated and
-            (
-                request.user.is_staff or
-                request.user.is_superuser or
-                getattr(request.user, 'role', '') in [
-                    User.Roles.ADMIN,
-                    User.Roles.OPS_MANAGER,
-                    User.Roles.SUPERVISOR
-                ]
-            )
+            getattr(request.user, 'role', '') == User.Roles.SUPERVISOR
         )
 
 
@@ -541,25 +536,48 @@ class SupervisorCashReconciliationView(APIView):
         settings = PlatformSetting.get_settings()
         cod_ceiling = float(settings.cod_max_ceiling)
 
-        profiles = DriverProfile.objects.select_related('user').filter(
+        profiles = list(DriverProfile.objects.select_related('user').filter(
             user__role=User.Roles.DRIVER
-        ).order_by('-cash_in_hand')
+        ).order_by('-cash_in_hand'))
+
+        driver_users = [p.user for p in profiles]
+        wallets_map = {
+            w.user_id: float(w.balance or 0.0)
+            for w in Wallet.objects.filter(user__in=driver_users)
+        }
+        pending_deposits_by_driver = dict(
+            DriverCashSettlement.objects.filter(
+                driver__in=driver_users,
+                status=DriverCashSettlement.Status.PENDING_APPROVAL
+            ).values('driver_id').annotate(cnt=Count('id')).values_list('driver_id', 'cnt')
+        )
+        pending_payouts_by_driver = dict(
+            DriverPayoutRequest.objects.filter(
+                driver__in=driver_users,
+                status=DriverPayoutRequest.Status.PENDING
+            ).values('driver_id').annotate(cnt=Count('id')).values_list('driver_id', 'cnt')
+        )
 
         drivers_list = []
         total_market_cash = 0.0
+        total_wallet_balances = 0.0
         over_limit_count = 0
 
         for p in profiles:
             cash = float(p.cash_in_hand or 0.0)
+            wallet_bal = wallets_map.get(p.user_id, 0.0)
             total_market_cash += cash
+            total_wallet_balances += wallet_bal
             is_over = cash >= cod_ceiling
             if is_over:
                 over_limit_count += 1
 
             pct = round((cash / cod_ceiling) * 100, 1) if cod_ceiling > 0 else 0
 
-            # Last settlement
-            last_settlement = p.user.cash_settlements.first()
+            # Last APPROVED settlement only
+            last_settlement = p.user.cash_settlements.filter(
+                status=DriverCashSettlement.Status.APPROVED
+            ).first()
 
             drivers_list.append({
                 'id': str(p.user.id),
@@ -572,6 +590,9 @@ class SupervisorCashReconciliationView(APIView):
                 'is_busy': p.is_busy,
                 'vehicle_type': p.get_vehicle_type_display(),
                 'cash_in_hand': cash,
+                'wallet_balance': round(wallet_bal, 2),
+                'pending_deposits_count': pending_deposits_by_driver.get(p.user_id, 0),
+                'pending_payouts_count': pending_payouts_by_driver.get(p.user_id, 0),
                 'cod_max_ceiling': cod_ceiling,
                 'is_over_limit': is_over,
                 'limit_percent': pct,
@@ -583,36 +604,166 @@ class SupervisorCashReconciliationView(APIView):
             })
 
         # Recent settlements
-        settlements_qs = DriverCashSettlement.objects.select_related('driver', 'supervisor')[:30]
+        settlements_qs = DriverCashSettlement.objects.select_related('driver', 'supervisor', 'approved_by')[:50]
         recent_settlements = [
             {
                 'id': str(s.id),
+                'driver_id': str(s.driver_id),
                 'driver_name': s.driver.get_full_name() or s.driver.username,
                 'driver_phone': s.driver.phone_number or '',
-                'supervisor_name': (s.supervisor.get_full_name() or s.supervisor.username) if s.supervisor else 'مشرف العمليات',
+                'supervisor_name': (s.supervisor.get_full_name() or s.supervisor.username) if s.supervisor else 'توريد من الكابتن',
+                'approved_by_name': (s.approved_by.get_full_name() or s.approved_by.username) if s.approved_by else None,
+                'approved_at': s.approved_at.strftime('%Y-%m-%d %H:%M') if s.approved_at else None,
                 'amount': float(s.amount),
                 'balance_before': float(s.balance_before),
                 'balance_after': float(s.balance_after),
                 'status': s.status,
                 'status_display': s.get_status_display(),
+                'reference_number': s.reference_number or '',
+                'receipt_screenshot_url': build_support_attachment_url(s.receipt_screenshot, request) if s.receipt_screenshot else None,
+                'rejection_reason': s.rejection_reason or '',
                 'notes': s.notes or '',
                 'created_at': s.created_at.strftime('%Y-%m-%d %H:%M'),
             }
             for s in settlements_qs
         ]
 
+        # Payout requests
+        payout_qs = DriverPayoutRequest.objects.select_related('driver', 'reviewed_by')[:50]
+        payout_requests = [
+            {
+                'id': str(pr.id),
+                'driver_id': str(pr.driver_id),
+                'driver_name': pr.driver.get_full_name() or pr.driver.username,
+                'driver_phone': pr.driver.phone_number or '',
+                'amount': float(pr.amount),
+                'balance_before': float(pr.balance_before),
+                'balance_after': float(pr.balance_after),
+                'status': pr.status,
+                'status_display': pr.get_status_display(),
+                'reference_number': pr.reference_number or '',
+                'notes': pr.notes or '',
+                'rejection_reason': pr.rejection_reason or '',
+                'reviewed_by_name': (pr.reviewed_by.get_full_name() or pr.reviewed_by.username) if pr.reviewed_by else None,
+                'reviewed_at': pr.reviewed_at.strftime('%Y-%m-%d %H:%M') if pr.reviewed_at else None,
+                'created_at': pr.created_at.strftime('%Y-%m-%d %H:%M'),
+            }
+            for pr in payout_qs
+        ]
+
         pending_count = DriverCashSettlement.objects.filter(status=DriverCashSettlement.Status.PENDING_APPROVAL).count()
+        pending_payouts_agg = DriverPayoutRequest.objects.filter(status=DriverPayoutRequest.Status.PENDING).aggregate(
+            cnt=Count('id'),
+            total=Sum('amount')
+        )
 
         return Response({
             'cod_max_ceiling': cod_ceiling,
             'supervisor_max_settlement_limit': float(getattr(settings, 'supervisor_max_settlement_limit', 500.00)),
             'pending_approvals_count': pending_count,
+            'pending_payouts_count': pending_payouts_agg['cnt'] or 0,
+            'pending_payouts_amount': float(pending_payouts_agg['total'] or 0.0),
             'total_market_cash': round(total_market_cash, 2),
+            'total_wallet_balances': round(total_wallet_balances, 2),
             'over_limit_count': over_limit_count,
             'total_drivers_count': len(drivers_list),
             'drivers': drivers_list,
-            'recent_settlements': recent_settlements
+            'recent_settlements': recent_settlements,
+            'payout_requests': payout_requests,
         })
+
+
+class SupervisorPayoutActionView(APIView):
+    """
+    POST /api/v1/supervisor/cash/payouts/<uuid:payout_id>/action/
+    Approve or reject a driver payout request. On reject, refunds wallet balance.
+    """
+    permission_classes = [IsSupervisorOrAdmin]
+
+    def post(self, request, payout_id):
+        action = str(request.data.get('action', '')).lower().strip()
+        reason = str(request.data.get('reason', '') or request.data.get('notes', '')).strip()
+
+        if action not in ['approve', 'reject']:
+            return Response({'error': 'الإجراء المطلوب يجب أن يكون approve أو reject'}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            payout = (
+                DriverPayoutRequest.objects.select_for_update()
+                .filter(id=payout_id)
+                .select_related('driver')
+                .first()
+            )
+            if not payout:
+                return Response({'error': 'طلب السحب غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+
+            if payout.status != DriverPayoutRequest.Status.PENDING:
+                return Response(
+                    {'error': f'تمت معالجة طلب السحب مسبقاً ({payout.get_status_display()})'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            payout.reviewed_by = request.user
+            payout.reviewed_at = timezone.now()
+
+            if action == 'approve':
+                payout.status = DriverPayoutRequest.Status.APPROVED
+                if reason:
+                    payout.notes = f"{payout.notes} | {reason}".strip(' |')
+                payout.save()
+
+                publish_centrifugo_event(
+                    f"orders:driver_{payout.driver_id}",
+                    "PAYOUT_APPROVED",
+                    {
+                        'amount': float(payout.amount),
+                        'reference_number': payout.reference_number,
+                        'message': f"تمت الموافقة وتحويل مبلغ {payout.amount} ج.م بنجاح ✅"
+                    }
+                )
+                return Response({
+                    'message': f'تم اعتماد طلب السحب بمبلغ {payout.amount} ج.م بنجاح ✅',
+                    'payout_id': str(payout.id),
+                    'status': payout.status,
+                })
+
+            # reject -> refund wallet balance
+            payout.status = DriverPayoutRequest.Status.REJECTED
+            payout.rejection_reason = reason or 'تم الرفض من المشرف'
+            payout.save()
+
+            wallet, _ = Wallet.objects.select_for_update().get_or_create(
+                user=payout.driver,
+                defaults={'currency': 'EGP', 'balance': Decimal('0.00')}
+            )
+            wallet.balance = Decimal(str(wallet.balance)) + Decimal(str(payout.amount))
+            wallet.save(update_fields=['balance', 'updated_at'])
+
+            Transaction.objects.create(
+                wallet=wallet,
+                amount=payout.amount,
+                transaction_type=Transaction.Types.REFUND,
+                reference_id=f"REFUND-{payout.reference_number or payout.id}",
+                description=f"استرداد مبلغ طلب سحب مرفوض ({payout.rejection_reason})"
+            )
+
+            publish_centrifugo_event(
+                f"orders:driver_{payout.driver_id}",
+                "PAYOUT_REJECTED",
+                {
+                    'amount': float(payout.amount),
+                    'new_balance': float(wallet.balance),
+                    'reason': payout.rejection_reason,
+                    'message': f"تم رفض طلب السحب ({payout.rejection_reason}) ورد {payout.amount} ج.م لمحفظتك"
+                }
+            )
+
+            return Response({
+                'message': f'تم رفض طلب السحب ورد مبلغ {payout.amount} ج.م إلى محفظة الكابتن ↩️',
+                'payout_id': str(payout.id),
+                'status': payout.status,
+                'wallet_balance': float(wallet.balance),
+            })
 
 
 class SupervisorRecordSettlementView(APIView):
@@ -725,10 +876,13 @@ class SupervisorRecordSettlementView(APIView):
                     'created_at': settlement.created_at.strftime('%Y-%m-%d %H:%M')
                 })
 
-            # Normal or Manager-Approved flow
-            balance_after = max(Decimal('0.00'), balance_before - settle_amount)
-            profile.cash_in_hand = balance_after
-            profile.save(update_fields=['cash_in_hand'])
+            # Normal or Manager-Approved flow (auto-settles FIFO ShiftSettlements & credits surplus to Wallet)
+            from apps.deliveries.services import apply_general_cash_settlement
+            balance_before, balance_after, _surplus = apply_general_cash_settlement(
+                driver_user=profile.user,
+                profile=profile,
+                amount=settle_amount,
+            )
 
             settlement = DriverCashSettlement.objects.create(
                 driver=profile.user,
@@ -778,7 +932,7 @@ class SupervisorRecordSettlementView(APIView):
 
             return Response({
                 'pending_approval': False,
-                'message': f"تم تسجيل توريد مبلغ {settle_amount} ج.م من الكابتن ({driver_name}) بنجاح 💵✅",
+                'message': f"تم تسجيل توريد مبلغ {settle_amount} ج.م من الكابتن ({driver_name}) بنجاح ✅",
                 'settlement_id': str(settlement.id),
                 'amount': float(settle_amount),
                 'balance_before': float(balance_before),

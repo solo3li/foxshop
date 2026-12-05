@@ -6,7 +6,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .models import User, Address, PlatformSetting
 from .serializers import (
     UserSerializer, RegisterSerializer, DriverRegisterSerializer, LoginSerializer,
-    AddressSerializer, PlatformSettingPublicSerializer, PartnerRegisterSerializer
+    AddressSerializer, PlatformSettingPublicSerializer, PartnerRegisterSerializer,
+    ChangePasswordSerializer
 )
 
 class RegisterView(generics.CreateAPIView):
@@ -76,7 +77,13 @@ class LoginView(APIView):
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        return Response(serializer.validated_data, status=status.HTTP_200_OK)
+        data = serializer.validated_data
+        if request.data.get('portal') == 'supervisor':
+            user_role = (data.get('user') or {}).get('role')
+            if user_role != 'SUPERVISOR':
+                msg = 'غير مصرح بالدخول. هذه اللوحة مخصصة لحسابات السوبرفايزر فقط.'
+                return Response({'detail': msg, 'error': msg}, status=status.HTTP_403_FORBIDDEN)
+        return Response(data, status=status.HTTP_200_OK)
 
 
 class ProfileView(generics.RetrieveUpdateAPIView):
@@ -86,6 +93,66 @@ class ProfileView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+class ChangePasswordView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        user.set_password(serializer.validated_data['new_password'])
+        user.save(update_fields=['password'])
+        return Response({'detail': 'تم تغيير كلمة المرور بنجاح.'}, status=status.HTTP_200_OK)
+
+    def update(self, request, *args, **kwargs):
+        response = super().update(request, *args, **kwargs)
+        user = self.get_object()
+        vehicle_type = request.data.get('vehicle_type')
+        license_plate = request.data.get('license_plate')
+        if (vehicle_type is not None or license_plate is not None) and hasattr(user, 'driver_profile'):
+            profile = user.driver_profile
+            updated_fields = []
+            if vehicle_type in ('MOTORCYCLE', 'CAR', 'BICYCLE'):
+                profile.vehicle_type = vehicle_type
+                updated_fields.append('vehicle_type')
+            if license_plate is not None:
+                profile.license_plate = str(license_plate).strip()
+                updated_fields.append('license_plate')
+            if updated_fields:
+                profile.save(update_fields=updated_fields)
+        return response
+
+
+class ChangePasswordView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        old_password = request.data.get('old_password') or ''
+        new_password = request.data.get('new_password') or ''
+
+        if not old_password or not new_password:
+            return Response(
+                {'error': 'يرجى إدخال كلمة المرور الحالية والجديدة'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not request.user.check_password(old_password):
+            return Response(
+                {'error': 'كلمة المرور الحالية غير صحيحة'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if len(new_password) < 6:
+            return Response(
+                {'error': 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        request.user.set_password(new_password)
+        request.user.save(update_fields=['password'])
+        return Response({'message': 'تم تغيير كلمة المرور بنجاح'}, status=status.HTTP_200_OK)
 
 
 class AddressViewSet(viewsets.ModelViewSet):
@@ -178,7 +245,7 @@ class GeocodeSearchView(APIView):
                     resp = requests.get(
                         'https://nominatim.openstreetmap.org/search',
                         params={'format': 'json', 'q': q, 'accept-language': 'ar', 'limit': 8},
-                        headers={'User-Agent': 'FoxShopApp/1.0'},
+                        headers={'User-Agent': 'HatlyApp/1.0'},
                         timeout=5,
                     )
                     for item in resp.json()[:8]:

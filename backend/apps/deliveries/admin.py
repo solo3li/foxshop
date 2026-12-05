@@ -12,8 +12,6 @@ from .models import (
     DriverCashSettlement,
     DeliveryZone,
     SupervisorActionLog,
-    ShiftSlot,
-    DriverShiftBooking
 )
 from apps.notifications.services import notify_driver_approved
 
@@ -23,8 +21,6 @@ class DriverProfileAdmin(admin.ModelAdmin):
     list_display = (
         'get_full_name',
         'get_phone',
-        'priority_tier',
-        'adherence_rate',
         'vehicle_type',
         'license_plate',
         'account_status_badge',
@@ -36,7 +32,7 @@ class DriverProfileAdmin(admin.ModelAdmin):
         'live_map_link',
         'created_at'
     )
-    list_filter = ('priority_tier', 'user__is_active', 'vehicle_type', 'is_online', 'is_busy')
+    list_filter = ('user__is_active', 'vehicle_type', 'is_online', 'is_busy')
     search_fields = ('user__username', 'user__first_name', 'user__last_name', 'user__phone_number', 'license_plate')
     actions = ['approve_selected_drivers', 'deactivate_selected_drivers']
 
@@ -468,41 +464,12 @@ class DriverCashSettlementAdmin(admin.ModelAdmin):
         return response
 
 
-class ShiftSlotInline(admin.TabularInline):
-    model = ShiftSlot
-    extra = 0
-    fields = ('name', 'date', 'start_time', 'end_time', 'capacity', 'booked_count', 'status', 'is_active')
-    show_change_link = True
-
-
 @admin.register(DeliveryZone)
 class DeliveryZoneAdmin(admin.ModelAdmin):
     list_display = ('name', 'code', 'city', 'radius_km', 'is_active', 'created_at')
     list_filter = ('city', 'is_active')
     search_fields = ('name', 'code', 'city')
     filter_horizontal = ('supervisors',)
-    inlines = [ShiftSlotInline]
-
-
-@admin.register(ShiftSlot)
-class ShiftSlotAdmin(admin.ModelAdmin):
-    list_display = ('name', 'zone', 'date', 'start_time', 'end_time', 'capacity', 'booked_count', 'remaining_capacity_display', 'status', 'is_active')
-    list_filter = ('zone', 'date', 'status', 'is_active')
-    search_fields = ('name', 'zone__name', 'zone__city')
-    ordering = ('-date', 'start_time')
-
-    def remaining_capacity_display(self, obj):
-        return obj.remaining_capacity
-    remaining_capacity_display.short_description = "المقاعد الشاغرة"
-
-
-@admin.register(DriverShiftBooking)
-class DriverShiftBookingAdmin(admin.ModelAdmin):
-    list_display = ('driver', 'shift', 'status', 'check_in_time', 'is_geofence_verified', 'check_in_distance_km', 'created_at')
-    list_filter = ('status', 'is_geofence_verified', 'shift__zone', 'created_at')
-    search_fields = ('driver__username', 'driver__phone_number', 'shift__name', 'shift__zone__name')
-    ordering = ('-created_at',)
-    readonly_fields = ('id', 'created_at')
 
 
 @admin.register(SupervisorActionLog)

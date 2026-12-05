@@ -24,7 +24,7 @@ export interface ValidateCouponResponse {
 
 export const promotionService = {
   async getCoupons(): Promise<ApiResponse<CouponItem[]>> {
-    return api.get<CouponItem[]>('/api/v1/customer/promotions/');
+    return api.get<CouponItem[]>('/api/v1/customer/promotions/', { include_stores: '1' });
   },
 
   async validateCoupon(code: string, subtotal: number = 100): Promise<ApiResponse<ValidateCouponResponse>> {

@@ -30,6 +30,14 @@
       "history_ttl": "300s",
       "presence": true,
       "allow_subscribe_for_client": true
+    },
+    {
+      "name": "support",
+      "history_size": 25,
+      "history_ttl": "300s",
+      "history_drop_inactive": true,
+      "presence": true,
+      "allow_subscribe_for_client": true
     }
   ]
 }

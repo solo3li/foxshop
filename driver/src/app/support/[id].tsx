@@ -26,9 +26,11 @@ import {
   X,
   Clock,
   CheckCheck,
-  Headphones,
   Check,
   AlertCircle,
+  Play,
+  Pause,
+  Trash2,
 } from 'lucide-react-native';
 import { MediaAttachmentView } from '../../components/MediaAttachmentView';
 import { centrifugo } from '../../services/centrifugo';
@@ -46,18 +48,28 @@ export default function TicketChatScreen() {
     sendMessage,
     closeTicket,
     addIncomingMessage,
+    applyTicketEvent,
   } = useSupportStore();
 
   const [messageText, setMessageText] = useState('');
   const [selectedFile, setSelectedFile] = useState<any>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
 
-  // Audio recording state
+  // Audio recording & pre-send preview state
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordedAudioFile, setRecordedAudioFile] = useState<any>(null);
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [recordedDuration, setRecordedDuration] = useState(0);
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const [previewPositionSec, setPreviewPositionSec] = useState(0);
+
   const mediaRecorderRef = useRef<any>(null);
   const audioChunksRef = useRef<any[]>([]);
   const recordingTimerRef = useRef<any>(null);
+  const recordedSecondsRef = useRef(0);
+  const isCancelledRef = useRef(false);
+  const previewAudioRef = useRef<any>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollViewRef = useRef<ScrollView | null>(null);
@@ -72,8 +84,16 @@ export default function TicketChatScreen() {
   useEffect(() => {
     if (!id) return;
 
+    if (user?.id) {
+      centrifugo.connect(user.id);
+    }
+
     const channel = `support:ticket_${id}`;
     const unsubscribe = centrifugo.subscribe(channel, (data) => {
+      if (data?.event === 'ticket_status_changed' && data?.ticket_id === id) {
+        applyTicketEvent(data);
+        return;
+      }
       if (data?.message_id && data?.ticket_id === id) {
         const incomingMsg: TicketMessage = {
           id: data.message_id,
@@ -83,7 +103,7 @@ export default function TicketChatScreen() {
           sender_role: data.sender_role || 'STAFF',
           message_text: data.message_text || '',
           attachment: data.attachment || null,
-          attachment_type: null,
+          attachment_type: data.attachment_type || null,
           is_internal_note: !!data.is_internal_note,
           created_at: data.created_at || new Date().toISOString(),
         };
@@ -97,7 +117,7 @@ export default function TicketChatScreen() {
     return () => {
       unsubscribe();
     };
-  }, [id]);
+  }, [id, user?.id]);
 
   // Auto scroll on messages change
   useEffect(() => {
@@ -147,12 +167,51 @@ export default function TicketChatScreen() {
     }, 150);
   };
 
+  const clearAudioPreview = () => {
+    if (previewAudioRef.current) {
+      try {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.currentTime = 0;
+      } catch {}
+      previewAudioRef.current = null;
+    }
+    if (recordedAudioUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+      try {
+        URL.revokeObjectURL(recordedAudioUrl);
+      } catch {}
+    }
+    setIsPreviewPlaying(false);
+    setPreviewPositionSec(0);
+    setRecordedAudioUrl(null);
+    setRecordedAudioFile(null);
+    setRecordedDuration(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearInterval(recordingTimerRef.current);
+      if (previewAudioRef.current) {
+        try {
+          previewAudioRef.current.pause();
+        } catch {}
+      }
+      if (recordedAudioUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+        try {
+          URL.revokeObjectURL(recordedAudioUrl);
+        } catch {}
+      }
+    };
+  }, [recordedAudioUrl]);
+
   // Voice recording
   const startRecording = async () => {
     if (Platform.OS !== 'web') {
       Alert.alert('تنبيه', 'التسجيل الصوتي متاح في المتصفح');
       return;
     }
+
+    clearAudioPreview();
+    isCancelledRef.current = false;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -166,34 +225,40 @@ export default function TicketChatScreen() {
         }
       };
 
-      mediaRecorder.onstop = async () => {
-        if (audioChunksRef.current.length > 0 && id) {
-          const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-          const audioFile = new File([audioBlob], `voice_note_${Date.now()}.webm`, {
-            type: 'audio/webm',
-          });
-          await sendMessage(id, 'تسجيل صوتي 🎙️', audioFile);
-          setTimeout(() => {
-            scrollViewRef.current?.scrollToEnd({ animated: true });
-          }, 150);
-        }
+      mediaRecorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
+        if (isCancelledRef.current || audioChunksRef.current.length === 0) {
+          return;
+        }
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const audioFile = new File([audioBlob], `voice_note_${Date.now()}.webm`, {
+          type: 'audio/webm',
+        });
+        const objectUrl = URL.createObjectURL(audioBlob);
+        setRecordedAudioFile(audioFile);
+        setRecordedAudioUrl(objectUrl);
+        setRecordedDuration(Math.max(1, recordedSecondsRef.current));
+        setPreviewPositionSec(0);
+        setIsPreviewPlaying(false);
       };
 
       mediaRecorder.start();
       setIsRecording(true);
+      recordedSecondsRef.current = 0;
       setRecordingSeconds(0);
 
       recordingTimerRef.current = setInterval(() => {
-        setRecordingSeconds((prev) => prev + 1);
+        recordedSecondsRef.current += 1;
+        setRecordingSeconds(recordedSecondsRef.current);
       }, 1000);
     } catch {
       Alert.alert('خطأ', 'تعذر الوصول إلى الميكروفون. يرجى التأكد من منح الإذن للمتصفح.');
     }
   };
 
-  const stopAndSendRecording = () => {
+  const stopForPreview = () => {
     if (mediaRecorderRef.current && isRecording) {
+      isCancelledRef.current = false;
       mediaRecorderRef.current.stop();
       setIsRecording(false);
       clearInterval(recordingTimerRef.current);
@@ -202,12 +267,63 @@ export default function TicketChatScreen() {
 
   const cancelRecording = () => {
     if (mediaRecorderRef.current && isRecording) {
+      isCancelledRef.current = true;
       audioChunksRef.current = [];
       mediaRecorderRef.current.stream?.getTracks().forEach((track: any) => track.stop());
       mediaRecorderRef.current.stop();
       setIsRecording(false);
       clearInterval(recordingTimerRef.current);
     }
+  };
+
+  const togglePreviewPlayback = () => {
+    if (!recordedAudioUrl || typeof Audio === 'undefined') return;
+
+    if (!previewAudioRef.current) {
+      const audio = new Audio(recordedAudioUrl);
+      previewAudioRef.current = audio;
+
+      audio.ontimeupdate = () => {
+        setPreviewPositionSec(Math.floor(audio.currentTime || 0));
+      };
+      audio.onloadedmetadata = () => {
+        if (audio.duration && isFinite(audio.duration)) {
+          setRecordedDuration(Math.max(1, Math.round(audio.duration)));
+        }
+      };
+      audio.onended = () => {
+        setIsPreviewPlaying(false);
+        setPreviewPositionSec(0);
+      };
+    }
+
+    const audio = previewAudioRef.current;
+    if (isPreviewPlaying) {
+      audio.pause();
+      setIsPreviewPlaying(false);
+    } else {
+      audio.play().then(() => {
+        setIsPreviewPlaying(true);
+      }).catch(() => {
+        setIsPreviewPlaying(false);
+      });
+    }
+  };
+
+  const sendRecordedAudio = async () => {
+    if (!id || !recordedAudioFile || isSending) return;
+    if (previewAudioRef.current) {
+      try {
+        previewAudioRef.current.pause();
+      } catch {}
+    }
+    setIsPreviewPlaying(false);
+    const fileToSend = recordedAudioFile;
+    clearAudioPreview();
+    await sendMessage(id, 'تسجيل صوتي 🎙️', fileToSend);
+    setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }, 150);
   };
 
   const handleCloseTicket = () => {
@@ -282,7 +398,7 @@ export default function TicketChatScreen() {
         <input
           ref={fileInputRef as any}
           type="file"
-          accept="image/*,video/*"
+          accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,application/pdf"
           style={{ display: 'none' }}
           onChange={handleFileChange}
         />
@@ -301,33 +417,6 @@ export default function TicketChatScreen() {
           {isLoading && !activeTicket && (
             <View style={styles.loadingBox}>
               <ActivityIndicator color={colors.primary} size="large" />
-            </View>
-          )}
-
-          {/* Ticket Header Banner */}
-          {activeTicket && (
-            <View
-              style={[
-                styles.ticketBanner,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <View style={[styles.bannerIconBox, { backgroundColor: colors.primaryLight }]}>
-                <Headphones size={22} color={colors.primary} />
-              </View>
-              <View style={styles.bannerTextContainer}>
-                <Text style={[styles.bannerTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
-                  فريق دعم فوكس شوب معك على الخط
-                </Text>
-                <Text
-                  style={[
-                    styles.bannerSub,
-                    { color: colors.textSecondary, fontFamily: Fonts.regular },
-                  ]}
-                >
-                  يمكنك إرسال رسائل نصية، تسجيلات صوتية 🎙️، صور 📷 أو مقاطع فيديو 🎥
-                </Text>
-              </View>
             </View>
           )}
 
@@ -359,7 +448,7 @@ export default function TicketChatScreen() {
                   )}
 
                   {/* Message Text */}
-                  {msg.message_text && msg.message_text !== 'تسجيل صوتي 🎙️' && (
+                  {msg.message_text && msg.message_text.trim() && msg.message_text !== 'تسجيل صوتي 🎙️' ? (
                     <Text
                       style={[
                         styles.messageText,
@@ -371,16 +460,16 @@ export default function TicketChatScreen() {
                     >
                       {msg.message_text}
                     </Text>
-                  )}
+                  ) : null}
 
                   {/* Attachment if any */}
-                  {msg.attachment && (
+                  {msg.attachment ? (
                     <MediaAttachmentView
                       attachment={msg.attachment}
                       type={msg.attachment_type}
                       isDriver={isMe}
                     />
-                  )}
+                  ) : null}
 
                   {/* Timestamp & check */}
                   <View style={styles.bubbleFooter}>
@@ -433,7 +522,7 @@ export default function TicketChatScreen() {
               onPress={cancelRecording}
               style={[styles.cancelRecordBtn, { backgroundColor: colors.surface }]}
             >
-              <X size={18} color={colors.danger} />
+              <Trash2 size={18} color={colors.danger} />
             </TouchableOpacity>
 
             <View style={styles.recordingCenter}>
@@ -444,10 +533,79 @@ export default function TicketChatScreen() {
             </View>
 
             <TouchableOpacity
-              onPress={stopAndSendRecording}
-              style={[styles.sendRecordBtn, { backgroundColor: colors.success }]}
+              onPress={stopForPreview}
+              style={[styles.sendRecordBtn, { backgroundColor: colors.primary }]}
             >
-              <Check size={18} color="#FFFFFF" strokeWidth={2.5} />
+              <Square size={16} color="#FFFFFF" fill="#FFFFFF" />
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Audio Pre-Send Preview Bar */}
+        {!isRecording && recordedAudioUrl && !isClosed && (
+          <View
+            style={[
+              styles.recordingBar,
+              { backgroundColor: colors.card, borderTopColor: colors.border },
+            ]}
+          >
+            <TouchableOpacity
+              onPress={clearAudioPreview}
+              style={[styles.cancelRecordBtn, { backgroundColor: colors.surface }]}
+            >
+              <Trash2 size={18} color={colors.danger} />
+            </TouchableOpacity>
+
+            <View
+              style={[
+                styles.audioPreviewPill,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <TouchableOpacity
+                onPress={togglePreviewPlayback}
+                style={[styles.audioPreviewPlayBtn, { backgroundColor: colors.primary }]}
+              >
+                {isPreviewPlaying ? (
+                  <Pause size={15} color="#FFFFFF" fill="#FFFFFF" />
+                ) : (
+                  <Play size={15} color="#FFFFFF" fill="#FFFFFF" />
+                )}
+              </TouchableOpacity>
+
+              <View style={styles.audioPreviewTrackWrap}>
+                <View style={[styles.audioPreviewTrack, { backgroundColor: colors.border }]}>
+                  <View
+                    style={[
+                      styles.audioPreviewFill,
+                      {
+                        backgroundColor: colors.primary,
+                        width: `${
+                          recordedDuration > 0
+                            ? Math.min(100, Math.round((previewPositionSec / recordedDuration) * 100))
+                            : 0
+                        }%`,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              <Text style={[styles.audioPreviewDuration, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                {formatSeconds(isPreviewPlaying ? previewPositionSec : recordedDuration)}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              onPress={sendRecordedAudio}
+              disabled={isSending}
+              style={[styles.sendRecordBtn, { backgroundColor: colors.primary }]}
+            >
+              {isSending ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Send size={17} color="#FFFFFF" />
+              )}
             </TouchableOpacity>
           </View>
         )}
@@ -461,7 +619,7 @@ export default function TicketChatScreen() {
             </Text>
           </View>
         ) : (
-          !isRecording && (
+          !isRecording && !recordedAudioUrl && (
             <View
               style={[
                 styles.inputBar,
@@ -588,34 +746,6 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.xl,
     alignItems: 'center',
   },
-  ticketBanner: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    padding: Spacing.md,
-    borderRadius: Radius.xl,
-    borderWidth: 1,
-    gap: Spacing.md,
-    marginBottom: Spacing.sm,
-  },
-  bannerIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: Radius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bannerTextContainer: {
-    flex: 1,
-    alignItems: 'flex-end',
-  },
-  bannerTitle: {
-    fontSize: 13,
-  },
-  bannerSub: {
-    fontSize: 11,
-    marginTop: 2,
-    lineHeight: 16,
-  },
   messageRow: {
     flexDirection: 'row',
     marginVertical: 3,
@@ -710,6 +840,42 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  audioPreviewPill: {
+    flex: 1,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    marginHorizontal: 8,
+    gap: 8,
+  },
+  audioPreviewPlayBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  audioPreviewTrackWrap: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  audioPreviewTrack: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  audioPreviewFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+  audioPreviewDuration: {
+    fontSize: 12,
+    minWidth: 34,
+    textAlign: 'center',
   },
   closedBanner: {
     flexDirection: 'row-reverse',

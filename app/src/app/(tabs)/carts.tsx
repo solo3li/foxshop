@@ -1,52 +1,199 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Alert, Platform, ActivityIndicator, TextInput } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  Alert,
+  Platform,
+  ActivityIndicator,
+  TextInput,
+} from 'react-native';
 import { useRouter } from 'expo-router';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  ArrowRight,
+  Plus,
+  Minus,
+  Trash2,
+  MapPin,
+  ChevronDown,
+  ChevronUp,
+  ChevronLeft,
+  Tag,
+  X,
+  ShoppingBag,
+  Store,
+  Clock,
+  Banknote,
+  MessageSquare,
+  AlertCircle,
+} from 'lucide-react-native';
 import { useCartStore } from '../../store/cartStore';
 import { useAuthStore } from '../../store/authStore';
-import { orderService, CheckoutPayload, ValidateCouponResult } from '../../services/orderService';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowRight, Plus, Minus, Trash2, LogIn, CheckCircle, MapPin, ChevronLeft, Tag, X, ShoppingBag, Sparkles } from 'lucide-react-native';
-import { useTheme } from '../../hooks/use-theme';
-import { CURRENCY, formatCurrency } from '../../constants/config';
 import { useAddressStore } from '../../store/addressStore';
-import { AddressSelectorModal } from '../../components/AddressSelectorModal';
+import { orderService, CheckoutPayload, ValidateCouponResult } from '../../services/orderService';
+import { restaurantService, BackendRestaurant } from '../../services/restaurantService';
+import { useTheme } from '../../hooks/use-theme';
+import { formatCurrency } from '../../constants/config';
+import { PRICING_UNIT_LABELS } from '../../constants/sectors';
 
 export default function CartScreen() {
   const router = useRouter();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { items, restaurantId: cartRestaurantId, addItem, removeItem, deleteItem, clearCart, getTotalPrice } = useCartStore();
+  const {
+    items,
+    restaurantId: cartRestaurantId,
+    restaurantName: cartRestaurantName,
+    addItem,
+    removeItem,
+    clearCart,
+    getTotalPrice,
+  } = useCartStore();
   const { isAuthenticated } = useAuthStore();
-  const [isPlacingOrder, setIsPlacingOrder] = React.useState(false);
-  const [showAddressModal, setShowAddressModal] = React.useState(false);
+  const { selectedAddress, fetchAddresses, createAddress } = useAddressStore();
 
-  // Promotions & Coupon state
+  const [isPlacingOrder, setIsPlacingOrder] = React.useState(false);
+  const [brokenImages, setBrokenImages] = React.useState<Record<string, boolean>>({});
+
+  // Store detail for dynamic delivery fee, min order, prep time, and zone check
+  const [storeDetail, setStoreDetail] = React.useState<BackendRestaurant | null>(null);
+
+  // Collapsible Promo & Notes state
+  const [isPromoExpanded, setIsPromoExpanded] = React.useState(false);
   const [couponCodeInput, setCouponCodeInput] = React.useState('');
   const [appliedCoupon, setAppliedCoupon] = React.useState<ValidateCouponResult | null>(null);
   const [isValidatingCoupon, setIsValidatingCoupon] = React.useState(false);
   const [couponError, setCouponError] = React.useState<string | null>(null);
 
-  const { selectedAddress, fetchAddresses, createAddress } = useAddressStore();
+  const [isNotesExpanded, setIsNotesExpanded] = React.useState(false);
+  const [customerNotes, setCustomerNotes] = React.useState('');
 
+  const lastValidatedKeyRef = React.useRef<string | null>(null);
+
+  const targetRestaurantId = cartRestaurantId || items[0]?.restaurantId || null;
+
+  // Refresh addresses on mount and whenever auth state changes (e.g. guest -> logged in)
   React.useEffect(() => {
     fetchAddresses();
-  }, []);
+  }, [isAuthenticated]);
+
+  // Reset transient cart UI state whenever cart becomes empty (e.g. removing last item via stepper)
+  React.useEffect(() => {
+    if (items.length === 0) {
+      setAppliedCoupon(null);
+      setCouponCodeInput('');
+      setCouponError(null);
+      setIsPromoExpanded(false);
+      setCustomerNotes('');
+      setIsNotesExpanded(false);
+      setBrokenImages({});
+      lastValidatedKeyRef.current = null;
+    }
+  }, [items.length]);
+
+  // Fetch store details with selected address coordinates for accurate delivery fee & zone validation
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!targetRestaurantId) {
+      setStoreDetail(null);
+      return;
+    }
+
+    if (storeDetail && storeDetail.id !== targetRestaurantId) {
+      setStoreDetail(null);
+    }
+
+    const coords = selectedAddress
+      ? { lat: selectedAddress.latitude, lng: selectedAddress.longitude }
+      : undefined;
+
+    restaurantService
+      .getRestaurantDetail(targetRestaurantId, coords)
+      .then((res) => {
+        if (!cancelled && res.data) {
+          setStoreDetail(res.data);
+        }
+      })
+      .catch(() => {
+        // Keep fallback store state on transient network error
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetRestaurantId, selectedAddress?.latitude, selectedAddress?.longitude]);
 
   const subtotal = getTotalPrice();
-  const deliveryFee = 15;
-  const discountAmount = appliedCoupon ? Number(appliedCoupon.discount_amount) : 0;
-  const total = Math.max(0, subtotal + deliveryFee - discountAmount);
+  const deliveryFee =
+    storeDetail?.delivery_fee !== undefined && storeDetail?.delivery_fee !== null
+      ? Number(storeDetail.delivery_fee)
+      : 15;
+  const minOrderAmount =
+    storeDetail?.min_order_amount !== undefined && storeDetail?.min_order_amount !== null
+      ? Number(storeDetail.min_order_amount)
+      : 0;
+  const isOutOfZone = storeDetail?.is_deliverable === false;
+  const isBelowMinOrder = minOrderAmount > 0 && subtotal < minOrderAmount;
 
-  // If subtotal drops below coupon minimum order amount, notify and clear coupon
+  const discountAmount = appliedCoupon ? Number(appliedCoupon.discount_amount) || 0 : 0;
+  const total = Math.max(0, subtotal + deliveryFee - discountAmount);
+  const totalItemsCount = items.reduce((sum, item) => sum + item.quantity, 0);
+
+  // Re-validate / recalculate applied coupon when subtotal or deliveryFee changes (e.g. PERCENT coupons)
   React.useEffect(() => {
-    if (appliedCoupon && appliedCoupon.coupon) {
-      const minRequired = Number(appliedCoupon.coupon.min_order_amount) || 0;
-      if (subtotal < minRequired) {
-        setAppliedCoupon(null);
-        setCouponError(`تم إلغاء الكوبون لأن المجموع الفرعي أصبح أقل من ${minRequired} ${CURRENCY}`);
-      }
+    if (!appliedCoupon || !appliedCoupon.code) {
+      lastValidatedKeyRef.current = null;
+      return;
     }
-  }, [subtotal]);
+
+    const minRequired = Number(appliedCoupon.coupon?.min_order_amount) || 0;
+    if (subtotal < minRequired) {
+      lastValidatedKeyRef.current = null;
+      setAppliedCoupon(null);
+      setIsPromoExpanded(true);
+      setCouponError(`تم إلغاء الكوبون لأن المجموع الفرعي أصبح أقل من ${formatCurrency(minRequired)}`);
+      return;
+    }
+
+    const validationKey = `${appliedCoupon.code}:${subtotal}:${deliveryFee}:${targetRestaurantId || ''}`;
+    if (lastValidatedKeyRef.current === validationKey || !isAuthenticated) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await orderService.validateCoupon({
+          code: appliedCoupon.code,
+          subtotal,
+          delivery_fee: deliveryFee,
+          restaurant_id: targetRestaurantId || undefined,
+        });
+        if (cancelled) return;
+        if (res.data && res.data.valid) {
+          lastValidatedKeyRef.current = validationKey;
+          setAppliedCoupon(res.data);
+          setCouponError(null);
+        } else {
+          lastValidatedKeyRef.current = null;
+          setAppliedCoupon(null);
+          setIsPromoExpanded(true);
+          setCouponError(res.error || 'لم يعد الكوبون صالحاً لهذا الطلب');
+        }
+      } catch {
+        // Keep existing coupon state on transient network error
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [subtotal, deliveryFee, appliedCoupon?.code, isAuthenticated, targetRestaurantId]);
 
   const applyCouponCode = async (codeToApply: string) => {
     if (!isAuthenticated) {
@@ -61,7 +208,6 @@ export default function CartScreen() {
     }
 
     setCouponCodeInput(code);
-    const targetRestaurantId = cartRestaurantId || items[0]?.restaurantId;
     setIsValidatingCoupon(true);
     setCouponError(null);
 
@@ -70,17 +216,20 @@ export default function CartScreen() {
         code,
         subtotal,
         delivery_fee: deliveryFee,
-        restaurant_id: targetRestaurantId,
+        restaurant_id: targetRestaurantId || undefined,
       });
 
       if (res.data && res.data.valid) {
+        lastValidatedKeyRef.current = `${res.data.code}:${subtotal}:${deliveryFee}:${targetRestaurantId || ''}`;
         setAppliedCoupon(res.data);
         setCouponError(null);
       } else {
+        lastValidatedKeyRef.current = null;
         setAppliedCoupon(null);
         setCouponError(res.error || 'كوبون الخصم غير صالح أو منتهي الصلاحية');
       }
     } catch (err: any) {
+      lastValidatedKeyRef.current = null;
       setAppliedCoupon(null);
       setCouponError(err?.message || 'تعذر التحقق من الكوبون');
     } finally {
@@ -91,52 +240,40 @@ export default function CartScreen() {
   const handleApplyCoupon = () => applyCouponCode(couponCodeInput);
 
   const handleRemoveCoupon = () => {
+    lastValidatedKeyRef.current = null;
     setAppliedCoupon(null);
     setCouponCodeInput('');
     setCouponError(null);
   };
 
   const handleClearCart = () => {
+    const performClear = () => {
+      clearCart();
+      setAppliedCoupon(null);
+      setCouponCodeInput('');
+      setCouponError(null);
+      setCustomerNotes('');
+      lastValidatedKeyRef.current = null;
+    };
+
     if (Platform.OS === 'web') {
       const confirmed = window.confirm('هل أنت متأكد من تفريغ سلة المشتريات بالكامل؟');
-      if (confirmed) {
-        clearCart();
-        setAppliedCoupon(null);
-      }
+      if (confirmed) performClear();
     } else {
-      Alert.alert(
-        'مسح السلة',
-        'هل أنت متأكد من حذف جميع المنتجات من السلة؟',
-        [
-          { text: 'إلغاء', style: 'cancel' },
-          {
-            text: 'مسح',
-            style: 'destructive',
-            onPress: () => {
-              clearCart();
-              setAppliedCoupon(null);
-            },
-          },
-        ]
-      );
+      Alert.alert('مسح السلة', 'هل أنت متأكد من حذف جميع المنتجات من السلة؟', [
+        { text: 'إلغاء', style: 'cancel' },
+        { text: 'مسح', style: 'destructive', onPress: performClear },
+      ]);
     }
   };
 
   const handleCheckout = async () => {
     if (!isAuthenticated) {
-      if (Platform.OS === 'web') {
-        const proceed = window.confirm('يجب تسجيل الدخول لإتمام الطلب. هل تود الانتقال لصفحة الدخول؟');
-        if (proceed) router.push('/auth/login');
-      } else {
-        Alert.alert(
-          'تسجيل الدخول مطلوب',
-          'يجب تسجيل الدخول لإتمام الطلب وتتبع السائق',
-          [
-            { text: 'إلغاء', style: 'cancel' },
-            { text: 'دخول', onPress: () => router.push('/auth/login') },
-          ]
-        );
-      }
+      router.push('/auth/login');
+      return;
+    }
+
+    if (isOutOfZone || isBelowMinOrder) {
       return;
     }
 
@@ -144,7 +281,7 @@ export default function CartScreen() {
       const msg = 'يرجى تحديد عنوان التوصيل أولاً قبل إتمام الطلب';
       if (Platform.OS === 'web') window.alert(msg);
       else Alert.alert('تنبيه', msg);
-      setShowAddressModal(true);
+      router.push('/addresses' as any);
       return;
     }
 
@@ -152,7 +289,6 @@ export default function CartScreen() {
       setIsPlacingOrder(true);
 
       const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const targetRestaurantId = cartRestaurantId || items[0]?.restaurantId;
       if (!targetRestaurantId || !uuidRegex.test(targetRestaurantId) || items.some((i) => !uuidRegex.test(i.id))) {
         clearCart();
         throw new Error('بيانات السلة غير صالحة أو قديمة، تم تحديث السلة يرجى إعادة إضافة المنتج.');
@@ -177,6 +313,7 @@ export default function CartScreen() {
         addressId = synced.id;
       }
 
+      const trimmedNotes = customerNotes.trim();
       const payload: CheckoutPayload = {
         restaurant_id: targetRestaurantId,
         items: items.map((i) => ({
@@ -188,6 +325,7 @@ export default function CartScreen() {
         delivery_fee: deliveryFee,
         payment_method: 'COD',
         coupon_code: appliedCoupon?.code,
+        customer_notes: trimmedNotes ? trimmedNotes : undefined,
       };
 
       const res = await orderService.createOrder(payload);
@@ -195,6 +333,8 @@ export default function CartScreen() {
       if (res.data) {
         clearCart();
         setAppliedCoupon(null);
+        setCustomerNotes('');
+        lastValidatedKeyRef.current = null;
         router.push(`/order/${res.data.id}` as any);
       } else {
         const errMessage = res.error || 'حدث خطأ أثناء تنفيذ طلبك، يرجى المحاولة مرة أخرى.';
@@ -210,29 +350,59 @@ export default function CartScreen() {
     }
   };
 
+  const canvasBg = theme.isDark ? theme.background : theme.surface;
+  const cardBorderStyle = {
+    backgroundColor: theme.card,
+    borderColor: theme.borderSubtle,
+    borderWidth: 1,
+  };
+
+  const handleGoBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)');
+  };
+
   if (items.length === 0) {
     return (
-      <SafeAreaView style={[styles.emptyContainer, { backgroundColor: theme.background }]}>
+      <SafeAreaView style={[styles.container, { backgroundColor: canvasBg }]}>
         <View style={styles.webContainer}>
           <View style={styles.header}>
-            <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))} style={styles.backBtn}>
-              <ArrowRight color={theme.text} size={24} />
+            <TouchableOpacity
+              onPress={handleGoBack}
+              style={[styles.headerIconBtn, { backgroundColor: theme.surfaceSecondary }]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              activeOpacity={0.75}
+            >
+              <ArrowRight color={theme.text} size={20} />
             </TouchableOpacity>
             <Text style={[styles.headerTitle, { color: theme.text }]}>سلة المشتريات</Text>
-            <View style={{ width: 24 }} />
+            <View style={styles.headerSpacer} />
           </View>
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.emptyScrollContent}
-          >
+
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.emptyScrollContent}>
             <View style={styles.emptyContent}>
-              <View style={[styles.emptyIconCircle, { backgroundColor: theme.primaryLight }]}>
-                <ShoppingBag size={48} color={theme.primary} />
+              <View style={[styles.emptyOuterRing, { backgroundColor: theme.primaryLight }]}>
+                <View style={[styles.emptyInnerCircle, { backgroundColor: theme.card }]}>
+                  <ShoppingBag size={36} color={theme.primary} />
+                </View>
               </View>
-              <Text style={[styles.emptyText, { color: theme.text }]}>سلتك فارغة</Text>
-              <Text style={[styles.emptySubtext, { color: theme.textSecondary }]}>لم تقم بإضافة أي منتجات بعد إلى سلتك.</Text>
-              <TouchableOpacity style={[styles.startBrowsingBtn, { backgroundColor: theme.primary }]} onPress={() => router.push('/(tabs)')}>
-                <Text style={styles.startBrowsingText}>تصفح المتاجر الآن</Text>
+              <Text style={[styles.emptyText, { color: theme.text }]}>سلتك فارغة حالياً</Text>
+              <Text style={[styles.emptySubtext, { color: theme.textSecondary }]}>
+                أضف منتجاتك المفضلة من المتاجر القريبة لتبدأ طلبك
+              </Text>
+              <TouchableOpacity
+                style={[styles.startBrowsingBtn, { backgroundColor: theme.primary }]}
+                onPress={() => router.push('/(tabs)')}
+                activeOpacity={0.88}
+              >
+                <Text style={styles.startBrowsingText}>تصفح المتاجر</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.ordersLinkBtn}
+                onPress={() => router.push('/(tabs)/orders')}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.ordersLinkText, { color: theme.textSecondary }]}>عرض طلباتي</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -241,480 +411,794 @@ export default function CartScreen() {
     );
   }
 
+  const displayStoreName =
+    cartRestaurantName || items[0]?.restaurantName || storeDetail?.name || 'المتجر';
+
+  const isCheckoutBlocked = isAuthenticated && (isOutOfZone || isBelowMinOrder);
+  const checkoutButtonLabel = !isAuthenticated
+    ? 'سجّل الدخول لإتمام الطلب'
+    : isOutOfZone
+    ? 'خارج نطاق التوصيل'
+    : isBelowMinOrder
+    ? `الحد الأدنى للطلب ${formatCurrency(minOrderAmount)}`
+    : `تأكيد الطلب • ${formatCurrency(total)}`;
+
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: canvasBg }]}>
       <View style={styles.webContainer}>
+        {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))} style={styles.backBtn}>
-            <ArrowRight color={theme.text} size={24} />
+          <TouchableOpacity
+            onPress={handleGoBack}
+            style={[styles.headerIconBtn, { backgroundColor: theme.surfaceSecondary }]}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            activeOpacity={0.75}
+          >
+            <ArrowRight color={theme.text} size={20} />
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: theme.text }]}>سلة المشتريات</Text>
-          <TouchableOpacity onPress={handleClearCart}>
-            <Trash2 color={theme.error} size={20} />
+
+          <Text style={[styles.headerTitle, { color: theme.text }]}>
+            سلة المشتريات ({totalItemsCount})
+          </Text>
+
+          <TouchableOpacity
+            onPress={handleClearCart}
+            style={[
+              styles.headerIconBtn,
+              { backgroundColor: theme.isDark ? theme.surfaceSecondary : theme.errorLight },
+            ]}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            activeOpacity={0.75}
+          >
+            <Trash2 color={theme.error} size={18} />
           </TouchableOpacity>
         </View>
 
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-          <View style={styles.itemsList}>
-            {items.map((item) => {
-              const itemKey = item.cartKey || item.id;
-              return (
-              <View key={itemKey} style={[styles.cartItem, { backgroundColor: theme.card }]}>
-                {item.image ? (
-                  <Image source={{ uri: item.image }} style={styles.itemImage} />
-                ) : (
-                  <View style={[styles.itemImage, { backgroundColor: theme.surfaceSecondary, justifyContent: 'center', alignItems: 'center' }]}>
-                    <ShoppingBag size={22} color={theme.textMuted} />
-                  </View>
-                )}
-                <View style={styles.itemInfo}>
-                  <Text style={[styles.itemName, { color: theme.text }]}>{item.name}</Text>
-                  {item.selectedModifiers && item.selectedModifiers.length > 0 ? (
-                    <Text style={[styles.itemModifiersText, { color: theme.textSecondary }]} numberOfLines={2}>
-                      {item.selectedModifiers.map((m) => m.name).join(' • ')}
-                    </Text>
-                  ) : null}
-                  <Text style={[styles.itemPrice, { color: theme.primary }]}>{formatCurrency(item.price * item.quantity)}</Text>
-                </View>
-                <View style={styles.itemActions}>
-                  <View style={[styles.quantityControl, { backgroundColor: theme.surface }]}>
-                    <TouchableOpacity
-                      style={[styles.qtyBtn, { backgroundColor: theme.primaryLight }]}
-                      onPress={() => removeItem(itemKey)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <Minus size={16} color={theme.primary} />
-                    </TouchableOpacity>
-                    <Text style={[styles.qtyText, { color: theme.text }]}>{item.quantity}</Text>
-                    <TouchableOpacity
-                      style={[styles.qtyBtn, { backgroundColor: theme.primaryLight }]}
-                      onPress={() => addItem(item, item.restaurantId, item.restaurantName, item.selectedModifiers, 1)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <Plus size={16} color={theme.primary} />
-                    </TouchableOpacity>
-                  </View>
-                  <TouchableOpacity
-                    style={[styles.itemDeleteBtn, { backgroundColor: theme.isDark ? 'rgba(239, 68, 68, 0.15)' : '#FEE2E2' }]}
-                    onPress={() => deleteItem(itemKey)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    activeOpacity={0.7}
-                  >
-                    <Trash2 size={15} color={theme.error} />
-                  </TouchableOpacity>
-                </View>
+        <ScrollView
+          style={styles.scrollView}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {/* Store Context Strip */}
+          <View style={[styles.card, styles.storeStrip, cardBorderStyle]}>
+            <View style={styles.storeInfoSide}>
+              <View style={[styles.storeIconBadge, { backgroundColor: theme.primaryLight }]}>
+                <Store size={18} color={theme.primary} />
               </View>
+              <View style={styles.storeTextCol}>
+                <Text style={[styles.storeNameText, { color: theme.text }]} numberOfLines={1}>
+                  {displayStoreName}
+                </Text>
+                {storeDetail?.estimated_prep_time_minutes ? (
+                  <View style={styles.prepTimeRow}>
+                    <Clock size={12} color={theme.textSecondary} />
+                    <Text style={[styles.prepTimeText, { color: theme.textSecondary }]}>
+                      التحضير خلال {storeDetail.estimated_prep_time_minutes} دقيقة
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+
+            {targetRestaurantId ? (
+              <TouchableOpacity
+                onPress={() => router.push(`/restaurant/${targetRestaurantId}` as any)}
+                style={[styles.addMoreBtn, { backgroundColor: theme.primaryLight }]}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.addMoreText, { color: theme.primary }]}>أضف المزيد +</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          {/* Single-Layer Delivery Address Strip */}
+          <TouchableOpacity
+            style={[styles.card, styles.addressCard, cardBorderStyle]}
+            onPress={() => router.push('/addresses' as any)}
+            activeOpacity={0.82}
+          >
+            <View style={styles.addressMainRow}>
+              <View style={[styles.addressIconCircle, { backgroundColor: theme.primaryLight }]}>
+                <MapPin size={18} color={theme.primary} />
+              </View>
+              <View style={styles.addressTextContainer}>
+                {selectedAddress ? (
+                  <>
+                    <Text style={[styles.addressTitleText, { color: theme.text }]} numberOfLines={1}>
+                      {selectedAddress.title}
+                    </Text>
+                    <Text
+                      style={[styles.addressStreetText, { color: theme.textSecondary }]}
+                      numberOfLines={1}
+                    >
+                      {selectedAddress.street}
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={[styles.noAddressSelectedText, { color: theme.primary }]}>
+                    تحديد عنوان التوصيل
+                  </Text>
+                )}
+              </View>
+              <View style={[styles.changeAddressPill, { backgroundColor: theme.surfaceSecondary }]}>
+                <Text style={[styles.changeAddressPillText, { color: theme.primary }]}>
+                  {selectedAddress ? 'تغيير' : 'تحديد'}
+                </Text>
+                <ChevronLeft size={14} color={theme.primary} />
+              </View>
+            </View>
+
+            {isOutOfZone ? (
+              <View style={[styles.inlineAlertBanner, { backgroundColor: theme.errorLight }]}>
+                <AlertCircle size={15} color={theme.error} />
+                <Text style={[styles.inlineAlertText, { color: theme.error }]}>
+                  {storeDetail?.delivery_restriction_message ||
+                    'عنوان التوصيل خارج نطاق توصيل هذا المتجر'}
+                </Text>
+              </View>
+            ) : isBelowMinOrder ? (
+              <View style={[styles.inlineAlertBanner, { backgroundColor: theme.warningLight }]}>
+                <AlertCircle size={15} color={theme.warning} />
+                <Text style={[styles.inlineAlertText, { color: theme.warning }]}>
+                  الحد الأدنى للطلب {formatCurrency(minOrderAmount)} (متبقي{' '}
+                  {formatCurrency(minOrderAmount - subtotal)})
+                </Text>
+              </View>
+            ) : null}
+          </TouchableOpacity>
+
+          {/* Unified Cart Items Card with Hairline Dividers */}
+          <View style={[styles.card, styles.itemsCard, cardBorderStyle]}>
+            {items.map((item, index) => {
+              const itemKey = item.cartKey || item.id;
+              const imageErrorKey = `${itemKey}:${item.image || ''}`;
+              const hasValidImage = Boolean(item.image) && !brokenImages[imageErrorKey];
+              const unitLabel = item.pricing_unit ? PRICING_UNIT_LABELS[item.pricing_unit] || '' : '';
+              const maxStock =
+                item.is_stock_tracked && item.stock_quantity !== undefined
+                  ? item.stock_quantity
+                  : Infinity;
+              const totalItemQty = items
+                .filter((i) => i.id === item.id)
+                .reduce((sum, i) => sum + i.quantity, 0);
+              const isAtMaxStock = totalItemQty >= maxStock;
+
+              return (
+                <View
+                  key={itemKey}
+                  style={[
+                    styles.cartItemRow,
+                    index > 0 && { borderTopWidth: 1, borderTopColor: theme.borderSubtle },
+                  ]}
+                >
+                  {hasValidImage ? (
+                    <Image
+                      source={{ uri: item.image }}
+                      style={styles.itemImage}
+                      onError={() => setBrokenImages((prev) => ({ ...prev, [imageErrorKey]: true }))}
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.itemImage,
+                        styles.itemImageFallback,
+                        { backgroundColor: theme.surfaceSecondary },
+                      ]}
+                    >
+                      <ShoppingBag size={20} color={theme.textMuted} />
+                    </View>
+                  )}
+
+                  <View style={styles.itemInfo}>
+                    <TouchableOpacity
+                      onPress={() => router.push(`/item/${item.id}` as any)}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={[styles.itemName, { color: theme.text }]} numberOfLines={2}>
+                        {item.name}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {item.selectedModifiers && item.selectedModifiers.length > 0 ? (
+                      <Text
+                        style={[styles.itemModifiersText, { color: theme.textSecondary }]}
+                        numberOfLines={2}
+                      >
+                        {item.selectedModifiers.map((m) => m.name).join(' • ')}
+                      </Text>
+                    ) : null}
+
+                    <View style={styles.itemPriceRow}>
+                      <Text style={[styles.itemPrice, { color: theme.text }]}>
+                        {formatCurrency(item.price * item.quantity)}
+                      </Text>
+                      {unitLabel ? (
+                        <Text style={[styles.itemUnitLabel, { color: theme.textMuted }]}>
+                          {unitLabel}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  <View style={[styles.stepper, { backgroundColor: theme.surfaceSecondary }]}>
+                    <TouchableOpacity
+                      style={[styles.stepperBtn, { backgroundColor: theme.card }]}
+                      onPress={() => removeItem(itemKey)}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                      activeOpacity={0.75}
+                    >
+                      {item.quantity === 1 ? (
+                        <Trash2 size={14} color={theme.error} />
+                      ) : (
+                        <Minus size={14} color={theme.text} />
+                      )}
+                    </TouchableOpacity>
+
+                    <Text style={[styles.qtyText, { color: theme.text }]}>{item.quantity}</Text>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.stepperBtn,
+                        { backgroundColor: theme.primary },
+                        isAtMaxStock && styles.stepperBtnDisabled,
+                      ]}
+                      onPress={() => {
+                        if (!isAtMaxStock) {
+                          addItem(item, item.restaurantId, item.restaurantName, item.selectedModifiers, 1);
+                        }
+                      }}
+                      disabled={isAtMaxStock}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                      activeOpacity={0.75}
+                    >
+                      <Plus size={14} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  </View>
+                </View>
               );
             })}
           </View>
 
-        {/* Delivery Address Section */}
-        <View style={[styles.addressSection, { backgroundColor: theme.card }]}>
-          <View style={styles.addressSectionHeader}>
-            <Text style={[styles.addressSectionTitle, { color: theme.text }]}>عنوان التوصيل</Text>
-            <TouchableOpacity onPress={() => setShowAddressModal(true)} activeOpacity={0.7}>
-              <Text style={[styles.changeAddressLink, { color: theme.primary }]}>
-                {selectedAddress ? 'تغيير العنوان' : 'إضافة عنوان'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.addressCard, { backgroundColor: theme.surface }]}
-            onPress={() => setShowAddressModal(true)}
-            activeOpacity={0.85}
-          >
-            <View style={[styles.addressIconCircle, { backgroundColor: theme.primaryLight }]}>
-              <MapPin size={20} color={theme.primary} />
-            </View>
-            <View style={styles.addressTextContainer}>
-              {selectedAddress ? (
-                <>
-                  <Text style={[styles.addressTitleText, { color: theme.text }]}>{selectedAddress.title}</Text>
-                  <Text style={[styles.addressStreetText, { color: theme.textSecondary }]} numberOfLines={2}>
-                    {selectedAddress.street}
-                  </Text>
-                  {selectedAddress.building_number || selectedAddress.floor || selectedAddress.apartment_number ? (
-                    <Text style={[styles.addressDetailsText, { color: theme.textSecondary }]}>
-                      {[
-                        selectedAddress.building_number ? `عمارة: ${selectedAddress.building_number}` : '',
-                        selectedAddress.floor ? `دور: ${selectedAddress.floor}` : '',
-                        selectedAddress.apartment_number ? `شقة: ${selectedAddress.apartment_number}` : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' • ')}
+          {/* Collapsible Promo Code Row */}
+          <View style={[styles.card, styles.sectionCard, cardBorderStyle]}>
+            {appliedCoupon ? (
+              <View style={[styles.appliedCouponCard, { backgroundColor: theme.successLight }]}>
+                <View style={styles.appliedCouponInfo}>
+                  <View
+                    style={[
+                      styles.appliedBadge,
+                      {
+                        backgroundColor: theme.isDark ? 'rgba(16, 185, 129, 0.2)' : theme.card,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.appliedCodeText, { color: theme.success }]}>
+                      {appliedCoupon.code}
                     </Text>
-                  ) : null}
-                </>
-              ) : (
-                <Text style={[styles.noAddressSelectedText, { color: theme.primary }]}>
-                  اضغط هنا لتحديد موقع وعنوان التوصيل
-                </Text>
-              )}
-            </View>
-            <ChevronLeft size={18} color={theme.textSecondary} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Coupon & Promotions Section */}
-        <View style={[styles.couponSection, { backgroundColor: theme.card }]}>
-          <View style={styles.couponSectionHeader}>
-            <Tag size={18} color={theme.primary} />
-            <Text style={[styles.couponSectionTitle, { color: theme.text }]}>كوبون الخصم أو العرض الترويجي</Text>
-          </View>
-
-          {appliedCoupon ? (
-            <View style={[styles.appliedCouponCard, { backgroundColor: theme.successLight }]}>
-              <View style={styles.appliedCouponInfo}>
-                <View style={styles.appliedBadge}>
-                  <Text style={styles.appliedCodeText}>{appliedCoupon.code}</Text>
+                  </View>
+                  <View style={styles.appliedDetails}>
+                    <Text style={[styles.appliedDiscountText, { color: theme.success }]}>
+                      تم تطبيق الخصم: -{formatCurrency(discountAmount)}
+                    </Text>
+                    {appliedCoupon.coupon?.first_order_only ? (
+                      <Text style={[styles.firstOrderTag, { color: theme.warning }]}>
+                        للطلب الأول فقط
+                      </Text>
+                    ) : null}
+                  </View>
                 </View>
-                <View style={styles.appliedDetails}>
-                  <Text style={styles.appliedDiscountText}>
-                    تم تطبيق الخصم: -{formatCurrency(discountAmount)}
-                  </Text>
-                  {appliedCoupon.coupon?.first_order_only && (
-                    <Text style={styles.firstOrderTag}>للطلب الأول فقط</Text>
-                  )}
-                </View>
-              </View>
-              <TouchableOpacity onPress={handleRemoveCoupon} style={styles.removeCouponBtn}>
-                <X size={18} color={theme.error} />
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View>
-              <View style={styles.couponInputRow}>
-                <TextInput
-                  style={[styles.couponInput, { backgroundColor: theme.surface, color: theme.text }]}
-                  placeholder="أدخل كود الكوبون (مثال: FOX20)"
-                  placeholderTextColor={theme.textSecondary}
-                  value={couponCodeInput}
-                  onChangeText={(text) => {
-                    setCouponCodeInput(text.toUpperCase());
-                    if (couponError) setCouponError(null);
-                  }}
-                  autoCapitalize="characters"
-                  editable={!isValidatingCoupon}
-                />
                 <TouchableOpacity
-                  style={[
-                    styles.applyCouponBtn,
-                    { backgroundColor: theme.primary },
-                    (!couponCodeInput.trim() || isValidatingCoupon) && styles.applyCouponBtnDisabled,
-                  ]}
-                  onPress={handleApplyCoupon}
-                  disabled={!couponCodeInput.trim() || isValidatingCoupon}
-                  activeOpacity={0.8}
+                  onPress={handleRemoveCoupon}
+                  style={[styles.removeCouponBtn, { backgroundColor: theme.card }]}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                 >
-                  {isValidatingCoupon ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.applyCouponText}>تطبيق</Text>
-                  )}
+                  <X size={16} color={theme.error} />
                 </TouchableOpacity>
               </View>
+            ) : (
+              <>
+                <TouchableOpacity
+                  style={styles.collapsibleHeader}
+                  onPress={() => setIsPromoExpanded((prev) => !prev)}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.collapsibleTitleRow}>
+                    <Tag size={17} color={theme.primary} />
+                    <Text style={[styles.collapsibleTitle, { color: theme.text }]}>
+                      هل لديك كود خصم؟
+                    </Text>
+                  </View>
+                  {isPromoExpanded ? (
+                    <ChevronUp size={18} color={theme.textSecondary} />
+                  ) : (
+                    <ChevronDown size={18} color={theme.textSecondary} />
+                  )}
+                </TouchableOpacity>
 
-              {couponError && (
-                <Text style={styles.couponErrorText}>{couponError}</Text>
-              )}
+                {isPromoExpanded ? (
+                  <View style={styles.collapsibleBody}>
+                    <View style={styles.couponInputRow}>
+                      <TextInput
+                        style={[
+                          styles.couponInput,
+                          {
+                            backgroundColor: theme.surfaceSecondary,
+                            color: theme.text,
+                            borderColor: theme.borderSubtle,
+                            borderWidth: 1,
+                          },
+                        ]}
+                        placeholder="أدخل كود الكوبون"
+                        placeholderTextColor={theme.textMuted}
+                        value={couponCodeInput}
+                        onChangeText={(text) => {
+                          setCouponCodeInput(text.toUpperCase());
+                          if (couponError) setCouponError(null);
+                        }}
+                        autoCapitalize="characters"
+                        editable={!isValidatingCoupon}
+                      />
+                      <TouchableOpacity
+                        style={[
+                          styles.applyCouponBtn,
+                          { backgroundColor: theme.primary },
+                          (!couponCodeInput.trim() || isValidatingCoupon) &&
+                            styles.applyCouponBtnDisabled,
+                        ]}
+                        onPress={handleApplyCoupon}
+                        disabled={!couponCodeInput.trim() || isValidatingCoupon}
+                        activeOpacity={0.8}
+                      >
+                        {isValidatingCoupon ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={styles.applyCouponText}>تطبيق</Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                    {couponError ? (
+                      <Text style={[styles.couponErrorText, { color: theme.error }]}>
+                        {couponError}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
+
+          {/* Payment Method & Expandable Order Notes */}
+          <View style={[styles.card, styles.itemsCard, cardBorderStyle]}>
+            <View style={styles.paymentRow}>
+              <View style={styles.collapsibleTitleRow}>
+                <Banknote size={18} color={theme.success} />
+                <Text style={[styles.collapsibleTitle, { color: theme.text }]}>طريقة الدفع</Text>
+              </View>
+              <Text style={[styles.paymentValueText, { color: theme.textSecondary }]}>
+                الدفع عند الاستلام (كاش)
+              </Text>
             </View>
-          )}
-        </View>
 
-        <View style={[styles.summaryContainer, { backgroundColor: theme.card }]}>
-          <View style={styles.summaryRow}>
-            <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>المجموع الفرعي</Text>
-            <Text style={[styles.summaryValue, { color: theme.text }]}>{formatCurrency(subtotal)}</Text>
-          </View>
-          <View style={styles.summaryRow}>
-            <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>رسوم التوصيل</Text>
-            <Text style={[styles.summaryValue, { color: theme.text }]}>{formatCurrency(deliveryFee)}</Text>
+            <View style={{ borderTopWidth: 1, borderTopColor: theme.borderSubtle }}>
+              <TouchableOpacity
+                style={styles.notesHeader}
+                onPress={() => setIsNotesExpanded((prev) => !prev)}
+                activeOpacity={0.75}
+              >
+                <View style={styles.collapsibleTitleRow}>
+                  <MessageSquare size={17} color={theme.textSecondary} />
+                  <Text style={[styles.collapsibleTitle, { color: theme.text }]}>
+                    إضافة ملاحظة للمتجر أو الكابتن
+                  </Text>
+                </View>
+                {isNotesExpanded ? (
+                  <ChevronUp size={18} color={theme.textSecondary} />
+                ) : (
+                  <ChevronDown size={18} color={theme.textSecondary} />
+                )}
+              </TouchableOpacity>
+
+              {isNotesExpanded ? (
+                <View style={styles.notesBody}>
+                  <TextInput
+                    style={[
+                      styles.notesInput,
+                      {
+                        backgroundColor: theme.surfaceSecondary,
+                        color: theme.text,
+                        borderColor: theme.borderSubtle,
+                        borderWidth: 1,
+                      },
+                    ]}
+                    placeholder="مثال: بدون بصل، أو الاتصال عند الوصول..."
+                    placeholderTextColor={theme.textMuted}
+                    value={customerNotes}
+                    onChangeText={setCustomerNotes}
+                    multiline
+                    numberOfLines={2}
+                    textAlignVertical="top"
+                  />
+                </View>
+              ) : null}
+            </View>
           </View>
 
-          {appliedCoupon && discountAmount > 0 && (
+          {/* Order Summary */}
+          <View style={[styles.card, styles.summaryContainer, cardBorderStyle]}>
             <View style={styles.summaryRow}>
-              <Text style={styles.discountLabel}>خصم الكوبون ({appliedCoupon.code})</Text>
-              <Text style={styles.discountValue}>-{formatCurrency(discountAmount)}</Text>
+              <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>
+                المجموع الفرعي
+              </Text>
+              <Text style={[styles.summaryValue, { color: theme.text }]}>
+                {formatCurrency(subtotal)}
+              </Text>
             </View>
-          )}
 
-          <View style={styles.totalRow}>
-            <Text style={[styles.totalLabel, { color: theme.text }]}>الإجمالي النهائي</Text>
-            <Text style={[styles.totalValue, { color: theme.primary }]}>{formatCurrency(total)}</Text>
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>رسوم التوصيل</Text>
+              <Text
+                style={[
+                  styles.summaryValue,
+                  { color: deliveryFee === 0 ? theme.success : theme.text },
+                ]}
+              >
+                {deliveryFee === 0 ? 'مجاناً' : formatCurrency(deliveryFee)}
+              </Text>
+            </View>
+
+            {appliedCoupon && discountAmount > 0 ? (
+              <View style={styles.summaryRow}>
+                <Text style={[styles.discountLabel, { color: theme.success }]}>
+                  خصم الكوبون ({appliedCoupon.code})
+                </Text>
+                <Text style={[styles.discountValue, { color: theme.success }]}>
+                  -{formatCurrency(discountAmount)}
+                </Text>
+              </View>
+            ) : null}
+
+            <View
+              style={[
+                styles.totalRow,
+                { borderTopWidth: 1, borderTopColor: theme.borderSubtle },
+              ]}
+            >
+              <Text style={[styles.totalLabel, { color: theme.text }]}>الإجمالي النهائي</Text>
+              <Text style={[styles.totalValue, { color: theme.primary }]}>
+                {formatCurrency(total)}
+              </Text>
+            </View>
           </View>
-        </View>
+        </ScrollView>
 
-        {!isAuthenticated && (
-          <TouchableOpacity
-            style={[styles.guestNotice, { backgroundColor: theme.primaryLight }]}
-            onPress={() => router.push('/auth/login')}
-            activeOpacity={0.8}
-          >
-            <LogIn size={18} color={theme.primary} />
-            <Text style={[styles.guestNoticeText, { color: theme.primary }]}>
-              أنت تتصفح كـ زائر، اضغط هنا لتسجيل الدخول قبل تأكيد الطلب.
-            </Text>
-          </TouchableOpacity>
-        )}
-      </ScrollView>
-
-      {/* Pinned Checkout Footer */}
-      <View
-        style={[
-          styles.footer,
-          {
-            backgroundColor: theme.card,
-            paddingBottom: Math.max(insets.bottom, 16),
-          },
-        ]}
-      >
-        <TouchableOpacity
-          style={[styles.checkoutBtn, { backgroundColor: theme.primary }, isPlacingOrder && { opacity: 0.8 }]}
-          onPress={handleCheckout}
-          disabled={isPlacingOrder}
-          activeOpacity={0.88}
+        {/* Flex-Docked Bottom Checkout Bar */}
+        <View
+          style={[
+            styles.footer,
+            {
+              backgroundColor: theme.card,
+              borderTopColor: theme.borderSubtle,
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}
         >
-          {isPlacingOrder ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={styles.checkoutText}>
-              تأكيد الطلب • {formatCurrency(total)}
-            </Text>
-          )}
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.checkoutBtn,
+              { backgroundColor: theme.primary },
+              isCheckoutBlocked && { opacity: 0.5 },
+              isPlacingOrder && { opacity: 0.8 },
+            ]}
+            onPress={handleCheckout}
+            disabled={isPlacingOrder || isCheckoutBlocked}
+            activeOpacity={0.88}
+          >
+            {isPlacingOrder ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.checkoutText}>{checkoutButtonLabel}</Text>
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
-      </View>
-
-      <AddressSelectorModal
-        visible={showAddressModal}
-        onClose={() => setShowAddressModal(false)}
-      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  emptyContainer: { flex: 1 },
   webContainer: {
     flex: 1,
     width: '100%',
     maxWidth: 800,
     alignSelf: 'center',
-    position: 'relative',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'web' ? 14 : 12,
+    paddingBottom: 14,
+  },
+  headerIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerSpacer: {
+    width: 40,
+    height: 40,
+  },
+  headerTitle: {
+    fontSize: 17,
+    fontFamily: 'Tajawal_700Bold',
   },
   emptyScrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
     padding: 24,
   },
-  header: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    justifyContent: 'space-between', 
-    paddingHorizontal: 16, 
-    paddingBottom: 16,
+  emptyContent: {
+    alignItems: 'center',
+    padding: 16,
   },
-  backBtn: { padding: 4 },
-  headerTitle: { fontSize: 18, fontFamily: 'Tajawal_700Bold' },
-  emptyContent: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16 },
-  emptyIconCircle: { 
-    width: 90, 
-    height: 90, 
-    borderRadius: 45, 
-    justifyContent: 'center', 
-    alignItems: 'center', 
+  emptyOuterRing: {
+    width: 108,
+    height: 108,
+    borderRadius: 54,
+    justifyContent: 'center',
+    alignItems: 'center',
     marginBottom: 20,
   },
-  emptyText: { fontSize: 22, fontFamily: 'Tajawal_700Bold', marginBottom: 8 },
-  emptySubtext: { fontSize: 15, fontFamily: 'Tajawal_400Regular', textAlign: 'center', marginBottom: 28 },
-  startBrowsingBtn: { paddingHorizontal: 32, paddingVertical: 14, borderRadius: 24 },
-  startBrowsingText: { color: '#FFFFFF', fontSize: 15, fontFamily: 'Tajawal_700Bold' },
-  scrollContent: { padding: 16, paddingBottom: 110 },
-  itemsList: { marginBottom: 16, gap: 10 },
-  cartItem: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    padding: 12, 
-    borderRadius: 18,
-    borderWidth: 0,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-  },
-  itemImage: { width: 64, height: 64, borderRadius: 14, marginRight: 12 },
-  itemInfo: { flex: 1 },
-  itemName: { fontSize: 15, fontFamily: 'Tajawal_700Bold', marginBottom: 4 },
-  itemModifiersText: { fontSize: 12, fontFamily: 'Tajawal_400Regular', marginBottom: 4, lineHeight: 16 },
-  itemPrice: { fontSize: 15, fontFamily: 'Tajawal_700Bold' },
-  itemActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  quantityControl: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    borderRadius: 22, 
-    padding: 3, 
-    borderWidth: 0,
-  },
-  qtyBtn: { width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
-  qtyText: { fontSize: 15, fontFamily: 'Tajawal_700Bold', marginHorizontal: 8 },
-  itemDeleteBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  emptyInnerCircle: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  addressSection: {
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 16,
-    borderWidth: 0,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
+  emptyText: {
+    fontSize: 20,
+    fontFamily: 'Tajawal_700Bold',
+    marginBottom: 8,
+    textAlign: 'center',
   },
-  addressSectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  emptySubtext: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_400Regular',
+    textAlign: 'center',
+    marginBottom: 28,
+    lineHeight: 21,
+  },
+  startBrowsingBtn: {
+    paddingHorizontal: 32,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 12,
   },
-  addressSectionTitle: {
+  startBrowsingText: {
+    color: '#FFFFFF',
     fontSize: 15,
     fontFamily: 'Tajawal_700Bold',
   },
-  changeAddressLink: {
-    fontSize: 13,
+  ordersLinkBtn: {
+    marginTop: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  ordersLinkText: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_500Medium',
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingBottom: 24,
+    gap: 12,
+  },
+  card: {
+    borderRadius: 16,
+  },
+  storeStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 14,
+    gap: 10,
+  },
+  storeInfoSide: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 10,
+  },
+  storeIconBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  storeTextCol: {
+    flex: 1,
+    alignItems: 'flex-start',
+  },
+  storeNameText: {
+    fontSize: 15,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  prepTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  prepTimeText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_400Regular',
+  },
+  addMoreBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  addMoreText: {
+    fontSize: 12,
     fontFamily: 'Tajawal_700Bold',
   },
   addressCard: {
+    padding: 14,
+    gap: 10,
+  },
+  addressMainRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 0,
+    gap: 12,
   },
   addressIconCircle: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
-    marginLeft: 12,
   },
   addressTextContainer: {
     flex: 1,
+    alignItems: 'flex-start',
   },
   addressTitleText: {
     fontSize: 14,
     fontFamily: 'Tajawal_700Bold',
     marginBottom: 2,
-    textAlign: 'right',
   },
   addressStreetText: {
     fontSize: 13,
-    fontFamily: 'Tajawal_500Medium',
-    lineHeight: 18,
-    textAlign: 'right',
-  },
-  addressDetailsText: {
-    fontSize: 12,
     fontFamily: 'Tajawal_400Regular',
-    marginTop: 2,
-    textAlign: 'right',
   },
   noAddressSelectedText: {
     fontSize: 14,
     fontFamily: 'Tajawal_700Bold',
-    textAlign: 'right',
   },
-  summaryContainer: { 
-    padding: 16, 
-    borderRadius: 18,
-    borderWidth: 0,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    marginBottom: 16,
-  },
-  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
-  summaryLabel: { fontSize: 14, fontFamily: 'Tajawal_400Regular' },
-  summaryValue: { fontSize: 14, fontFamily: 'Tajawal_700Bold' },
-  totalRow: { 
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 8, 
-    paddingTop: 14, 
-    marginBottom: 0,
-  },
-  totalLabel: { fontSize: 17, fontFamily: 'Tajawal_700Bold' },
-  totalValue: { fontSize: 18, fontFamily: 'Tajawal_700Bold' },
-  footer: { 
-    position: 'absolute', 
-    bottom: 0, 
-    left: 0, 
-    right: 0, 
-    paddingHorizontal: 16, 
-    paddingTop: 12, 
-    borderTopLeftRadius: 24, 
-    borderTopRightRadius: 24, 
-    shadowColor: '#000', 
-    shadowOffset: { width: 0, height: -4 }, 
-    shadowOpacity: 0.08, 
-    shadowRadius: 10, 
-    elevation: 8, 
-    borderWidth: 0,
-    maxWidth: 800,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  checkoutBtn: { height: 52, borderRadius: 26, justifyContent: 'center', alignItems: 'center' },
-  checkoutText: { color: '#FFFFFF', fontSize: 16, fontFamily: 'Tajawal_700Bold' },
-  guestNotice: {
+  changeAddressPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 14,
-    marginTop: 8,
-    gap: 8,
+    gap: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
   },
-  guestNoticeText: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: 'Tajawal_500Medium',
-    textAlign: 'right',
-  },
-  couponSection: {
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 16,
-    borderWidth: 0,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-  },
-  couponSectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  couponSectionTitle: {
-    fontSize: 15,
+  changeAddressPillText: {
+    fontSize: 12,
     fontFamily: 'Tajawal_700Bold',
+  },
+  inlineAlertBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  inlineAlertText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: 'Tajawal_500Medium',
+    textAlign: Platform.OS === 'web' ? 'right' : 'left',
+  },
+  itemsCard: {
+    overflow: 'hidden',
+  },
+  cartItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    gap: 12,
+  },
+  itemImage: {
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+  },
+  itemImageFallback: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  itemInfo: {
+    flex: 1,
+    alignItems: 'flex-start',
+    gap: 3,
+  },
+  itemName: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  itemModifiersText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_400Regular',
+    lineHeight: 16,
+  },
+  itemPriceRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+  },
+  itemPrice: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  itemUnitLabel: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_400Regular',
+  },
+  stepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 32,
+    borderRadius: 16,
+    paddingHorizontal: 3,
+    gap: 8,
+  },
+  stepperBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  stepperBtnDisabled: {
+    opacity: 0.4,
+  },
+  qtyText: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_700Bold',
+    minWidth: 16,
+    textAlign: 'center',
+  },
+  sectionCard: {
+    padding: 14,
+  },
+  collapsibleHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  collapsibleTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  collapsibleTitle: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  collapsibleBody: {
+    marginTop: 12,
   },
   couponInputRow: {
     flexDirection: 'row',
@@ -723,18 +1207,17 @@ const styles = StyleSheet.create({
   },
   couponInput: {
     flex: 1,
-    height: 46,
+    height: 44,
     borderRadius: 12,
-    borderWidth: 0,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     fontSize: 14,
     fontFamily: 'Tajawal_700Bold',
     textAlign: 'left',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
   },
   applyCouponBtn: {
-    height: 46,
-    paddingHorizontal: 20,
+    height: 44,
+    paddingHorizontal: 18,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
@@ -748,19 +1231,18 @@ const styles = StyleSheet.create({
     fontFamily: 'Tajawal_700Bold',
   },
   couponErrorText: {
-    color: '#EF4444',
     fontSize: 12,
     fontFamily: 'Tajawal_500Medium',
-    marginTop: 6,
-    textAlign: 'right',
+    marginTop: 8,
+    textAlign: Platform.OS === 'web' ? 'right' : 'left',
   },
   appliedCouponCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 0,
+    borderRadius: 12,
+    padding: 10,
+    gap: 10,
   },
   appliedCouponInfo: {
     flexDirection: 'row',
@@ -769,7 +1251,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   appliedBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.7)',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
@@ -777,102 +1258,111 @@ const styles = StyleSheet.create({
   appliedCodeText: {
     fontFamily: 'Tajawal_700Bold',
     fontSize: 13,
-    color: '#15803D',
     letterSpacing: 0.5,
   },
   appliedDetails: {
     flex: 1,
+    alignItems: 'flex-start',
   },
   appliedDiscountText: {
     fontSize: 13,
     fontFamily: 'Tajawal_700Bold',
-    color: '#166534',
   },
   firstOrderTag: {
     fontSize: 11,
     fontFamily: 'Tajawal_500Medium',
-    color: '#B45309',
     marginTop: 2,
   },
   removeCouponBtn: {
-    padding: 6,
+    width: 28,
+    height: 28,
     borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.8)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  paymentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 14,
+  },
+  paymentValueText: {
+    fontSize: 13,
+    fontFamily: 'Tajawal_500Medium',
+  },
+  notesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 14,
+  },
+  notesBody: {
+    paddingHorizontal: 14,
+    paddingBottom: 14,
+  },
+  notesInput: {
+    minHeight: 68,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+    fontFamily: 'Tajawal_400Regular',
+    textAlign: Platform.OS === 'web' ? 'right' : 'left',
+  },
+  summaryContainer: {
+    padding: 16,
+    gap: 10,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  summaryLabel: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_400Regular',
+  },
+  summaryValue: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_700Bold',
   },
   discountLabel: {
     fontSize: 14,
     fontFamily: 'Tajawal_700Bold',
-    color: '#16A34A',
   },
   discountValue: {
     fontSize: 14,
     fontFamily: 'Tajawal_700Bold',
-    color: '#16A34A',
   },
-  emptyCouponsBox: {
-    marginTop: 24,
-    width: '100%',
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 0,
-  },
-  emptyCouponsHeader: {
+  totalRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 10,
+    marginTop: 4,
+    paddingTop: 12,
   },
-  emptyCouponsTitle: {
-    fontSize: 13,
+  totalLabel: {
+    fontSize: 16,
     fontFamily: 'Tajawal_700Bold',
   },
-  emptyCouponsPills: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  emptyCouponPill: {
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: 0,
-  },
-  emptyCouponCode: {
-    fontSize: 13,
-    fontFamily: 'Tajawal_700Bold',
-    letterSpacing: 0.5,
-  },
-  emptyCouponDesc: {
-    fontSize: 11,
-    fontFamily: 'Tajawal_500Medium',
-  },
-  quickCouponsRow: {
-    marginTop: 10,
-  },
-  quickCouponsLabel: {
-    fontSize: 12,
-    fontFamily: 'Tajawal_500Medium',
-    marginBottom: 6,
-    textAlign: 'right',
-  },
-  quickCouponChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderWidth: 0,
-  },
-  quickCouponChipCode: {
-    fontSize: 12,
+  totalValue: {
+    fontSize: 18,
     fontFamily: 'Tajawal_700Bold',
   },
-  quickCouponChipVal: {
-    fontSize: 11,
-    fontFamily: 'Tajawal_400Regular',
+  footer: {
+    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
+  checkoutBtn: {
+    height: 50,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  checkoutText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontFamily: 'Tajawal_700Bold',
   },
 });

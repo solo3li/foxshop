@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, Platform, TouchableOpacity, Animated, ScrollView } from 'react-native';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import { View, Text, StyleSheet, ActivityIndicator, Platform, TouchableOpacity, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
@@ -10,12 +10,10 @@ import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
 import { DriverMap, renderManeuverIcon } from '../../components/DriverMap';
 import { TripOfferModal } from '../../components/TripOfferModal';
 import { ActiveTripCard } from '../../components/ActiveTripCard';
-import { DriverBellSvg, DriverSosSvg } from '../../components/DriverNavIcons';
-import { DriverSosModal } from '../../components/DriverSosModal';
-import { DriverNotificationModal } from '../../components/DriverNotificationModal';
+import { DriverBellSvg } from '../../components/DriverNavIcons';
 import { driverNotificationService } from '../../services/notificationService';
 import { centrifugo } from '../../services/centrifugo';
-import { Radio, ShieldAlert, Clock, Settings, AlertTriangle } from 'lucide-react-native';
+import { ShieldAlert, Clock, Settings } from 'lucide-react-native';
 import * as Location from 'expo-location';
 
 export default function DriverHomeScreen() {
@@ -37,49 +35,7 @@ export default function DriverHomeScreen() {
   const [routeStats, setRouteStats] = useState<{ distanceText?: string; durationText?: string } | null>(null);
   const [isTripCardOpen, setIsTripCardOpen] = useState(true);
 
-  // Driver SOS & Notification Modals State
-  const [showSosModal, setShowSosModal] = useState(false);
-  const [showNotificationModal, setShowNotificationModal] = useState(false);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
-
-  // Radar wave pulsing animation
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-  const pulseOpacity = useRef(new Animated.Value(0.7)).current;
-
-  useEffect(() => {
-    if (isOnline && !activeTrip) {
-      const loop = Animated.loop(
-        Animated.parallel([
-          Animated.sequence([
-            Animated.timing(pulseAnim, {
-              toValue: 1.8,
-              duration: 1500,
-              useNativeDriver: Platform.OS !== 'web',
-            }),
-            Animated.timing(pulseAnim, {
-              toValue: 1,
-              duration: 0,
-              useNativeDriver: Platform.OS !== 'web',
-            }),
-          ]),
-          Animated.sequence([
-            Animated.timing(pulseOpacity, {
-              toValue: 0,
-              duration: 1500,
-              useNativeDriver: Platform.OS !== 'web',
-            }),
-            Animated.timing(pulseOpacity, {
-              toValue: 0.7,
-              duration: 0,
-              useNativeDriver: Platform.OS !== 'web',
-            }),
-          ]),
-        ])
-      );
-      loop.start();
-      return () => loop.stop();
-    }
-  }, [isOnline, !!activeTrip]);
 
   // Fetch initial unread notification count
   useEffect(() => {
@@ -353,19 +309,9 @@ export default function DriverHomeScreen() {
         </View>
 
         <View style={styles.headerLeftControls}>
-          {/* Compact SOS Button */}
-          <TouchableOpacity
-            onPress={() => setShowSosModal(true)}
-            activeOpacity={0.8}
-            style={[styles.bellBtn, { backgroundColor: colors.dangerLight }]}
-            accessibilityLabel="نداء استغاثة وطوارئ SOS"
-          >
-            <DriverSosSvg size={18} color={colors.danger} />
-          </TouchableOpacity>
-
           {/* Notifications Bell */}
           <TouchableOpacity
-            onPress={() => setShowNotificationModal(true)}
+            onPress={() => router.push('/notifications' as any)}
             activeOpacity={0.8}
             style={[styles.bellBtn, { backgroundColor: colors.surface }]}
             accessibilityLabel="إشعارات الكابتن"
@@ -445,59 +391,6 @@ export default function DriverHomeScreen() {
         contentContainerStyle={styles.cockpitContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Top Interactive Radar Pill (inline when idle) */}
-        {!activeTrip && (
-          <TouchableOpacity
-            onPress={() => {
-              if (isOnline) {
-                fetchCurrentTrip();
-              } else {
-                router.push('/(tabs)/settings');
-              }
-            }}
-            activeOpacity={0.85}
-            style={[
-              styles.topRadarPill,
-              Shadows.soft,
-              {
-                backgroundColor: colors.card,
-              },
-            ]}
-          >
-            <View style={styles.radarPulseWrapper}>
-              {isOnline ? (
-                <>
-                  <Animated.View
-                    style={[
-                      styles.pulseWaveRing,
-                      {
-                        backgroundColor: colors.primary,
-                        transform: [{ scale: pulseAnim }],
-                        opacity: pulseOpacity,
-                      },
-                    ]}
-                  />
-                  <View style={[styles.pulseCoreDot, { backgroundColor: colors.primary }]} />
-                </>
-              ) : (
-                <AlertTriangle size={16} color={colors.danger} />
-              )}
-            </View>
-
-            <View style={styles.topRadarTextCol}>
-              <View style={styles.radarTitleRow}>
-                <Radio size={14} color={isOnline ? colors.primary : colors.danger} />
-                <Text style={[styles.topRadarTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
-                  {isOnline ? 'الرادار نشط • يبحث عن أقرب الطلبات' : 'أنت غير متصل بالخدمة'}
-                </Text>
-              </View>
-              <Text style={[styles.topRadarSub, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                {isOnline ? 'ابقَ متصلاً، سيصلك إشعار فور تعيين طلب لك' : 'انقر للاتصال وبدء استقبال طلبات التوصيل'}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        )}
-
         {/* Lightweight Navigation / Standby Card */}
         <DriverMap
           driverLocation={resolvedDriverLoc}
@@ -532,21 +425,6 @@ export default function DriverHomeScreen() {
         onReject={async (tripId) => {
           await rejectTrip(tripId);
         }}
-      />
-
-      {/* Driver SOS Emergency Modal */}
-      <DriverSosModal
-        visible={showSosModal}
-        onClose={() => setShowSosModal(false)}
-        driverLat={lastLatitude}
-        driverLon={lastLongitude}
-      />
-
-      {/* Driver Notification Center Modal */}
-      <DriverNotificationModal
-        visible={showNotificationModal}
-        onClose={() => setShowNotificationModal(false)}
-        onNotificationsUpdated={(cnt) => setUnreadNotificationCount(cnt)}
       />
     </SafeAreaView>
   );
@@ -648,61 +526,8 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingBottom: 32,
   },
-  topRadarPill: {
-    width: '100%',
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: Radius.xl,
-    gap: 12,
-  },
-  radarTitleRow: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 6,
-  },
   inlineTripCardWrap: {
     width: '100%',
-  },
-  sosActionBar: {
-    width: '100%',
-    borderRadius: Radius.xl,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  radarPulseWrapper: {
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  pulseWaveRing: {
-    position: 'absolute',
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-  },
-  pulseCoreDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  topRadarTextCol: {
-    flex: 1,
-    alignItems: 'flex-end',
-    gap: 1,
-  },
-  topRadarTitle: {
-    fontSize: 13,
-  },
-  topRadarSub: {
-    fontSize: 10,
   },
   sideCardContainer: {
     position: 'absolute',
@@ -742,30 +567,5 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 9,
     fontWeight: 'bold',
-  },
-  floatingSosBtn: {
-    position: 'absolute',
-    bottom: 92,
-    left: Spacing.md,
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.full,
-    paddingVertical: 9,
-    paddingHorizontal: 15,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    elevation: 8,
-    shadowColor: '#EF4444',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    borderWidth: 2,
-    borderColor: '#EF4444',
-    zIndex: 80,
-  },
-  floatingSosText: {
-    color: '#EF4444',
-    fontSize: 14,
-    letterSpacing: 1,
   },
 });

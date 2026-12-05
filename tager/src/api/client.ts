@@ -287,7 +287,7 @@ class ApiClient {
   }
 
   async updateOrderStatus(orderId: string, status: 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED') {
-    return this.request<Order>(`/api/v1/merchant/orders/${orderId}/status/`, {
+    return this.request<{ message?: string; order?: Order } | Order>(`/api/v1/merchant/orders/${orderId}/status/`, {
       method: 'POST',
       body: JSON.stringify({ status }),
     });

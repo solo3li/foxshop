@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ActivityIndicator, Platform, Vibration } from 'react-native';
 import { DeliveryTrip, useTripStore } from '../store/tripStore';
 import { useThemeStore } from '../store/themeStore';
+import { useSoundStore } from '../store/soundStore';
 import { Fonts, Radius, Spacing } from '../constants/theme';
 import { BellRing, Store, MapPin, DollarSign, Clock, X, Check, Volume2 } from 'lucide-react-native';
 
@@ -60,6 +61,7 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
   onReject,
 }) => {
   const { colors } = useThemeStore();
+  const { orderSoundEnabled } = useSoundStore();
   const { isActionLoading } = useTripStore();
   const [secondsLeft, setSecondsLeft] = useState(30);
 
@@ -67,7 +69,7 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
     if (!offer) return;
     setSecondsLeft(30);
 
-    const stopAudio = playDispatchRingtone();
+    const stopAudio = orderSoundEnabled ? playDispatchRingtone() : () => {};
 
     const timer = setInterval(() => {
       setSecondsLeft((prev) => {

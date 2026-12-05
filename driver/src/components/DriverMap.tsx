@@ -1,12 +1,12 @@
 /**
- * DriverMap — Compact FoxShop Destination & External Google Maps Card
+ * DriverMap — Compact Hatly Destination & External Google Maps Card
  *
  * Clean, zero-redundancy layout:
  *  - Active trip: compact destination name, single-line OSRM distance/ETA, and primary #D70F64 Google Maps CTA
  *  - Standby: minimal ready-for-orders card with clean GPS connected status (no raw lat/lng clutter)
  */
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,8 +14,12 @@ import {
   StyleSheet,
   Platform,
   Linking,
+  Animated,
 } from 'react-native';
 import { useThemeStore } from '../store/themeStore';
+import { useShiftStore } from '../store/shiftStore';
+import { useSoundStore, playRadarSonarPing } from '../store/soundStore';
+import { useTripStore, NavigationStep } from '../store/tripStore';
 import { Fonts, Radius, Spacing } from '../constants/theme';
 import {
   Navigation,
@@ -32,10 +36,7 @@ import {
   Clock,
   Route,
   RefreshCw,
-  Radio,
 } from 'lucide-react-native';
-import { NavigationStep } from '../store/tripStore';
-import { DeliveryBoxIcon } from './DeliveryBoxIcon';
 
 export interface DriverMapProps {
   driverLocation?: { latitude: number; longitude: number; heading?: number } | null;
@@ -77,6 +78,74 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   hasActiveTrip = false,
 }) => {
   const { colors } = useThemeStore();
+  const { isOnline, status } = useShiftStore();
+  const { radarSoundEnabled } = useSoundStore();
+  const { incomingOffer } = useTripStore();
+
+  const pulseScale = useRef(new Animated.Value(1)).current;
+  const pulseOpacity = useRef(new Animated.Value(0.45)).current;
+  const pulseScale2 = useRef(new Animated.Value(1)).current;
+  const pulseOpacity2 = useRef(new Animated.Value(0.45)).current;
+
+  useEffect(() => {
+    if (isOnline && !hasActiveTrip) {
+      const makeWave = (scaleVal: Animated.Value, opacityVal: Animated.Value, delayMs: number) =>
+        Animated.loop(
+          Animated.sequence([
+            Animated.delay(delayMs),
+            Animated.parallel([
+              Animated.timing(scaleVal, {
+                toValue: 11,
+                duration: 2400,
+                useNativeDriver: Platform.OS !== 'web',
+              }),
+              Animated.timing(opacityVal, {
+                toValue: 0,
+                duration: 2400,
+                useNativeDriver: Platform.OS !== 'web',
+              }),
+            ]),
+            Animated.parallel([
+              Animated.timing(scaleVal, {
+                toValue: 1,
+                duration: 0,
+                useNativeDriver: Platform.OS !== 'web',
+              }),
+              Animated.timing(opacityVal, {
+                toValue: 0.45,
+                duration: 0,
+                useNativeDriver: Platform.OS !== 'web',
+              }),
+            ]),
+          ])
+        );
+
+      const wave1 = makeWave(pulseScale, pulseOpacity, 0);
+      const wave2 = makeWave(pulseScale2, pulseOpacity2, 1200);
+      wave1.start();
+      wave2.start();
+      return () => {
+        wave1.stop();
+        wave2.stop();
+      };
+    } else {
+      pulseScale.setValue(1);
+      pulseOpacity.setValue(0);
+      pulseScale2.setValue(1);
+      pulseOpacity2.setValue(0);
+    }
+  }, [isOnline, hasActiveTrip]);
+
+  // Synchronized soft sonar sound every 2.4s while radar is actively searching
+  useEffect(() => {
+    if (isOnline && !hasActiveTrip && !incomingOffer && radarSoundEnabled) {
+      playRadarSonarPing();
+      const soundInterval = setInterval(() => {
+        playRadarSonarPing();
+      }, 2400);
+      return () => clearInterval(soundInterval);
+    }
+  }, [isOnline, hasActiveTrip, !!incomingOffer, radarSoundEnabled]);
 
   const openExternalGoogleMaps = () => {
     if (!destinationLocation) return;
@@ -154,7 +223,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           </View>
         </View>
 
-        {/* Primary FoxShop Brand Action: Open Google Maps */}
+        {/* Primary Hatly Brand Action: Open Google Maps */}
         <TouchableOpacity
           onPress={openExternalGoogleMaps}
           activeOpacity={0.88}
@@ -170,35 +239,76 @@ export const DriverMap: React.FC<DriverMapProps> = ({
     );
   }
 
+  const isBreak = status === 'BREAK';
+
   return (
-    <View
-      style={[
-        styles.standbyCard,
-        {
-          backgroundColor: colors.card,
-        },
-      ]}
-    >
-      <View style={[styles.standbyIconCircle, { backgroundColor: colors.primaryLight }]}>
-        <DeliveryBoxIcon size={36} />
-      </View>
-      <Text style={[styles.standbyTitle, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-        جاهز لاستقبال الطلبات
-      </Text>
-      <Text style={[styles.standbySub, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-        عند قبول أي طلب، ستظهر تفاصيل الوجهة مع زر مباشر لفتح الملاحة عبر خرائط جوجل.
-      </Text>
-      <View style={[styles.gpsBadge, { backgroundColor: colors.surface }]}>
-        <Radio size={14} color={driverLocation ? colors.success : colors.secondary} />
-        <Text
+    <View style={styles.standbyCanvas}>
+      {/* Minimal Radar Dot */}
+      <View style={styles.radarCenterBox}>
+        {isOnline && (
+          <>
+            <Animated.View
+              style={[
+                styles.radarPulseWave,
+                {
+                  borderColor: colors.primary,
+                  transform: [{ scale: pulseScale }],
+                  opacity: pulseOpacity,
+                },
+              ]}
+            />
+            <Animated.View
+              style={[
+                styles.radarPulseWave,
+                {
+                  borderColor: colors.primary,
+                  transform: [{ scale: pulseScale2 }],
+                  opacity: pulseOpacity2,
+                },
+              ]}
+            />
+          </>
+        )}
+        <View
           style={[
-            styles.gpsFootNote,
-            { color: driverLocation ? colors.success : colors.textSecondary, fontFamily: Fonts.bold },
+            styles.radarOuterHalo,
+            {
+              backgroundColor: isOnline
+                ? 'rgba(215, 15, 100, 0.14)'
+                : isBreak
+                ? 'rgba(245, 158, 11, 0.14)'
+                : 'rgba(148, 163, 184, 0.16)',
+            },
           ]}
         >
-          {driverLocation ? 'بث الموقع المباشر متصل' : 'جاري تحديد موقعك...'}
-        </Text>
+          <View
+            style={[
+              styles.radarCoreDot,
+              {
+                backgroundColor: isOnline
+                  ? colors.primary
+                  : isBreak
+                  ? colors.warning
+                  : colors.textMuted,
+              },
+            ]}
+          />
+        </View>
       </View>
+
+      <Text style={[styles.standbyTitle, { color: colors.text, fontFamily: Fonts.extraBold }]}>
+        {isOnline
+          ? 'جاري البحث عن طلبات...'
+          : isBreak
+          ? 'أنت في وقت استراحة'
+          : 'أنت غير متصل حالياً'}
+      </Text>
+
+      <Text style={[styles.standbySub, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+        {isOnline
+          ? 'ابقَ متصلاً، سيصلك إشعار فور توفر طلب قريب منك.'
+          : 'فعّل حالة الاتصال من الأعلى لبدء استقبال طلبات التوصيل.'}
+      </Text>
     </View>
   );
 };
@@ -275,40 +385,51 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
   },
-  gpsBadge: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: Radius.full,
-    marginTop: 2,
-  },
-  gpsFootNote: {
-    fontSize: 12,
-    textAlign: 'center',
-  },
-  standbyCard: {
+  standbyCanvas: {
     width: '100%',
-    borderRadius: Radius.lg,
-    padding: Spacing.xl,
+    paddingVertical: 88,
+    paddingHorizontal: Spacing.lg,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 10,
+    overflow: 'visible',
   },
-  standbyIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+  radarCenterBox: {
+    width: 84,
+    height: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+    overflow: 'visible',
+  },
+  radarPulseWave: {
+    position: 'absolute',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    backgroundColor: 'rgba(215, 15, 100, 0.08)',
+  },
+  radarOuterHalo: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  radarCoreDot: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+  },
   standbyTitle: {
-    fontSize: 17,
+    fontSize: 20,
     textAlign: 'center',
   },
   standbySub: {
     fontSize: 13,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 21,
+    maxWidth: 280,
   },
 });

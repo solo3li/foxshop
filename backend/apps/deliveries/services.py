@@ -219,3 +219,59 @@ def flush_driver_gps_write_behind():
 sync_driver_gps_to_db = flush_driver_gps_write_behind
 persist_driver_locations_to_db = flush_driver_gps_write_behind
 sync_redis_driver_locations_to_postgres = flush_driver_gps_write_behind
+
+
+def apply_general_cash_settlement(driver_user, profile, amount, reference_number=''):
+    """
+    Deducts deposited amount from driver's general cash_in_hand, auto-settles oldest
+    PENDING ShiftSettlement records FIFO, and credits any surplus to the driver's Wallet.
+    Must be called inside transaction.atomic() with profile locked.
+    """
+    from decimal import Decimal
+    from django.utils import timezone
+    from apps.deliveries.models import ShiftSettlement
+    from apps.payments.models import Wallet, Transaction
+
+    amount = Decimal(str(amount))
+    balance_before = Decimal(str(profile.cash_in_hand))
+    deducted = min(balance_before, amount)
+    surplus = max(Decimal('0.00'), amount - balance_before)
+    balance_after = balance_before - deducted
+
+    profile.cash_in_hand = balance_after
+    profile.save(update_fields=['cash_in_hand'])
+
+    # Auto-settle oldest pending store ShiftSettlement records FIFO
+    remaining_for_shifts = deducted
+    if remaining_for_shifts > Decimal('0.00'):
+        pending_shifts = ShiftSettlement.objects.select_for_update().filter(
+            driver=driver_user,
+            status=ShiftSettlement.Status.PENDING,
+        ).order_by('created_at')
+        for s in pending_shifts:
+            s_amt = Decimal(str(s.total_goods_amount or '0.00'))
+            if s_amt > Decimal('0.00') and remaining_for_shifts >= s_amt:
+                s.status = ShiftSettlement.Status.SETTLED
+                s.settled_at = timezone.now()
+                s.save(update_fields=['status', 'settled_at'])
+                remaining_for_shifts -= s_amt
+            else:
+                break
+
+    # Credit surplus to driver's wallet if deposited amount exceeded total custody
+    if surplus > Decimal('0.00'):
+        wallet, _ = Wallet.objects.select_for_update().get_or_create(
+            user=driver_user,
+            defaults={'currency': 'EGP', 'balance': Decimal('0.00')},
+        )
+        wallet.balance = Decimal(str(wallet.balance)) + surplus
+        wallet.save(update_fields=['balance', 'updated_at'])
+        Transaction.objects.create(
+            wallet=wallet,
+            amount=surplus,
+            transaction_type=Transaction.Types.TOPUP,
+            reference_id=reference_number or f"SURPLUS-{timezone.now().strftime('%Y%m%d%H%M')}",
+            description=f"فائض توريد نقدي مضاف للمحفظة ({surplus} ج.م)",
+        )
+
+    return balance_before, balance_after, surplus

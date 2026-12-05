@@ -424,7 +424,7 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
             <div className="space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 font-bold">العميل:</span>
-                <span className="font-extrabold text-slate-900">{order.customer_name || 'عميل فوكس شوب'}</span>
+                <span className="font-extrabold text-slate-900">{order.customer_name || 'عميل هاتلي'}</span>
               </div>
               {order.customer_phone && (
                 <div className="flex items-center justify-between">

@@ -23,6 +23,9 @@ import {
   LifeBuoy
 } from 'lucide-react';
 import { useSupportStore } from '../store/supportStore';
+import { useAuthStore } from '../store/authStore';
+import { centrifugo } from '../api/centrifugo';
+import { soundNotifier } from '../utils/sound';
 import { NewTicketModal } from './NewTicketModal';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
 import type { SupportTicket, TicketMessage } from '../types';
@@ -113,6 +116,9 @@ export const SupportCenter: React.FC = () => {
     sendMessage,
     closeTicket
   } = useSupportStore();
+  const addIncomingMessage = useSupportStore((s) => s.addIncomingMessage);
+  const applyTicketEvent = useSupportStore((s) => s.applyTicketEvent);
+  const { user } = useAuthStore();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isNewTicketModalOpen, setIsNewTicketModalOpen] = useState(false);
@@ -131,6 +137,52 @@ export const SupportCenter: React.FC = () => {
   useEffect(() => {
     fetchTickets();
   }, []);
+
+  // Realtime subscription for merchant's ticket list
+  useEffect(() => {
+    if (!user?.id) return;
+    centrifugo.connect();
+    const unsubscribe = centrifugo.subscribe(`support:user_${user.id}`, (data) => {
+      if (data?.event === 'ticket_status_changed') {
+        applyTicketEvent(data);
+      } else {
+        fetchTickets();
+      }
+    });
+    return () => unsubscribe();
+  }, [user?.id]);
+
+  // Realtime subscription for active ticket chat
+  useEffect(() => {
+    const ticketId = activeTicket?.id;
+    if (!ticketId) return;
+    centrifugo.connect();
+    const unsubscribe = centrifugo.subscribe(`support:ticket_${ticketId}`, (data) => {
+      if (data?.event === 'ticket_status_changed' && data?.ticket_id === ticketId) {
+        applyTicketEvent(data);
+        return;
+      }
+      if (data?.message_id && data?.ticket_id === ticketId) {
+        const incomingMsg: TicketMessage = {
+          id: data.message_id,
+          ticket: data.ticket_id,
+          sender: data.sender_id,
+          sender_name: data.sender_name || 'فريق الدعم',
+          sender_role: data.sender_role || 'STAFF',
+          message_text: data.message_text || '',
+          attachment: data.attachment || null,
+          attachment_type: data.attachment_type || null,
+          is_internal_note: !!data.is_internal_note,
+          created_at: data.created_at || new Date().toISOString(),
+        };
+        addIncomingMessage(ticketId, incomingMsg);
+        if (data.sender_id && data.sender_id !== user?.id) {
+          soundNotifier.playNewOrderAlert();
+        }
+      }
+    });
+    return () => unsubscribe();
+  }, [activeTicket?.id, user?.id]);
 
   // Auto-scroll chat to bottom on new messages
   useEffect(() => {
@@ -268,7 +320,7 @@ export const SupportCenter: React.FC = () => {
             <span>مركز الدعم الفني والمساعدة</span>
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            متابعة استفساراتك، طوارئ الطلبات الحية، والتواصل الفوري مع فريق عمليات فوكس شوب.
+            متابعة استفساراتك، طوارئ الطلبات الحية، والتواصل الفوري مع فريق عمليات هاتلي.
           </p>
         </div>
 

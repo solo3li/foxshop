@@ -5,7 +5,7 @@ import { useRouter } from 'expo-router';
 import { useTripStore, DeliveryTrip } from '../../store/tripStore';
 import { useThemeStore } from '../../store/themeStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
-import { Store, User, ChevronLeft, MapPin, Package, Clock } from 'lucide-react-native';
+import { Store, User, ChevronLeft, MapPin, Package, Clock, ArrowRight } from 'lucide-react-native';
 
 export default function DriverTripsScreen() {
   const router = useRouter();
@@ -114,6 +114,14 @@ export default function DriverTripsScreen() {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Title */}
       <View style={[styles.screenHeader, Shadows.soft, { backgroundColor: colors.card }]}>
+        <TouchableOpacity
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/settings'))}
+          activeOpacity={0.8}
+          style={[styles.backBtn, { backgroundColor: colors.surface }]}
+          accessibilityLabel="العودة للإعدادات"
+        >
+          <ArrowRight size={20} color={colors.text} />
+        </TouchableOpacity>
         <Text style={[styles.screenTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
           سجل الرحلات والمشاوير
         </Text>
@@ -183,7 +191,16 @@ const styles = StyleSheet.create({
   screenHeader: {
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
-    alignItems: 'flex-end',
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   screenTitle: {
     fontSize: 18,

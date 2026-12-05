@@ -28,7 +28,7 @@ function resolveApiBaseUrl(): string {
   );
 }
 
-const API_BASE_URL = resolveApiBaseUrl();
+export const API_BASE_URL = resolveApiBaseUrl();
 
 class SupervisorApiClient {
   private token: string | null = typeof window !== 'undefined' ? localStorage.getItem('supervisor_token') : null;
@@ -66,7 +66,13 @@ class SupervisorApiClient {
     if (!this.getToken()) return null;
     try {
       const stored = typeof window !== 'undefined' ? localStorage.getItem('supervisor_user') : null;
-      return stored ? JSON.parse(stored) : null;
+      if (!stored) return null;
+      const parsed = JSON.parse(stored) as User;
+      if (parsed?.role !== 'SUPERVISOR') {
+        this.logout();
+        return null;
+      }
+      return parsed;
     } catch {
       return null;
     }
@@ -128,9 +134,10 @@ class SupervisorApiClient {
     retries: number = 2,
     isRetry: boolean = false
   ): Promise<{ data: T | null; error: string | null; status: number }> {
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = {
       Accept: 'application/json',
-      'Content-Type': 'application/json',
+      ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...((options.headers as Record<string, string>) || {}),
     };
 
@@ -244,13 +251,11 @@ class SupervisorApiClient {
   async login(credentials: { username: string; password: string }) {
     const res = await this.request<{ access: string; refresh: string; user?: User }>('/api/v1/auth/login/', {
       method: 'POST',
-      body: JSON.stringify(credentials),
+      body: JSON.stringify({ ...credentials, portal: 'supervisor' }),
     });
-    if (res.data?.access) {
+    if (res.data?.access && res.data?.user?.role === 'SUPERVISOR') {
       this.setToken(res.data.access, res.data.refresh);
-      if (res.data.user) {
-        localStorage.setItem('supervisor_user', JSON.stringify(res.data.user));
-      }
+      localStorage.setItem('supervisor_user', JSON.stringify(res.data.user));
     }
     return res;
   }
@@ -331,6 +336,18 @@ class SupervisorApiClient {
     });
   }
 
+  async decidePayout(payoutId: string, action: 'approve' | 'reject', reason?: string) {
+    return this.request<{
+      message: string;
+      payout_id: string;
+      status: string;
+      wallet_balance?: number;
+    }>(`/api/v1/supervisor/cash/payouts/${payoutId}/action/`, {
+      method: 'POST',
+      body: JSON.stringify({ action, reason }),
+    });
+  }
+
   // Drivers Roster
   async getDriversRoster(statusFilter: string = 'all', search: string = '') {
     const params = new URLSearchParams();
@@ -354,7 +371,7 @@ class SupervisorApiClient {
     });
   }
 
-  // 👑 Ops Manager Methods (Talabat Suite)
+  //  Ops Manager Methods (Talabat Suite)
 
   // Team of Supervisors
   async getSupervisors(roleFilter: string = 'all', search: string = '') {
@@ -480,6 +497,33 @@ class SupervisorApiClient {
 
   public async get<T = any>(endpoint: string) {
     return this.request<T>(endpoint, { method: 'GET' });
+  }
+
+  async getSupportTickets(params?: { status?: string; category?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.category) qs.set('category', params.category);
+    const query = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request<any[]>(`/api/v1/support/tickets/${query}`);
+  }
+
+  async getSupportTicketDetail(ticketId: string) {
+    return this.request<any>(`/api/v1/support/tickets/${ticketId}/`);
+  }
+
+  async sendSupportMessage(ticketId: string, payload: FormData | { message_text: string }) {
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    return this.request<any>(`/api/v1/support/tickets/${ticketId}/messages/`, {
+      method: 'POST',
+      body: isFormData ? payload : JSON.stringify(payload),
+    });
+  }
+
+  async updateSupportTicketStatus(ticketId: string, newStatus: string) {
+    return this.request<any>(`/api/v1/support/tickets/${ticketId}/status/`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: newStatus }),
+    });
   }
 }
 

@@ -1,1 +1,1 @@
-# FoxShop Domain Applications Package
+# Hatly Domain Applications Package

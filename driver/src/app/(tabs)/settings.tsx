@@ -1,38 +1,40 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Linking, Alert, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { useTripStore } from '../../store/tripStore';
 import { useThemeStore } from '../../store/themeStore';
+import { useSoundStore } from '../../store/soundStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
-import { User, Moon, Sun, Volume2, HelpCircle, LogOut, ChevronLeft, Bike, Shield, Camera, Edit3, Headphones } from 'lucide-react-native';
+import { User, Moon, Sun, Volume2, Radio, LogOut, ChevronLeft, Bike, Shield, Camera, Edit3, Headphones, ArrowRight, ClipboardList, Wallet } from 'lucide-react-native';
 import { ShiftSlider } from '../../components/ShiftSlider';
-import { EditProfileModal } from '../../components/EditProfileModal';
 import { normalizeMediaUrl } from '../../utils/media';
 
 export default function DriverSettingsScreen() {
   const router = useRouter();
   const { mode, toggleTheme, colors } = useThemeStore();
+  const { radarSoundEnabled, orderSoundEnabled, setRadarSoundEnabled, setOrderSoundEnabled } = useSoundStore();
   const { user, logout } = useAuthStore();
   const { analytics } = useTripStore();
-
-  const [soundAlerts, setSoundAlerts] = useState(true);
-  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
 
   const handleLogout = async () => {
     await logout();
     router.replace('/auth/login');
   };
 
-  const handleSupport = () => {
-    Linking.openURL('https://wa.me/201000000000?text=مرحباً، أحتاج إلى مساعدة في تطبيق الكابتن فوكس شوب');
-  };
-
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, Shadows.soft, { backgroundColor: colors.card }]}>
+        <TouchableOpacity
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
+          activeOpacity={0.8}
+          style={[styles.backBtn, { backgroundColor: colors.surface }]}
+          accessibilityLabel="العودة للرادار"
+        >
+          <ArrowRight size={20} color={colors.text} />
+        </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
           الإعدادات والملف الشخصي
         </Text>
@@ -42,7 +44,7 @@ export default function DriverSettingsScreen() {
         {/* Profile Card */}
         <View style={[styles.profileCard, Shadows.soft, { backgroundColor: colors.card }]}>
           <TouchableOpacity
-            onPress={() => setIsEditProfileOpen(true)}
+            onPress={() => router.push('/edit-profile' as any)}
             activeOpacity={0.8}
             style={styles.avatarWrapper}
           >
@@ -61,7 +63,7 @@ export default function DriverSettingsScreen() {
           <View style={styles.profileText}>
             <View style={styles.nameEditRow}>
               <TouchableOpacity
-                onPress={() => setIsEditProfileOpen(true)}
+                onPress={() => router.push('/edit-profile' as any)}
                 style={[styles.editProfileBtn, { backgroundColor: colors.surface }]}
               >
                 <Edit3 size={13} color={colors.primary} />
@@ -105,6 +107,47 @@ export default function DriverSettingsScreen() {
           </View>
         </View>
 
+        {/* Section: Trips & Wallet */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+            الرحلات والمحفظة
+          </Text>
+
+          <View style={[styles.cardGroup, Shadows.soft, { backgroundColor: colors.card }]}>
+            <TouchableOpacity
+              onPress={() => router.push('/(tabs)/trips')}
+              style={styles.settingItem}
+            >
+              <ChevronLeft size={18} color={colors.textSecondary} />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  مشاويري وسجل الرحلات
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <ClipboardList size={18} color={colors.primary} />
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            <View style={[styles.divider, { backgroundColor: colors.surface }]} />
+
+            <TouchableOpacity
+              onPress={() => router.push('/(tabs)/wallet')}
+              style={styles.settingItem}
+            >
+              <ChevronLeft size={18} color={colors.textSecondary} />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  المحفظة والأرباح
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.successLight }]}>
+                  <Wallet size={18} color={colors.success} />
+                </View>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
+
         {/* Section: Preferences */}
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
@@ -131,11 +174,11 @@ export default function DriverSettingsScreen() {
 
             <View style={[styles.divider, { backgroundColor: colors.surface }]} />
 
-            {/* Sound Alerts */}
+            {/* Order Sound Alerts */}
             <View style={styles.settingItem}>
               <Switch
-                value={soundAlerts}
-                onValueChange={setSoundAlerts}
+                value={orderSoundEnabled}
+                onValueChange={setOrderSoundEnabled}
                 trackColor={{ false: colors.surface, true: colors.primary }}
               />
               <View style={styles.settingItemRight}>
@@ -144,6 +187,25 @@ export default function DriverSettingsScreen() {
                 </Text>
                 <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
                   <Volume2 size={18} color={colors.primary} />
+                </View>
+              </View>
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.surface }]} />
+
+            {/* Radar Pulse Sound */}
+            <View style={styles.settingItem}>
+              <Switch
+                value={radarSoundEnabled}
+                onValueChange={setRadarSoundEnabled}
+                trackColor={{ false: colors.surface, true: colors.primary }}
+              />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.medium }]}>
+                  صوت نبض الرادار أثناء البحث
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
+                  <Radio size={18} color={colors.primary} />
                 </View>
               </View>
             </View>
@@ -173,21 +235,6 @@ export default function DriverSettingsScreen() {
                 </View>
               </View>
             </TouchableOpacity>
-
-            <View style={[styles.divider, { backgroundColor: colors.surface }]} />
-
-            {/* WhatsApp Fallback */}
-            <TouchableOpacity onPress={handleSupport} style={styles.settingItem}>
-              <ChevronLeft size={18} color={colors.textSecondary} />
-              <View style={styles.settingItemRight}>
-                <Text style={[styles.settingItemLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                  الدعم الفني عبر واتساب (احتياطي)
-                </Text>
-                <View style={[styles.iconCircle, { backgroundColor: colors.successLight }]}>
-                  <HelpCircle size={18} color={colors.success} />
-                </View>
-              </View>
-            </TouchableOpacity>
           </View>
         </View>
 
@@ -203,12 +250,6 @@ export default function DriverSettingsScreen() {
           </Text>
         </TouchableOpacity>
       </ScrollView>
-
-      {/* Edit Profile Modal */}
-      <EditProfileModal
-        visible={isEditProfileOpen}
-        onClose={() => setIsEditProfileOpen(false)}
-      />
     </SafeAreaView>
   );
 }
@@ -220,7 +261,16 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
-    alignItems: 'flex-end',
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: 18,

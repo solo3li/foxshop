@@ -51,9 +51,10 @@ export const useOrderStore = create<OrderState>((set, get) => ({
 
     const res = await api.updateOrderStatus(orderId, status);
     if (res.data) {
-      // Re-sync with server state
+      // Backend returns { message, order }; unwrap order safely
+      const updatedOrder: Order = (res.data as any).order || (res.data as Order);
       set({
-        orders: get().orders.map(o => o.id === orderId ? res.data! : o),
+        orders: get().orders.map(o => o.id === orderId ? updatedOrder : o),
       });
       return true;
     } else {

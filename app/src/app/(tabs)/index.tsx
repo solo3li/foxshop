@@ -7,13 +7,12 @@ import { RestaurantCard } from '../../components/RestaurantCard';
 import { FoodItemCard } from '../../components/FoodItemCard';
 import { restaurantService, mapBackendRestaurantToModel, mapBackendMenuItemToFoodItem, BackendStoreSector } from '../../services/restaurantService';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, ChevronDown, MapPin, Search, RotateCcw, Sparkles, Bike } from 'lucide-react-native';
+import { ChevronLeft, ChevronDown, MapPin, Search, RotateCcw, Sparkles } from 'lucide-react-native';
 import { useTheme } from '../../hooks/use-theme';
 import { Restaurant, FoodCategory, FoodItem } from '../../types/models';
 import { SECTORS, SectorKey } from '../../constants/sectors';
 import { useAuthStore } from '../../store/authStore';
 import { useAddressStore } from '../../store/addressStore';
-import { AddressSelectorModal } from '../../components/AddressSelectorModal';
 import { MandatoryAddressGate } from '../../components/MandatoryAddressGate';
 import { orderService, OrderResponse } from '../../services/orderService';
 import { NotificationBellSvg } from '../../components/DiscoveryIcons';
@@ -45,7 +44,6 @@ export default function HomeScreen() {
   const [sectorsLoading, setSectorsLoading] = useState(true);
   const [restaurantList, setRestaurantList] = useState<Restaurant[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [showAddressModal, setShowAddressModal] = useState(false);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [activeOrder, setActiveOrder] = useState<OrderResponse | null>(null);
   const [quickProducts, setQuickProducts] = useState<FoodItem[]>([]);
@@ -251,7 +249,7 @@ export default function HomeScreen() {
           <View style={[styles.locationRow, { backgroundColor: theme.background }]}>
             <TouchableOpacity
               style={styles.locationContainer}
-              onPress={() => setShowAddressModal(true)}
+              onPress={() => router.push('/addresses' as any)}
               activeOpacity={0.8}
             >
               <MapPin size={20} color={theme.primary} strokeWidth={2.2} />
@@ -276,30 +274,6 @@ export default function HomeScreen() {
               </TouchableOpacity>
             </View>
           </View>
-
-          {/* Active Order Live Tracker Banner */}
-          {activeOrder && (
-            <TouchableOpacity
-              style={[styles.activeOrderBanner, { backgroundColor: theme.isDark ? theme.surfaceSecondary : '#FFF1F5' }]}
-              activeOpacity={0.85}
-              onPress={() => router.push(`/order/${activeOrder.id}` as any)}
-            >
-              <View style={styles.activeOrderRight}>
-                <View style={[styles.activeOrderPulse, { backgroundColor: theme.primary }]} />
-                <View>
-                  <Text style={[styles.activeOrderTitle, { color: theme.text }]}>
-                    طلب نشط #{activeOrder.order_number} • {activeOrder.restaurant_name}
-                  </Text>
-                  <Text style={[styles.activeOrderSub, { color: theme.primary }]}>
-                    الحالة: {activeOrder.status_display || activeOrder.status} • تتبع مسار الكابتن
-                  </Text>
-                </View>
-              </View>
-              <View style={[styles.activeOrderIconBox, { backgroundColor: theme.card }]}>
-                <Bike size={20} color={theme.primary} />
-              </View>
-            </TouchableOpacity>
-          )}
         </Animated.View>
 
         {/* 1. Sticky Soft Floating Pill Search Bar */}
@@ -393,7 +367,7 @@ export default function HomeScreen() {
                   </Text>
                 </TouchableOpacity>
               ) : (
-                <TouchableOpacity style={styles.resetFilterPill} onPress={() => setShowAddressModal(true)}>
+                <TouchableOpacity style={styles.resetFilterPill} onPress={() => router.push('/addresses' as any)}>
                   <Text style={styles.resetFilterPillText}>تغيير العنوان</Text>
                 </TouchableOpacity>
               )}
@@ -457,12 +431,6 @@ export default function HomeScreen() {
         </View>
       </Animated.ScrollView>
       </View>
-
-      {/* Address Selector Bottom Sheet */}
-      <AddressSelectorModal
-        visible={showAddressModal}
-        onClose={() => setShowAddressModal(false)}
-      />
     </SafeAreaView>
   );
 }
@@ -688,54 +656,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginVertical: 20,
     paddingHorizontal: 16,
-  },
-  activeOrderBanner: {
-    marginHorizontal: 16,
-    marginBottom: 16,
-    padding: 16,
-    borderRadius: 20,
-    backgroundColor: '#FFF1F5',
-    borderWidth: 0,
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    elevation: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-  },
-  activeOrderRight: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  activeOrderPulse: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#D70F64',
-  },
-  activeOrderTitle: {
-    fontSize: 13,
-    fontFamily: 'Tajawal_700Bold',
-    color: '#111827',
-  },
-  activeOrderSub: {
-    fontSize: 11,
-    fontFamily: 'Tajawal_500Medium',
-    color: '#D70F64',
-    marginTop: 2,
-  },
-  activeOrderIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 8,
   },
   headerIconsRow: {
     flexDirection: 'row',

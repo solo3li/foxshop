@@ -9,6 +9,7 @@ interface ShiftState {
   isOnline: boolean;
   status: ShiftStatus;
   isUpdating: boolean;
+  shiftError: string | null;
   lastLatitude: number | null;
   lastLongitude: number | null;
   lastHeading: number;
@@ -27,13 +28,14 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
   isOnline: false,
   status: 'OFFLINE',
   isUpdating: false,
+  shiftError: null,
   lastLatitude: null,
   lastLongitude: null,
   lastHeading: 0,
   lastSpeed: 0,
 
   setShiftStatus: async (newStatus: ShiftStatus) => {
-    set({ isUpdating: true });
+    set({ isUpdating: true, shiftError: null });
     try {
       const res = await api.post('/api/v1/driver/shift/', { status: newStatus });
       if (res.data) {
@@ -41,6 +43,7 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           isOnline: res.data.is_online,
           status: res.data.status as ShiftStatus,
           isUpdating: false,
+          shiftError: null,
         });
         if (res.data.is_online) {
           startBackgroundLocationTracking();
@@ -49,11 +52,13 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
         }
         return true;
       }
-    } catch (e) {
+      set({ isUpdating: false, shiftError: res.error || 'تعذر تحديث حالة العمل' });
+      return false;
+    } catch (e: any) {
       console.warn('Shift status update error:', e);
+      set({ isUpdating: false, shiftError: e?.message || 'تعذر تحديث حالة العمل' });
+      return false;
     }
-    set({ isUpdating: false });
-    return false;
   },
 
   toggleOnline: async () => {

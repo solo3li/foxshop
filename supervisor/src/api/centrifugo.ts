@@ -53,18 +53,23 @@ export class CentrifugoClient {
 
       this.ws.onmessage = (event) => {
         try {
-          const payload = JSON.parse(event.data);
-          if (payload.connect) {
-            this.isConnected = true;
-            for (const channel of this.subscriptions.keys()) {
-              this.sendSubscribe(channel);
+          const lines = String(event.data || '').split('\n');
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            const payload = JSON.parse(line);
+            if (payload.connect) {
+              this.isConnected = true;
+              for (const channel of this.subscriptions.keys()) {
+                this.sendSubscribe(channel);
+              }
             }
-          }
-          if (payload.push) {
-            const { channel, pub } = payload.push;
-            const handlers = this.subscriptions.get(channel);
-            if (handlers && pub?.data) {
-              handlers.forEach((h) => h(pub.data));
+            if (payload.push) {
+              const { channel, pub } = payload.push;
+              const handlers = this.subscriptions.get(channel);
+              if (handlers && pub?.data) {
+                handlers.forEach((h) => h(pub.data));
+              }
             }
           }
         } catch (e) {

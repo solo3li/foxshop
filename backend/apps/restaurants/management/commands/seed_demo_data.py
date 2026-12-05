@@ -7,10 +7,10 @@ from apps.menus.models import MenuCategory, MenuItem
 User = get_user_model()
 
 class Command(BaseCommand):
-    help = 'Seeds realistic demo restaurants and menu items for FoxShop'
+    help = 'Seeds realistic demo restaurants and menu items for Hatly'
 
     def handle(self, *args, **options):
-        self.stdout.write("Starting FoxShop demo data seeding...")
+        self.stdout.write("Starting Hatly demo data seeding...")
 
         # 1. EGP Currency
         currency, _ = Currency.objects.get_or_create(
@@ -173,4 +173,4 @@ class Command(BaseCommand):
                     )
             self.stdout.write(self.style.SUCCESS(f"Seeded: {restaurant.name} (ID: {restaurant.id})"))
 
-        self.stdout.write(self.style.SUCCESS("FoxShop demo data seeded successfully!"))
+        self.stdout.write(self.style.SUCCESS("Hatly demo data seeded successfully!"))

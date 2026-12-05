@@ -70,7 +70,7 @@ export default function LoginScreen() {
   };
 
   const handleContactSupport = () => {
-    const text = encodeURIComponent(`مرحباً فوكس شوب، أود المساعدة في استعادة كلمة المرور لحسابي: ${recoveryIdentifier || username}`);
+    const text = encodeURIComponent(`مرحباً هاتلي، أود المساعدة في استعادة كلمة المرور لحسابي: ${recoveryIdentifier || username}`);
     Linking.openURL(`https://wa.me/201000000000?text=${text}`).catch(() => {
       // Fallback
       Linking.openURL('tel:19000');
@@ -111,7 +111,7 @@ export default function LoginScreen() {
               <ShoppingBag size={28} color="#FFFFFF" strokeWidth={2} />
             </View>
             <Text style={[styles.title, { color: theme.text }]}>تسجيل الدخول</Text>
-            <Text style={[styles.subtitle, { color: theme.textSecondary }]}>أهلاً بك مجدداً في فوكس شوب</Text>
+            <Text style={[styles.subtitle, { color: theme.textSecondary }]}>أهلاً بك مجدداً في هاتلي</Text>
           </View>
 
           {/* Error Banner */}

@@ -1,11 +1,11 @@
 /**
- * Central Configuration for FoxShop Client Application
+ * Central Configuration for Hatly Client Application
  * Unifies currency, localization, and branding constants.
  */
 
 export const APP_CONFIG = {
-  appName: 'FoxShop',
-  appNameAr: 'فوكس شوب',
+  appName: 'Hatly',
+  appNameAr: 'هاتلي',
   currency: 'ج.م',
   currencyCode: 'EGP',
   currencyNameAr: 'جنيه مصري',

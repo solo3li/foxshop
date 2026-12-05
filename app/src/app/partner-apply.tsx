@@ -467,7 +467,7 @@ export default function PartnerApplyScreen() {
               <Store size={22} color={theme.primary} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.introTitle, { color: theme.text }]}>قدّم طلب انضمام متجرك إلى فوكس شوب</Text>
+              <Text style={[styles.introTitle, { color: theme.text }]}>قدّم طلب انضمام متجرك إلى هاتلي</Text>
               <Text style={[styles.introSub, { color: theme.textSecondary }]}>
                 حدّد موقع متجرك على الخريطة ليتم ربطه بالمنطقة تلقائياً وإرساله لمراجعة الإدارة.
               </Text>

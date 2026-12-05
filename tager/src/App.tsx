@@ -42,6 +42,7 @@ export function App() {
 
     fetchLiveOrders();
 
+    centrifugo.connect();
     const merchantId = user?.id || restaurant?.id || 'all';
     const channel = `orders:merchant_${merchantId}`;
     const unsubscribe = centrifugo.subscribe(channel, () => {
@@ -56,11 +57,11 @@ export function App() {
 
   if (isLoading && !isAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center text-white p-4">
-        <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-primary to-secondary flex items-center justify-center text-3xl shadow-xl shadow-primary/25 mb-4 animate-bounce">
-          🦊
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-rose-50/50 flex flex-col items-center justify-center text-slate-800 p-4">
+        <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-xl shadow-primary/25 mb-4 animate-bounce">
+          <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
         </div>
-        <p className="text-slate-400 font-bold text-sm">جاري التحقق من بيانات التاجر...</p>
+        <p className="text-slate-500 font-bold text-sm">جاري التحقق من بيانات التاجر...</p>
       </div>
     );
   }

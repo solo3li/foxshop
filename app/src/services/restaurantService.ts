@@ -11,7 +11,10 @@ export interface BackendRestaurant {
   rating: number;
   rating_count: number;
   delivery_fee: number;
-  estimated_prep_time_minutes: number;
+  estimated_prep_time_minutes?: number;
+  min_order_amount?: number | string;
+  is_deliverable?: boolean;
+  delivery_restriction_message?: string;
   currency: string;
   is_busy: boolean;
   distance_km: number | null;
@@ -170,10 +173,13 @@ export const restaurantService = {
   },
 
   /**
-   * Fetch single restaurant details.
+   * Fetch single restaurant details, optionally with user coordinates for delivery fee & zone check.
    */
-  async getRestaurantDetail(id: string) {
-    return api.get<BackendRestaurant>(`/api/v1/customer/restaurants/${id}/`);
+  async getRestaurantDetail(id: string, coords?: { lat?: number; lng?: number }) {
+    const params: Record<string, any> = {};
+    if (coords?.lat !== undefined) params.lat = coords.lat;
+    if (coords?.lng !== undefined) params.lng = coords.lng;
+    return api.get<BackendRestaurant>(`/api/v1/customer/restaurants/${id}/`, params);
   },
 
   /**

@@ -139,7 +139,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
                 <Mail size={18} color={theme.textMuted} />
                 <TextInput
                   style={[styles.input, { color: theme.text, outlineStyle: 'none' } as any]}
-                  placeholder="example@foxshop.com"
+                  placeholder="example@hatly.com"
                   placeholderTextColor={theme.textMuted}
                   keyboardType="email-address"
                   autoCapitalize="none"

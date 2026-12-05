@@ -239,7 +239,7 @@ class OrderAdmin(admin.ModelAdmin):
                 level=messages.INFO
             )
 
-    @admin.action(description='💵 تحديد الطلبات المحددة كـ تمت تسوية الكاش مع التاجر')
+    @admin.action(description=' تحديد الطلبات المحددة كـ تمت تسوية الكاش مع التاجر')
     def mark_cod_settled_with_merchant(self, request, queryset):
         count = queryset.update(is_settled_with_merchant=True, updated_at=timezone.now())
         self.message_user(request, f"تم بنجاح تحديد {count} طلب كـ تمت تسوية الكاش مع التاجر بنجاح.", level=messages.SUCCESS)

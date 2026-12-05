@@ -1,4 +1,4 @@
-// Central type definitions for the FoxShop customer app
+// Central type definitions for the Hatly customer app
 // All data is fetched from the backend — no mock data here.
 
 export type StoreType =

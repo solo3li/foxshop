@@ -8,7 +8,6 @@ import {
   TextInput,
   Modal,
   ActivityIndicator,
-  Linking,
   Platform,
   Alert,
   RefreshControl,
@@ -17,17 +16,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
   ChevronRight,
+  ChevronLeft,
   HelpCircle,
-  MessageSquare,
-  Phone,
-  Mail,
   PlusCircle,
   ChevronDown,
   ChevronUp,
   Clock,
   CheckCircle,
   AlertCircle,
-  Send,
   X,
   Headphones,
   FileText,
@@ -37,10 +33,10 @@ import {
 import Animated, { FadeInUp, FadeInDown } from 'react-native-reanimated';
 import { useTheme } from '../hooks/use-theme';
 import { useAuthStore } from '../store/authStore';
+import { centrifugo } from '../services/centrifugo';
 import {
   supportService,
   SupportTicketItem,
-  SupportMessage,
 } from '../services/supportService';
 
 const FAQS = [
@@ -49,7 +45,7 @@ const FAQS = [
     a: 'بمجرد تأكيد طلبك وقبوله من المطعم والكابتن، يمكنك الضغط على قسم "الطلبات" في حسابك أو متابعة خريطة التتبع المباشرة التي تظهر موقع الكابتن بالوقت الفعلي حتى باب منزلك.',
   },
   {
-    q: 'ما هي طرق الدفع المتاحة في تطبيق فوكس شوب؟',
+    q: 'ما هي طرق الدفع المتاحة في تطبيق هاتلي؟',
     a: 'نوفر الدفع نقداً عند الاستلام (COD)، بالإضافة إلى بطاقات ميزة، فيزا، ماستركارد، ومحافظ الهواتف الذكية (فودافون كاش ومثيلاتها) للدفع الإلكتروني الآمن والسريع.',
   },
   {
@@ -81,7 +77,7 @@ const CATEGORIES = [
 export default function HelpScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { isAuthenticated } = useAuthStore();
+  const { user, isAuthenticated } = useAuthStore();
 
   const [activeTab, setActiveTab] = useState<'tickets' | 'faqs'>('tickets');
   const [expandedFaq, setExpandedFaq] = useState<number | null>(0);
@@ -90,10 +86,6 @@ export default function HelpScreen() {
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [loadingTickets, setLoadingTickets] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
-  const [ticketMessages, setTicketMessages] = useState<Record<string, SupportMessage[]>>({});
-  const [replyText, setReplyText] = useState('');
-  const [sendingReply, setSendingReply] = useState(false);
 
   // New Ticket Modal
   const [showModal, setShowModal] = useState(false);
@@ -124,66 +116,20 @@ export default function HelpScreen() {
     }
   }, [isAuthenticated, fetchTickets]);
 
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) return;
+    centrifugo.connect(user.id);
+    const unsubscribe = centrifugo.subscribe(`support:user_${user.id}`, () => {
+      fetchTickets();
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [isAuthenticated, user?.id, fetchTickets]);
+
   const onRefresh = () => {
     setRefreshing(true);
     fetchTickets();
-  };
-
-  const handleOpenContact = (type: 'whatsapp' | 'phone' | 'email') => {
-    switch (type) {
-      case 'whatsapp':
-        Linking.openURL('https://wa.me/966500000000');
-        break;
-      case 'phone':
-        Linking.openURL('tel:920000000');
-        break;
-      case 'email':
-        Linking.openURL('mailto:support@foxshop.com?subject=FoxShop%20Support');
-        break;
-    }
-  };
-
-  const handleToggleTicketDetails = async (ticketId: string) => {
-    if (expandedTicketId === ticketId) {
-      setExpandedTicketId(null);
-      return;
-    }
-
-    setExpandedTicketId(ticketId);
-    if (!ticketMessages[ticketId]) {
-      try {
-        const res = await supportService.getTicketDetail(ticketId);
-        if (res.data && res.data.messages) {
-          setTicketMessages((prev) => ({
-            ...prev,
-            [ticketId]: res.data?.messages || [],
-          }));
-        }
-      } catch (err) {
-        console.warn('Error fetching ticket detail:', err);
-      }
-    }
-  };
-
-  const handleSendReply = async (ticketId: string) => {
-    const text = replyText.trim();
-    if (!text) return;
-
-    setSendingReply(true);
-    try {
-      const res = await supportService.addMessage(ticketId, text);
-      if (res.data) {
-        setTicketMessages((prev) => ({
-          ...prev,
-          [ticketId]: [...(prev[ticketId] || []), res.data as SupportMessage],
-        }));
-        setReplyText('');
-      }
-    } catch (err) {
-      console.warn('Error sending reply:', err);
-    } finally {
-      setSendingReply(false);
-    }
   };
 
   const handleCreateTicket = async () => {
@@ -205,10 +151,12 @@ export default function HelpScreen() {
       });
 
       if (res.data) {
-        setTickets((prev) => [res.data as SupportTicketItem, ...prev]);
+        const created = res.data as SupportTicketItem;
+        setTickets((prev) => [created, ...prev]);
         setShowModal(false);
         setNewSubject('');
         setNewMessage('');
+        router.push(`/support/${created.id}` as any);
       } else {
         const errMsg = res.error || 'فشل في إنشاء التذكرة';
         if (Platform.OS === 'web') window.alert(errMsg);
@@ -259,53 +207,29 @@ export default function HelpScreen() {
         </View>
       </View>
 
-      {/* Quick Action Contact Channels */}
+      {/* New Support Ticket Action */}
       <View style={[styles.channelsContainer, { backgroundColor: theme.card }]}>
         <TouchableOpacity
-          style={[styles.channelCard, { backgroundColor: theme.surfaceSecondary }]}
-          onPress={() => handleOpenContact('whatsapp')}
-          activeOpacity={0.8}
-        >
-          <View style={[styles.channelIcon, { backgroundColor: '#DCFCE7' }]}>
-            <MessageSquare size={20} color="#16A34A" />
-          </View>
-          <Text style={[styles.channelText, { color: theme.text }]}>واتساب</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.channelCard, { backgroundColor: theme.surfaceSecondary }]}
-          onPress={() => handleOpenContact('phone')}
-          activeOpacity={0.8}
-        >
-          <View style={[styles.channelIcon, { backgroundColor: '#DBEAFE' }]}>
-            <Phone size={20} color="#2563EB" />
-          </View>
-          <Text style={[styles.channelText, { color: theme.text }]}>اتصال مباشر</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.channelCard, { backgroundColor: theme.surfaceSecondary }]}
-          onPress={() => handleOpenContact('email')}
-          activeOpacity={0.8}
-        >
-          <View style={[styles.channelIcon, { backgroundColor: '#FEE2E2' }]}>
-            <Mail size={20} color="#DC2626" />
-          </View>
-          <Text style={[styles.channelText, { color: theme.text }]}>البريد</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.channelCard, { backgroundColor: theme.surfaceSecondary }]}
+          style={[
+            styles.channelCard,
+            {
+              backgroundColor: theme.primaryLight,
+              flexDirection: 'row-reverse',
+              justifyContent: 'center',
+              paddingVertical: 12,
+              gap: 8,
+            },
+          ]}
           onPress={() => {
             if (!isAuthenticated) router.push('/auth/login');
             else setShowModal(true);
           }}
           activeOpacity={0.8}
         >
-          <View style={[styles.channelIcon, { backgroundColor: theme.primaryLight }]}>
-            <PlusCircle size={20} color={theme.primary} />
-          </View>
-          <Text style={[styles.channelText, { color: theme.text }]}>تذكرة جديدة</Text>
+          <PlusCircle size={20} color={theme.primary} />
+          <Text style={[styles.channelText, { color: theme.primary, fontSize: 14, fontFamily: 'Tajawal_700Bold' }]}>
+            فتح تذكرة دعم جديدة
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -410,8 +334,6 @@ export default function HelpScreen() {
                 {!loadingTickets &&
                   tickets.map((ticket, index) => {
                     const statusBadge = getStatusBadge(ticket.status, ticket.status_display);
-                    const isExpanded = expandedTicketId === ticket.id;
-                    const messages = ticketMessages[ticket.id] || [];
 
                     return (
                       <Animated.View
@@ -421,7 +343,7 @@ export default function HelpScreen() {
                       >
                         <TouchableOpacity
                           style={styles.ticketHeader}
-                          onPress={() => handleToggleTicketDetails(ticket.id)}
+                          onPress={() => router.push(`/support/${ticket.id}` as any)}
                           activeOpacity={0.8}
                         >
                           <View style={styles.ticketNumberRow}>
@@ -452,69 +374,9 @@ export default function HelpScreen() {
                                 {new Date(ticket.created_at).toLocaleDateString('ar-EG')}
                               </Text>
                             </View>
-                            {isExpanded ? (
-                              <ChevronUp size={18} color="#6B7280" />
-                            ) : (
-                              <ChevronDown size={18} color="#6B7280" />
-                            )}
+                            <ChevronLeft size={18} color="#6B7280" />
                           </View>
                         </TouchableOpacity>
-
-                        {/* Expandable Thread & Messages */}
-                        {isExpanded && (
-                          <View style={styles.ticketExpandedContent}>
-                            <View style={styles.threadDivider} />
-                            <Text style={styles.threadTitle}>محادثة التذكرة:</Text>
-
-                            {messages.length === 0 ? (
-                              <ActivityIndicator size="small" color={theme.primary} />
-                            ) : (
-                              messages.map((msg) => (
-                                <View
-                                  key={msg.id}
-                                  style={[
-                                    styles.msgBubble,
-                                    msg.sender_role === 'CUSTOMER'
-                                      ? styles.customerMsg
-                                      : styles.agentMsg,
-                                  ]}
-                                >
-                                  <Text style={styles.msgSender}>{msg.sender_name}</Text>
-                                  <Text style={styles.msgText}>{msg.message_text}</Text>
-                                </View>
-                              ))
-                            )}
-
-                            {/* Reply Input (if not closed) */}
-                            {ticket.status !== 'CLOSED' && (
-                              <View style={styles.replyRow}>
-                                <TextInput
-                                  style={[styles.replyInput, { color: theme.text, backgroundColor: theme.surfaceSecondary }]}
-                                  placeholder="اكتب ردك هنا..."
-                                  placeholderTextColor="#9CA3AF"
-                                  value={replyText}
-                                  onChangeText={setReplyText}
-                                />
-                                <TouchableOpacity
-                                  style={[
-                                    styles.sendReplyBtn,
-                                    { backgroundColor: theme.primary },
-                                    (!replyText.trim() || sendingReply) && styles.sendReplyBtnDisabled,
-                                  ]}
-                                  onPress={() => handleSendReply(ticket.id)}
-                                  disabled={!replyText.trim() || sendingReply}
-                                  activeOpacity={0.8}
-                                >
-                                  {sendingReply ? (
-                                    <ActivityIndicator size="small" color="#FFFFFF" />
-                                  ) : (
-                                    <Send size={16} color="#FFFFFF" />
-                                  )}
-                                </TouchableOpacity>
-                              </View>
-                            )}
-                          </View>
-                        )}
                       </Animated.View>
                     );
                   })}

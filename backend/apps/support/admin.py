@@ -4,7 +4,8 @@ from django.shortcuts import get_object_or_404, render
 from django.http import HttpResponseRedirect
 from django.utils.html import format_html
 from apps.support.models import SupportTicket, TicketMessage
-from apps.support.services import broadcast_ticket_message
+from apps.support.services import broadcast_ticket_message, build_support_attachment_url
+from apps.notifications.services import generate_centrifugo_connection_token
 
 
 @admin.register(SupportTicket)
@@ -55,13 +56,25 @@ class SupportTicketAdmin(admin.ModelAdmin):
             SupportTicket.objects.select_related('user', 'assigned_agent', 'order', 'order__restaurant'),
             pk=object_id
         )
-        ticket_messages = ticket.messages.select_related('sender').all()
+        ticket_messages = list(ticket.messages.select_related('sender').all())
+        for msg in ticket_messages:
+            msg.safe_attachment_url = (
+                build_support_attachment_url(msg.attachment, request=request)
+                if msg.attachment
+                else None
+            )
+
+        try:
+            centrifugo_token = generate_centrifugo_connection_token(request.user.id)
+        except Exception:
+            centrifugo_token = ''
 
         context = {
             **self.admin_site.each_context(request),
             'title': f"غرفة محادثة التذكرة: {ticket.ticket_number}",
             'ticket': ticket,
             'ticket_messages': ticket_messages,
+            'centrifugo_token': centrifugo_token,
             'opts': self.model._meta,
         }
         return render(request, 'admin/support/supportticket/ticket_chat.html', context)
@@ -117,7 +130,7 @@ class SupportTicketAdmin(admin.ModelAdmin):
 
         # 3. Broadcast real-time event to Centrifugo
         try:
-            broadcast_ticket_message(ticket_message)
+            broadcast_ticket_message(ticket_message, request=request)
         except Exception:
             pass
 

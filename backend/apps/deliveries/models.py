@@ -26,11 +26,6 @@ class DriverProfile(models.Model):
         CAR = 'CAR', 'سيارة'
         BICYCLE = 'BICYCLE', 'دراجة هوائية'
 
-    class PriorityTier(models.TextChoices):
-        GOLD = 'GOLD', 'فئة أولى / ذهبي'
-        SILVER = 'SILVER', 'فئة ثانية / فضي'
-        STANDARD = 'STANDARD', 'عادي / حر'
-
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='driver_profile')
     vehicle_type = models.CharField(max_length=20, choices=VehicleTypes.choices, default=VehicleTypes.MOTORCYCLE)
     license_plate = models.CharField(max_length=50, blank=True)
@@ -45,57 +40,10 @@ class DriverProfile(models.Model):
     rating = models.FloatField(default=5.0)
     cash_in_hand = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), help_text="المديونية الكاش المتراكمة")
     zone = models.ForeignKey('DeliveryZone', on_delete=models.SET_NULL, null=True, blank=True, related_name='drivers', verbose_name="المنطقة التشغيلية")
-    
-    # Hybrid Shift & Adherence Tracking Fields
-    adherence_rate = models.DecimalField(
-        max_digits=5,
-        decimal_places=2,
-        default=Decimal('100.00'),
-        verbose_name="نسبة الالتزام بالشفتات (%)"
-    )
-    priority_tier = models.CharField(
-        max_length=20,
-        choices=PriorityTier.choices,
-        default=PriorityTier.STANDARD,
-        verbose_name="شريحة أولوية الكابتن"
-    )
-    total_booked_shifts = models.PositiveIntegerField(
-        default=0,
-        verbose_name="إجمالي الشفتات المحجوزة"
-    )
-    attended_shifts = models.PositiveIntegerField(
-        default=0,
-        verbose_name="الشفتات الملتزم بها"
-    )
-    late_shifts = models.PositiveIntegerField(
-        default=0,
-        verbose_name="مرات التأخر"
-    )
-    absent_shifts = models.PositiveIntegerField(
-        default=0,
-        verbose_name="مرات الغياب"
-    )
-
     created_at = models.DateTimeField(auto_now_add=True)
 
-    @property
-    def completed_shifts(self):
-        return self.attended_shifts
-
-    @completed_shifts.setter
-    def completed_shifts(self, value):
-        self.attended_shifts = value
-
-    @property
-    def missed_shifts(self):
-        return self.absent_shifts
-
-    @missed_shifts.setter
-    def missed_shifts(self, value):
-        self.absent_shifts = value
-
     def __str__(self):
-        return f"كابتن: {self.user.username} ({self.get_vehicle_type_display()}) [{self.get_priority_tier_display()}]"
+        return f"كابتن: {self.user.username} ({self.get_vehicle_type_display()})"
 
 
 class PendingDriver(DriverProfile):
@@ -220,16 +168,46 @@ class DriverCashSettlement(models.Model):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_cash_settlements', verbose_name="المدير المعتمد")
     approved_at = models.DateTimeField(null=True, blank=True, verbose_name="وقت الاعتماد")
     rejection_reason = models.CharField(max_length=255, blank=True, verbose_name="سبب الرفض")
+    reference_number = models.CharField(max_length=120, blank=True, default='', verbose_name="رقم المرجع")
+    receipt_screenshot = models.ImageField(upload_to='settlement_receipts/', null=True, blank=True, verbose_name="صورة إيصال التوريد")
     notes = models.CharField(max_length=255, blank=True, verbose_name="ملاحظات / رقم السند")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ التوريد")
 
     class Meta:
         verbose_name = "سند توريد كاش"
-        verbose_name_plural = "سندات توريد الكاش للكباتن 💵"
+        verbose_name_plural = "سندات توريد الكاش للكباتن "
         ordering = ['-created_at']
 
     def __str__(self):
         return f"توريد {self.amount} ج.م من {self.driver.username} [{self.get_status_display()}] ({self.created_at.strftime('%Y-%m-%d %H:%M')})"
+
+
+class DriverPayoutRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'بانتظار المراجعة والتحويل'
+        APPROVED = 'APPROVED', 'تمت الموافقة والتحويل'
+        REJECTED = 'REJECTED', 'مرفوض (تم رد المبلغ)'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    driver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='payout_requests', verbose_name="الكابتن")
+    amount = models.DecimalField(max_digits=10, decimal_places=2, verbose_name="مبلغ السحب")
+    balance_before = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="رصيد المحفظة قبل السحب")
+    balance_after = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="رصيد المحفظة بعد السحب")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, verbose_name="حالة الطلب")
+    reference_number = models.CharField(max_length=120, blank=True, default='', verbose_name="رقم المرجع")
+    notes = models.CharField(max_length=255, blank=True, default='', verbose_name="تفاصيل الحساب / الملاحظات")
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='reviewed_payout_requests', verbose_name="المشرف المراجع")
+    reviewed_at = models.DateTimeField(null=True, blank=True, verbose_name="وقت المراجعة")
+    rejection_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب الرفض")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الطلب")
+
+    class Meta:
+        verbose_name = "طلب سحب أرباح"
+        verbose_name_plural = "طلبات سحب أرباح الكباتن 💸"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"سحب {self.amount} ج.م - {self.driver.username} [{self.get_status_display()}]"
 
 
 class DeliveryZone(models.Model):
@@ -281,126 +259,6 @@ class DeliveryZone(models.Model):
         Calculates Haversine distance in km from a given GPS point to zone center.
         """
         return haversine_distance_km(self.center_latitude, self.center_longitude, lat, lng)
-
-
-class ShiftSlot(models.Model):
-    class Status(models.TextChoices):
-        DRAFT = 'DRAFT', 'مسودة'
-        PUBLISHED = 'PUBLISHED', 'منشور'
-        ACTIVE = 'ACTIVE', 'جاري'
-        COMPLETED = 'COMPLETED', 'مكتمل'
-        CANCELLED = 'CANCELLED', 'ملغي'
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    zone = models.ForeignKey(DeliveryZone, on_delete=models.CASCADE, related_name='shifts', verbose_name="منطقة التشغيل")
-    name = models.CharField(max_length=100, verbose_name="اسم الشفت")
-    date = models.DateField(verbose_name="تاريخ الشفت")
-    start_time = models.TimeField(verbose_name="وقت البدء")
-    end_time = models.TimeField(verbose_name="وقت الانتهاء")
-    capacity = models.PositiveIntegerField(default=10, verbose_name="السعة القصوى للكباتن")
-    booked_count = models.PositiveIntegerField(default=0, verbose_name="عدد الحجوزات المؤكدة")
-    status = models.CharField(
-        max_length=20,
-        choices=Status.choices,
-        default=Status.PUBLISHED,
-        verbose_name="حالة الشفت"
-    )
-    is_active = models.BooleanField(default=True, verbose_name="نشط ومتاح للحجز")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        verbose_name = "شفت عمل / وردية"
-        verbose_name_plural = "شفتات العمل والورديات ⏰"
-        ordering = ['date', 'start_time']
-
-    def __str__(self):
-        return f"{self.name} - {self.zone.name} ({self.date} {self.start_time.strftime('%H:%M')}-{self.end_time.strftime('%H:%M')})"
-
-    @property
-    def remaining_capacity(self):
-        return max(0, self.capacity - self.booked_count)
-
-    @property
-    def is_full(self):
-        return self.booked_count >= self.capacity
-
-    @property
-    def start_datetime(self):
-        dt = datetime.datetime.combine(self.date, self.start_time)
-        if settings.USE_TZ:
-            tz = timezone.get_current_timezone()
-            return timezone.make_aware(dt, tz) if not timezone.is_aware(dt) else dt
-        return dt
-
-    @property
-    def end_datetime(self):
-        end_date = self.date
-        if self.end_time <= self.start_time:
-            end_date = self.date + datetime.timedelta(days=1)
-        dt = datetime.datetime.combine(end_date, self.end_time)
-        if settings.USE_TZ:
-            tz = timezone.get_current_timezone()
-            return timezone.make_aware(dt, tz) if not timezone.is_aware(dt) else dt
-        return dt
-
-
-class DriverShiftBooking(models.Model):
-    class Status(models.TextChoices):
-        BOOKED = 'BOOKED', 'محجوز'
-        CHECKED_IN = 'CHECKED_IN', 'حاضر بالمنطقة'
-        COMPLETED = 'COMPLETED', 'مكتمل'
-        CANCELLED = 'CANCELLED', 'ملغي'
-        LATE = 'LATE', 'حاضر متأخر'
-        ABSENT = 'ABSENT', 'غائب'
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    driver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='shift_bookings', verbose_name="الكابتن")
-    shift = models.ForeignKey(ShiftSlot, on_delete=models.CASCADE, related_name='bookings', verbose_name="الشفت")
-    status = models.CharField(
-        max_length=20,
-        choices=Status.choices,
-        default=Status.BOOKED,
-        verbose_name="حالة الحجز"
-    )
-    check_in_time = models.DateTimeField(null=True, blank=True, verbose_name="وقت تسجيل الحضور")
-    check_out_time = models.DateTimeField(null=True, blank=True, verbose_name="وقت تسجيل الانصراف")
-    check_in_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True, verbose_name="خط عرض الحضور")
-    check_in_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True, verbose_name="خط طول الحضور")
-    check_in_distance_km = models.FloatField(null=True, blank=True, verbose_name="المسافة من مركز الزون (كم)")
-    is_geofence_verified = models.BooleanField(default=False, verbose_name="تم التحقق الجغرافي داخل النطاق")
-    notes = models.CharField(max_length=255, blank=True, verbose_name="ملاحظات")
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الحجز")
-
-    class Meta:
-        verbose_name = "حجز شفت كابتن"
-        verbose_name_plural = "حجوزات شفتات الكباتن 📋"
-        ordering = ['-created_at']
-        constraints = [
-            models.UniqueConstraint(
-                fields=['driver', 'shift'],
-                condition=models.Q(status__in=['BOOKED', 'CHECKED_IN', 'COMPLETED', 'LATE']),
-                name='unique_active_driver_shift_booking'
-            )
-        ]
-
-    def __str__(self):
-        return f"حجز {self.driver.username} - {self.shift.name} [{self.get_status_display()}]"
-
-    @property
-    def booking_status(self):
-        return self.status
-
-    @booking_status.setter
-    def booking_status(self, value):
-        self.status = value
-
-    @property
-    def attendance_status(self):
-        return self.status
-
-    @attendance_status.setter
-    def attendance_status(self, value):
-        self.status = value
 
 
 class SupervisorActionLog(models.Model):
@@ -461,7 +319,7 @@ class ShiftSettlement(models.Model):
 
     class Meta:
         verbose_name = "تسوية شفت كاش للمتجر"
-        verbose_name_plural = "تسويات شفتات الكاش للمتاجر 💵"
+        verbose_name_plural = "تسويات شفتات الكاش للمتاجر "
         ordering = ['-created_at']
 
     @property

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from apps.support.models import SupportTicket, TicketMessage
-from apps.support.services import broadcast_ticket_message
+from apps.support.services import broadcast_ticket_message, broadcast_ticket_event, build_support_attachment_url
 
 class TicketMessageSerializer(serializers.ModelSerializer):
     sender_name = serializers.SerializerMethodField()
@@ -30,10 +30,10 @@ class TicketMessageSerializer(serializers.ModelSerializer):
             validated_data['is_internal_note'] = False
 
         message = super().create(validated_data)
-        
+
         # Broadcast via Centrifugo
-        broadcast_ticket_message(message)
-        
+        broadcast_ticket_message(message, request=self.context.get('request'))
+
         # Update ticket status if user responded
         ticket = message.ticket
         if user == ticket.user and ticket.status in [SupportTicket.Status.WAITING_USER, SupportTicket.Status.RESOLVED]:
@@ -42,8 +42,17 @@ class TicketMessageSerializer(serializers.ModelSerializer):
         elif user.is_staff and ticket.status == SupportTicket.Status.OPEN:
             ticket.status = SupportTicket.Status.IN_PROGRESS
             ticket.save(update_fields=['status', 'updated_at'])
-            
+
         return message
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.attachment:
+            data['attachment'] = build_support_attachment_url(
+                instance.attachment,
+                request=self.context.get('request'),
+            )
+        return data
 
 
 class SupportTicketListSerializer(serializers.ModelSerializer):
@@ -146,6 +155,8 @@ class SupportTicketCreateSerializer(serializers.ModelSerializer):
             message_text=initial_message,
             attachment=attachment
         )
-        broadcast_ticket_message(msg)
+        request = self.context.get('request')
+        broadcast_ticket_event(ticket, 'ticket_created', request=request)
+        broadcast_ticket_message(msg, request=request)
 
         return ticket

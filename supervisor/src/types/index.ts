@@ -159,15 +159,39 @@ export interface LiveOrderItem {
 
 export interface SettlementRecord {
   id: string;
+  driver_id?: string;
   driver_name: string;
   driver_phone: string;
   supervisor_name: string;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
   amount: number;
   balance_before: number;
   balance_after: number;
+  reference_number?: string;
+  receipt_screenshot_url?: string | null;
+  rejection_reason?: string;
   notes: string;
   status?: 'APPROVED' | 'PENDING_APPROVAL' | 'REJECTED' | string;
   status_display?: string;
+  created_at: string;
+}
+
+export interface PayoutRequestRecord {
+  id: string;
+  driver_id: string;
+  driver_name: string;
+  driver_phone: string;
+  amount: number;
+  balance_before: number;
+  balance_after: number;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
+  status_display: string;
+  reference_number: string;
+  notes: string;
+  rejection_reason?: string;
+  reviewed_by_name?: string | null;
+  reviewed_at?: string | null;
   created_at: string;
 }
 
@@ -175,7 +199,10 @@ export interface CashReconciliationData {
   cod_max_ceiling: number;
   supervisor_max_settlement_limit?: number;
   pending_approvals_count?: number;
+  pending_payouts_count?: number;
+  pending_payouts_amount?: number;
   total_market_cash: number;
+  total_wallet_balances?: number;
   over_limit_count: number;
   total_drivers_count: number;
   drivers: Array<{
@@ -189,6 +216,9 @@ export interface CashReconciliationData {
     is_busy: boolean;
     vehicle_type: string;
     cash_in_hand: number;
+    wallet_balance?: number;
+    pending_deposits_count?: number;
+    pending_payouts_count?: number;
     cod_max_ceiling: number;
     is_over_limit: boolean;
     limit_percent: number;
@@ -199,6 +229,7 @@ export interface CashReconciliationData {
     } | null;
   }>;
   recent_settlements: SettlementRecord[];
+  payout_requests?: PayoutRequestRecord[];
 }
 
 export interface DriverRosterItem {
@@ -269,6 +300,8 @@ export interface PendingApprovalItem {
   amount: number;
   balance_before: number;
   balance_after: number;
+  reference_number?: string;
+  receipt_screenshot_url?: string | null;
   notes: string;
   created_at: string;
 }

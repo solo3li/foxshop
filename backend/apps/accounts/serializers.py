@@ -11,6 +11,28 @@ class UserSerializer(serializers.ModelSerializer):
         fields = ['id', 'username', 'first_name', 'last_name', 'email', 'phone_number', 'role', 'avatar']
         read_only_fields = ['id', 'role']
 
+    def validate_username(self, value):
+        clean = (value or '').strip()
+        if not clean:
+            raise serializers.ValidationError('اسم المستخدم مطلوب.')
+        qs = User.objects.filter(username__iexact=clean)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('اسم المستخدم مستخدم بالفعل، يرجى اختيار اسم آخر.')
+        return clean
+
+    def validate_phone_number(self, value):
+        clean = (value or '').strip()
+        if not clean:
+            return None
+        qs = User.objects.filter(phone_number=clean)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('رقم الجوال مسجل لحساب آخر.')
+        return clean
+
     def to_representation(self, instance):
         ret = super().to_representation(instance)
         ret['avatar'] = build_imgproxy_url(ret.get('avatar'), request=self.context.get('request'), width=300, height=300, quality=75)
@@ -300,3 +322,17 @@ class PartnerRegisterSerializer(serializers.Serializer):
                 'restaurant': restaurant,
                 'zone': matched_zone,
             }
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    old_password = serializers.CharField(write_only=True, required=True)
+    new_password = serializers.CharField(write_only=True, required=True, min_length=6)
+    confirm_password = serializers.CharField(write_only=True, required=True)
+
+    def validate(self, attrs):
+        user = self.context['request'].user
+        if not user.check_password(attrs.get('old_password', '')):
+            raise serializers.ValidationError({'old_password': 'كلمة المرور الحالية غير صحيحة.'})
+        if attrs.get('new_password') != attrs.get('confirm_password'):
+            raise serializers.ValidationError({'confirm_password': 'كلمة المرور الجديدة وتأكيدها غير متطابقتين.'})
+        return attrs

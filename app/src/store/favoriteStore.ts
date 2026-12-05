@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { Platform } from 'react-native';
 import { Restaurant, FoodItem } from '../types/models';
 import { storage } from '../services/storage';
 
@@ -18,16 +19,29 @@ interface FavoriteState {
 const STORAGE_KEY_RESTAURANTS = 'foxshop_favorite_restaurants';
 const STORAGE_KEY_ITEMS = 'foxshop_favorite_items';
 
+function readInitialArray<T>(key: string): T[] {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+  }
+  return [];
+}
+
 export const useFavoriteStore = create<FavoriteState>((set, get) => ({
-  restaurants: [],
-  items: [],
-  isLoaded: false,
+  restaurants: readInitialArray<Restaurant>(STORAGE_KEY_RESTAURANTS),
+  items: readInitialArray<FoodItem>(STORAGE_KEY_ITEMS),
+  isLoaded: Platform.OS === 'web',
 
   loadFavorites: async () => {
     try {
       const storedRes = await storage.getItem(STORAGE_KEY_RESTAURANTS);
       const storedItems = await storage.getItem(STORAGE_KEY_ITEMS);
-      
+
       const restaurants = storedRes ? JSON.parse(storedRes) : [];
       const items = storedItems ? JSON.parse(storedItems) : [];
 
@@ -43,10 +57,11 @@ export const useFavoriteStore = create<FavoriteState>((set, get) => ({
   },
 
   toggleRestaurant: async (restaurant: Restaurant) => {
+    const targetId = String(restaurant.id);
     const current = get().restaurants;
-    const exists = current.some((r) => r.id === restaurant.id);
+    const exists = current.some((r) => String(r.id) === targetId);
     const updated = exists
-      ? current.filter((r) => r.id !== restaurant.id)
+      ? current.filter((r) => String(r.id) !== targetId)
       : [...current, restaurant];
 
     set({ restaurants: updated });
@@ -55,20 +70,23 @@ export const useFavoriteStore = create<FavoriteState>((set, get) => ({
   },
 
   isRestaurantFavorite: (id: string) => {
-    return get().restaurants.some((r) => r.id === id);
+    const targetId = String(id);
+    return get().restaurants.some((r) => String(r.id) === targetId);
   },
 
   removeRestaurant: async (id: string) => {
-    const updated = get().restaurants.filter((r) => r.id !== id);
+    const targetId = String(id);
+    const updated = get().restaurants.filter((r) => String(r.id) !== targetId);
     set({ restaurants: updated });
     await storage.setItem(STORAGE_KEY_RESTAURANTS, JSON.stringify(updated));
   },
 
   toggleItem: async (item: FoodItem) => {
+    const targetId = String(item.id);
     const current = get().items;
-    const exists = current.some((i) => i.id === item.id);
+    const exists = current.some((i) => String(i.id) === targetId);
     const updated = exists
-      ? current.filter((i) => i.id !== item.id)
+      ? current.filter((i) => String(i.id) !== targetId)
       : [...current, item];
 
     set({ items: updated });
@@ -77,11 +95,13 @@ export const useFavoriteStore = create<FavoriteState>((set, get) => ({
   },
 
   isItemFavorite: (id: string) => {
-    return get().items.some((i) => i.id === id);
+    const targetId = String(id);
+    return get().items.some((i) => String(i.id) === targetId);
   },
 
   removeItem: async (id: string) => {
-    const updated = get().items.filter((i) => i.id !== id);
+    const targetId = String(id);
+    const updated = get().items.filter((i) => String(i.id) !== targetId);
     set({ items: updated });
     await storage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(updated));
   },

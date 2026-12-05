@@ -1,0 +1,732 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Headphones,
+  Search,
+  Send,
+  Paperclip,
+  Mic,
+  Square,
+  Play,
+  Pause,
+  Trash2,
+  X,
+  FileText,
+  Download,
+  RefreshCw,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  User,
+  Bike,
+  Store,
+} from 'lucide-react';
+import { api, API_BASE_URL } from '../api/client';
+import { centrifugo } from '../api/centrifugo';
+import type { User as UserType } from '../types';
+
+interface TicketMessage {
+  id: string;
+  ticket: string;
+  sender: string;
+  sender_name: string;
+  sender_role: string;
+  message_text: string;
+  attachment?: string | null;
+  attachment_type?: 'image' | 'audio' | 'video' | 'file' | null;
+  is_internal_note: boolean;
+  created_at: string;
+}
+
+interface SupportTicket {
+  id: string;
+  ticket_number: string;
+  user: string;
+  user_name: string;
+  user_role: string;
+  order?: string | null;
+  order_number?: string | null;
+  category: string;
+  category_display: string;
+  priority: string;
+  priority_display: string;
+  status: 'OPEN' | 'IN_PROGRESS' | 'WAITING_USER' | 'RESOLVED' | 'CLOSED';
+  status_display: string;
+  subject: string;
+  created_at: string;
+  updated_at: string;
+  messages?: TicketMessage[];
+}
+
+interface SupportDeskProps {
+  currentUser: UserType | null;
+  onOpenTicketsCountChange?: (count: number) => void;
+}
+
+const normalizeMediaUrl = (url?: string | null) => {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:') || url.startsWith('data:')) {
+    return url;
+  }
+  const base = API_BASE_URL.replace(/\/+$/, '');
+  return `${base}${url.startsWith('/') ? url : `/${url}`}`;
+};
+
+const playChime = () => {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+  } catch {
+    // ignore autoplay restriction
+  }
+};
+
+const MediaAttachment: React.FC<{ attachment: string; type?: string | null; isMine: boolean }> = ({
+  attachment,
+  type,
+  isMine,
+}) => {
+  const url = normalizeMediaUrl(attachment);
+  const lower = attachment.toLowerCase();
+  const isAudio = type === 'audio' || /\.(webm|weba|mp3|ogg|wav|m4a)$/.test(lower) || lower.includes('voice_');
+  const isVideo = type === 'video' || /\.(mp4|mov|mkv)$/.test(lower);
+  const isImage = !isAudio && !isVideo && (type === 'image' || /\.(png|jpg|jpeg|gif|webp|svg)$/.test(lower));
+
+  if (isAudio) {
+    return <audio controls src={url} className="mt-2 max-w-[260px] h-9" />;
+  }
+  if (isVideo) {
+    return <video controls src={url} className="mt-2 max-h-52 rounded-xl w-full bg-black" />;
+  }
+  if (isImage) {
+    return (
+      <a href={url} target="_blank" rel="noreferrer" className="block mt-2">
+        <img src={url} alt="مرفق" className="max-h-52 rounded-xl object-cover" />
+      </a>
+    );
+  }
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className={`mt-2 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold ${
+        isMine ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+      }`}
+    >
+      <FileText className="w-4 h-4 shrink-0" />
+      <span className="truncate flex-1">{attachment.split('/').pop() || 'مستند مرفق'}</span>
+      <Download className="w-3.5 h-3.5 shrink-0" />
+    </a>
+  );
+};
+
+export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTicketsCountChange }) => {
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [activeTicket, setActiveTicket] = useState<SupportTicket | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<'ALL' | 'CUSTOMER' | 'DRIVER' | 'MERCHANT'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('OPEN');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [messageText, setMessageText] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
+  // Voice recording + pre-send preview
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordedAudioFile, setRecordedAudioFile] = useState<File | null>(null);
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [recordedDuration, setRecordedDuration] = useState(0);
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<any>(null);
+  const recordedSecondsRef = useRef(0);
+  const isCancelledRef = useRef(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const fetchTickets = async () => {
+    setIsLoading(true);
+    const res = await api.getSupportTickets();
+    setIsLoading(false);
+    if (res.data) {
+      setTickets(res.data);
+      const openCount = res.data.filter((t) => t.status !== 'CLOSED' && t.status !== 'RESOLVED').length;
+      onOpenTicketsCountChange?.(openCount);
+    }
+  };
+
+  const selectTicket = async (ticket: SupportTicket) => {
+    setActiveTicket(ticket);
+    const res = await api.getSupportTicketDetail(ticket.id);
+    if (res.data) {
+      setActiveTicket(res.data);
+    }
+  };
+
+  useEffect(() => {
+    fetchTickets();
+  }, []);
+
+  // Subscribe to global support inbox via Centrifugo (Redis engine)
+  useEffect(() => {
+    centrifugo.connect();
+    const unsubInbox = centrifugo.subscribe('support:inbox', (data) => {
+      if (data?.sender_id && data.sender_id !== currentUser?.id) {
+        playChime();
+      }
+      fetchTickets();
+    });
+    return () => {
+      unsubInbox();
+    };
+  }, [currentUser?.id]);
+
+  // Subscribe to active ticket channel
+  useEffect(() => {
+    const ticketId = activeTicket?.id;
+    if (!ticketId) return;
+    centrifugo.connect();
+    const unsubTicket = centrifugo.subscribe(`support:ticket_${ticketId}`, (data) => {
+      if (data?.event === 'ticket_status_changed' && data?.ticket_id === ticketId) {
+        setActiveTicket((prev) =>
+          prev && prev.id === ticketId
+            ? { ...prev, status: data.status, status_display: data.status_display || prev.status_display }
+            : prev
+        );
+        return;
+      }
+      if (data?.message_id && data?.ticket_id === ticketId) {
+        const incoming: TicketMessage = {
+          id: data.message_id,
+          ticket: data.ticket_id,
+          sender: data.sender_id,
+          sender_name: data.sender_name || 'مستخدم',
+          sender_role: data.sender_role || 'USER',
+          message_text: data.message_text || '',
+          attachment: data.attachment || null,
+          attachment_type: data.attachment_type || null,
+          is_internal_note: !!data.is_internal_note,
+          created_at: data.created_at || new Date().toISOString(),
+        };
+        setActiveTicket((prev) => {
+          if (!prev || prev.id !== ticketId) return prev;
+          const msgs = prev.messages || [];
+          if (msgs.some((m) => m.id === incoming.id)) return prev;
+          return { ...prev, messages: [...msgs, incoming] };
+        });
+      }
+    });
+    return () => {
+      unsubTicket();
+    };
+  }, [activeTicket?.id]);
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [activeTicket?.messages?.length]);
+
+  const clearAudioPreview = () => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+    if (recordedAudioUrl) {
+      URL.revokeObjectURL(recordedAudioUrl);
+    }
+    setRecordedAudioUrl(null);
+    setRecordedAudioFile(null);
+    setRecordedDuration(0);
+    setIsPreviewPlaying(false);
+  };
+
+  const handleSend = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!activeTicket || isSending) return;
+    if (!messageText.trim() && !selectedFile) return;
+
+    setIsSending(true);
+    let payload: FormData | { message_text: string };
+    if (selectedFile) {
+      const fd = new FormData();
+      fd.append('message_text', messageText.trim());
+      fd.append('attachment', selectedFile);
+      payload = fd;
+    } else {
+      payload = { message_text: messageText.trim() };
+    }
+
+    setMessageText('');
+    setSelectedFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+
+    const res = await api.sendSupportMessage(activeTicket.id, payload);
+    setIsSending(false);
+    if (res.data) {
+      setActiveTicket((prev) => {
+        if (!prev || prev.id !== activeTicket.id) return prev;
+        const msgs = prev.messages || [];
+        if (msgs.some((m) => m.id === res.data.id)) return prev;
+        return { ...prev, messages: [...msgs, res.data] };
+      });
+    }
+  };
+
+  const startRecording = async () => {
+    clearAudioPreview();
+    isCancelledRef.current = false;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      mediaRecorderRef.current = mr;
+      audioChunksRef.current = [];
+      mr.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      mr.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (isCancelledRef.current || audioChunksRef.current.length === 0) return;
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const file = new File([blob], `voice_note_${Date.now()}.webm`, { type: 'audio/webm' });
+        setRecordedAudioFile(file);
+        setRecordedAudioUrl(URL.createObjectURL(blob));
+        setRecordedDuration(Math.max(1, recordedSecondsRef.current));
+      };
+      mr.start();
+      setIsRecording(true);
+      recordedSecondsRef.current = 0;
+      setRecordingSeconds(0);
+      recordingTimerRef.current = setInterval(() => {
+        recordedSecondsRef.current += 1;
+        setRecordingSeconds(recordedSecondsRef.current);
+      }, 1000);
+    } catch {
+      alert('تعذر الوصول للميكروفون');
+    }
+  };
+
+  const stopForPreview = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      isCancelledRef.current = false;
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      clearInterval(recordingTimerRef.current);
+    }
+  };
+
+  const cancelRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      isCancelledRef.current = true;
+      mediaRecorderRef.current.stream?.getTracks().forEach((t) => t.stop());
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+      clearInterval(recordingTimerRef.current);
+    }
+  };
+
+  const togglePreviewPlayback = () => {
+    if (!recordedAudioUrl) return;
+    if (!previewAudioRef.current) {
+      const audio = new Audio(recordedAudioUrl);
+      previewAudioRef.current = audio;
+      audio.onended = () => setIsPreviewPlaying(false);
+    }
+    if (isPreviewPlaying) {
+      previewAudioRef.current.pause();
+      setIsPreviewPlaying(false);
+    } else {
+      previewAudioRef.current.play().then(() => setIsPreviewPlaying(true)).catch(() => setIsPreviewPlaying(false));
+    }
+  };
+
+  const sendRecordedAudio = async () => {
+    if (!activeTicket || !recordedAudioFile || isSending) return;
+    const file = recordedAudioFile;
+    clearAudioPreview();
+    setIsSending(true);
+    const fd = new FormData();
+    fd.append('message_text', 'تسجيل صوتي 🎙️');
+    fd.append('attachment', file);
+    const res = await api.sendSupportMessage(activeTicket.id, fd);
+    setIsSending(false);
+    if (res.data) {
+      setActiveTicket((prev) => {
+        if (!prev || prev.id !== activeTicket.id) return prev;
+        const msgs = prev.messages || [];
+        if (msgs.some((m) => m.id === res.data.id)) return prev;
+        return { ...prev, messages: [...msgs, res.data] };
+      });
+    }
+  };
+
+  const handleStatusChange = async (newStatus: 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED') => {
+    if (!activeTicket) return;
+    const res = await api.updateSupportTicketStatus(activeTicket.id, newStatus);
+    if (res.data) {
+      setActiveTicket(res.data);
+      fetchTickets();
+    }
+  };
+
+  const filteredTickets = tickets.filter((t) => {
+    if (roleFilter !== 'ALL' && t.user_role !== roleFilter) return false;
+    if (statusFilter === 'OPEN' && (t.status === 'CLOSED' || t.status === 'RESOLVED')) return false;
+    if (statusFilter === 'CLOSED' && t.status !== 'CLOSED' && t.status !== 'RESOLVED') return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      return (
+        t.subject.toLowerCase().includes(q) ||
+        t.ticket_number.toLowerCase().includes(q) ||
+        t.user_name.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const roleBadge = (role: string) => {
+    if (role === 'DRIVER') return { label: 'سائق', icon: Bike, cls: 'bg-sky-50 text-sky-700 border-sky-200' };
+    if (role === 'MERCHANT') return { label: 'متجر', icon: Store, cls: 'bg-purple-50 text-purple-700 border-purple-200' };
+    return { label: 'عميل', icon: User, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+  };
+
+  const fmtSec = (s: number) => `${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`;
+
+  return (
+    <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[640px]">
+      {/* Tickets List Sidebar */}
+      <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-l border-slate-200 flex flex-col bg-slate-50/50">
+        <div className="p-4 border-b border-slate-200 bg-white space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Headphones className="w-5 h-5 text-primary" />
+              <h3 className="font-black text-slate-900 text-sm">صندوق تذاكر الدعم المباشر</h3>
+            </div>
+            <button
+              onClick={fetchTickets}
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors"
+              title="تحديث"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="بحث برقم التذكرة أو الاسم..."
+              className="w-full pr-9 pl-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {([
+              { id: 'ALL', label: 'الكل' },
+              { id: 'CUSTOMER', label: 'العملاء' },
+              { id: 'DRIVER', label: 'السائقين' },
+              { id: 'MERCHANT', label: 'التجار' },
+            ] as const).map((r) => (
+              <button
+                key={r.id}
+                onClick={() => setRoleFilter(r.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                  roleFilter === r.id ? 'bg-primary text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-1.5">
+            {([
+              { id: 'OPEN', label: 'النشطة' },
+              { id: 'CLOSED', label: 'المغلقة' },
+              { id: 'ALL', label: 'الجميع' },
+            ] as const).map((s) => (
+              <button
+                key={s.id}
+                onClick={() => setStatusFilter(s.id)}
+                className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                  statusFilter === s.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[540px]">
+          {filteredTickets.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 text-xs font-bold">
+              لا توجد تذاكر مطابقة حالياً
+            </div>
+          ) : (
+            filteredTickets.map((t) => {
+              const rb = roleBadge(t.user_role);
+              const RoleIcon = rb.icon;
+              const isSelected = activeTicket?.id === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => selectTicket(t)}
+                  className={`w-full text-right p-4 transition-all focus:outline-none ${
+                    isSelected
+                      ? 'bg-rose-50/90 border-r-4 border-primary ring-1 ring-inset ring-primary/25 shadow-sm'
+                      : 'hover:bg-white/80'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`text-[11px] font-mono ${
+                          isSelected ? 'text-primary font-bold' : 'text-slate-400'
+                        }`}
+                      >
+                        #{t.ticket_number}
+                      </span>
+                      {isSelected && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-primary text-white">
+                          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                          مفتوحة الآن
+                        </span>
+                      )}
+                    </div>
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${rb.cls}`}>
+                      <RoleIcon className="w-3 h-3" />
+                      {rb.label}
+                    </span>
+                  </div>
+                  <p className={`text-xs font-black line-clamp-1 mb-1 ${isSelected ? 'text-slate-950' : 'text-slate-900'}`}>
+                    {t.subject}
+                  </p>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span className={isSelected ? 'font-bold text-slate-700' : ''}>{t.user_name}</span>
+                    <span className="font-bold text-primary">{t.status_display}</span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Chat Area */}
+      <div className="lg:col-span-8 flex flex-col bg-white">
+        {!activeTicket ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
+            <Headphones className="w-12 h-12 text-slate-300 mb-3" />
+            <p className="text-sm font-bold text-slate-600">اختر تذكرة من القائمة للبدء في الرد الفوري</p>
+            <p className="text-xs mt-1">جميع الرسائل والمرفقات الصوتية والمستندات تصل لحظياً عبر Redis و Centrifugo</p>
+          </div>
+        ) : (
+          <>
+            {/* Chat Header */}
+            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h4 className="font-black text-slate-900 text-sm">{activeTicket.subject}</h4>
+                  <span className="text-[11px] font-mono text-slate-500">#{activeTicket.ticket_number}</span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {activeTicket.user_name} • {activeTicket.category_display} •{' '}
+                  <span className="font-bold text-primary">{activeTicket.status_display}</span>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {activeTicket.status !== 'IN_PROGRESS' && activeTicket.status !== 'CLOSED' && (
+                  <button
+                    onClick={() => handleStatusChange('IN_PROGRESS')}
+                    className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-bold flex items-center gap-1"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    قيد المعالجة
+                  </button>
+                )}
+                {activeTicket.status !== 'RESOLVED' && activeTicket.status !== 'CLOSED' && (
+                  <button
+                    onClick={() => handleStatusChange('RESOLVED')}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center gap-1"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    تم الحل
+                  </button>
+                )}
+                {activeTicket.status !== 'CLOSED' && (
+                  <button
+                    onClick={() => handleStatusChange('CLOSED')}
+                    className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
+                  >
+                    إغلاق
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Messages */}
+            <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/40 max-h-[460px]">
+              {(activeTicket.messages || []).map((msg) => {
+                const isMine = msg.sender === currentUser?.id || msg.sender_role === 'ADMIN';
+                return (
+                  <div key={msg.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 shadow-sm ${
+                        isMine
+                          ? 'bg-primary text-white rounded-br-sm'
+                          : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+                      }`}
+                    >
+                      {!isMine && (
+                        <p className="text-[11px] font-bold text-primary mb-1">{msg.sender_name}</p>
+                      )}
+                      {msg.message_text && msg.message_text !== 'تسجيل صوتي 🎙️' && (
+                        <p className="text-xs leading-relaxed whitespace-pre-wrap">{msg.message_text}</p>
+                      )}
+                      {msg.attachment && (
+                        <MediaAttachment attachment={msg.attachment} type={msg.attachment_type} isMine={isMine} />
+                      )}
+                      <p className={`text-[10px] mt-1 ${isMine ? 'text-white/75' : 'text-slate-400'}`}>
+                        {new Date(msg.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* File input */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,application/pdf"
+              className="hidden"
+              onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+            />
+
+            {selectedFile && (
+              <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-700 truncate">مرفق جاهز: {selectedFile.name}</span>
+                <button
+                  onClick={() => {
+                    setSelectedFile(null);
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  }}
+                  className="text-slate-400 hover:text-rose-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {/* Recording Bar */}
+            {isRecording && (
+              <div className="p-3 border-t border-slate-200 bg-rose-50/50 flex items-center justify-between">
+                <button onClick={cancelRecording} className="p-2 rounded-full bg-white text-rose-600 shadow-sm">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+                <div className="flex items-center gap-2 text-rose-600 text-xs font-bold">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                  <span>جاري التسجيل: {fmtSec(recordingSeconds)}</span>
+                </div>
+                <button onClick={stopForPreview} className="p-2 rounded-full bg-primary text-white shadow-sm">
+                  <Square className="w-4 h-4 fill-current" />
+                </button>
+              </div>
+            )}
+
+            {/* Pre-send Audio Preview */}
+            {!isRecording && recordedAudioUrl && activeTicket.status !== 'CLOSED' && (
+              <div className="p-3 border-t border-slate-200 bg-slate-50 flex items-center gap-3">
+                <button onClick={clearAudioPreview} className="p-2 rounded-full bg-white text-rose-600 shadow-sm">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+                <div className="flex-1 flex items-center gap-3 bg-white border border-slate-200 rounded-full px-3 py-1.5">
+                  <button
+                    onClick={togglePreviewPlayback}
+                    className="w-7 h-7 rounded-full bg-primary text-white flex items-center justify-center"
+                  >
+                    {isPreviewPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  </button>
+                  <span className="text-xs font-bold text-slate-600">تسجيل صوتي جاهز ({fmtSec(recordedDuration)})</span>
+                </div>
+                <button
+                  onClick={sendRecordedAudio}
+                  disabled={isSending}
+                  className="p-2.5 rounded-full bg-primary text-white shadow-sm disabled:opacity-50"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {/* Footer Input */}
+            {activeTicket.status === 'CLOSED' ? (
+              <div className="p-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                <AlertCircle className="w-4 h-4" />
+                <span>هذه التذكرة مغلقة</span>
+              </div>
+            ) : (
+              !isRecording &&
+              !recordedAudioUrl && (
+                <form onSubmit={handleSend} className="p-3 border-t border-slate-200 flex items-center gap-2 bg-white">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600"
+                    title="إرفاق ملف أو صورة أو فيديو"
+                  >
+                    <Paperclip className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={startRecording}
+                    className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-primary"
+                    title="تسجيل رسالة صوتية"
+                  >
+                    <Mic className="w-4 h-4" />
+                  </button>
+                  <input
+                    type="text"
+                    value={messageText}
+                    onChange={(e) => setMessageText(e.target.value)}
+                    placeholder="اكتب ردك الفوري..."
+                    className="flex-1 px-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSending || (!messageText.trim() && !selectedFile)}
+                    className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>إرسال</span>
+                  </button>
+                </form>
+              )
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

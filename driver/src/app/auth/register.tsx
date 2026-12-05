@@ -71,7 +71,7 @@ export default function DriverRegisterScreen() {
         {/* Header */}
         <View style={styles.header}>
           <Text style={[styles.title, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-            انضم إلى كباتن FoxShop
+            انضم إلى كباتن Hatly
           </Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
             سجل بياناتك وابدأ في تحقيق دخل مميز مع مرونة كاملة في ساعات العمل

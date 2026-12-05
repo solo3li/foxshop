@@ -1,9 +1,32 @@
 import logging
 from apps.notifications.services import publish_centrifugo_event
+from core.image_utils import _is_https_request
 
 logger = logging.getLogger(__name__)
 
-def broadcast_ticket_message(ticket_message):
+
+def build_support_attachment_url(attachment, request=None):
+    """Return an HTTPS-safe attachment URL routed through the Django support media proxy."""
+    if not attachment:
+        return None
+    name = getattr(attachment, 'name', '') or ''
+    if not name:
+        return getattr(attachment, 'url', None)
+
+    clean_key = name.lstrip('/')
+    if request is not None:
+        try:
+            host = request.get_host()
+            if host.endswith(':8100'):
+                host = host[:-5] + ':8180'
+            scheme = 'https' if _is_https_request(request) else 'http'
+            return f"{scheme}://{host}/api/v1/support/media/{clean_key}"
+        except Exception:
+            pass
+    return f"/api/v1/support/media/{clean_key}"
+
+
+def broadcast_ticket_message(ticket_message, request=None):
     """
     Broadcasts a new ticket chat message to Centrifugo channel support:ticket_{id}.
     If it's an internal note, it is only broadcast to internal support staff channel.
@@ -19,7 +42,8 @@ def broadcast_ticket_message(ticket_message):
         'sender_name': sender.get_full_name() or sender.username,
         'sender_role': getattr(sender, 'role', 'USER'),
         'message_text': ticket_message.message_text,
-        'attachment': ticket_message.attachment.url if ticket_message.attachment else None,
+        'attachment': build_support_attachment_url(ticket_message.attachment, request=request),
+        'attachment_type': getattr(ticket_message, 'attachment_type', None),
         'is_internal_note': ticket_message.is_internal_note,
         'created_at': ticket_message.created_at.isoformat() if ticket_message.created_at else None,
     }
@@ -32,7 +56,32 @@ def broadcast_ticket_message(ticket_message):
         # Public message on ticket channel
         channel = f"support:ticket_{ticket.id}"
         publish_centrifugo_event(channel, "new_message", data)
-        # Also notify general support channel for staff monitoring
+        # Notify the ticket owner across their apps (list/badge updates)
+        publish_centrifugo_event(f"support:user_{ticket.user_id}", "new_message", data)
+        # Also notify general support channel for staff/supervisor monitoring
         publish_centrifugo_event("support:inbox", "new_message", data)
 
+    return True
+
+
+def broadcast_ticket_event(ticket, event_type, request=None):
+    """Broadcast ticket creation or status changes to ticket, user, and inbox channels."""
+    data = {
+        'ticket_id': str(ticket.id),
+        'ticket_number': ticket.ticket_number,
+        'subject': ticket.subject,
+        'category': ticket.category,
+        'category_display': ticket.get_category_display(),
+        'status': ticket.status,
+        'status_display': ticket.get_status_display(),
+        'user_id': str(ticket.user_id),
+        'user_name': ticket.user.get_full_name() or ticket.user.username,
+        'user_role': ticket.user_role,
+        'updated_at': ticket.updated_at.isoformat() if ticket.updated_at else None,
+        'created_at': ticket.created_at.isoformat() if ticket.created_at else None,
+    }
+
+    publish_centrifugo_event(f"support:ticket_{ticket.id}", event_type, data)
+    publish_centrifugo_event(f"support:user_{ticket.user_id}", event_type, data)
+    publish_centrifugo_event("support:inbox", event_type, data)
     return True

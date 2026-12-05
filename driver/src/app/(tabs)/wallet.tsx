@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,10 +10,14 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  Platform,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { useTripStore } from '../../store/tripStore';
 import { useThemeStore } from '../../store/themeStore';
+import { useWalletStore } from '../../store/walletStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
 import { api } from '../../services/api';
 import {
@@ -36,19 +40,20 @@ import {
   Store,
   KeyRound,
   ShieldCheck,
+  ArrowRight,
+  Camera,
 } from 'lucide-react-native';
 
-interface TransactionItem {
-  id: string;
-  type: 'EARNING' | 'PAYOUT' | 'COD_DEPOSIT';
-  title: string;
-  subtitle: string;
-  amount: number;
-  date: string;
-  status: 'COMPLETED' | 'PENDING' | 'REJECTED';
+function showAlert(title: string, message: string) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.alert(`${title}\n${message}`);
+  } else {
+    Alert.alert(title, message);
+  }
 }
 
 export default function DriverWalletScreen() {
+  const router = useRouter();
   const { colors } = useThemeStore();
   const { analytics, fetchAnalytics } = useTripStore();
   const [refreshing, setRefreshing] = useState(false);
@@ -70,81 +75,21 @@ export default function DriverWalletScreen() {
   const [payoutMethod, setPayoutMethod] = useState<'INSTAPAY' | 'VODAFONE_CASH' | 'BANK'>('INSTAPAY');
   const [payoutIdentifier, setPayoutIdentifier] = useState('');
   const [payoutAmount, setPayoutAmount] = useState('');
+  const [payoutError, setPayoutError] = useState<string | null>(null);
 
   // Settlement form
   const [settlementMethod, setSettlementMethod] = useState<'FAWRY' | 'BRANCH' | 'BANK_TRANSFER'>('FAWRY');
   const [settlementReference, setSettlementReference] = useState('');
   const [settlementAmount, setSettlementAmount] = useState('');
+  const [receiptFile, setReceiptFile] = useState<any>(null);
+  const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
+  const [settlementError, setSettlementError] = useState<string | null>(null);
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
 
   // History Tab Filter
   const [historyTab, setHistoryTab] = useState<'ALL' | 'EARNINGS' | 'PAYOUTS' | 'COD'>('ALL');
 
-  // Transactions ledger fetched from backend API
-  const [transactions, setTransactions] = useState<TransactionItem[]>([]);
-  const [isLoadingTransactions, setIsLoadingTransactions] = useState(false);
-
-  const fetchTransactions = async () => {
-    setIsLoadingTransactions(true);
-    const res = await api.get<{
-      balance?: string;
-      currency?: string;
-      transactions?: Array<{
-        id: string;
-        amount: string | number;
-        transaction_type: string;
-        type_display?: string;
-        reference_id?: string;
-        description?: string;
-        created_at: string;
-      }>;
-      settlements?: Array<{
-        id: string;
-        amount: string | number;
-        status: string;
-        notes?: string;
-        created_at: string;
-      }>;
-    }>('/api/v1/driver/wallet/transactions/');
-
-    if (res.data) {
-      const mappedTxs: TransactionItem[] = (res.data.transactions || []).map((tx) => {
-        const amt = parseFloat(String(tx.amount)) || 0;
-        const type: TransactionItem['type'] =
-          tx.transaction_type === 'PAYOUT' && amt < 0
-            ? 'PAYOUT'
-            : tx.transaction_type === 'REFUND' || amt > 0
-            ? 'EARNING'
-            : 'PAYOUT';
-        return {
-          id: tx.id,
-          type,
-          title: tx.type_display || (amt < 0 ? 'سحب أرباح' : 'إيداع أرباح'),
-          subtitle: tx.description || tx.reference_id || '',
-          amount: amt,
-          date: tx.created_at ? new Date(tx.created_at).toLocaleString('ar-EG') : '',
-          status: 'COMPLETED',
-        };
-      });
-
-      const mappedSettlements: TransactionItem[] = (res.data.settlements || []).map((s) => ({
-        id: `settle-${s.id}`,
-        type: 'COD_DEPOSIT',
-        title: 'توريد عهدة نقدية (COD)',
-        subtitle: s.notes || `سند #${s.id.slice(0, 8)}`,
-        amount: -(parseFloat(String(s.amount)) || 0),
-        date: s.created_at ? new Date(s.created_at).toLocaleString('ar-EG') : '',
-        status:
-          s.status === 'APPROVED'
-            ? 'COMPLETED'
-            : s.status === 'REJECTED'
-            ? 'REJECTED'
-            : 'PENDING',
-      }));
-
-      setTransactions([...mappedTxs, ...mappedSettlements]);
-    }
-    setIsLoadingTransactions(false);
-  };
+  const { transactions, balance: walletBalance, isLoading: isLoadingTransactions, fetchTransactions } = useWalletStore();
 
   useEffect(() => {
     fetchAnalytics();
@@ -165,17 +110,18 @@ export default function DriverWalletScreen() {
 
   // Submit Payout Request
   const handleRequestPayout = async () => {
+    setPayoutError(null);
     const amountNum = parseFloat(payoutAmount);
     if (!payoutAmount || isNaN(amountNum) || amountNum <= 0) {
-      Alert.alert('تنبيه', 'يرجى إدخال مبلغ صحيح لسحبه');
+      setPayoutError('يرجى إدخال مبلغ صحيح لسحبه');
       return;
     }
     if (amountNum < 50) {
-      Alert.alert('تنبيه', 'الحد الأدنى لسحب الأرباح هو 50 ج.م');
+      setPayoutError('الحد الأدنى لسحب الأرباح هو 50 ج.م');
       return;
     }
     if (!payoutIdentifier.trim()) {
-      Alert.alert('تنبيه', 'يرجى إدخال تفاصيل حساب التحويل (رقم المحفظة أو عنوان InstaPay)');
+      setPayoutError('يرجى إدخال تفاصيل حساب التحويل (رقم المحفظة أو عنوان InstaPay)');
       return;
     }
 
@@ -198,34 +144,42 @@ export default function DriverWalletScreen() {
       setShowPayoutModal(false);
       setPayoutAmount('');
       setPayoutIdentifier('');
+      setPayoutError(null);
       await Promise.all([fetchAnalytics(), fetchTransactions()]);
-      Alert.alert(
+      showAlert(
         'تم بنجاح',
         res.data.message || `تم رفع طلب سحب مبلغ ${amountNum} ج.م بنجاح، وسيتم إيداعها بحسابك خلال ساعتين.`
       );
     } else {
-      Alert.alert('تعذر تنفيذ طلب السحب', res.error || 'حدث خطأ أثناء إرسال طلب السحب');
+      setPayoutError(res.error || 'حدث خطأ أثناء إرسال طلب السحب');
     }
   };
 
-  // Submit COD Settlement
+  // Submit COD Settlement (requires receipt screenshot)
   const handleSettleCOD = async () => {
+    setSettlementError(null);
     const rawAmount = settlementAmount.trim() || (cashInHand > 0 ? String(cashInHand) : '');
     const amountNum = parseFloat(rawAmount);
     if (!rawAmount || isNaN(amountNum) || amountNum <= 0) {
-      Alert.alert('تنبيه', 'يرجى إدخال مبلغ صحيح للتوريد');
+      setSettlementError('يرجى إدخال مبلغ صحيح للتوريد');
       return;
     }
     if (!settlementReference.trim()) {
-      Alert.alert('تنبيه', 'يرجى إدخال رقم إيصال الدفع أو المرجع البنكي');
+      setSettlementError('يرجى إدخال رقم إيصال الدفع أو المرجع');
+      return;
+    }
+    if (!receiptFile) {
+      setSettlementError('يرجى إرفاق صورة (سكرين شوت) إيصال التوريد');
       return;
     }
 
     setIsSubmitting(true);
-    const res = await api.post('/api/v1/driver/wallet/cash-deposit/', {
-      amount: amountNum.toFixed(2),
-      reference_number: `${settlementMethod}-${settlementReference.trim()}`,
-    });
+    const formData = new FormData();
+    formData.append('amount', amountNum.toFixed(2));
+    formData.append('reference_number', `${settlementMethod}-${settlementReference.trim()}`);
+    formData.append('receipt_screenshot', receiptFile);
+
+    const res = await api.post('/api/v1/driver/wallet/cash-deposit/', formData);
 
     setIsSubmitting(false);
 
@@ -233,13 +187,17 @@ export default function DriverWalletScreen() {
       setShowSettlementModal(false);
       setSettlementReference('');
       setSettlementAmount('');
+      setReceiptFile(null);
+      setReceiptPreview(null);
+      setSettlementError(null);
+      if (receiptInputRef.current) receiptInputRef.current.value = '';
       await Promise.all([fetchAnalytics(), fetchTransactions()]);
-      Alert.alert(
+      showAlert(
         'تم استلام إيصال التوريد',
-        res.data.message || `جاري مراجعة إيصال التوريد لمبلغ ${amountNum} ج.م وسيتم تصفية العهدة فوراً.`
+        res.data.message || `تم إرسال إيصال التوريد لمبلغ ${amountNum} ج.م وبانتظار مراجعة واعتماد الإدارة.`
       );
     } else {
-      Alert.alert('تعذر تسجيل التوريد', res.error || 'حدث خطأ أثناء إرسال بيانات التوريد');
+      setSettlementError(res.error || 'حدث خطأ أثناء إرسال بيانات التوريد');
     }
   };
 
@@ -284,20 +242,9 @@ export default function DriverWalletScreen() {
       const remainingCash = res.data.remaining_cash_in_hand;
       const goodsAmount = parseFloat(settled?.total_goods_amount || '0');
 
-      const newTx: TransactionItem = {
-        id: `tx-store-settle-${Date.now()}`,
-        type: 'COD_DEPOSIT',
-        title: `تسوية شفت نقدية مع متجر ${settled?.restaurant_name || ''}`,
-        subtitle: `رقم التسوية: #${settled?.id ? settled.id.slice(0, 8) : ''} • تم إخلاء العهدة بنجاح`,
-        amount: -goodsAmount,
-        date: 'الآن',
-        status: 'COMPLETED',
-      };
-      setTransactions((prev) => [newTx, ...prev]);
+      await Promise.all([fetchAnalytics(), fetchTransactions()]);
 
-      await fetchAnalytics();
-
-      Alert.alert(
+      showAlert(
         'تم إخلاء العهدة بنجاح',
         `تم تأكيد تسليم الكاش للمتجر بمبلغ ${goodsAmount.toFixed(2)} ج.م وإخلاء عهدتك.\nالمتبقي في عهدتك: ${Number(remainingCash ?? 0).toFixed(2)} ج.م`
       );
@@ -306,7 +253,7 @@ export default function DriverWalletScreen() {
       setStoreOtpCode('');
       await fetchPendingStoreSettlements();
     } else {
-      Alert.alert('خطأ في التحقق', res.error || 'رمز OTP غير صحيح أو منتهي الصلاحية');
+      showAlert('خطأ في التحقق', res.error || 'رمز OTP غير صحيح أو منتهي الصلاحية');
     }
     setIsVerifyingStoreOtp(false);
   };
@@ -324,6 +271,14 @@ export default function DriverWalletScreen() {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, Shadows.soft, { backgroundColor: colors.card }]}>
+        <TouchableOpacity
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/settings'))}
+          activeOpacity={0.8}
+          style={[styles.backBtn, { backgroundColor: colors.surface }]}
+          accessibilityLabel="العودة للإعدادات"
+        >
+          <ArrowRight size={20} color={colors.text} />
+        </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
           المحفظة والأرباح
         </Text>
@@ -333,19 +288,19 @@ export default function DriverWalletScreen() {
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
-        {/* Earnings Hero Banner */}
+        {/* Wallet Balance & Earnings Hero Banner */}
         <View style={[styles.heroCard, Shadows.brand, { backgroundColor: colors.primary }]}>
           <Text style={[styles.heroLabel, { fontFamily: Fonts.medium }]}>
-            أرباح اليوم المكتسبة
+            رصيد المحفظة المتاح للسحب
           </Text>
           <View style={styles.heroAmountRow}>
             <Text style={[styles.heroCurrency, { fontFamily: Fonts.bold }]}>ج.م</Text>
             <Text style={[styles.heroAmount, { fontFamily: Fonts.extraBold }]}>
-              {analytics?.earnings_today || '0.00'}
+              {Number(walletBalance || 0).toFixed(2)}
             </Text>
           </View>
           <Text style={[styles.heroSub, { fontFamily: Fonts.regular }]}>
-            تم إنجاز {analytics?.trips_today_count || 0} طلبات توصيل اليوم
+            أرباح اليوم: {analytics?.earnings_today || '0.00'} ج.م • {analytics?.trips_today_count || 0} طلبات توصيل اليوم
           </Text>
 
           {/* Quick breakdown row */}
@@ -593,8 +548,10 @@ export default function DriverWalletScreen() {
               </Text>
             ) : (
               filteredTransactions.map((tx) => (
-              <View
+              <TouchableOpacity
                 key={tx.id}
+                activeOpacity={0.75}
+                onPress={() => router.push(`/wallet/transaction/${tx.id}` as any)}
                 style={[styles.transactionRow, { borderBottomColor: colors.surface }]}
               >
                 <View
@@ -675,7 +632,7 @@ export default function DriverWalletScreen() {
                     </Text>
                   </View>
                 </View>
-              </View>
+              </TouchableOpacity>
             )))}
           </View>
         </View>
@@ -703,8 +660,16 @@ export default function DriverWalletScreen() {
             </View>
 
             <Text style={[styles.modalSubtitle, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-              اختر طريقة السحب المفضلة وأدخل المبلغ المطلوب (الحد الأدنى 50 ج.م):
+              الرصيد المتاح للسحب: {Number(walletBalance || 0).toFixed(2)} ج.م — اختر طريقة السحب وأدخل المبلغ (الحد الأدنى 50 ج.م):
             </Text>
+
+            {payoutError && (
+              <View style={{ backgroundColor: colors.dangerLight, padding: 10, borderRadius: Radius.md }}>
+                <Text style={{ color: colors.danger, fontFamily: Fonts.bold, fontSize: 12, textAlign: 'right' }}>
+                  {payoutError}
+                </Text>
+              </View>
+            )}
 
             {/* Method Selector */}
             <View style={styles.methodSelectorRow}>
@@ -888,10 +853,11 @@ export default function DriverWalletScreen() {
             <View style={[styles.guideBox, { backgroundColor: colors.surface }]}>
               <Text style={[styles.guideText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
                 {settlementMethod === 'FAWRY'
-                  ? 'كود خدمة فوري لتوريد مناديب فوكس شوب: 71982. احتفظ بإيصال فوري وأدخل رقمه المرجعي بالأسفل.'
+                  ? 'كود خدمة فوري لتوريد مناديب هاتلي: 71982. احتفظ بإيصال فوري وأدخل رقمه المرجعي بالأسفل.'
                   : settlementMethod === 'BRANCH'
                   ? 'يرجى التوجه إلى مقر الإدارة الرئيسي أو أقرب فرع تشغيلي وتسليم المبلغ لمسؤول الخزينة مع استلام وصل استلام.'
-                  : 'رقم حساب شركة فوكس شوب (CIB): EG1200000001000987654321. حوّل المبلغ وأدخل رقم العملية.'}
+                  : 'رقم حساب شركة هاتلي (CIB): EG1200000001000987654321. حوّل المبلغ وأدخل رقم العملية.'}
+                {'\n'}يُخصم المبلغ من إجمالي العهدة تلقائياً، وأي فائض يُضاف لرصيد محفظتك بعد الاعتماد.
               </Text>
             </View>
 
@@ -940,6 +906,68 @@ export default function DriverWalletScreen() {
                 textAlign="right"
               />
             </View>
+
+            {/* Screenshot Upload (Mandatory) */}
+            {Platform.OS === 'web' && (
+              <input
+                ref={receiptInputRef as any}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e: any) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setReceiptFile(file);
+                    setReceiptPreview(URL.createObjectURL(file));
+                    setSettlementError(null);
+                  }
+                }}
+              />
+            )}
+
+            <View style={styles.inputGroup}>
+              <Text style={[styles.inputLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                صورة إيصال التوريد (سكرين شوت) *:
+              </Text>
+              <TouchableOpacity
+                onPress={() => Platform.OS === 'web' && receiptInputRef.current?.click()}
+                activeOpacity={0.8}
+                style={{
+                  borderWidth: 1.5,
+                  borderStyle: 'dashed',
+                  borderColor: receiptPreview ? colors.success : colors.primary,
+                  backgroundColor: colors.surface,
+                  borderRadius: Radius.lg,
+                  padding: 12,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                }}
+              >
+                {receiptPreview ? (
+                  <Image
+                    source={{ uri: receiptPreview }}
+                    style={{ width: '100%', height: 120, borderRadius: Radius.md }}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }}>
+                    <Camera size={20} color={colors.primary} />
+                    <Text style={{ color: colors.primary, fontFamily: Fonts.bold, fontSize: 13 }}>
+                      إرفاق سكرين شوت الإيصال (مطلوب)
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+
+            {settlementError && (
+              <View style={{ backgroundColor: colors.dangerLight, padding: 10, borderRadius: Radius.md }}>
+                <Text style={{ color: colors.danger, fontFamily: Fonts.bold, fontSize: 12, textAlign: 'right' }}>
+                  {settlementError}
+                </Text>
+              </View>
+            )}
 
             {/* Submit Settlement Button */}
             <TouchableOpacity
@@ -1099,7 +1127,16 @@ const styles = StyleSheet.create({
   header: {
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
-    alignItems: 'flex-end',
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: 18,

@@ -1,5 +1,5 @@
 """
-OSRM Routing Service for FoxShop Deliveries.
+OSRM Routing Service for Hatly Deliveries.
 Provides driving distance, duration, and encoded polyline route calculation on OSM road networks.
 """
 import logging

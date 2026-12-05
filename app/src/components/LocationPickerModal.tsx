@@ -39,6 +39,7 @@ interface LocationPickerModalProps {
   initialCoords?: { latitude: number; longitude: number };
   editingAddress?: Address | null;
   mandatory?: boolean;
+  embedded?: boolean;
 }
 
 let cachedGoogleKey: string | null | undefined = undefined;
@@ -113,6 +114,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   initialCoords,
   editingAddress,
   mandatory = false,
+  embedded = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
@@ -641,12 +643,11 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
   if (!visible) return null;
 
-  return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={mandatory ? () => {} : onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.modalRoot}
-      >
+  const content = (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={styles.modalRoot}
+    >
         {/* Top Header */}
         <View style={styles.topBar}>
           {step === 'details' ? (
@@ -1013,7 +1014,14 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             </TouchableOpacity>
           </ScrollView>
         )}
-      </KeyboardAvoidingView>
+    </KeyboardAvoidingView>
+  );
+
+  if (embedded) return content;
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={mandatory ? () => {} : onClose}>
+      {content}
     </Modal>
   );
 };

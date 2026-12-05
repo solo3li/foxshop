@@ -50,7 +50,6 @@ import {
 } from '../services/restaurantService';
 import { useAddressStore } from '../store/addressStore';
 import { MandatoryAddressGate } from '../components/MandatoryAddressGate';
-import { AddressSelectorModal } from '../components/AddressSelectorModal';
 import { useSearchHistoryStore } from '../store/searchHistoryStore';
 import { useCartStore } from '../store/cartStore';
 import { SearchBackSvg } from '../components/NavigationIcons';
@@ -145,7 +144,6 @@ export default function SearchScreen() {
 
   // Real area-scoped discovery state (zero dummy data)
   const [dynamicSectors, setDynamicSectors] = useState<{ code: string; shortTitle: string; searchPlaceholder?: string; iconSvg?: string }[]>([]);
-  const [showAddressModal, setShowAddressModal] = useState(false);
   const [areaStores, setAreaStores] = useState<BackendRestaurant[]>([]);
   const [areaProducts, setAreaProducts] = useState<FoodItem[]>([]);
   const [loadingAreaData, setLoadingAreaData] = useState(false);
@@ -820,7 +818,7 @@ export default function SearchScreen() {
           <TouchableOpacity
             style={styles.areaBarRow}
             activeOpacity={0.75}
-            onPress={() => setShowAddressModal(true)}
+            onPress={() => router.push('/addresses' as any)}
             accessibilityLabel="تغيير منطقة التوصيل"
           >
             <View style={styles.areaBarStart}>
@@ -1413,7 +1411,7 @@ export default function SearchScreen() {
                   <TouchableOpacity
                     style={[styles.retryBtn, { backgroundColor: theme.primary }]}
                     activeOpacity={0.85}
-                    onPress={() => setShowAddressModal(true)}
+                    onPress={() => router.push('/addresses' as any)}
                   >
                     <MapPin size={15} color="#FFFFFF" strokeWidth={2} />
                     <Text style={styles.retryBtnText}>تغيير المنطقة</Text>
@@ -1473,11 +1471,6 @@ export default function SearchScreen() {
             </View>
           )}
         </ScrollView>
-
-        <AddressSelectorModal
-          visible={showAddressModal}
-          onClose={() => setShowAddressModal(false)}
-        />
 
         {/* ── Floating Bottom Cart Summary Bar ── */}
         {totalCartItems > 0 && (

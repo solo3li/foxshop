@@ -1,4 +1,4 @@
-from rest_framework import generics, viewsets, permissions, status
+from rest_framework import generics, viewsets, permissions, status, parsers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db.models import Q, prefetch_related_objects
@@ -334,6 +334,7 @@ class CustomerRestaurantDetailView(generics.RetrieveAPIView):
 class MerchantRestaurantViewSet(viewsets.ModelViewSet):
     serializer_class = RestaurantDetailSerializer
     permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def get_queryset(self):
         # Allow merchant to manage their own restaurants (or admin to manage all)
@@ -410,16 +411,18 @@ class MerchantOperatingHoursView(APIView):
         except Restaurant.DoesNotExist:
             return Response({'error': 'المطعم غير موجود أو ليس لديك صلاحية'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Ensure all 7 days exist for this restaurant
+        # Ensure all 7 days exist for this restaurant (race-safe under concurrent mounts)
         existing_days = {h.day: h for h in OperatingHours.objects.filter(restaurant=restaurant)}
         for day_val in range(7):
             if day_val not in existing_days:
-                OperatingHours.objects.create(
+                OperatingHours.objects.get_or_create(
                     restaurant=restaurant,
                     day=day_val,
-                    opening_time='09:00:00',
-                    closing_time='23:00:00',
-                    is_closed=False
+                    defaults={
+                        'opening_time': '09:00:00',
+                        'closing_time': '23:00:00',
+                        'is_closed': False,
+                    },
                 )
 
         hours = OperatingHours.objects.filter(restaurant=restaurant).order_by('day')

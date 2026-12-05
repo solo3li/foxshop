@@ -1,7 +1,12 @@
+import mimetypes
+from django.core.files.storage import default_storage
+from django.http import FileResponse, Http404
 from rest_framework import viewsets, permissions, status, parsers
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 from apps.support.models import SupportTicket, TicketMessage
+from apps.support.services import broadcast_ticket_event
 from apps.support.serializers import (
     SupportTicketListSerializer,
     SupportTicketDetailSerializer,
@@ -15,7 +20,7 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        if user.is_staff or getattr(user, 'role', '') == 'ADMIN':
+        if user.is_staff or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR']:
             qs = SupportTicket.objects.all()
             category = self.request.query_params.get('category')
             ticket_status = self.request.query_params.get('status')
@@ -41,7 +46,7 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
         ticket = self.get_object()
 
         # Check if user has permission
-        if not (request.user == ticket.user or request.user.is_staff or getattr(request.user, 'role', '') == 'ADMIN'):
+        if not (request.user == ticket.user or request.user.is_staff or getattr(request.user, 'role', '') in ['ADMIN', 'SUPERVISOR']):
             return Response({'detail': 'غير مصرح لك بإرسال رسالة في هذه التذكرة.'}, status=status.HTTP_403_FORBIDDEN)
 
         if ticket.status == SupportTicket.Status.CLOSED:
@@ -63,13 +68,50 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'حالة التذكرة غير صحيحة.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Non-staff users can only close their own ticket
-        if not (user.is_staff or getattr(user, 'role', '') == 'ADMIN'):
+        if not (user.is_staff or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR']):
             if new_status != SupportTicket.Status.CLOSED:
                 return Response({'detail': 'يمكنك فقط إغلاق التذكرة الخاصة بك.'}, status=status.HTTP_403_FORBIDDEN)
 
         ticket.status = new_status
-        if 'assigned_agent_id' in request.data and (user.is_staff or getattr(user, 'role', '') == 'ADMIN'):
+        if 'assigned_agent_id' in request.data and (user.is_staff or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR']):
             ticket.assigned_agent_id = request.data.get('assigned_agent_id')
         ticket.save()
 
+        broadcast_ticket_event(ticket, 'ticket_status_changed', request=request)
+
         return Response(SupportTicketDetailSerializer(ticket, context={'request': request}).data)
+
+
+class SupportMediaProxyView(APIView):
+    """Stream support attachments over HTTPS API domain to avoid Mixed Content in browsers."""
+    permission_classes = [permissions.AllowAny]
+
+    AUDIO_EXT_TYPES = {
+        '.webm': 'audio/webm',
+        '.m4a': 'audio/mp4',
+        '.mp3': 'audio/mpeg',
+        '.ogg': 'audio/ogg',
+        '.wav': 'audio/wav',
+    }
+
+    def get(self, request, key):
+        clean_key = (key or '').lstrip('/')
+        if not clean_key.startswith(('support/', 'settlement_receipts/')) or '..' in clean_key:
+            raise Http404()
+        if not default_storage.exists(clean_key):
+            raise Http404()
+
+        file_obj = default_storage.open(clean_key, 'rb')
+        lower = clean_key.lower()
+        content_type = None
+        for ext, ctype in self.AUDIO_EXT_TYPES.items():
+            if lower.endswith(ext):
+                content_type = ctype
+                break
+        if not content_type:
+            content_type = mimetypes.guess_type(clean_key)[0] or 'application/octet-stream'
+
+        resp = FileResponse(file_obj, content_type=content_type)
+        resp['Cache-Control'] = 'public, max-age=86400'
+        resp['Access-Control-Allow-Origin'] = '*'
+        return resp

@@ -27,10 +27,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     setIsLoading(false);
 
     if (res.data && res.data.user) {
-      const allowedRoles = ['ADMIN', 'OPS_MANAGER', 'SUPERVISOR'];
-      if (!allowedRoles.includes(res.data.user.role)) {
+      if (res.data.user.role !== 'SUPERVISOR') {
         api.logout();
-        setError('غير مصرح لك بالدخول إلى لوحة العمليات');
+        setError('غير مصرح بالدخول. هذه اللوحة مخصصة لحسابات السوبرفايزر فقط.');
         return;
       }
       onSuccess(res.data.user);
@@ -41,7 +40,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-slate-50/90 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-150">
         <div className="flex items-center justify-between p-5 border-b border-slate-100">
           <div className="flex items-center gap-2.5">

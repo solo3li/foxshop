@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, Pressable, Image } from 'react-native';
 import { Star, Heart, Bike, MapPin, Clock } from 'lucide-react-native';
 import Animated, { FadeInUp, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { Restaurant } from '../types/models';
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useTheme } from '../hooks/use-theme';
 import { useFavoriteStore } from '../store/favoriteStore';
 import { CURRENCY } from '../constants/config';
@@ -18,6 +18,7 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
   horizontal,
   index = 0,
 }) => {
+  const router = useRouter();
   const theme = useTheme();
 
   const isFavorite = useFavoriteStore((state) => state.isRestaurantFavorite(restaurant.id));
@@ -34,33 +35,34 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
       : `توصيل: ${restaurant.deliveryFee} ${CURRENCY}`;
 
   return (
-    <Link href={`/restaurant/${restaurant.id}`} asChild>
-      <Pressable
-        style={StyleSheet.flatten([styles.card, horizontal && styles.cardHorizontal])}
-        onPressIn={() => (scale.value = withSpring(0.98))}
-        onPressOut={() => (scale.value = withSpring(1))}
-      >
-        <Animated.View entering={FadeInUp.delay(index * 120).springify()}>
-          <Animated.View
-            style={[styles.container, { backgroundColor: theme.card }, animatedStyle]}
-          >
-            <View style={styles.imageContainer}>
-              <Image source={{ uri: restaurant.image }} style={styles.image} />
+    <Pressable
+      style={StyleSheet.flatten([styles.card, horizontal && styles.cardHorizontal])}
+      onPress={() => router.push(`/restaurant/${restaurant.id}` as any)}
+      onPressIn={() => (scale.value = withSpring(0.98))}
+      onPressOut={() => (scale.value = withSpring(1))}
+    >
+      <Animated.View entering={FadeInUp.delay(index * 120).springify()}>
+        <Animated.View
+          style={[styles.container, { backgroundColor: theme.card }, animatedStyle]}
+        >
+          <View style={styles.imageContainer}>
+            <Image source={{ uri: restaurant.image }} style={styles.image} />
 
-              <Pressable
-                style={[styles.heartBtn, { backgroundColor: theme.card }]}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  toggleRestaurant(restaurant);
-                }}
-              >
-                <Heart
-                  size={16}
-                  color={isFavorite ? theme.primary : theme.textSecondary}
-                  fill={isFavorite ? theme.primary : 'none'}
-                />
-              </Pressable>
-            </View>
+            <Pressable
+              style={[styles.heartBtn, { backgroundColor: theme.card, zIndex: 10 }]}
+              onPress={(e) => {
+                e?.preventDefault?.();
+                e?.stopPropagation?.();
+                toggleRestaurant(restaurant);
+              }}
+            >
+              <Heart
+                size={16}
+                color={isFavorite ? theme.primary : theme.textSecondary}
+                fill={isFavorite ? theme.primary : 'none'}
+              />
+            </Pressable>
+          </View>
 
             <View style={styles.infoContainer}>
               {/* Header: Name and Star Rating */}
@@ -114,7 +116,6 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
           </Animated.View>
         </Animated.View>
       </Pressable>
-    </Link>
   );
 };
 

@@ -214,7 +214,7 @@ SIMPLE_JWT = {
 
 # Swagger / OpenAPI
 SPECTACULAR_SETTINGS = {
-    'TITLE': 'FoxShop Delivery API',
+    'TITLE': 'Hatly Delivery API',
     'DESCRIPTION': 'Comprehensive REST API for Customer, Merchant, and Driver applications (Talabat-like ecosystem)',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
@@ -256,30 +256,24 @@ CENTRIFUGO_API_URL = os.getenv('CENTRIFUGO_API_URL', 'http://localhost:8001/api'
 CENTRIFUGO_API_KEY = os.getenv('CENTRIFUGO_API_KEY', 'foxshop-super-secret-centrifugo-api-key-2026')
 CENTRIFUGO_HMAC_SECRET = os.getenv('CENTRIFUGO_HMAC_SECRET', 'foxshop-super-secret-centrifugo-token-key-2026')
 
-# Jazzmin Admin UI Configuration & FoxShop Branding
+# Jazzmin Admin UI Configuration & Hatly Branding
 JAZZMIN_SETTINGS = {
-    "site_title": "إدارة فوكس شوب | FoxShop Admin",
-    "site_header": "فوكس شوب",
-    "site_brand": "FoxShop 🦊",
+    "site_title": "إدارة هاتلي | Hatly Admin",
+    "site_header": "هاتلي",
+    "site_brand": "Hatly",
     "site_logo": None,
     "login_logo": None,
     "login_logo_dark": None,
     "site_logo_classes": "img-circle",
     "site_icon": None,
-    "welcome_sign": "مرحباً بك في لوحة تحكم وإدارة فوكس شوب 🦊",
-    "copyright": "FoxShop Quick Commerce Ltd © 2026",
+    "welcome_sign": "مرحباً بك في لوحة تحكم وإدارة هاتلي",
+    "copyright": "Hatly Quick Commerce Ltd © 2026",
     "search_model": ["orders.Order", "accounts.User", "restaurants.Restaurant"],
     "user_avatar": None,
     "topmenu_links": [
         {"name": "الرئيسية", "url": "admin:index", "permissions": ["auth.view_user"]},
-        {"name": "لوحة المشرف الميداني 📡", "url": "/supervisor/", "new_window": True},
-        {"name": "بوابة التجار (تاجر) 🏪", "url": "/tager/", "new_window": True},
-        {"name": "توثيق واجهات API 📋", "url": "/api/docs/", "new_window": True},
-        {"model": "orders.Order"},
-        {"model": "deliveries.DeliveryTrip"},
     ],
     "usermenu_links": [
-        {"name": "المشرف الميداني", "url": "/supervisor/", "new_window": True, "icon": "fas fa-tachometer-alt"},
         {"model": "accounts.User"},
     ],
     "show_sidebar": True,

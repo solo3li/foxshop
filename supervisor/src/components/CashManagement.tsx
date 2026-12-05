@@ -10,19 +10,33 @@ import {
   History,
   Phone,
   ArrowDownLeft,
+  ArrowUpRight,
+  Wallet,
+  Eye,
+  Clock,
 } from 'lucide-react';
 import type { CashReconciliationData } from '../types';
+import { CashTransactionDetails, type CashDetailItem } from './CashTransactionDetails';
 
 interface CashManagementProps {
   data: CashReconciliationData | null;
   onSettle: (driver_id: string, amount?: number | string, notes?: string) => Promise<{ success: boolean; message: string }>;
+  onDecideSettlement?: (settlementId: string, action: 'approve' | 'reject', reason?: string) => Promise<{ success: boolean; message: string }>;
+  onDecidePayout?: (payoutId: string, action: 'approve' | 'reject', reason?: string) => Promise<{ success: boolean; message: string }>;
   onRefresh: () => void;
 }
 
-export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, onRefresh }) => {
+export const CashManagement: React.FC<CashManagementProps> = ({
+  data,
+  onSettle,
+  onDecideSettlement,
+  onDecidePayout,
+  onRefresh,
+}) => {
   const [filterMode, setFilterMode] = useState<'all' | 'over_debt' | 'has_cash'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'drivers' | 'history'>('drivers');
+  const [activeTab, setActiveTab] = useState<'drivers' | 'history' | 'payouts'>('drivers');
+  const [selectedDetail, setSelectedDetail] = useState<CashDetailItem | null>(null);
 
   // Settle modal state
   const [selectedDriver, setSelectedDriver] = useState<any | null>(null);
@@ -33,7 +47,32 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
 
   if (!data) return null;
 
-  const { cod_max_ceiling, total_market_cash, over_limit_count, drivers, recent_settlements } = data;
+  if (selectedDetail) {
+    return (
+      <CashTransactionDetails
+        item={selectedDetail}
+        onBack={() => {
+          setSelectedDetail(null);
+          onRefresh();
+        }}
+        onDecideSettlement={onDecideSettlement}
+        onDecidePayout={onDecidePayout}
+      />
+    );
+  }
+
+  const {
+    cod_max_ceiling,
+    total_market_cash,
+    total_wallet_balances = 0,
+    pending_approvals_count = 0,
+    pending_payouts_count = 0,
+    pending_payouts_amount = 0,
+    over_limit_count,
+    drivers,
+    recent_settlements,
+    payout_requests = [],
+  } = data;
 
   const filteredDrivers = drivers.filter((driver) => {
     if (filterMode === 'over_debt' && !driver.is_over_limit) return false;
@@ -89,7 +128,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
   return (
     <div className="space-y-6">
       {/* Overview Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Total Cash */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between mb-2">
@@ -106,6 +145,27 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
           </div>
           <p className="text-[11px] text-slate-500 mt-2">
             مبالغ الطلبات النقدية (COD) المحصلة بعهدة الكباتن حالياً
+          </p>
+        </div>
+
+        {/* Pending Approvals & Payouts */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-bold text-slate-500">عمليات بانتظار المراجعة</span>
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
+              <Clock className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-3">
+            <span className="text-3xl font-extrabold text-indigo-600">
+              {pending_approvals_count + pending_payouts_count}
+            </span>
+            <span className="text-xs font-bold text-slate-500">
+              ({pending_approvals_count} توريد • {pending_payouts_count} سحب)
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-2">
+            إجمالي سحوبات معلقة: {pending_payouts_amount.toFixed(2)} ج.م | محافظ الكباتن: {total_wallet_balances.toFixed(2)} ج.م
           </p>
         </div>
 
@@ -186,6 +246,28 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
             >
               <History className="w-4 h-4" />
               <span>سجل التوريدات الحديثة ({recent_settlements.length})</span>
+              {pending_approvals_count > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500 text-white font-extrabold">
+                  {pending_approvals_count}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveTab('payouts')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+                activeTab === 'payouts'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <ArrowUpRight className="w-4 h-4" />
+              <span>طلبات السحب ({payout_requests.length})</span>
+              {pending_payouts_count > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-indigo-600 text-white font-extrabold">
+                  {pending_payouts_count}
+                </span>
+              )}
             </button>
           </div>
 
@@ -241,16 +323,17 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
                   <th className="py-3 px-3 font-bold">الكابتن</th>
                   <th className="py-3 px-3 font-bold">المركبة</th>
                   <th className="py-3 px-3 font-bold">الكاش بيده</th>
-                  <th className="py-3 px-3 font-bold w-48">نسبة سقف المديونية</th>
+                  <th className="py-3 px-3 font-bold">رصيد المحفظة</th>
+                  <th className="py-3 px-3 font-bold w-44">نسبة سقف المديونية</th>
                   <th className="py-3 px-3 font-bold">الطلبات المنجزة</th>
-                  <th className="py-3 px-3 font-bold">آخر توريد</th>
+                  <th className="py-3 px-3 font-bold">آخر توريد معتمد</th>
                   <th className="py-3 px-3 font-bold text-center">إجراء التحصيل</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredDrivers.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-slate-400">
+                    <td colSpan={8} className="py-10 text-center text-slate-400">
                       لا يوجد كباتن مطابقين للبحث
                     </td>
                   </tr>
@@ -286,6 +369,23 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
                           {driver.is_over_limit && (
                             <span className="text-[10px] text-rose-600 font-bold flex items-center gap-1 mt-0.5">
                               <AlertTriangle className="w-3 h-3" /> تجاوز سقف {cod_max_ceiling} ج.م
+                            </span>
+                          )}
+                          {(driver.pending_deposits_count ?? 0) > 0 && (
+                            <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                              {driver.pending_deposits_count} توريد معلق
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-3">
+                          <div className="text-sm font-extrabold text-indigo-600 flex items-center gap-1">
+                            <Wallet className="w-3.5 h-3.5 text-indigo-400" />
+                            <span>{(driver.wallet_balance ?? 0).toFixed(2)} ج.م</span>
+                          </div>
+                          {(driver.pending_payouts_count ?? 0) > 0 && (
+                            <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                              {driver.pending_payouts_count} طلب سحب معلق
                             </span>
                           )}
                         </td>
@@ -349,7 +449,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
               </tbody>
             </table>
           </div>
-        ) : (
+        ) : activeTab === 'history' ? (
           /* Tab 2: Recent Settlements Audit Trail */
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
@@ -358,10 +458,10 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
                   <th className="py-3 px-3 font-bold">تاريخ وساعة التوريد</th>
                   <th className="py-3 px-3 font-bold">الكابتن</th>
                   <th className="py-3 px-3 font-bold">المبلغ المورد</th>
-                  <th className="py-3 px-3 font-bold">الرصيد قبل</th>
-                  <th className="py-3 px-3 font-bold">الرصيد بعد</th>
-                  <th className="py-3 px-3 font-bold">المشرف المستلم</th>
-                  <th className="py-3 px-3 font-bold">ملاحظات / السند</th>
+                  <th className="py-3 px-3 font-bold">الحالة</th>
+                  <th className="py-3 px-3 font-bold">الرصيد قبل / بعد</th>
+                  <th className="py-3 px-3 font-bold">المرجع / الملاحظات</th>
+                  <th className="py-3 px-3 font-bold text-center">التفاصيل</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -372,38 +472,162 @@ export const CashManagement: React.FC<CashManagementProps> = ({ data, onSettle, 
                     </td>
                   </tr>
                 ) : (
-                  recent_settlements.map((record) => (
-                    <tr key={record.id} className="hover:bg-slate-50 transition">
-                      <td className="py-3 px-3 text-slate-500 font-mono">
-                        {record.created_at}
-                      </td>
+                  recent_settlements.map((record) => {
+                    const isPending = record.status === 'PENDING_APPROVAL';
+                    const isRejected = record.status === 'REJECTED';
+                    return (
+                      <tr
+                        key={record.id}
+                        onClick={() => setSelectedDetail({ kind: 'settlement', record })}
+                        className="hover:bg-slate-50 transition cursor-pointer"
+                      >
+                        <td className="py-3 px-3 text-slate-500 font-mono">
+                          {record.created_at}
+                        </td>
 
-                      <td className="py-3 px-3">
-                        <div className="font-bold text-slate-900">{record.driver_name}</div>
-                        <div className="text-[10px] text-slate-400">{record.driver_phone}</div>
-                      </td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900">{record.driver_name}</div>
+                          <div className="text-[10px] text-slate-400">{record.driver_phone}</div>
+                        </td>
 
-                      <td className="py-3 px-3 font-extrabold text-emerald-600 text-sm">
-                        +{record.amount.toFixed(2)} ج.م
-                      </td>
+                        <td className="py-3 px-3 font-extrabold text-emerald-600 text-sm">
+                          +{record.amount.toFixed(2)} ج.م
+                        </td>
 
-                      <td className="py-3 px-3 text-slate-500 font-mono">
-                        {record.balance_before.toFixed(2)} ج.م
-                      </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                              isPending
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : isRejected
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}
+                          >
+                            {record.status_display || record.status || 'معتمد'}
+                          </span>
+                        </td>
 
-                      <td className="py-3 px-3 text-slate-800 font-mono font-bold">
-                        {record.balance_after.toFixed(2)} ج.م
-                      </td>
+                        <td className="py-3 px-3 text-slate-600 font-mono text-[11px]">
+                          {record.balance_before.toFixed(2)} ←{' '}
+                          <span className="font-bold text-slate-900">
+                            {record.balance_after.toFixed(2)}
+                          </span>{' '}
+                          ج.م
+                        </td>
 
-                      <td className="py-3 px-3 text-slate-700 font-medium">
-                        {record.supervisor_name}
-                      </td>
+                        <td className="py-3 px-3 text-slate-500 text-[11px] max-w-[200px] truncate">
+                          {record.reference_number ? `[${record.reference_number}] ` : ''}
+                          {record.notes || '-'}
+                        </td>
 
-                      <td className="py-3 px-3 text-slate-500 text-[11px]">
-                        {record.notes || '-'}
-                      </td>
-                    </tr>
-                  ))
+                        <td className="py-3 px-3 text-center">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDetail({ kind: 'settlement', record });
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                              isPending
+                                ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{isPending ? 'مراجعة واعتماد' : 'التفاصيل'}</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          /* Tab 3: Driver Payout Requests */
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50">
+                  <th className="py-3 px-3 font-bold">تاريخ الطلب</th>
+                  <th className="py-3 px-3 font-bold">الكابتن</th>
+                  <th className="py-3 px-3 font-bold">مبلغ السحب</th>
+                  <th className="py-3 px-3 font-bold">الحالة</th>
+                  <th className="py-3 px-3 font-bold">المرجع</th>
+                  <th className="py-3 px-3 font-bold">تفاصيل الحساب / الملاحظات</th>
+                  <th className="py-3 px-3 font-bold text-center">التفاصيل</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {payout_requests.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-slate-400">
+                      لا توجد طلبات سحب أرباح مسجلة حتى الآن
+                    </td>
+                  </tr>
+                ) : (
+                  payout_requests.map((pr) => {
+                    const isPending = pr.status === 'PENDING';
+                    const isRejected = pr.status === 'REJECTED';
+                    return (
+                      <tr
+                        key={pr.id}
+                        onClick={() => setSelectedDetail({ kind: 'payout', record: pr })}
+                        className="hover:bg-slate-50 transition cursor-pointer"
+                      >
+                        <td className="py-3 px-3 text-slate-500 font-mono">{pr.created_at}</td>
+
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900">{pr.driver_name}</div>
+                          <div className="text-[10px] text-slate-400">{pr.driver_phone}</div>
+                        </td>
+
+                        <td className="py-3 px-3 font-extrabold text-indigo-600 text-sm">
+                          -{pr.amount.toFixed(2)} ج.م
+                        </td>
+
+                        <td className="py-3 px-3">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                              isPending
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : isRejected
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}
+                          >
+                            {pr.status_display}
+                          </span>
+                        </td>
+
+                        <td className="py-3 px-3 text-slate-600 font-mono text-[11px]">
+                          {pr.reference_number || '—'}
+                        </td>
+
+                        <td className="py-3 px-3 text-slate-600 text-[11px] max-w-[220px] truncate">
+                          {pr.notes || '—'}
+                        </td>
+
+                        <td className="py-3 px-3 text-center">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDetail({ kind: 'payout', record: pr });
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                              isPending
+                                ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{isPending ? 'مراجعة وتحويل' : 'التفاصيل'}</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

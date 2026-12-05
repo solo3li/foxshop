@@ -8,7 +8,7 @@ export interface NavIconProps {
 }
 
 /**
- * Unique Bespoke Food/Home SVG Icon for Fox Shop
+ * Unique Bespoke Food/Home SVG Icon for Hatly
  */
 export const HomeFoodSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3AF', focused = false }) => {
   return (
@@ -58,7 +58,7 @@ export const HomeFoodSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3A
 };
 
 /**
- * Unique Bespoke Shopping Cart / Bag SVG Icon for Fox Shop
+ * Unique Bespoke Shopping Cart / Bag SVG Icon for Hatly
  */
 export const CartShoppingSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3AF', focused = false }) => {
   return (
@@ -99,7 +99,7 @@ export const CartShoppingSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9
 };
 
 /**
- * Unique Bespoke User Profile / Account SVG Icon for Fox Shop
+ * Unique Bespoke User Profile / Account SVG Icon for Hatly
  */
 export const AccountUserSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3AF', focused = false }) => {
   return (
@@ -135,7 +135,7 @@ export const AccountUserSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9C
 };
 
 /**
- * Unique Bespoke Orders History / Receipt SVG Icon for Fox Shop
+ * Unique Bespoke Orders History / Receipt SVG Icon for Hatly
  */
 export const OrdersHistorySvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3AF', focused = false }) => {
   return (

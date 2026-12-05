@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    primary: '#D70F64', // FoxShop Brand Pink
+    primary: '#D70F64', // Hatly Brand Pink
     primaryLight: '#FCE7F3',
     primaryDark: '#B00C52',
     secondary: '#FF6B00', // Flame Orange

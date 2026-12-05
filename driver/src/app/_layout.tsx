@@ -89,6 +89,9 @@ export default function RootLayout() {
           <Stack.Screen name="auth/login" />
           <Stack.Screen name="auth/register" />
           <Stack.Screen name="auth/pending" />
+          <Stack.Screen name="notifications" />
+          <Stack.Screen name="edit-profile" />
+          <Stack.Screen name="wallet/transaction/[id]" />
           <Stack.Screen
             name="trip/[id]"
             options={{

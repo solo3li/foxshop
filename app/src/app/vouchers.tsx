@@ -40,6 +40,7 @@ export default function VouchersScreen() {
   const [coupons, setCoupons] = useState<CouponItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   // Manual code input
   const [inputCode, setInputCode] = useState('');
@@ -54,13 +55,17 @@ export default function VouchersScreen() {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const fetchCoupons = useCallback(async () => {
+    setFetchError(null);
     try {
       const res = await promotionService.getCoupons();
-      if (res.data) {
+      if (Array.isArray(res.data)) {
         setCoupons(res.data);
+      } else if (res.error) {
+        setFetchError(res.error);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Error fetching coupons:', err);
+      setFetchError(err?.message || 'تعذر تحميل القسائم من الخادم');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -156,7 +161,7 @@ export default function VouchersScreen() {
         </TouchableOpacity>
         <View style={styles.headerTitleContainer}>
           <Text style={[styles.headerTitle, { color: theme.text }]}>القسائم والعروض</Text>
-          <Text style={[styles.headerSubtitle, { color: theme.textSecondary }]}>وفر أكثر مع كوبونات فوكس شوب الحصرية</Text>
+          <Text style={[styles.headerSubtitle, { color: theme.textSecondary }]}>وفر أكثر مع كوبونات هاتلي الحصرية</Text>
         </View>
         <View style={styles.badgeWrapper}>
           <View style={[styles.countBadge, { backgroundColor: theme.primaryLight }]}>
@@ -244,8 +249,29 @@ export default function VouchersScreen() {
           </View>
         )}
 
+        {/* Error State */}
+        {!loading && fetchError && (
+          <View style={styles.emptyContainer}>
+            <View style={styles.emptyIconCircle}>
+              <AlertCircle size={40} color="#DC2626" />
+            </View>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>تعذر تحميل القسائم</Text>
+            <Text style={[styles.emptySubtitle, { color: theme.textSecondary }]}>{fetchError}</Text>
+            <TouchableOpacity
+              onPress={() => {
+                setLoading(true);
+                fetchCoupons();
+              }}
+              style={[styles.applyButton, { backgroundColor: theme.primary, marginTop: 14 }]}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.applyButtonText}>إعادة المحاولة</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Empty State */}
-        {!loading && coupons.length === 0 && (
+        {!loading && !fetchError && coupons.length === 0 && (
           <View style={styles.emptyContainer}>
             <View style={styles.emptyIconCircle}>
               <BadgePercent size={48} color="#9CA3AF" />
@@ -256,10 +282,11 @@ export default function VouchersScreen() {
         )}
 
         {/* Coupons List */}
-        {!loading &&
+        {!loading && !fetchError &&
           coupons.map((coupon, index) => {
             const isCopied = copiedCode === coupon.code;
             const isPercent = coupon.discount_type === 'PERCENT';
+            const isFreeDelivery = coupon.discount_type === 'FREE_DELIVERY';
             const discountVal = Number(coupon.discount_value);
 
             return (
@@ -270,16 +297,22 @@ export default function VouchersScreen() {
               >
                 {/* Left Ticket Stub (Discount value) */}
                 <View style={styles.ticketStub}>
-                  <View style={styles.discountValueRow}>
-                    <Text style={styles.discountNum}>{discountVal}</Text>
-                    {isPercent ? (
-                      <Percent size={18} color="#FFFFFF" strokeWidth={3} />
-                    ) : (
-                      <Text style={styles.discountCurrency}>{CURRENCY}</Text>
-                    )}
-                  </View>
+                  {isFreeDelivery ? (
+                    <Text style={[styles.discountCurrency, { fontSize: 16, textAlign: 'center' }]}>
+                      توصيل مجاني
+                    </Text>
+                  ) : (
+                    <View style={styles.discountValueRow}>
+                      <Text style={styles.discountNum}>{discountVal}</Text>
+                      {isPercent ? (
+                        <Percent size={18} color="#FFFFFF" strokeWidth={3} />
+                      ) : (
+                        <Text style={styles.discountCurrency}>{CURRENCY}</Text>
+                      )}
+                    </View>
+                  )}
                   <Text style={styles.stubSubtext}>
-                    {isPercent ? 'خصم مئوي' : 'خصم مباشر'}
+                    {isFreeDelivery ? 'شحن مجاني' : isPercent ? 'خصم مئوي' : 'خصم مباشر'}
                   </Text>
                   {coupon.first_order_only && (
                     <View style={styles.firstOrderTag}>
@@ -322,8 +355,19 @@ export default function VouchersScreen() {
                   </View>
 
                   <Text style={[styles.ticketTitle, { color: theme.text }]}>
-                    وفر {discountVal} {isPercent ? '%' : ` ${CURRENCY}`} عند الطلب
+                    {isFreeDelivery
+                      ? 'توصيل مجاني على طلبك'
+                      : `وفر ${discountVal} ${isPercent ? '%' : ` ${CURRENCY}`} عند الطلب`}
                   </Text>
+
+                  {coupon.restaurant_name ? (
+                    <View style={styles.conditionRow}>
+                      <Tag size={12} color={theme.primary} />
+                      <Text style={[styles.conditionText, { color: theme.primary }]}>
+                        متاح لدى: {coupon.restaurant_name}
+                      </Text>
+                    </View>
+                  ) : null}
 
                   {/* Conditions */}
                   <View style={styles.conditionRow}>

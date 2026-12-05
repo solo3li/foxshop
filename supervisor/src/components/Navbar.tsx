@@ -48,12 +48,12 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="flex items-center justify-between">
         {/* Brand */}
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-primary to-secondary flex items-center justify-center text-white shadow-md shadow-primary/20">
-            <span className="text-xl">🦊</span>
+          <div className="w-10 h-10 rounded-xl overflow-hidden shadow-md shadow-primary/20 shrink-0">
+            <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-lg font-black text-slate-900 tracking-tight">فوكس شوب</h1>
+              <h1 className="text-lg font-black text-slate-900 tracking-tight">هاتلي</h1>
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-primary-50 text-primary border border-primary-200 font-bold">
                 غرفة العمليات المركزية
               </span>
@@ -120,7 +120,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div className="text-xs font-bold text-slate-900">{user.username}</div>
                   <div className="text-[10px] font-medium text-slate-500">
                     {user.role === 'OPS_MANAGER'
-                      ? '👑 مدير العمليات'
+                      ? ' مدير العمليات'
                       : user.role === 'ADMIN'
                       ? '⚡ مدير عام النظام'
                       : '🛡️ مشرف تشغيل'}

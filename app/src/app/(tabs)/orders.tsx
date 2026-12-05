@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { orderService, OrderResponse, isOrderActive } from '../../services/orderService';
 import { useAuthStore } from '../../store/authStore';
+import { centrifugo } from '../../services/centrifugo';
 import { useCartStore } from '../../store/cartStore';
 import { useTheme } from '../../hooks/use-theme';
 import { CURRENCY, formatCurrency } from '../../constants/config';
@@ -29,7 +30,7 @@ type OrderFilterType = 'ALL' | 'ACTIVE' | 'HISTORY';
 export default function OrdersScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { isAuthenticated, isHydrated } = useAuthStore();
+  const { user, isAuthenticated, isHydrated } = useAuthStore();
   const { addItem } = useCartStore();
 
   const [orders, setOrders] = useState<OrderResponse[]>([]);
@@ -59,6 +60,17 @@ export default function OrdersScreen() {
     if (!isHydrated) return;
     fetchOrders();
   }, [isHydrated, fetchOrders]);
+
+  useEffect(() => {
+    if (!isHydrated || !isAuthenticated || !user?.id) return;
+    centrifugo.connect(user.id);
+    const unsubscribe = centrifugo.subscribe(`orders:user_${user.id}`, () => {
+      fetchOrders();
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [isHydrated, isAuthenticated, user?.id, fetchOrders]);
 
   useFocusEffect(
     useCallback(() => {
@@ -245,7 +257,7 @@ export default function OrdersScreen() {
                 <View style={styles.cardHeaderRow}>
                   <View style={styles.restaurantMeta}>
                     <Text style={[styles.restaurantName, { color: theme.text }]} numberOfLines={1}>
-                      {order.restaurant_name || 'مطعم فوكس شوب'}
+                      {order.restaurant_name || 'مطعم هاتلي'}
                     </Text>
                     <Text style={[styles.orderNumber, { color: theme.textSecondary }]}>#{order.order_number}</Text>
                   </View>

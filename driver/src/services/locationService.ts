@@ -63,7 +63,7 @@ export async function startBackgroundLocationTracking(): Promise<boolean> {
       deferredUpdatesInterval: 5000,
       showsBackgroundLocationIndicator: true,
       foregroundService: {
-        notificationTitle: 'فوكس شوب - وضع الكابتن',
+        notificationTitle: 'هاتلي - وضع الكابتن',
         notificationBody: 'تتبع الموقع الجغرافي نشط لخدمة توصيل الطلبات',
       },
     });

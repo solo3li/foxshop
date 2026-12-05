@@ -64,7 +64,7 @@ class TicketMessage(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     ticket = models.ForeignKey(SupportTicket, on_delete=models.CASCADE, related_name='messages', verbose_name="التذكرة")
     sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, verbose_name="المرسل")
-    message_text = models.TextField(verbose_name="نص الرسالة")
+    message_text = models.TextField(blank=True, default='', verbose_name="نص الرسالة")
     attachment = models.FileField(upload_to='support/attachments/', null=True, blank=True, verbose_name="مرفق")
     is_internal_note = models.BooleanField(default=False, verbose_name="ملاحظة داخلية (لفريق الدعم فقط)")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإرسال")

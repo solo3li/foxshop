@@ -100,6 +100,7 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = ({
   };
 
   const handleToggleFavorite = (e?: any) => {
+    e?.preventDefault?.();
     e?.stopPropagation?.();
     toggleItem(item);
   };
@@ -453,6 +454,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.12,
     shadowRadius: 3,
     elevation: 2,
+    zIndex: 10,
   },
   addButton: {
     position: 'absolute',

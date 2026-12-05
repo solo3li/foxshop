@@ -64,10 +64,11 @@ export default function OrderTrackingScreen() {
   useEffect(() => {
     if (!id) return;
 
+    centrifugo.connect();
     const channel = `orders:order_${id}`;
     const unsubscribe = centrifugo.subscribe(channel, (data) => {
       // Order or trip status change event
-      if (data?.status || data?.trip_status) {
+      if (data?.status || data?.trip_status || data?.event) {
         fetchOrder();
       }
     });
@@ -452,21 +453,12 @@ export default function OrderTrackingScreen() {
 
             <View style={styles.contactActionsRow}>
               <TouchableOpacity
-                style={[styles.actionBtn, { backgroundColor: theme.primary }]}
-                onPress={() => handleCall(order.restaurant_phone)}
-                activeOpacity={0.8}
-              >
-                <PhoneCallSvg size={18} color="#FFFFFF" />
-                <Text style={styles.actionBtnText}>اتصال</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
                 style={[styles.actionBtn, { backgroundColor: theme.primaryLight }]}
-                onPress={() => handleWhatsApp(order.restaurant_phone)}
+                onPress={() => router.push('/help')}
                 activeOpacity={0.8}
               >
-                <WhatsAppSvg size={18} color={theme.primary} />
-                <Text style={[styles.actionBtnText, { color: theme.primary }]}>واتساب</Text>
+                <HelpCircle size={18} color={theme.primary} />
+                <Text style={[styles.actionBtnText, { color: theme.primary }]}>تواصل مع الدعم الفني</Text>
               </TouchableOpacity>
             </View>
           </View>

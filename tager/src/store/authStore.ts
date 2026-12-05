@@ -46,7 +46,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
       if (res.data?.access) {
         const user = res.data.user;
-        if (user && user.role !== 'MERCHANT' && user.role !== 'ADMIN') {
+        if (!user || user.role !== 'MERCHANT') {
           api.setToken(null);
           set({
             error: 'عذراً، هذا الحساب ليس حساب تاجر مصرح له بدخول لوحة المتجر',
@@ -54,21 +54,39 @@ export const useAuthStore = create<AuthState>((set, get) => {
             isAuthenticated: false,
             token: null,
             user: null,
+            restaurant: null,
           });
           return false;
         }
 
         api.setToken(res.data.access);
+        const restRes = await api.getMyRestaurants();
+
+        if (restRes.error || !restRes.data || restRes.data.length === 0) {
+          api.setToken(null);
+          set({
+            error: 'عذراً، هذا الحساب غير مرتبط بأي متجر مسجل. يرجى مراجعة الإدارة.',
+            isLoading: false,
+            isAuthenticated: false,
+            token: null,
+            user: null,
+            restaurant: null,
+          });
+          return false;
+        }
+
+        const rest = restRes.data[0];
+        const status: 'OPEN' | 'BUSY' | 'CLOSED' =
+          rest.is_active === false ? 'CLOSED' : (rest.is_busy ? 'BUSY' : 'OPEN');
+
         set({
           token: res.data.access,
-          user: user || null,
+          user,
+          restaurant: { ...rest, status },
           isAuthenticated: true,
           isLoading: false,
           error: null,
         });
-
-        // Load restaurant
-        await get().fetchRestaurant();
         return true;
       } else {
         set({
@@ -98,20 +116,33 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
 
       const user = profileRes.data;
-      if (user.role !== 'MERCHANT' && user.role !== 'ADMIN') {
+      if (user.role !== 'MERCHANT') {
         get().logout();
-        set({ error: 'عذراً، هذا الحساب ليس حساب تاجر مصرح له', isLoading: false });
+        set({ error: 'عذراً، هذا الحساب ليس حساب تاجر مصرح له بدخول لوحة المتجر', isLoading: false });
         return;
       }
+
+      const restRes = await api.getMyRestaurants();
+      if (restRes.status === 401 || !restRes.data || restRes.data.length === 0) {
+        get().logout();
+        set({
+          error: restRes.status === 401 ? null : 'عذراً، هذا الحساب غير مرتبط بأي متجر مسجل. يرجى مراجعة الإدارة.',
+          isLoading: false,
+        });
+        return;
+      }
+
+      const rest = restRes.data[0];
+      const status: 'OPEN' | 'BUSY' | 'CLOSED' =
+        rest.is_active === false ? 'CLOSED' : (rest.is_busy ? 'BUSY' : 'OPEN');
 
       set({
         token: api.getToken(),
         user,
+        restaurant: { ...rest, status },
         isAuthenticated: true,
         isLoading: false,
       });
-
-      await get().fetchRestaurant();
     },
 
     fetchRestaurant: async () => {

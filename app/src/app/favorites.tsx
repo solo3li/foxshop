@@ -193,19 +193,19 @@ export default function FavoritesScreen() {
                       <View style={styles.metaRow}>
                         <View style={styles.ratingBadge}>
                           <Star size={12} color="#F59E0B" fill="#F59E0B" />
-                          <Text style={[styles.ratingText, { color: theme.text }]}>{res.rating.toFixed(1)}</Text>
+                          <Text style={[styles.ratingText, { color: theme.text }]}>{Number(res.rating || 0).toFixed(1)}</Text>
                         </View>
                         <Text style={[styles.metaDivider, { color: theme.textMuted }]}>•</Text>
                         <View style={styles.timeBadge}>
                           <Clock size={12} color={theme.textSecondary} />
-                          <Text style={[styles.timeText, { color: theme.textSecondary }]}>{res.deliveryTime}</Text>
+                          <Text style={[styles.timeText, { color: theme.textSecondary }]}>{res.deliveryTime || '30-45 دقيقة'}</Text>
                         </View>
                       </View>
 
                       <View style={styles.deliveryFeeRow}>
                         <Bike size={13} color={theme.textSecondary} />
                         <Text style={[styles.deliveryFeeText, { color: theme.textSecondary }]}>
-                          التوصيل: {res.deliveryFee > 0 ? `${res.deliveryFee} ${CURRENCY}` : 'مجاني'}
+                          التوصيل: {Number(res.deliveryFee || 0) > 0 ? `${res.deliveryFee} ${CURRENCY}` : 'مجاني'}
                         </Text>
                       </View>
                     </View>

@@ -98,7 +98,12 @@ export default function RootLayout() {
           <Stack.Screen name="notifications" options={{ presentation: 'card', animation: 'slide_from_right' }} />
           <Stack.Screen name="partner-apply" options={{ presentation: 'card', animation: 'slide_from_right' }} />
           <Stack.Screen name="help" options={{ presentation: 'card', animation: 'slide_from_right' }} />
+          <Stack.Screen name="support/[id]" options={{ presentation: 'card', animation: 'slide_from_right' }} />
+          <Stack.Screen name="profile/edit" options={{ presentation: 'card', animation: 'slide_from_right' }} />
+          <Stack.Screen name="stores" options={{ presentation: 'card', animation: 'slide_from_right' }} />
           <Stack.Screen name="settings" options={{ presentation: 'card', animation: 'slide_from_right' }} />
+          <Stack.Screen name="addresses/index" options={{ presentation: 'card', animation: 'slide_from_right' }} />
+          <Stack.Screen name="addresses/pick" options={{ presentation: 'card', animation: 'slide_from_bottom' }} />
           <Stack.Screen name="auth/login" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
           <Stack.Screen name="auth/register" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         </Stack>

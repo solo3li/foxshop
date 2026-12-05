@@ -1,4 +1,4 @@
-from rest_framework import generics, permissions, status
+from rest_framework import generics, permissions, status, parsers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
@@ -189,12 +189,19 @@ class DriverAcceptTripView(APIView):
             profile.is_busy = True
             profile.save(update_fields=['is_busy'])
 
-        # Notify Customer and Restaurant
-        publish_centrifugo_event(
-            channel=f"orders:order_{trip.order.id}",
-            event_type="DRIVER_ASSIGNED",
-            data={'driver_name': request.user.username, 'driver_phone': request.user.phone_number}
-        )
+        # Notify Customer, Restaurant, and Supervisor
+        assign_payload = {
+            'order_id': str(trip.order.id),
+            'trip_status': trip.status,
+            'driver_name': request.user.username,
+            'driver_phone': request.user.phone_number,
+        }
+        publish_centrifugo_event(f"orders:order_{trip.order.id}", "DRIVER_ASSIGNED", assign_payload)
+        if trip.order.customer_id:
+            publish_centrifugo_event(f"orders:user_{trip.order.customer_id}", "DRIVER_ASSIGNED", assign_payload)
+        if trip.order.restaurant_id and getattr(trip.order.restaurant, 'owner_id', None):
+            publish_centrifugo_event(f"orders:merchant_{trip.order.restaurant.owner_id}", "DRIVER_ASSIGNED", assign_payload)
+        publish_centrifugo_event("supervisor:operations", "DRIVER_ASSIGNED", assign_payload)
 
         return Response({'message': 'تم قبول الطلب بنجاح', 'trip': DeliveryTripDetailSerializer(trip).data})
 
@@ -314,7 +321,7 @@ class DriverVerifyOTPAndCompleteView(APIView):
             data={'status': Order.Status.DELIVERED}
         )
 
-        return Response({'message': 'تم إثبات التسليم وإكمال الطلب بنجاح 🍕🦊', 'trip': DeliveryTripDetailSerializer(trip).data})
+        return Response({'message': 'تم إثبات التسليم وإكمال الطلب بنجاح ', 'trip': DeliveryTripDetailSerializer(trip).data})
 
 
 class DriverShiftView(APIView):
@@ -323,6 +330,25 @@ class DriverShiftView(APIView):
     def post(self, request):
         status_val = request.data.get('status', 'TOGGLE').upper()
         profile, _ = DriverProfile.objects.get_or_create(user=request.user)
+
+        wants_unavailable = status_val in ('BREAK', 'OFFLINE') or (
+            status_val not in ('ONLINE',) and profile.is_online
+        )
+        if wants_unavailable:
+            has_active_trip = DeliveryTrip.objects.filter(
+                driver=request.user,
+                status__in=[
+                    DeliveryTrip.Status.ACCEPTED,
+                    DeliveryTrip.Status.ARRIVED_AT_STORE,
+                    DeliveryTrip.Status.PICKED_UP,
+                    DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+                ],
+            ).exists()
+            if has_active_trip:
+                return Response(
+                    {'error': 'لا يمكنك الدخول في استراحة أو إنهاء العمل أثناء وجود طلب نشط. يرجى إتمام الطلب أولاً.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         if status_val == 'ONLINE':
             profile.is_online = True
@@ -606,6 +632,7 @@ class DriverWalletPayoutRequestView(APIView):
         from django.db import transaction
         from apps.payments.models import Wallet, Transaction
         from apps.payments.serializers import TransactionSerializer
+        from .models import DriverPayoutRequest
 
         raw_amount = request.data.get('amount')
         note = str(request.data.get('note', '') or '').strip()
@@ -654,11 +681,21 @@ class DriverWalletPayoutRequestView(APIView):
                 reference_id=ref_id,
                 description=note or f"طلب سحب أرباح بمبلغ {amount} {wallet.currency}"
             )
+            payout_req = DriverPayoutRequest.objects.create(
+                driver=request.user,
+                amount=amount,
+                balance_before=current_balance,
+                balance_after=wallet.balance,
+                status=DriverPayoutRequest.Status.PENDING,
+                reference_number=ref_id,
+                notes=note or f"طلب سحب أرباح بمبلغ {amount} {wallet.currency}",
+            )
 
         return Response({
             'message': f'تم رفع طلب سحب مبلغ {amount} {wallet.currency} بنجاح',
             'balance': str(wallet.balance),
             'currency': wallet.currency,
+            'payout_request_id': str(payout_req.id),
             'transaction': TransactionSerializer(tx).data,
         }, status=status.HTTP_201_CREATED)
 
@@ -666,14 +703,17 @@ class DriverWalletPayoutRequestView(APIView):
 class DriverWalletCashDepositView(APIView):
     """POST /api/v1/driver/wallet/cash-deposit/"""
     permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request):
         from decimal import Decimal, InvalidOperation
         from django.db import transaction
         from .models import DriverCashSettlement
+        from apps.support.services import build_support_attachment_url
 
         raw_amount = request.data.get('amount')
         reference_number = str(request.data.get('reference_number', '') or '').strip()
+        receipt_screenshot = request.FILES.get('receipt_screenshot')
 
         if raw_amount is None or str(raw_amount).strip() == '':
             return Response({'error': 'يرجى تحديد مبلغ التوريد'}, status=status.HTTP_400_BAD_REQUEST)
@@ -692,43 +732,36 @@ class DriverWalletCashDepositView(APIView):
         if not reference_number:
             return Response({'error': 'يرجى إدخال رقم الإيصال أو المرجع'}, status=status.HTTP_400_BAD_REQUEST)
 
+        if not receipt_screenshot:
+            return Response({'error': 'يرجى إرفاق صورة (سكرين شوت) إيصال التوريد'}, status=status.HTTP_400_BAD_REQUEST)
+
         with transaction.atomic():
             profile, _ = DriverProfile.objects.select_for_update().get_or_create(user=request.user)
             balance_before = Decimal(str(profile.cash_in_hand))
-            balance_after = max(Decimal('0.00'), balance_before - amount)
-            profile.cash_in_hand = balance_after
-            profile.save(update_fields=['cash_in_hand'])
+            # Do NOT deduct cash_in_hand here; deduction & surplus wallet credit happen upon approval
+            projected_after = max(Decimal('0.00'), balance_before - amount)
 
             settlement = DriverCashSettlement.objects.create(
                 driver=request.user,
                 supervisor=None,
                 amount=amount,
                 balance_before=balance_before,
-                balance_after=balance_after,
+                balance_after=projected_after,
                 status=DriverCashSettlement.Status.PENDING_APPROVAL,
+                reference_number=reference_number,
+                receipt_screenshot=receipt_screenshot,
                 notes=f"توريد عهدة نقدية - مرجع: {reference_number}"
             )
 
-            from apps.payments.models import Wallet, Transaction
-            wallet, _ = Wallet.objects.get_or_create(
-                user=request.user,
-                defaults={'currency': 'EGP', 'balance': Decimal('0.00')}
-            )
-            Transaction.objects.create(
-                wallet=wallet,
-                amount=amount,
-                transaction_type=Transaction.Types.TOPUP,
-                reference_id=reference_number or f"DEP-{settlement.id}",
-                description=f"توريد عهدة نقدية كاش - مرجع: {reference_number}"
-            )
-
         return Response({
-            'message': f'تم استلام إيصال توريد الكاش بمبلغ {amount} ج.م بنجاح وبانتظار المراجعة',
+            'message': f'تم إرسال إيصال توريد الكاش بمبلغ {amount} ج.م وبانتظار المراجعة والاعتماد',
             'settlement': {
                 'id': str(settlement.id),
                 'amount': str(settlement.amount),
-                'reference_number': reference_number,
+                'reference_number': settlement.reference_number,
+                'receipt_screenshot_url': build_support_attachment_url(settlement.receipt_screenshot, request=request),
                 'status': settlement.status,
+                'status_display': settlement.get_status_display(),
                 'balance_before': str(settlement.balance_before),
                 'balance_after': str(settlement.balance_after),
                 'notes': settlement.notes,
@@ -744,17 +777,65 @@ class DriverWalletTransactionsView(APIView):
     def get(self, request):
         from apps.payments.models import Wallet, Transaction
         from apps.payments.serializers import TransactionSerializer
-        from .models import DriverCashSettlement
+        from .models import DriverCashSettlement, DriverPayoutRequest
+        from apps.support.services import build_support_attachment_url
 
         wallet, _ = Wallet.objects.get_or_create(user=request.user)
         txs = Transaction.objects.filter(wallet=wallet).order_by('-created_at')[:50]
-        settlements = DriverCashSettlement.objects.filter(driver=request.user).order_by('-created_at')[:20]
+        payouts_by_ref = {
+            pr.reference_number: pr
+            for pr in DriverPayoutRequest.objects.filter(driver=request.user).select_related('reviewed_by')
+            if pr.reference_number
+        }
+
+        settlements = list(
+            DriverCashSettlement.objects.filter(driver=request.user)
+            .select_related('supervisor', 'approved_by')
+            .order_by('-created_at')[:20]
+        )
+        settlements_by_ref = {
+            s.reference_number: s
+            for s in settlements
+            if s.reference_number
+        }
+
+        tx_data = TransactionSerializer(txs, many=True).data
+        for item in tx_data:
+            ref = item.get('reference_id') or ''
+            pr = payouts_by_ref.get(ref)
+            if pr:
+                item['payout_status'] = pr.status
+                item['payout_status_display'] = pr.get_status_display()
+                item['balance_before'] = str(pr.balance_before)
+                item['balance_after'] = str(pr.balance_after)
+                item['rejection_reason'] = pr.rejection_reason
+                item['reviewed_by_name'] = (pr.reviewed_by.get_full_name() or pr.reviewed_by.username) if pr.reviewed_by else None
+                item['reviewed_at'] = pr.reviewed_at.isoformat() if pr.reviewed_at else None
+
+            st = settlements_by_ref.get(ref)
+            if st:
+                item['receipt_screenshot_url'] = build_support_attachment_url(st.receipt_screenshot, request=request) if st.receipt_screenshot else None
+                if not item.get('reviewed_by_name'):
+                    item['approved_by_name'] = (st.approved_by.get_full_name() or st.approved_by.username) if st.approved_by else (
+                        (st.supervisor.get_full_name() or st.supervisor.username) if st.supervisor else None
+                    )
+                    item['approved_at'] = st.approved_at.isoformat() if st.approved_at else None
 
         settlement_list = [
             {
                 'id': str(s.id),
                 'amount': str(s.amount),
                 'status': s.status,
+                'status_display': s.get_status_display(),
+                'reference_number': s.reference_number,
+                'receipt_screenshot_url': build_support_attachment_url(s.receipt_screenshot, request=request) if s.receipt_screenshot else None,
+                'balance_before': str(s.balance_before),
+                'balance_after': str(s.balance_after),
+                'rejection_reason': s.rejection_reason,
+                'approved_by_name': (s.approved_by.get_full_name() or s.approved_by.username) if s.approved_by else (
+                    (s.supervisor.get_full_name() or s.supervisor.username) if s.supervisor else None
+                ),
+                'approved_at': s.approved_at.isoformat() if s.approved_at else None,
                 'notes': s.notes,
                 'created_at': s.created_at.isoformat(),
             }
@@ -764,6 +845,6 @@ class DriverWalletTransactionsView(APIView):
         return Response({
             'balance': str(wallet.balance),
             'currency': wallet.currency,
-            'transactions': TransactionSerializer(txs, many=True).data,
+            'transactions': tx_data,
             'settlements': settlement_list,
         }, status=status.HTTP_200_OK)

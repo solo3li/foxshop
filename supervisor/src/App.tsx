@@ -22,6 +22,7 @@ import {
   CheckSquare,
   BarChart3,
   Shield,
+  Headphones,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -43,9 +44,10 @@ import { SupervisorsManagement } from './components/SupervisorsManagement';
 import { AuditLogViewer } from './components/AuditLogViewer';
 import { PendingApprovals } from './components/PendingApprovals';
 import { OpsAnalytics } from './components/OpsAnalytics';
+import { SupportDesk } from './components/SupportDesk';
 import { centrifugo } from './api/centrifugo';
 
-type TabId = 'radar' | 'dispatch' | 'cash' | 'drivers' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'dispatch' | 'cash' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 export function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(api.getCurrentUser());
@@ -64,6 +66,7 @@ export function App() {
   const [rosterDrivers, setRosterDrivers] = useState<DriverRosterItem[]>([]);
   const [rosterFilter, setRosterFilter] = useState('all');
   const [rosterSearch, setRosterSearch] = useState('');
+  const [openSupportTicketsCount, setOpenSupportTicketsCount] = useState(0);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
@@ -151,9 +154,29 @@ export function App() {
       );
     });
 
+    const unsubscribeSupport = centrifugo.subscribe('support:inbox', (data) => {
+      if (data?.event === 'ticket_created') {
+        showToast(`تذكرة دعم جديدة: ${data.subject || ''}`, 'info');
+      } else if (data?.event === 'new_message' && data?.sender_id !== currentUser?.id) {
+        showToast(`رسالة دعم جديدة من ${data.sender_name || 'مستخدم'}`, 'info');
+      }
+      api.getSupportTickets().then((res) => {
+        if (res.data) {
+          setOpenSupportTicketsCount(res.data.filter((t) => t.status !== 'CLOSED' && t.status !== 'RESOLVED').length);
+        }
+      });
+    });
+
+    api.getSupportTickets().then((res) => {
+      if (res.data) {
+        setOpenSupportTicketsCount(res.data.filter((t) => t.status !== 'CLOSED' && t.status !== 'RESOLVED').length);
+      }
+    });
+
     return () => {
       unsubscribeOps();
       unsubscribeRadar();
+      unsubscribeSupport();
       centrifugo.close();
     };
   }, [currentUser, loadFleetData]);
@@ -176,13 +199,36 @@ export function App() {
     return { success: false, message: res.error || 'فشل الإجراء' };
   };
 
+  const handleDecideSettlement = async (settlementId: string, action: 'approve' | 'reject', reason?: string) => {
+    const res = await api.reviewPendingApproval(settlementId, action, reason);
+    if (res.data) {
+      await loadFleetData();
+      showToast(res.data.message, 'success');
+      return { success: true, message: res.data.message };
+    }
+    return { success: false, message: res.error || 'فشل معالجة التوريد' };
+  };
+
+  const handleDecidePayout = async (payoutId: string, action: 'approve' | 'reject', reason?: string) => {
+    const res = await api.decidePayout(payoutId, action, reason);
+    if (res.data) {
+      await loadFleetData();
+      showToast(res.data.message, 'success');
+      return { success: true, message: res.data.message };
+    }
+    return { success: false, message: res.error || 'فشل معالجة طلب السحب' };
+  };
+
   const handleLogout = () => { api.logout(); setCurrentUser(null); setIsLoginOpen(true); };
 
   const isOpsManager = currentUser && (currentUser.role === 'OPS_MANAGER' || currentUser.role === 'ADMIN');
+  const canApproveCash = currentUser && ['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'].includes(currentUser.role);
   const pendingApprovalsCount = stats?.fleet.pending_approval || 0;
   const unassignedOrdersCount = stats?.orders.unassigned_orders || 0;
   const overCeilingCount = stats?.cash.drivers_over_ceiling || 0;
   const pendingCashApprovalsCount = cashData?.pending_approvals_count || 0;
+  const pendingPayoutsCount = cashData?.pending_payouts_count || 0;
+  const totalCashActionsCount = overCeilingCount + pendingCashApprovalsCount + pendingPayoutsCount;
 
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const showToast = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -208,8 +254,8 @@ export function App() {
       id: 'cash',
       label: 'إدارة الكاش',
       icon: DollarSign,
-      badge: overCeilingCount > 0 ? overCeilingCount : undefined,
-      badgeColor: overCeilingCount > 0 ? 'bg-rose-500 text-white' : undefined,
+      badge: totalCashActionsCount > 0 ? totalCashActionsCount : undefined,
+      badgeColor: totalCashActionsCount > 0 ? 'bg-rose-500 text-white' : undefined,
     },
     {
       id: 'drivers',
@@ -218,15 +264,23 @@ export function App() {
       badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
       badgeColor: pendingApprovalsCount > 0 ? 'bg-amber-500 text-white' : undefined,
     },
-    ...(isOpsManager ? [
+    {
+      id: 'support',
+      label: 'مركز الدعم والتذاكر',
+      icon: Headphones,
+      badge: openSupportTicketsCount > 0 ? openSupportTicketsCount : undefined,
+      badgeColor: openSupportTicketsCount > 0 ? 'bg-primary text-white' : undefined,
+    },
+    ...(canApproveCash ? [
       {
         id: 'approvals' as TabId,
         label: 'صندوق الاعتمادات',
         icon: CheckSquare,
         badge: pendingCashApprovalsCount > 0 ? pendingCashApprovalsCount : undefined,
         badgeColor: 'bg-rose-500 text-white animate-pulse',
-        managerOnly: true,
       },
+    ] : []),
+    ...(isOpsManager ? [
       {
         id: 'team' as TabId,
         label: 'فريق المشرفين',
@@ -255,7 +309,7 @@ export function App() {
 
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <LoginModal
           isOpen={true}
           canClose={false}
@@ -294,12 +348,12 @@ export function App() {
       >
         {/* Sidebar Header / Brand */}
         <div className={`flex items-center border-b border-slate-100 ${sidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-4 py-4'}`}>
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-primary to-secondary flex items-center justify-center text-white shadow-md shadow-primary/20 shrink-0">
-            <span className="text-xl">🦊</span>
+          <div className="w-10 h-10 rounded-xl overflow-hidden shadow-md shadow-primary/20 shrink-0">
+            <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
           </div>
           {!sidebarCollapsed && (
             <div className="overflow-hidden">
-              <div className="font-black text-base text-slate-900 tracking-tight whitespace-nowrap">فوكس شوب</div>
+              <div className="font-black text-base text-slate-900 tracking-tight whitespace-nowrap">هاتلي</div>
               <div className="text-[11px] text-primary font-bold whitespace-nowrap">غرفة العمليات المركزية</div>
             </div>
           )}
@@ -460,7 +514,7 @@ export function App() {
                 <span>{navItems.find(n => n.id === activeTab)?.label}</span>
                 {navItems.find(n => n.id === activeTab)?.managerOnly && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold border border-amber-200">
-                    خاص بمدير العمليات 👑
+                    خاص بمدير العمليات 
                   </span>
                 )}
               </h2>
@@ -469,6 +523,7 @@ export function App() {
                 {activeTab === 'dispatch' && 'تعيين وتوزيع الطلبات على الكباتن يدوياً وآلياً'}
                 {activeTab === 'cash' && 'مراقبة ومعالجة الكاش والتسويات المباشرة'}
                 {activeTab === 'drivers' && 'مراجعة وتفعيل حسابات الكباتن الجدد'}
+                {activeTab === 'support' && 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار'}
                 {activeTab === 'approvals' && 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف'}
                 {activeTab === 'team' && 'إدارة حسابات وصلاحيات فريق المشرفين والزونات'}
                 {activeTab === 'audit' && 'سجل الرقابة اللحظي والتدقيق لكافة الإجراءات'}
@@ -516,6 +571,8 @@ export function App() {
             <CashManagement
               data={cashData}
               onSettle={handleSettleCash}
+              onDecideSettlement={handleDecideSettlement}
+              onDecidePayout={handleDecidePayout}
               onRefresh={loadFleetData}
             />
           )}
@@ -531,8 +588,15 @@ export function App() {
             />
           )}
 
-          {/* 👑 Ops Manager Exclusive Views */}
-          {activeTab === 'approvals' && isOpsManager && (
+          {activeTab === 'support' && (
+            <SupportDesk
+              currentUser={currentUser}
+              onOpenTicketsCountChange={setOpenSupportTicketsCount}
+            />
+          )}
+
+          {/* Approvals & Ops Manager Views */}
+          {activeTab === 'approvals' && canApproveCash && (
             <PendingApprovals
               onNotify={(msg, type) => showToast(msg, type)}
               onRefreshBadge={loadFleetData}

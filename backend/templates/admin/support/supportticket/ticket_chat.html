@@ -4,649 +4,783 @@
 {% block extrahead %}
 {{ block.super }}
 <style>
-  /* Dedicated Ticket Chat Room Styling */
-  .chat-page-wrapper {
-    max-width: 1100px;
-    margin: 15px auto 40px auto;
-  }
-  
-  .chat-nav-bar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 16px;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  
-  .btn-nav-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 14px;
-    border-radius: 8px;
-    font-size: 13px;
-    font-weight: 700;
-    text-decoration: none !important;
-    background: #e2e8f0;
-    color: #334155 !important;
-    transition: background 0.2s;
-  }
-  .btn-nav-link:hover { background: #cbd5e1; }
-  
-  .ticket-panel-card {
+  .fx-chat-shell {
+    max-width: 960px;
+    margin: 10px auto 24px auto;
     background: #ffffff;
     border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 20px 24px;
-    margin-bottom: 20px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-  }
-  
-  .ticket-header-row {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    padding-bottom: 16px;
-    border-bottom: 1px solid #edf2f7;
-  }
-  
-  .ticket-badges-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-  }
-  
-  .ticket-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 14px;
-    border-radius: 20px;
-    font-size: 13px;
-    font-weight: 700;
-  }
-  
-  .badge-status-open { background: #dbeafe; color: #1d4ed8; }
-  .badge-status-in_progress { background: #fef3c7; color: #b45309; }
-  .badge-status-waiting_user { background: #f3e8ff; color: #7e22ce; }
-  .badge-status-resolved { background: #dcfce7; color: #15803d; }
-  .badge-status-closed { background: #f1f5f9; color: #475569; }
-  
-  .badge-priority-critical { background: #fee2e2; color: #b91c1c; }
-  .badge-priority-high { background: #ffedd5; color: #c2410c; }
-  .badge-priority-medium { background: #e0f2fe; color: #0369a1; }
-  .badge-priority-low { background: #f1f5f9; color: #64748b; }
-  
-  .ticket-actions-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-  }
-  
-  .btn-ticket-action {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 16px;
-    border-radius: 8px;
-    font-size: 13px;
-    font-weight: 700;
-    cursor: pointer;
-    border: none;
-    transition: all 0.2s ease;
-    text-decoration: none !important;
-  }
-  
-  .btn-assign { background: #3b82f6; color: #ffffff !important; }
-  .btn-assign:hover { background: #2563eb; }
-  
-  .btn-status-progress { background: #f59e0b; color: #ffffff !important; }
-  .btn-status-progress:hover { background: #d97706; }
-  
-  .btn-status-resolve { background: #10b981; color: #ffffff !important; }
-  .btn-status-resolve:hover { background: #059669; }
-  
-  .btn-status-close { background: #64748b; color: #ffffff !important; }
-  .btn-status-close:hover { background: #475569; }
-  
-  /* Linked Order Card */
-  .linked-order-card {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-right: 4px solid #3b82f6;
-    border-radius: 8px;
-    padding: 12px 18px;
-    margin-top: 14px;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-  }
-  
-  /* Chat Thread */
-  .chat-thread-box {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 24px;
-    margin-bottom: 20px;
-    max-height: 580px;
-    overflow-y: auto;
-  }
-  
-  .chat-message-item {
+    border-radius: 16px;
+    box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
     display: flex;
     flex-direction: column;
-    margin-bottom: 22px;
-    max-width: 80%;
+    height: calc(100vh - 155px);
+    min-height: 540px;
+    overflow: hidden;
+    direction: rtl;
   }
-  
-  .chat-message-customer {
-    margin-left: auto;
-    margin-right: 0;
-  }
-  
-  .chat-message-staff {
-    margin-right: auto;
-    margin-left: 0;
-  }
-  
-  .chat-message-internal {
-    margin: 20px auto;
-    max-width: 95%;
-  }
-  
-  .chat-bubble {
-    padding: 16px 20px;
-    border-radius: 12px;
-    position: relative;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
-  }
-  
-  .bubble-customer {
+
+  /* Top Chat Header */
+  .fx-chat-header {
+    padding: 12px 18px;
     background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-top-right-radius: 2px;
-  }
-  
-  .bubble-staff {
-    background: #eff6ff;
-    border: 1px solid #bfdbfe;
-    border-top-left-radius: 2px;
-  }
-  
-  .bubble-internal {
-    background: #fffbeb;
-    border: 1px solid #fde68a;
-    border-right: 4px solid #f59e0b;
-  }
-  
-  .chat-bubble-header {
+    border-bottom: 1px solid #e2e8f0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: 10px;
-    font-size: 12px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
   }
-  
-  .chat-sender-name {
-    font-weight: 700;
-    color: #1e293b;
-    font-size: 13px;
+
+  .fx-header-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
   }
-  
-  .chat-sender-role {
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 12px;
-    font-weight: 700;
-  }
-  
-  .role-customer { background: #e2e8f0; color: #334155; }
-  .role-staff { background: #dbeafe; color: #1d4ed8; }
-  .role-internal { background: #fef3c7; color: #b45309; }
-  
-  .chat-time {
-    color: #94a3b8;
-    font-size: 11px;
-  }
-  
-  .chat-text {
-    font-size: 14px;
-    line-height: 1.6;
-    color: #1e293b;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-  
-  /* Media Players Styling */
-  .chat-media-container {
-    margin-top: 12px;
-    padding-top: 10px;
-    border-top: 1px dashed rgba(0, 0, 0, 0.1);
-  }
-  
-  .chat-image-preview {
-    max-width: 380px;
-    max-height: 280px;
-    border-radius: 8px;
-    border: 1px solid #cbd5e1;
-    cursor: pointer;
-    transition: transform 0.2s;
-  }
-  .chat-image-preview:hover {
-    transform: scale(1.02);
-  }
-  
-  .chat-audio-player {
-    width: 100%;
-    max-width: 380px;
-    margin-top: 4px;
-  }
-  
-  .chat-video-player {
-    width: 100%;
-    max-width: 440px;
-    max-height: 280px;
-    border-radius: 8px;
-    background: #000;
-    margin-top: 4px;
-  }
-  
-  .btn-file-download {
+
+  .fx-back-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: #f1f5f9;
+    color: #334155 !important;
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none !important;
+    font-size: 16px;
+    font-weight: 700;
+    transition: background 0.15s;
+    flex-shrink: 0;
+  }
+  .fx-back-btn:hover { background: #e2e8f0; }
+
+  .fx-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #fce7f3;
+    color: #d70f64;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 16px;
+    flex-shrink: 0;
+  }
+
+  .fx-title-wrap {
+    min-width: 0;
+  }
+
+  .fx-title-row {
+    display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
-    color: #2563eb;
+    flex-wrap: wrap;
+  }
+
+  .fx-subject {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 800;
+    color: #0f172a;
+  }
+
+  .fx-ticket-num {
+    font-family: monospace;
+    font-size: 11px;
+    color: #64748b;
+    background: #f1f5f9;
+    padding: 2px 7px;
+    border-radius: 6px;
+  }
+
+  .fx-sub-meta {
+    font-size: 12px;
+    color: #64748b;
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .fx-status-pill {
+    font-size: 11px;
     font-weight: 700;
-    text-decoration: underline;
+    padding: 2px 9px;
+    border-radius: 999px;
   }
-  
-  /* Quick Reply Box */
-  .quick-reply-box {
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
-    border-radius: 12px;
-    padding: 22px;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+  .fx-status-open { background: #dbeafe; color: #1d4ed8; }
+  .fx-status-in_progress { background: #fef3c7; color: #b45309; }
+  .fx-status-waiting_user { background: #fce7f3; color: #be185d; }
+  .fx-status-resolved { background: #dcfce7; color: #15803d; }
+  .fx-status-closed { background: #f1f5f9; color: #475569; }
+
+  .fx-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
   }
-  
-  .reply-textarea {
-    width: 100%;
-    min-height: 110px;
-    border: 1px solid #cbd5e1;
+
+  .fx-act-btn {
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    color: #334155 !important;
+    padding: 6px 11px;
     border-radius: 8px;
-    padding: 14px 18px;
-    font-size: 14px;
-    font-family: inherit;
-    resize: vertical;
-    outline: none;
-    box-sizing: border-box;
-    transition: border-color 0.2s;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    text-decoration: none !important;
+    transition: all 0.15s;
   }
-  .reply-textarea:focus {
-    border-color: #3b82f6;
-    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
-  }
-  
-  .reply-controls-row {
+  .fx-act-btn:hover { background: #e2e8f0; }
+  .fx-act-primary { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8 !important; }
+  .fx-act-success { background: #ecfdf5; border-color: #a7f3d0; color: #047857 !important; }
+  .fx-act-danger { background: #fef2f2; border-color: #fecaca; color: #b91c1c !important; }
+
+  /* Compact Order Strip */
+  .fx-order-strip {
+    padding: 8px 18px;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
-    align-items: center;
-    gap: 14px;
-    margin-top: 14px;
-  }
-  
-  .reply-buttons-group {
-    display: flex;
+    font-size: 12px;
+    color: #334155;
+    gap: 10px;
     flex-wrap: wrap;
-    align-items: center;
+    flex-shrink: 0;
+  }
+
+  /* Chat Messages Stream */
+  .fx-chat-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 20px;
+    background: #f1f5f9;
+    background-image: radial-gradient(#cbd5e1 0.7px, transparent 0.7px);
+    background-size: 18px 18px;
+    display: flex;
+    flex-direction: column;
     gap: 10px;
   }
-  
-  .btn-reply-send {
-    background: #2563eb;
+
+  .fx-msg-row {
+    display: flex;
+    width: 100%;
+  }
+  .fx-msg-row.staff { justify-content: flex-start; }
+  .fx-msg-row.user { justify-content: flex-end; }
+  .fx-msg-row.internal { justify-content: center; }
+
+  .fx-bubble {
+    max-width: 72%;
+    padding: 10px 14px;
+    border-radius: 16px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    position: relative;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    word-break: break-word;
+  }
+
+  .fx-bubble.staff {
+    background: #d70f64;
     color: #ffffff;
-    font-weight: 700;
-    padding: 10px 18px;
-    border-radius: 8px;
-    border: none;
-    cursor: pointer;
-    font-size: 13px;
+    border-top-right-radius: 4px;
+  }
+
+  .fx-bubble.user {
+    background: #ffffff;
+    color: #0f172a;
+    border: 1px solid #e2e8f0;
+    border-top-left-radius: 4px;
+  }
+
+  .fx-bubble.internal {
+    max-width: 85%;
+    background: #fffbeb;
+    color: #78350f;
+    border: 1px solid #fde68a;
+    border-radius: 12px;
+    text-align: center;
+  }
+
+  .fx-msg-sender {
+    font-size: 11px;
+    font-weight: 800;
+    margin-bottom: 3px;
+    opacity: 0.88;
+  }
+  .fx-bubble.user .fx-msg-sender { color: #d70f64; }
+  .fx-bubble.staff .fx-msg-sender { color: rgba(255, 255, 255, 0.9); }
+
+  .fx-msg-text {
+    white-space: pre-wrap;
+  }
+
+  .fx-msg-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    font-size: 10px;
+    margin-top: 4px;
+    opacity: 0.72;
+  }
+
+  .fx-media-box {
+    margin-top: 8px;
+  }
+  .fx-media-img {
+    max-width: 280px;
+    max-height: 220px;
+    border-radius: 10px;
+    display: block;
+    object-fit: cover;
+  }
+  .fx-media-video {
+    max-width: 300px;
+    max-height: 220px;
+    border-radius: 10px;
+    background: #000;
+    display: block;
+  }
+  .fx-media-audio {
+    max-width: 280px;
+    height: 36px;
+  }
+  .fx-media-file {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-  }
-  .btn-reply-send:hover { background: #1d4ed8; }
-  
-  .btn-reply-resolve {
-    background: #10b981;
-    color: #ffffff;
-    font-weight: 700;
-    padding: 10px 18px;
+    padding: 6px 10px;
     border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none !important;
+    background: rgba(0, 0, 0, 0.08);
+    color: inherit !important;
+  }
+  .fx-bubble.staff .fx-media-file {
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff !important;
+  }
+
+  /* Bottom Composer */
+  .fx-composer-wrap {
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+    padding: 10px 14px;
+    flex-shrink: 0;
+  }
+
+  .fx-attach-preview {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 6px 12px;
+    margin-bottom: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+  }
+  .fx-attach-preview.visible { display: flex; }
+
+  .fx-composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  .fx-icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
     border: none;
+    background: #f1f5f9;
+    color: #475569;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    flex-shrink: 0;
+    transition: background 0.15s;
+  }
+  .fx-icon-btn:hover { background: #e2e8f0; }
+  .fx-icon-btn.recording { background: #fee2e2; color: #dc2626; animation: fxPulse 1s infinite; }
+
+  @keyframes fxPulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.08); }
+  }
+
+  .fx-input {
+    flex: 1 1 0%;
+    min-width: 160px;
+    width: auto;
+    min-height: 40px;
+    max-height: 120px;
+    border: 1px solid #cbd5e1;
+    border-radius: 20px;
+    padding: 9px 16px;
+    font-size: 13.5px;
+    font-family: inherit;
+    resize: none;
+    overflow-y: hidden;
+    outline: none;
+    background: #f8fafc;
+    color: #0f172a;
+    box-sizing: border-box;
+    line-height: 1.4;
+  }
+  .fx-input:focus {
+    background: #ffffff;
+    border-color: #d70f64;
+    box-shadow: 0 0 0 3px rgba(215, 15, 100, 0.12);
+  }
+
+  .fx-mode-select {
+    width: auto !important;
+    max-width: 150px;
+    flex-shrink: 0;
+    height: 40px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+    background: #f8fafc;
+    cursor: pointer;
+  }
+
+  .fx-send-btn {
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 20px;
+    border: none;
+    background: #d70f64;
+    color: #ffffff;
     font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    flex-shrink: 0;
+    transition: background 0.15s;
   }
-  .btn-reply-resolve:hover { background: #059669; }
-  
-  .btn-reply-internal {
-    background: #f59e0b;
-    color: #ffffff;
-    font-weight: 700;
-    padding: 10px 18px;
-    border-radius: 8px;
-    border: none;
-    cursor: pointer;
-    font-size: 13px;
-    display: inline-flex;
+  .fx-send-btn:hover { background: #be123c; }
+
+  .fx-voice-preview-bar {
+    display: none;
     align-items: center;
-    gap: 6px;
+    justify-content: space-between;
+    gap: 10px;
+    background: #fdf2f8;
+    border: 1px solid #fbcfe8;
+    border-radius: 12px;
+    padding: 6px 12px;
+    margin-bottom: 8px;
   }
-  .btn-reply-internal:hover { background: #d97706; }
+  .fx-voice-preview-bar.visible { display: flex; }
+
+  @media (max-width: 680px) {
+    .fx-chat-shell { height: calc(100vh - 110px); border-radius: 10px; }
+    .fx-bubble { max-width: 88%; }
+    .fx-mode-select { display: none; }
+  }
 </style>
 {% endblock %}
 
 {% block breadcrumbs %}
 <div class="breadcrumbs">
   <a href="{% url 'admin:index' %}">الرئيسية</a>
-  &rsaquo; <a href="{% url 'admin:app_list' app_label='support' %}">Support</a>
   &rsaquo; <a href="{% url 'admin:support_supportticket_changelist' %}">تذاكر الدعم الفني</a>
-  &rsaquo; غرفة محادثة التذكرة ({{ ticket.ticket_number }})
+  &rsaquo; محادثة التذكرة ({{ ticket.ticket_number }})
 </div>
 {% endblock %}
 
 {% block content %}
-<div class="chat-page-wrapper">
-  
-  <!-- Navigation bar -->
-  <div class="chat-nav-bar">
-    <a href="{% url 'admin:support_supportticket_changelist' %}" class="btn-nav-link">
-      ⬅️ العودة لقائمة التذاكر
-    </a>
-    <a href="{% url 'admin:support_supportticket_change' ticket.pk %}" class="btn-nav-link">
-      ⚙️ تعديل بيانات التذكرة الإدارية
-    </a>
-  </div>
-
-  <!-- Ticket Info & Quick Action Panel -->
-  <div class="ticket-panel-card">
-    <div class="ticket-header-row">
-      <div class="ticket-badges-group">
-        <span style="font-size: 18px; font-weight: 800; color: #1e293b;">
-          🎫 تذكرة: {{ ticket.ticket_number }}
-        </span>
-        <span class="ticket-badge badge-status-{{ ticket.status|lower }}">
-          الحالة: {{ ticket.get_status_display }}
-        </span>
-        <span class="ticket-badge badge-priority-{{ ticket.priority|lower }}">
-          الأولوية: {{ ticket.get_priority_display }}
-        </span>
-        <span class="ticket-badge" style="background: #f1f5f9; color: #334155;">
-          التصنيف: {{ ticket.get_category_display }}
-        </span>
-        <span class="ticket-badge" style="background: #e0f2fe; color: #0284c7;">
-          صاحب التذكرة: {{ ticket.user.username }} ({{ ticket.user_role }})
-        </span>
-        {% if ticket.assigned_agent %}
-          <span class="ticket-badge" style="background: #f3e8ff; color: #7e22ce;">
-            المسؤول: {{ ticket.assigned_agent.username }}
+<div class="fx-chat-shell">
+  <!-- Chat Header -->
+  <div class="fx-chat-header">
+    <div class="fx-header-right">
+      <a href="{% url 'admin:support_supportticket_changelist' %}" class="fx-back-btn" title="العودة للتذاكر">➔</a>
+      <div class="fx-avatar">{{ ticket.user.username|slice:":1"|upper }}</div>
+      <div class="fx-title-wrap">
+        <div class="fx-title-row">
+          <h2 class="fx-subject">{{ ticket.subject }}</h2>
+          <span class="fx-ticket-num">#{{ ticket.ticket_number }}</span>
+          <span class="fx-status-pill fx-status-{{ ticket.status|lower }}" id="fx-status-pill">
+            {{ ticket.get_status_display }}
           </span>
-        {% else %}
-          <span class="ticket-badge" style="background: #fee2e2; color: #dc2626;">
-            غير معينة لأي مشرف
-          </span>
-        {% endif %}
-      </div>
-      
-      <!-- Quick Action Buttons -->
-      <div class="ticket-actions-bar">
-        {% if ticket.assigned_agent != request.user %}
-          <form method="post" action="{% url 'admin:support_supportticket_action' ticket.pk %}" style="display:inline;">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="assign_to_me">
-            <input type="hidden" name="return_to" value="chat">
-            <button type="submit" class="btn-ticket-action btn-assign">
-              👤 تعيين التذكرة لي
-            </button>
-          </form>
-        {% endif %}
-        
-        {% if ticket.status != 'IN_PROGRESS' %}
-          <form method="post" action="{% url 'admin:support_supportticket_action' ticket.pk %}" style="display:inline;">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="status_in_progress">
-            <input type="hidden" name="return_to" value="chat">
-            <button type="submit" class="btn-ticket-action btn-status-progress">
-              ⏳ قيد المعالجة
-            </button>
-          </form>
-        {% endif %}
-
-        {% if ticket.status != 'RESOLVED' %}
-          <form method="post" action="{% url 'admin:support_supportticket_action' ticket.pk %}" style="display:inline;">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="status_resolved">
-            <input type="hidden" name="return_to" value="chat">
-            <button type="submit" class="btn-ticket-action btn-status-resolve">
-              ✅ تم الحل
-            </button>
-          </form>
-        {% endif %}
-        
-        {% if ticket.status != 'CLOSED' %}
-          <form method="post" action="{% url 'admin:support_supportticket_action' ticket.pk %}" style="display:inline;">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="status_closed">
-            <input type="hidden" name="return_to" value="chat">
-            <button type="submit" class="btn-ticket-action btn-status-close">
-              🔒 إغلاق
-            </button>
-          </form>
-        {% endif %}
+        </div>
+        <div class="fx-sub-meta">
+          <span>👤 {{ ticket.user.get_full_name|default:ticket.user.username }} ({{ ticket.user_role }})</span>
+          <span>• {{ ticket.get_category_display }}</span>
+          <span>• المسؤول: {{ ticket.assigned_agent.username|default:"غير معينة" }}</span>
+        </div>
       </div>
     </div>
 
-    <!-- Linked Order Preview (if any) -->
-    {% if ticket.order %}
-      <div class="linked-order-card">
-        <div>
-          <strong style="color: #1e293b; font-size: 14px;">📦 الطلب المرتبط:</strong>
-          <span style="font-family: monospace; font-size: 14px; font-weight: 700; margin-right: 6px;">#{{ ticket.order.id|stringformat:".8s" }}</span>
-          — الحالة: <span style="font-weight: 700;">{{ ticket.order.get_status_display }}</span>
-          — المطعم: <span style="font-weight: 700;">{{ ticket.order.restaurant.name }}</span>
-          — الإجمالي: <span style="font-weight: 700; color: #16a34a;">{{ ticket.order.total_amount }} {{ ticket.order.currency.symbol|default:"ج.م" }}</span>
-        </div>
-        <div>
-          <a href="/admin/orders/order/{{ ticket.order.id }}/change/" target="_blank" class="btn-ticket-action" style="background: #3b82f6; color: #fff;">
-            🔍 عرض تفاصيل الطلب بالكامل
-          </a>
-        </div>
-      </div>
-    {% endif %}
+    <div class="fx-header-actions">
+      {% if ticket.assigned_agent != request.user %}
+        <form method="post" action="{% url 'admin:support_supportticket_action' ticket.pk %}" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="assign_to_me">
+          <input type="hidden" name="return_to" value="chat">
+          <button type="submit" class="fx-act-btn fx-act-primary">تعيين لي</button>
+        </form>
+      {% endif %}
+      {% if ticket.status != 'IN_PROGRESS' %}
+        <form method="post" action="{% url 'admin:support_supportticket_action' ticket.pk %}" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="status_in_progress">
+          <input type="hidden" name="return_to" value="chat">
+          <button type="submit" class="fx-act-btn">قيد المعالجة</button>
+        </form>
+      {% endif %}
+      {% if ticket.status != 'RESOLVED' %}
+        <form method="post" action="{% url 'admin:support_supportticket_action' ticket.pk %}" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="status_resolved">
+          <input type="hidden" name="return_to" value="chat">
+          <button type="submit" class="fx-act-btn fx-act-success">تم الحل</button>
+        </form>
+      {% endif %}
+      {% if ticket.status != 'CLOSED' %}
+        <form method="post" action="{% url 'admin:support_supportticket_action' ticket.pk %}" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="status_closed">
+          <input type="hidden" name="return_to" value="chat">
+          <button type="submit" class="fx-act-btn fx-act-danger">إغلاق</button>
+        </form>
+      {% endif %}
+      <a href="{% url 'admin:support_supportticket_change' ticket.pk %}" class="fx-act-btn">⚙️ الإدارة</a>
+    </div>
   </div>
 
-  <!-- Messages Conversation Area -->
-  <h3 style="margin-bottom: 14px; font-size: 17px; font-weight: 800; color: #1e293b;">
-    💬 سجل المحادثة ({{ ticket_messages|length }} رسالة)
-  </h3>
-  
-  <div class="chat-thread-box">
+  {% if ticket.order %}
+  <div class="fx-order-strip">
+    <div>
+      📦 <strong>طلب #{{ ticket.order.id|stringformat:".8s" }}</strong>
+      — {{ ticket.order.restaurant.name }}
+      — {{ ticket.order.get_status_display }}
+      — <strong>{{ ticket.order.total_amount }} {{ ticket.order.currency.symbol|default:"ج.م" }}</strong>
+    </div>
+    <a href="/admin/orders/order/{{ ticket.order.id }}/change/" target="_blank" class="fx-act-btn fx-act-primary">عرض الطلب ↗</a>
+  </div>
+  {% endif %}
+
+  <!-- Messages Stream -->
+  <div class="fx-chat-body" id="fx-chat-body">
     {% if ticket_messages %}
       {% for msg in ticket_messages %}
         {% if msg.is_internal_note %}
-          <!-- Internal Note -->
-          <div class="chat-message-item chat-message-internal">
-            <div class="chat-bubble bubble-internal">
-              <div class="chat-bubble-header">
-                <div>
-                  <span class="chat-sender-name">{{ msg.sender.username }}</span>
-                  <span class="chat-sender-role role-internal">🔒 ملاحظة داخلية (فريق الدعم فقط)</span>
-                </div>
-                <span class="chat-time">{{ msg.created_at|date:"Y-m-d H:i" }}</span>
-              </div>
-              <div class="chat-text">{{ msg.message_text }}</div>
-              
-              <!-- Media Player / Attachment -->
+          <div class="fx-msg-row internal" data-msg-id="{{ msg.id }}">
+            <div class="fx-bubble internal">
+              <div class="fx-msg-sender">🔒 ملاحظة داخلية — {{ msg.sender.username }}</div>
+              {% if msg.message_text %}<div class="fx-msg-text">{{ msg.message_text }}</div>{% endif %}
               {% if msg.attachment %}
-                <div class="chat-media-container">
-                  {% if msg.attachment_type == 'image' %}
-                    <a href="{{ msg.attachment.url }}" target="_blank">
-                      <img src="{{ msg.attachment.url }}" class="chat-image-preview" alt="صورة مرفقة" />
-                    </a>
-                  {% elif msg.attachment_type == 'audio' %}
-                    <audio controls class="chat-audio-player">
-                      <source src="{{ msg.attachment.url }}">
-                      متصفحك لا يدعم مشغل الصوت.
-                    </audio>
-                  {% elif msg.attachment_type == 'video' %}
-                    <video controls class="chat-video-player">
-                      <source src="{{ msg.attachment.url }}">
-                      متصفحك لا يدعم مشغل الفيديو.
-                    </video>
-                  {% else %}
-                    <a href="{{ msg.attachment.url }}" download class="btn-file-download">
-                      📎 تحميل الملف: {{ msg.attachment.name }}
-                    </a>
-                  {% endif %}
+                <div class="fx-media-box">
+                  <a href="{{ msg.safe_attachment_url|default:msg.attachment.url }}" target="_blank" class="fx-media-file">📎 {{ msg.attachment.name }}</a>
                 </div>
               {% endif %}
+              <div class="fx-msg-meta">{{ msg.created_at|date:"H:i • Y-m-d" }}</div>
             </div>
           </div>
-
         {% elif msg.sender == ticket.user %}
-          <!-- Customer Message -->
-          <div class="chat-message-item chat-message-customer">
-            <div class="chat-bubble bubble-customer">
-              <div class="chat-bubble-header">
-                <div>
-                  <span class="chat-sender-name">{{ msg.sender.username }}</span>
-                  <span class="chat-sender-role role-customer">👤 {{ ticket.user_role }}</span>
-                </div>
-                <span class="chat-time">{{ msg.created_at|date:"Y-m-d H:i" }}</span>
-              </div>
-              <div class="chat-text">{{ msg.message_text }}</div>
-              
-              <!-- Media Player / Attachment -->
+          <div class="fx-msg-row user" data-msg-id="{{ msg.id }}">
+            <div class="fx-bubble user">
+              <div class="fx-msg-sender">{{ msg.sender.get_full_name|default:msg.sender.username }}</div>
+              {% if msg.message_text and msg.message_text != 'تسجيل صوتي 🎙️' %}
+                <div class="fx-msg-text">{{ msg.message_text }}</div>
+              {% endif %}
               {% if msg.attachment %}
-                <div class="chat-media-container">
+                <div class="fx-media-box">
                   {% if msg.attachment_type == 'image' %}
-                    <a href="{{ msg.attachment.url }}" target="_blank">
-                      <img src="{{ msg.attachment.url }}" class="chat-image-preview" alt="صورة مرفقة" />
+                    <a href="{{ msg.safe_attachment_url|default:msg.attachment.url }}" target="_blank">
+                      <img src="{{ msg.safe_attachment_url|default:msg.attachment.url }}" class="fx-media-img" alt="صورة" />
                     </a>
                   {% elif msg.attachment_type == 'audio' %}
-                    <audio controls class="chat-audio-player">
-                      <source src="{{ msg.attachment.url }}">
-                      متصفحك لا يدعم مشغل الصوت.
-                    </audio>
+                    <audio controls class="fx-media-audio" src="{{ msg.safe_attachment_url|default:msg.attachment.url }}"></audio>
                   {% elif msg.attachment_type == 'video' %}
-                    <video controls class="chat-video-player">
-                      <source src="{{ msg.attachment.url }}">
-                      متصفحك لا يدعم مشغل الفيديو.
-                    </video>
+                    <video controls class="fx-media-video" src="{{ msg.safe_attachment_url|default:msg.attachment.url }}"></video>
                   {% else %}
-                    <a href="{{ msg.attachment.url }}" download class="btn-file-download">
-                      📎 تحميل الملف: {{ msg.attachment.name }}
-                    </a>
+                    <a href="{{ msg.safe_attachment_url|default:msg.attachment.url }}" target="_blank" class="fx-media-file">📎 {{ msg.attachment.name }}</a>
                   {% endif %}
                 </div>
               {% endif %}
+              <div class="fx-msg-meta">{{ msg.created_at|date:"H:i" }}</div>
             </div>
           </div>
-
         {% else %}
-          <!-- Support Staff Message -->
-          <div class="chat-message-item chat-message-staff">
-            <div class="chat-bubble bubble-staff">
-              <div class="chat-bubble-header">
-                <div>
-                  <span class="chat-sender-name">{{ msg.sender.username }}</span>
-                  <span class="chat-sender-role role-staff">🎧 فريق الدعم</span>
-                </div>
-                <span class="chat-time">{{ msg.created_at|date:"Y-m-d H:i" }}</span>
-              </div>
-              <div class="chat-text">{{ msg.message_text }}</div>
-              
-              <!-- Media Player / Attachment -->
+          <div class="fx-msg-row staff" data-msg-id="{{ msg.id }}">
+            <div class="fx-bubble staff">
+              <div class="fx-msg-sender">{{ msg.sender.get_full_name|default:msg.sender.username }} 🎧</div>
+              {% if msg.message_text and msg.message_text != 'تسجيل صوتي 🎙️' %}
+                <div class="fx-msg-text">{{ msg.message_text }}</div>
+              {% endif %}
               {% if msg.attachment %}
-                <div class="chat-media-container">
+                <div class="fx-media-box">
                   {% if msg.attachment_type == 'image' %}
-                    <a href="{{ msg.attachment.url }}" target="_blank">
-                      <img src="{{ msg.attachment.url }}" class="chat-image-preview" alt="صورة مرفقة" />
+                    <a href="{{ msg.safe_attachment_url|default:msg.attachment.url }}" target="_blank">
+                      <img src="{{ msg.safe_attachment_url|default:msg.attachment.url }}" class="fx-media-img" alt="صورة" />
                     </a>
                   {% elif msg.attachment_type == 'audio' %}
-                    <audio controls class="chat-audio-player">
-                      <source src="{{ msg.attachment.url }}">
-                      متصفحك لا يدعم مشغل الصوت.
-                    </audio>
+                    <audio controls class="fx-media-audio" src="{{ msg.safe_attachment_url|default:msg.attachment.url }}"></audio>
                   {% elif msg.attachment_type == 'video' %}
-                    <video controls class="chat-video-player">
-                      <source src="{{ msg.attachment.url }}">
-                      متصفحك لا يدعم مشغل الفيديو.
-                    </video>
+                    <video controls class="fx-media-video" src="{{ msg.safe_attachment_url|default:msg.attachment.url }}"></video>
                   {% else %}
-                    <a href="{{ msg.attachment.url }}" download class="btn-file-download">
-                      📎 تحميل الملف: {{ msg.attachment.name }}
-                    </a>
+                    <a href="{{ msg.safe_attachment_url|default:msg.attachment.url }}" target="_blank" class="fx-media-file">📎 {{ msg.attachment.name }}</a>
                   {% endif %}
                 </div>
               {% endif %}
+              <div class="fx-msg-meta">{{ msg.created_at|date:"H:i" }} ✓✓</div>
             </div>
           </div>
         {% endif %}
       {% endfor %}
     {% else %}
-      <div style="text-align: center; color: #94a3b8; padding: 30px;">
-        لا توجد أي رسائل مسجلة في هذه التذكرة بعد.
+      <div id="fx-empty-msg" style="text-align:center; color:#64748b; margin:auto; font-size:13px;">
+        لا توجد رسائل بعد. ابدأ المحادثة بالأسفل.
       </div>
     {% endif %}
   </div>
 
-  <!-- Quick Reply Box -->
-  <div class="quick-reply-box">
-    <h4 style="margin-top: 0; margin-bottom: 12px; font-size: 16px; font-weight: 800; color: #1e293b;">
-      ✍️ كتابة رد مباشر (يدعم الصور، الصوت، الفيديو، والمستندات):
-    </h4>
-    <form method="post" action="{% url 'admin:support_supportticket_reply' ticket.pk %}" enctype="multipart/form-data">
+  <!-- Bottom Composer -->
+  <div class="fx-composer-wrap">
+    <form id="fx-reply-form" method="post" action="{% url 'admin:support_supportticket_reply' ticket.pk %}" enctype="multipart/form-data">
       {% csrf_token %}
       <input type="hidden" name="return_to" value="chat">
-      <textarea name="message_text" class="reply-textarea" placeholder="اكتب ردك هنا للعميل، أو اكتب ملاحظة خاصة بفريق الدعم..." required></textarea>
-      
-      <div class="reply-controls-row">
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <label for="id_chat_attachment" style="font-size: 13px; font-weight: 700; color: #475569; cursor: pointer;">
-            📎 إرفاق وسائط (صورة / صوت / فيديو / ملف):
-          </label>
-          <input type="file" id="id_chat_attachment" name="attachment" style="font-size: 12px;" accept="image/*,audio/*,video/*,.pdf,.doc,.docx,.zip">
-        </div>
-        
-        <div class="reply-buttons-group">
-          <button type="submit" name="reply_type" value="reply_waiting" class="btn-reply-send">
-            ✉️ إرسال الرد (بانتظار رد المستخدم)
-          </button>
-          <button type="submit" name="reply_type" value="reply_resolve" class="btn-reply-resolve">
-            ✅ إرسال الرد وحل التذكرة
-          </button>
-          <button type="submit" name="reply_type" value="internal_note" class="btn-reply-internal">
-            🔒 حفظ كملاحظة داخلية
-          </button>
-        </div>
+      <input type="file" id="fx-file-input" name="attachment" style="display:none;" accept="image/*,audio/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,application/pdf">
+
+      <!-- Attachment preview -->
+      <div class="fx-attach-preview" id="fx-attach-preview">
+        <span id="fx-attach-name"></span>
+        <button type="button" id="fx-attach-clear" style="border:none;background:none;color:#dc2626;cursor:pointer;font-weight:800;">✕</button>
+      </div>
+
+      <!-- Voice preview -->
+      <div class="fx-voice-preview-bar" id="fx-voice-preview-bar">
+        <audio id="fx-voice-audio" controls style="height:34px; flex:1;"></audio>
+        <button type="button" id="fx-voice-discard" class="fx-act-btn fx-act-danger">حذف</button>
+        <button type="button" id="fx-voice-send" class="fx-send-btn">إرسال الصوت</button>
+      </div>
+
+      <div class="fx-composer-row">
+        <button type="button" id="fx-attach-btn" class="fx-icon-btn" title="إرفاق ملف أو صورة">📎</button>
+        <button type="button" id="fx-mic-btn" class="fx-icon-btn" title="تسجيل رسالة صوتية">🎙️</button>
+        <textarea id="fx-msg-input" name="message_text" class="fx-input" rows="1" placeholder="اكتب رسالتك هنا... (Enter للإرسال)"></textarea>
+        <select name="reply_type" class="fx-mode-select" title="نوع الإرسال">
+          <option value="reply_waiting">إرسال رد</option>
+          <option value="reply_resolve">إرسال + تم الحل</option>
+          <option value="internal_note">ملاحظة داخلية 🔒</option>
+        </select>
+        <button type="submit" class="fx-send-btn">إرسال ➤</button>
       </div>
     </form>
   </div>
-
 </div>
+
+<script>
+(function() {
+  const chatBody = document.getElementById('fx-chat-body');
+  const form = document.getElementById('fx-reply-form');
+  const msgInput = document.getElementById('fx-msg-input');
+  const fileInput = document.getElementById('fx-file-input');
+  const attachBtn = document.getElementById('fx-attach-btn');
+  const attachPreview = document.getElementById('fx-attach-preview');
+  const attachName = document.getElementById('fx-attach-name');
+  const attachClear = document.getElementById('fx-attach-clear');
+  const micBtn = document.getElementById('fx-mic-btn');
+  const voiceBar = document.getElementById('fx-voice-preview-bar');
+  const voiceAudio = document.getElementById('fx-voice-audio');
+  const voiceDiscard = document.getElementById('fx-voice-discard');
+  const voiceSend = document.getElementById('fx-voice-send');
+
+  if (chatBody) chatBody.scrollTop = chatBody.scrollHeight;
+
+  // Enter to submit (Shift+Enter for newline)
+  msgInput?.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (msgInput.value.trim() || (fileInput && fileInput.files.length > 0)) {
+        form.submit();
+      }
+    }
+  });
+
+  // File attach
+  attachBtn?.addEventListener('click', () => fileInput?.click());
+  fileInput?.addEventListener('change', function() {
+    if (fileInput.files && fileInput.files[0]) {
+      attachName.textContent = '📎 ' + fileInput.files[0].name;
+      attachPreview.classList.add('visible');
+    } else {
+      attachPreview.classList.remove('visible');
+    }
+  });
+  attachClear?.addEventListener('click', function() {
+    fileInput.value = '';
+    attachPreview.classList.remove('visible');
+  });
+
+  // Voice recording with pre-send preview
+  let mediaRecorder = null;
+  let chunks = [];
+  let recordedFile = null;
+  let isRecording = false;
+
+  micBtn?.addEventListener('click', async function() {
+    if (isRecording && mediaRecorder) {
+      mediaRecorder.stop();
+      isRecording = false;
+      micBtn.classList.remove('recording');
+      micBtn.textContent = '🎙️';
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorder = new MediaRecorder(stream);
+      chunks = [];
+      mediaRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
+      mediaRecorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (chunks.length === 0) return;
+        const blob = new Blob(chunks, { type: 'audio/webm' });
+        recordedFile = new File([blob], 'voice_note_' + Date.now() + '.webm', { type: 'audio/webm' });
+        voiceAudio.src = URL.createObjectURL(blob);
+        voiceBar.classList.add('visible');
+      };
+      mediaRecorder.start();
+      isRecording = true;
+      micBtn.classList.add('recording');
+      micBtn.textContent = '⏹️';
+    } catch (err) {
+      alert('تعذر الوصول للميكروفون');
+    }
+  });
+
+  voiceDiscard?.addEventListener('click', function() {
+    recordedFile = null;
+    voiceAudio.src = '';
+    voiceBar.classList.remove('visible');
+  });
+
+  voiceSend?.addEventListener('click', function() {
+    if (!recordedFile) return;
+    const dt = new DataTransfer();
+    dt.items.add(recordedFile);
+    fileInput.files = dt.files;
+    if (!msgInput.value.trim()) {
+      msgInput.value = 'تسجيل صوتي 🎙️';
+    }
+    form.submit();
+  });
+
+  // Real-time Centrifugo subscription
+  const token = '{{ centrifugo_token|escapejs }}';
+  const ticketId = '{{ ticket.pk }}';
+  const ticketUserId = '{{ ticket.user_id }}';
+  if (token) {
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsHost = window.location.hostname.endsWith('.nip.io')
+      ? window.location.hostname.replace(/^(admin-foxshop|foxshop)\./, 'api-foxshop.')
+      : window.location.host;
+    const ws = new WebSocket(`${wsProto}//${wsHost}/connection/websocket`);
+    let msgId = 1;
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ id: msgId++, connect: { token } }));
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        if (payload.connect) {
+          ws.send(JSON.stringify({ id: msgId++, subscribe: { channel: `support:ticket_${ticketId}` } }));
+        }
+        if (payload.push && payload.push.pub && payload.push.pub.data) {
+          const data = payload.push.pub.data;
+          if (data.event === 'ticket_status_changed') {
+            const pill = document.getElementById('fx-status-pill');
+            if (pill && data.status_display) pill.textContent = data.status_display;
+            return;
+          }
+          if (data.message_id && !document.querySelector(`[data-msg-id="${data.message_id}"]`)) {
+            document.getElementById('fx-empty-msg')?.remove();
+            const isUser = String(data.sender_id) === String(ticketUserId);
+            const row = document.createElement('div');
+            row.className = 'fx-msg-row ' + (data.is_internal_note ? 'internal' : (isUser ? 'user' : 'staff'));
+            row.setAttribute('data-msg-id', data.message_id);
+
+            const bubble = document.createElement('div');
+            bubble.className = 'fx-bubble ' + (data.is_internal_note ? 'internal' : (isUser ? 'user' : 'staff'));
+
+            const senderDiv = document.createElement('div');
+            senderDiv.className = 'fx-msg-sender';
+            senderDiv.textContent = data.sender_name + (isUser ? '' : ' 🎧');
+            bubble.appendChild(senderDiv);
+
+            if (data.message_text && data.message_text !== 'تسجيل صوتي 🎙️') {
+              const textDiv = document.createElement('div');
+              textDiv.className = 'fx-msg-text';
+              textDiv.textContent = data.message_text;
+              bubble.appendChild(textDiv);
+            }
+
+            if (data.attachment) {
+              const mbox = document.createElement('div');
+              mbox.className = 'fx-media-box';
+              const lower = data.attachment.toLowerCase();
+              if (data.attachment_type === 'audio' || /\.(webm|weba|mp3|ogg|wav|m4a)$/.test(lower)) {
+                const a = document.createElement('audio');
+                a.controls = true;
+                a.className = 'fx-media-audio';
+                a.src = data.attachment;
+                mbox.appendChild(a);
+              } else if (data.attachment_type === 'image' || /\.(png|jpg|jpeg|gif|webp)$/.test(lower)) {
+                const img = document.createElement('img');
+                img.className = 'fx-media-img';
+                img.src = data.attachment;
+                mbox.appendChild(img);
+              } else {
+                const link = document.createElement('a');
+                link.className = 'fx-media-file';
+                link.href = data.attachment;
+                link.target = '_blank';
+                link.textContent = '📎 مرفق';
+                mbox.appendChild(link);
+              }
+              bubble.appendChild(mbox);
+            }
+
+            const metaDiv = document.createElement('div');
+            metaDiv.className = 'fx-msg-meta';
+            metaDiv.textContent = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+            bubble.appendChild(metaDiv);
+
+            row.appendChild(bubble);
+            chatBody.appendChild(row);
+            chatBody.scrollTop = chatBody.scrollHeight;
+          }
+        }
+      } catch (e) {}
+    };
+  }
+})();
+</script>
 {% endblock %}

@@ -79,10 +79,12 @@ class CustomerListCouponsView(APIView):
         now = timezone.now()
         restaurant_id = request.query_params.get('restaurant_id')
 
-        qs = Coupon.objects.filter(is_active=True, valid_from__lte=now, valid_to__gte=now)
+        qs = Coupon.objects.select_related('restaurant').filter(
+            is_active=True, valid_from__lte=now, valid_to__gte=now
+        )
         if restaurant_id:
             qs = qs.filter(models.Q(restaurant__isnull=True) | models.Q(restaurant_id=restaurant_id))
-        else:
+        elif request.query_params.get('include_stores') != '1':
             qs = qs.filter(restaurant__isnull=True)
 
         coupons = qs.order_by('-discount_value')

@@ -17,6 +17,8 @@ interface SupportState {
   createTicket: (data: FormData | { subject: string; initial_message: string; category: string; priority: string; order?: string }) => Promise<SupportTicket | null>;
   sendMessage: (ticketId: string, messageText: string, attachment?: File | Blob) => Promise<boolean>;
   closeTicket: (ticketId: string) => Promise<boolean>;
+  addIncomingMessage: (ticketId: string, message: TicketMessage) => void;
+  applyTicketEvent: (data: any) => void;
 }
 
 export const useSupportStore = create<SupportState>((set, get) => ({
@@ -105,14 +107,15 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     set({ isSending: false });
 
     if (res.data) {
-      // Append message to activeTicket
+      // Append message to activeTicket (deduped)
       const currentActive = get().activeTicket;
       if (currentActive && currentActive.id === ticketId) {
         const existingMessages = currentActive.messages || [];
+        const exists = existingMessages.some(m => m.id === res.data!.id);
         set({
           activeTicket: {
             ...currentActive,
-            messages: [...existingMessages, res.data],
+            messages: exists ? existingMessages : [...existingMessages, res.data],
             status: currentActive.status === 'WAITING_USER' ? 'IN_PROGRESS' : currentActive.status
           }
         });
@@ -132,5 +135,40 @@ export const useSupportStore = create<SupportState>((set, get) => ({
       return true;
     }
     return false;
+  },
+
+  addIncomingMessage: (ticketId, message) => {
+    const currentActive = get().activeTicket;
+    if (currentActive && currentActive.id === ticketId) {
+      const existingMessages = currentActive.messages || [];
+      if (!existingMessages.some(m => m.id === message.id)) {
+        set({
+          activeTicket: {
+            ...currentActive,
+            messages: [...existingMessages, message],
+          }
+        });
+      }
+    }
+  },
+
+  applyTicketEvent: (data) => {
+    const ticketId = data?.ticket_id;
+    if (!ticketId || !data?.status) return;
+    const currentActive = get().activeTicket;
+    if (currentActive && currentActive.id === ticketId) {
+      set({
+        activeTicket: {
+          ...currentActive,
+          status: data.status,
+          status_display: data.status_display || currentActive.status_display,
+        }
+      });
+    }
+    set({
+      tickets: get().tickets.map(t =>
+        t.id === ticketId ? { ...t, status: data.status, status_display: data.status_display || t.status_display } : t
+      )
+    });
   }
 }));

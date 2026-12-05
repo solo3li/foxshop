@@ -5,6 +5,7 @@ from .views_supervisor import (
     SupervisorLiveOrdersDispatchView,
     SupervisorManualDispatchView,
     SupervisorCashReconciliationView,
+    SupervisorPayoutActionView,
     SupervisorRecordSettlementView,
     SupervisorDriversRosterView,
     SupervisorDriverActionView
@@ -34,12 +35,13 @@ urlpatterns = [
     # Cash Reconciliation & Settlements
     path('cash/reconciliation/', SupervisorCashReconciliationView.as_view(), name='supervisor-cash-reconciliation'),
     path('cash/settle/', SupervisorRecordSettlementView.as_view(), name='supervisor-record-settlement'),
+    path('cash/payouts/<uuid:payout_id>/action/', SupervisorPayoutActionView.as_view(), name='supervisor-payout-action'),
 
     # Drivers Roster & Management
     path('drivers/', SupervisorDriversRosterView.as_view(), name='supervisor-drivers-roster'),
     path('drivers/<str:driver_id>/action/', SupervisorDriverActionView.as_view(), name='supervisor-driver-action'),
 
-    # 👑 Ops Manager / Director Exclusive Endpoints (Talabat Architecture)
+    #  Ops Manager / Director Exclusive Endpoints (Talabat Architecture)
     path('ops/team/', SupervisorTeamView.as_view(), name='ops-team-list-create'),
     path('ops/team/<uuid:user_id>/', SupervisorTeamMemberDetailView.as_view(), name='ops-team-member-detail'),
     path('ops/audit-log/', SupervisorAuditLogView.as_view(), name='ops-audit-log'),

@@ -46,7 +46,7 @@ export default function DriverPendingApprovalScreen() {
   };
 
   const handleSupportContact = () => {
-    Linking.openURL('https://wa.me/201000000000?text=مرحباً، أود الاستفسار عن تفعيل حساب الكابتن في فوكس شوب');
+    Linking.openURL('https://wa.me/201000000000?text=مرحباً، أود الاستفسار عن تفعيل حساب الكابتن في هاتلي');
   };
 
   const handleBackToLogin = async () => {
