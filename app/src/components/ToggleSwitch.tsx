@@ -37,7 +37,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
 
   const translateX = anim.interpolate({
     inputRange: [0, 1],
-    outputRange: [PADDING, TRACK_WIDTH - THUMB_SIZE - PADDING],
+    outputRange: [0, TRACK_WIDTH - THUMB_SIZE - PADDING * 2],
   });
 
   const backgroundColor = anim.interpolate({
@@ -87,15 +87,15 @@ const styles = StyleSheet.create({
     height: TRACK_HEIGHT,
     borderRadius: TRACK_HEIGHT / 2,
     justifyContent: 'center',
+    alignItems: 'flex-start',
+    paddingHorizontal: PADDING,
+    direction: 'ltr',
   },
   thumb: {
-    position: 'absolute',
-    left: 0,
     width: THUMB_SIZE,
     height: THUMB_SIZE,
     borderRadius: THUMB_SIZE / 2,
     backgroundColor: '#FFFFFF',
-    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.2)',
     elevation: 2,
   },
 });
