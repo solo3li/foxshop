@@ -11,6 +11,7 @@
     "@turf/turf": "^7.4.0",
     "expo": "~57.0.24",
     "expo-audio": "~57.0.5",
+    "expo-build-properties": "~57.0.24",
     "expo-constants": "~57.0.19",
     "expo-device": "~57.0.2",
     "expo-document-picker": "~57.0.3",
