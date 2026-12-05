@@ -60,10 +60,10 @@ export default function DriverTripDetailScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.card }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Order Header Card */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        {/* Order Header Section */}
+        <View style={styles.section}>
           <View style={styles.headerTop}>
             <View style={[styles.statusBadge, { backgroundColor: colors.primaryLight }]}>
               <Text style={[styles.statusText, { color: colors.primary, fontFamily: Fonts.bold }]}>
@@ -82,8 +82,8 @@ export default function DriverTripDetailScreen() {
             </Text>
           </View>
 
-          {/* Big Earnings Box */}
-          <View style={[styles.earningsBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          {/* Earnings Summary */}
+          <View style={styles.earningsBox}>
             <Text style={[styles.earningsLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
               أرباحك المحققة من التوصيل
             </Text>
@@ -96,8 +96,10 @@ export default function DriverTripDetailScreen() {
           </View>
         </View>
 
-        {/* Restaurant Card */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={[styles.sectionDivider, { backgroundColor: colors.border }]} />
+
+        {/* Restaurant Section */}
+        <View style={styles.section}>
           <View style={styles.cardHeader}>
             <View style={[styles.iconBox, { backgroundColor: colors.primaryLight }]}>
               <Store size={20} color={colors.primary} />
@@ -147,8 +149,10 @@ export default function DriverTripDetailScreen() {
           </View>
         </View>
 
-        {/* Customer Card */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={[styles.sectionDivider, { backgroundColor: colors.border }]} />
+
+        {/* Customer Section */}
+        <View style={styles.section}>
           <View style={styles.cardHeader}>
             <View style={[styles.iconBox, { backgroundColor: colors.secondaryLight }]}>
               <User size={20} color={colors.secondary} />
@@ -214,8 +218,10 @@ export default function DriverTripDetailScreen() {
           </View>
         </View>
 
+        <View style={[styles.sectionDivider, { backgroundColor: colors.border }]} />
+
         {/* Order Items List */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={styles.section}>
           <View style={styles.cardHeader}>
             <View style={[styles.iconBox, { backgroundColor: colors.surface }]}>
               <Package size={20} color={colors.primary} />
@@ -246,8 +252,10 @@ export default function DriverTripDetailScreen() {
           </View>
         </View>
 
+        <View style={[styles.sectionDivider, { backgroundColor: colors.border }]} />
+
         {/* Payment Summary */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: Fonts.bold, textAlign: 'right' }]}>
             ملخص الدفع والتحصيل
           </Text>
@@ -297,19 +305,16 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
   },
   scrollContent: {
-    padding: Spacing.lg,
-    gap: Spacing.md,
+    paddingBottom: 40,
   },
-  card: {
-    borderRadius: Radius.xl,
-    borderWidth: 1,
-    padding: Spacing.lg,
+  section: {
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.lg,
     gap: Spacing.sm,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
+  },
+  sectionDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: Spacing.lg,
   },
   headerTop: {
     flexDirection: 'row-reverse',

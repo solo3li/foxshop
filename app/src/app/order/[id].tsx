@@ -173,9 +173,9 @@ export default function OrderTrackingScreen() {
   const isCancelled = order.status === 'CANCELLED';
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.card }]}>
       {/* ── Top Header ── */}
-      <View style={[styles.header, { backgroundColor: theme.surface }]}>
+      <View style={[styles.header, { backgroundColor: theme.card, borderBottomColor: theme.borderSubtle }]}>
         <TouchableOpacity
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
           style={[styles.backBtn, { backgroundColor: theme.surfaceSecondary }]}
@@ -221,7 +221,8 @@ export default function OrderTrackingScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* ── 1. Progress Stepper ── */}
         {!isCancelled && (
-          <View style={[styles.stepperCard, { backgroundColor: theme.card }]}>
+          <>
+            <View style={[styles.stepperCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.cardSectionTitle, { color: theme.text }]}>حالة مسار الطلب</Text>
             <View style={styles.stepperRow}>
               {/* Step 1: Placed */}
@@ -338,11 +339,14 @@ export default function OrderTrackingScreen() {
               </View>
             </View>
           </View>
+          <View style={[styles.sectionDivider, { backgroundColor: theme.borderSubtle }]} />
+          </>
         )}
 
         {/* ── 3. OTP Code Security Banner (When Trip is Active) ── */}
         {order.delivery_info?.delivery_otp && !isDelivered && !isCancelled && (
-          <View style={[styles.otpCard, { backgroundColor: theme.primaryLight }]}>
+          <>
+            <View style={[styles.otpCard, { backgroundColor: theme.card }]}>
             <View style={[styles.otpIconBox, { backgroundColor: theme.card }]}>
               <ShieldOtpSvg size={24} color={theme.primary} />
             </View>
@@ -357,12 +361,14 @@ export default function OrderTrackingScreen() {
                 {order.delivery_info.delivery_otp}
               </Text>
             </View>
-          </View>
+            </View>
+            <View style={[styles.sectionDivider, { backgroundColor: theme.borderSubtle }]} />
+          </>
         )}
 
-        {/* ── 4. Direct Communication Cards (Driver & Restaurant) ── */}
+        {/* ── 4. Direct Communication Sections (Driver & Restaurant) ── */}
         <View style={styles.contactsGrid}>
-          {/* Driver Contact Card (Available once driver assigned) */}
+          {/* Driver Contact Section (Available once driver assigned) */}
           {order.delivery_info?.driver_name ? (
             <View style={[styles.contactCard, { backgroundColor: theme.card }]}>
               <View style={styles.contactHeader}>
@@ -410,7 +416,7 @@ export default function OrderTrackingScreen() {
               )}
             </View>
           ) : (
-            <View style={[styles.contactCard, styles.contactCardPending, { backgroundColor: theme.surface }]}>
+            <View style={[styles.contactCard, styles.contactCardPending, { backgroundColor: theme.card }]}>
               <View style={styles.contactHeader}>
                 <View style={[styles.contactAvatarCircle, { backgroundColor: theme.surfaceSecondary }]}>
                   <Clock size={20} color={theme.primary} />
@@ -437,7 +443,9 @@ export default function OrderTrackingScreen() {
             </View>
           )}
 
-          {/* Restaurant Contact Card */}
+          <View style={[styles.sectionDivider, { backgroundColor: theme.borderSubtle }]} />
+
+          {/* Restaurant Contact Section */}
           <View style={[styles.contactCard, { backgroundColor: theme.card }]}>
             <View style={styles.contactHeader}>
               <View style={[styles.contactAvatarCircle, { backgroundColor: theme.primaryLight }]}>
@@ -464,9 +472,12 @@ export default function OrderTrackingScreen() {
           </View>
         </View>
 
+        <View style={[styles.sectionDivider, { backgroundColor: theme.borderSubtle }]} />
+
         {/* ── 5. Delivery Address Details ── */}
         {order.delivery_address_snapshot && (
-          <View style={[styles.infoCard, { backgroundColor: theme.card }]}>
+          <>
+            <View style={[styles.infoCard, { backgroundColor: theme.card }]}>
             <View style={styles.cardHeaderTitleRow}>
               <MapPin size={18} color={theme.primary} />
               <Text style={[styles.cardSectionTitle, { color: theme.text, marginBottom: 0 }]}>عنوان التوصيل</Text>
@@ -485,7 +496,9 @@ export default function OrderTrackingScreen() {
                 ملاحظات: {order.delivery_address_snapshot.delivery_instructions}
               </Text>
             ) : null}
-          </View>
+            </View>
+            <View style={[styles.sectionDivider, { backgroundColor: theme.borderSubtle }]} />
+          </>
         )}
 
         {/* ── 6. Order Items & Invoice Breakdown ── */}
@@ -646,7 +659,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderBottomWidth: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: {
     width: 38,
@@ -684,17 +697,14 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
 
+  sectionDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 16,
+  },
   // Stepper
   stepperCard: {
-    margin: 16,
-    padding: 16,
-    borderRadius: 18,
-    borderWidth: 0,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
   },
   cardSectionTitle: {
     fontSize: 15,
@@ -728,13 +738,10 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
 
-  // OTP Card
+  // OTP Section
   otpCard: {
-    marginHorizontal: 16,
-    marginBottom: 16,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 0,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: 12,
@@ -773,19 +780,11 @@ const styles = StyleSheet.create({
 
   // Contacts Grid
   contactsGrid: {
-    marginHorizontal: 16,
-    marginBottom: 16,
-    gap: 12,
+    gap: 0,
   },
   contactCard: {
-    padding: 16,
-    borderRadius: 18,
-    borderWidth: 0,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
   },
   contactCardPending: {
     borderWidth: 0,
@@ -863,18 +862,10 @@ const styles = StyleSheet.create({
     fontFamily: 'Tajawal_700Bold',
   },
 
-  // Info Cards
+  // Info Sections
   infoCard: {
-    marginHorizontal: 16,
-    marginBottom: 16,
-    padding: 16,
-    borderRadius: 18,
-    borderWidth: 0,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
   },
   cardHeaderTitleRow: {
     flexDirection: 'row-reverse',
