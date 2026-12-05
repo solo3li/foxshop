@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MapPin, Crosshair, Map as MapIcon, ShieldCheck } from 'lucide-react-native';
 import { useTheme } from '../hooks/use-theme';
 import { useAddressStore } from '../store/addressStore';
+import { getCurrentCoordinates } from '../utils/location';
 import { LocationPickerModal } from './LocationPickerModal';
 
 /**
@@ -51,42 +52,35 @@ export const MandatoryAddressGate: React.FC = () => {
     return 'موقعي الحالي';
   };
 
-  const handleUseCurrentLocation = () => {
+  const handleUseCurrentLocation = async () => {
     setErrorMsg(null);
-    if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !navigator.geolocation) {
-      setShowMapPicker(true);
+    setIsLocating(true);
+    const coords = await getCurrentCoordinates(12000);
+    if (!coords) {
+      setIsLocating(false);
+      setErrorMsg('تعذر الوصول لموقعك تلقائياً. تأكد من تفعيل صلاحية الموقع أو اختر موقعك من الخريطة.');
       return;
     }
 
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          const street = await reverseGeocodeStreet(lat, lng);
-          const saved = await createAddress({
-            title: 'موقعي الحالي',
-            street,
-            latitude: Number(lat.toFixed(6)),
-            longitude: Number(lng.toFixed(6)),
-            is_default: true,
-          });
-          if (!saved) {
-            setErrorMsg('تعذر حفظ العنوان، يرجى المحاولة مرة أخرى أو الاختيار من الخريطة.');
-          }
-        } catch {
-          setErrorMsg('حدث خطأ أثناء تحديد الموقع، يرجى الاختيار من الخريطة.');
-        } finally {
-          setIsLocating(false);
-        }
-      },
-      () => {
-        setIsLocating(false);
-        setErrorMsg('تعذر الوصول لموقعك تلقائياً. تأكد من تفعيل صلاحية الموقع أو اختر موقعك من الخريطة.');
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
-    );
+    try {
+      const lat = coords.latitude;
+      const lng = coords.longitude;
+      const street = await reverseGeocodeStreet(lat, lng);
+      const saved = await createAddress({
+        title: 'موقعي الحالي',
+        street,
+        latitude: Number(lat.toFixed(6)),
+        longitude: Number(lng.toFixed(6)),
+        is_default: true,
+      });
+      if (!saved) {
+        setErrorMsg('تعذر حفظ العنوان، يرجى المحاولة مرة أخرى أو الاختيار من الخريطة.');
+      }
+    } catch {
+      setErrorMsg('حدث خطأ أثناء تحديد الموقع، يرجى الاختيار من الخريطة.');
+    } finally {
+      setIsLocating(false);
+    }
   };
 
   return (

@@ -43,6 +43,7 @@ import {
   ArrowRight,
   Camera,
 } from 'lucide-react-native';
+import { pickImageCrossPlatform, appendMediaToFormData, type PickedMedia } from '../../utils/mediaPicker';
 
 function showAlert(title: string, message: string) {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -81,10 +82,9 @@ export default function DriverWalletScreen() {
   const [settlementMethod, setSettlementMethod] = useState<'FAWRY' | 'BRANCH' | 'BANK_TRANSFER'>('FAWRY');
   const [settlementReference, setSettlementReference] = useState('');
   const [settlementAmount, setSettlementAmount] = useState('');
-  const [receiptFile, setReceiptFile] = useState<any>(null);
+  const [receiptFile, setReceiptFile] = useState<PickedMedia | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
   const [settlementError, setSettlementError] = useState<string | null>(null);
-  const receiptInputRef = useRef<HTMLInputElement | null>(null);
 
   // History Tab Filter
   const [historyTab, setHistoryTab] = useState<'ALL' | 'EARNINGS' | 'PAYOUTS' | 'COD'>('ALL');
@@ -177,7 +177,7 @@ export default function DriverWalletScreen() {
     const formData = new FormData();
     formData.append('amount', amountNum.toFixed(2));
     formData.append('reference_number', `${settlementMethod}-${settlementReference.trim()}`);
-    formData.append('receipt_screenshot', receiptFile);
+    await appendMediaToFormData(formData, 'receipt_screenshot', receiptFile);
 
     const res = await api.post('/api/v1/driver/wallet/cash-deposit/', formData);
 
@@ -190,7 +190,6 @@ export default function DriverWalletScreen() {
       setReceiptFile(null);
       setReceiptPreview(null);
       setSettlementError(null);
-      if (receiptInputRef.current) receiptInputRef.current.value = '';
       await Promise.all([fetchAnalytics(), fetchTransactions()]);
       showAlert(
         'تم استلام إيصال التوريد',
@@ -907,30 +906,20 @@ export default function DriverWalletScreen() {
               />
             </View>
 
-            {/* Screenshot Upload (Mandatory) */}
-            {Platform.OS === 'web' && (
-              <input
-                ref={receiptInputRef as any}
-                type="file"
-                accept="image/*"
-                style={{ display: 'none' }}
-                onChange={(e: any) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    setReceiptFile(file);
-                    setReceiptPreview(URL.createObjectURL(file));
-                    setSettlementError(null);
-                  }
-                }}
-              />
-            )}
-
+            {/* Screenshot Upload (Cross-Platform) */}
             <View style={styles.inputGroup}>
               <Text style={[styles.inputLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
                 صورة إيصال التوريد (سكرين شوت) *:
               </Text>
               <TouchableOpacity
-                onPress={() => Platform.OS === 'web' && receiptInputRef.current?.click()}
+                onPress={async () => {
+                  const picked = await pickImageCrossPlatform();
+                  if (picked) {
+                    setReceiptFile(picked);
+                    setReceiptPreview(picked.uri);
+                    setSettlementError(null);
+                  }
+                }}
                 activeOpacity={0.8}
                 style={{
                   borderWidth: 1.5,

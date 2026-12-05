@@ -34,6 +34,15 @@ import {
 } from 'lucide-react-native';
 import { MediaAttachmentView } from '../../components/MediaAttachmentView';
 import { centrifugo } from '../../services/centrifugo';
+import { pickFileCrossPlatform } from '../../utils/mediaPicker';
+import {
+  useAudioRecorder,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  RecordingPresets,
+} from 'expo-audio';
 
 export default function TicketChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -64,15 +73,24 @@ export default function TicketChatScreen() {
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
   const [previewPositionSec, setPreviewPositionSec] = useState(0);
 
-  const mediaRecorderRef = useRef<any>(null);
-  const audioChunksRef = useRef<any[]>([]);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const previewPlayer = useAudioPlayer(recordedAudioUrl || null);
+  const previewStatus = useAudioPlayerStatus(previewPlayer);
+
   const recordingTimerRef = useRef<any>(null);
   const recordedSecondsRef = useRef(0);
-  const isCancelledRef = useRef(false);
-  const previewAudioRef = useRef<any>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollViewRef = useRef<ScrollView | null>(null);
+
+  useEffect(() => {
+    setIsPreviewPlaying(Boolean(previewStatus.playing));
+    if (previewStatus.currentTime !== undefined) {
+      setPreviewPositionSec(Math.floor(previewStatus.currentTime || 0));
+    }
+    if (previewStatus.duration && isFinite(previewStatus.duration) && previewStatus.duration > 0) {
+      setRecordedDuration(Math.max(1, Math.round(previewStatus.duration)));
+    }
+  }, [previewStatus.playing, previewStatus.currentTime, previewStatus.duration]);
 
   useEffect(() => {
     if (id) {
@@ -128,27 +146,21 @@ export default function TicketChatScreen() {
     }
   }, [activeTicket?.messages?.length]);
 
-  const handlePickFile = () => {
-    if (Platform.OS === 'web') {
-      fileInputRef.current?.click();
-    }
-  };
-
-  const handleFileChange = (e: any) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-      const url = URL.createObjectURL(file);
-      setFilePreview(url);
+  const handlePickFile = async () => {
+    const picked = await pickFileCrossPlatform();
+    if (picked) {
+      setSelectedFile(picked);
+      if (picked.type?.startsWith('image/')) {
+        setFilePreview(picked.uri);
+      } else {
+        setFilePreview(null);
+      }
     }
   };
 
   const clearSelectedFile = () => {
     setSelectedFile(null);
     setFilePreview(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
   };
 
   const handleSend = async () => {
@@ -168,14 +180,10 @@ export default function TicketChatScreen() {
   };
 
   const clearAudioPreview = () => {
-    if (previewAudioRef.current) {
-      try {
-        previewAudioRef.current.pause();
-        previewAudioRef.current.currentTime = 0;
-      } catch {}
-      previewAudioRef.current = null;
-    }
-    if (recordedAudioUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+    try {
+      previewPlayer.pause();
+    } catch {}
+    if (recordedAudioUrl && Platform.OS === 'web' && typeof URL !== 'undefined' && URL.revokeObjectURL) {
       try {
         URL.revokeObjectURL(recordedAudioUrl);
       } catch {}
@@ -190,12 +198,7 @@ export default function TicketChatScreen() {
   useEffect(() => {
     return () => {
       clearInterval(recordingTimerRef.current);
-      if (previewAudioRef.current) {
-        try {
-          previewAudioRef.current.pause();
-        } catch {}
-      }
-      if (recordedAudioUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+      if (recordedAudioUrl && Platform.OS === 'web' && typeof URL !== 'undefined' && URL.revokeObjectURL) {
         try {
           URL.revokeObjectURL(recordedAudioUrl);
         } catch {}
@@ -203,46 +206,25 @@ export default function TicketChatScreen() {
     };
   }, [recordedAudioUrl]);
 
-  // Voice recording
+  // Cross-platform voice recording (Android, iOS, Web)
   const startRecording = async () => {
-    if (Platform.OS !== 'web') {
-      Alert.alert('تنبيه', 'التسجيل الصوتي متاح في المتصفح');
-      return;
-    }
-
     clearAudioPreview();
-    isCancelledRef.current = false;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-      audioChunksRef.current = [];
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('تنبيه', 'يرجى السماح بصلاحية الميكروفون لتسجيل رسالة صوتية.');
+        return;
+      }
 
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
 
-      mediaRecorder.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
-        if (isCancelledRef.current || audioChunksRef.current.length === 0) {
-          return;
-        }
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        const audioFile = new File([audioBlob], `voice_note_${Date.now()}.webm`, {
-          type: 'audio/webm',
-        });
-        const objectUrl = URL.createObjectURL(audioBlob);
-        setRecordedAudioFile(audioFile);
-        setRecordedAudioUrl(objectUrl);
-        setRecordedDuration(Math.max(1, recordedSecondsRef.current));
-        setPreviewPositionSec(0);
-        setIsPreviewPlaying(false);
-      };
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
 
-      mediaRecorder.start();
       setIsRecording(true);
       recordedSecondsRef.current = 0;
       setRecordingSeconds(0);
@@ -252,75 +234,68 @@ export default function TicketChatScreen() {
         setRecordingSeconds(recordedSecondsRef.current);
       }, 1000);
     } catch {
-      Alert.alert('خطأ', 'تعذر الوصول إلى الميكروفون. يرجى التأكد من منح الإذن للمتصفح.');
+      Alert.alert('خطأ', 'تعذر الوصول إلى الميكروفون. يرجى التأكد من منح الإذن للتطبيق.');
     }
   };
 
-  const stopForPreview = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      isCancelledRef.current = false;
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      clearInterval(recordingTimerRef.current);
+  const stopForPreview = async () => {
+    if (!isRecording) return;
+    setIsRecording(false);
+    clearInterval(recordingTimerRef.current);
+
+    try {
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
+      if (uri) {
+        const isWeb = Platform.OS === 'web';
+        setRecordedAudioFile({
+          uri,
+          name: isWeb ? `voice_note_${Date.now()}.webm` : `voice_note_${Date.now()}.m4a`,
+          type: isWeb ? 'audio/webm' : 'audio/mp4',
+        });
+        setRecordedAudioUrl(uri);
+        setRecordedDuration(Math.max(1, recordedSecondsRef.current));
+        setPreviewPositionSec(0);
+        setIsPreviewPlaying(false);
+      }
+    } catch {
+      Alert.alert('خطأ', 'تعذر حفظ التسجيل الصوتي.');
     }
   };
 
-  const cancelRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      isCancelledRef.current = true;
-      audioChunksRef.current = [];
-      mediaRecorderRef.current.stream?.getTracks().forEach((track: any) => track.stop());
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      clearInterval(recordingTimerRef.current);
-    }
+  const cancelRecording = async () => {
+    if (!isRecording) return;
+    setIsRecording(false);
+    clearInterval(recordingTimerRef.current);
+    try {
+      await audioRecorder.stop();
+    } catch {}
+    clearAudioPreview();
   };
 
   const togglePreviewPlayback = () => {
-    if (!recordedAudioUrl || typeof Audio === 'undefined') return;
-
-    if (!previewAudioRef.current) {
-      const audio = new Audio(recordedAudioUrl);
-      previewAudioRef.current = audio;
-
-      audio.ontimeupdate = () => {
-        setPreviewPositionSec(Math.floor(audio.currentTime || 0));
-      };
-      audio.onloadedmetadata = () => {
-        if (audio.duration && isFinite(audio.duration)) {
-          setRecordedDuration(Math.max(1, Math.round(audio.duration)));
+    if (!recordedAudioUrl) return;
+    try {
+      if (previewStatus.playing) {
+        previewPlayer.pause();
+      } else {
+        if (previewStatus.didJustFinish) {
+          previewPlayer.seekTo(0);
         }
-      };
-      audio.onended = () => {
-        setIsPreviewPlaying(false);
-        setPreviewPositionSec(0);
-      };
-    }
-
-    const audio = previewAudioRef.current;
-    if (isPreviewPlaying) {
-      audio.pause();
-      setIsPreviewPlaying(false);
-    } else {
-      audio.play().then(() => {
-        setIsPreviewPlaying(true);
-      }).catch(() => {
-        setIsPreviewPlaying(false);
-      });
-    }
+        previewPlayer.play();
+      }
+    } catch {}
   };
 
   const sendRecordedAudio = async () => {
     if (!id || !recordedAudioFile || isSending) return;
-    if (previewAudioRef.current) {
-      try {
-        previewAudioRef.current.pause();
-      } catch {}
-    }
+    try {
+      previewPlayer.pause();
+    } catch {}
     setIsPreviewPlaying(false);
     const fileToSend = recordedAudioFile;
     clearAudioPreview();
-    await sendMessage(id, 'تسجيل صوتي 🎙️', fileToSend);
+    await sendMessage(id, 'تسجيل صوتي', fileToSend);
     setTimeout(() => {
       scrollViewRef.current?.scrollToEnd({ animated: true });
     }, 150);
@@ -392,17 +367,6 @@ export default function TicketChatScreen() {
           </TouchableOpacity>
         )}
       </View>
-
-      {/* Hidden file input for media attachments */}
-      {Platform.OS === 'web' && (
-        <input
-          ref={fileInputRef as any}
-          type="file"
-          accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,application/pdf"
-          style={{ display: 'none' }}
-          onChange={handleFileChange}
-        />
-      )}
 
       {/* Messages Scroll Area */}
       <KeyboardAvoidingView

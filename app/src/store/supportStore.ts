@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
+import { appendMediaToFormData } from '../utils/mediaPicker';
 
 export interface TicketMessage {
   id: string;
@@ -89,7 +90,11 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     if (file) {
       const formData = new FormData();
       formData.append('message_text', messageText || '');
-      formData.append('attachment', file);
+      if (file.uri) {
+        await appendMediaToFormData(formData, 'attachment', file);
+      } else {
+        formData.append('attachment', file);
+      }
       res = await api.post<TicketMessage>(`/api/v1/support/tickets/${ticketId}/messages/`, formData);
     } else {
       res = await api.post<TicketMessage>(`/api/v1/support/tickets/${ticketId}/messages/`, {

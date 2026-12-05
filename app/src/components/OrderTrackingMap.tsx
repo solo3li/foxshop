@@ -1,8 +1,13 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, ActivityIndicator } from 'react-native';
 import polyline from '@mapbox/polyline';
 import { DEFAULT_COORDINATES } from '../constants/config';
 import { loadLeaflet } from '../utils/leafletLoader';
+
+let WebView: any = null;
+if (Platform.OS !== 'web') {
+  WebView = require('react-native-webview').WebView;
+}
 import {
   getScooterMarkerSvg,
   getRestaurantMarkerSvg,
@@ -219,12 +224,49 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     }
   }, [restaurantLocation, customerLocation, driverLocation]);
 
-  if (Platform.OS !== 'web') {
+  const nativeHtml = useMemo(() => {
+    if (Platform.OS === 'web') return '';
+    const rLat = restaurantLocation?.latitude || 30.0444;
+    const rLng = restaurantLocation?.longitude || 31.2357;
+    const cLat = customerLocation?.latitude || 0;
+    const cLng = customerLocation?.longitude || 0;
+    const dLat = driverLocation?.latitude || 0;
+    const dLng = driverLocation?.longitude || 0;
+    return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head>
+      <body><div id="map"></div><script>
+        var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${rLat},${rLng}],14);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19}).addTo(map);
+        var pts = [];
+        if (${restaurantLocation ? 'true' : 'false'}) {
+          L.circleMarker([${rLat},${rLng}],{radius:10,color:'#fff',weight:3,fillColor:'#D70F64',fillOpacity:1}).addTo(map).bindPopup('${(restaurantLocation?.name || 'المطعم').replace(/'/g, '')}');
+          pts.push([${rLat},${rLng}]);
+        }
+        if (${cLat} && ${cLng}) {
+          L.circleMarker([${cLat},${cLng}],{radius:10,color:'#fff',weight:3,fillColor:'#10B981',fillOpacity:1}).addTo(map).bindPopup('موقعك');
+          pts.push([${cLat},${cLng}]);
+        }
+        if (${dLat} && ${dLng}) {
+          L.circleMarker([${dLat},${dLng}],{radius:11,color:'#fff',weight:3,fillColor:'#0F172A',fillOpacity:1}).addTo(map).bindPopup('الكابتن');
+          pts.push([${dLat},${dLng}]);
+        }
+        if (pts.length > 1) map.fitBounds(pts,{padding:[40,40]});
+        else if (pts.length === 1) map.setView(pts[0],15);
+      </script></body></html>`;
+  }, [restaurantLocation, customerLocation, driverLocation]);
+
+  if (Platform.OS !== 'web' && WebView) {
     return (
-      <View style={[styles.fallbackBox, { backgroundColor: isDark ? '#0F172A' : '#F8FAFC' }]}>
-        <Text style={{ color: isDark ? '#F8FAFC' : '#0F172A', fontWeight: '700' }}>
-          التتبع الحي عبر OpenStreetMap متاح على الويب
-        </Text>
+      <View style={styles.container}>
+        <WebView
+          originWhitelist={['*']}
+          source={{ html: nativeHtml }}
+          style={{ flex: 1, minHeight: 300 }}
+          javaScriptEnabled
+          domStorageEnabled
+        />
       </View>
     );
   }

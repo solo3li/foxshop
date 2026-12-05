@@ -10,6 +10,7 @@ import {
   Platform,
   ScrollView,
   KeyboardAvoidingView,
+  Alert,
 } from 'react-native';
 import {
   MapPin,
@@ -31,6 +32,12 @@ import { Address } from '../services/orderService';
 import { useAddressStore } from '../store/addressStore';
 import { CreativeLocationPin } from './CreativeLocationPin';
 import { DEFAULT_COORDINATES } from '../constants/config';
+import { getCurrentCoordinates } from '../utils/location';
+
+let NativeWebView: any = null;
+if (Platform.OS !== 'web') {
+  NativeWebView = require('react-native-webview').WebView;
+}
 
 interface LocationPickerModalProps {
   visible: boolean;
@@ -117,6 +124,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   embedded = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
+  const webViewRef = useRef<any>(null);
   const mapInstanceRef = useRef<any>(null);
   const mapEngineRef = useRef<'google' | 'leaflet'>('leaflet');
   const googleGeocoderRef = useRef<any>(null);
@@ -221,7 +229,33 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
   // Load Google Maps first if key exists, otherwise load clean Carto Voyager OSM via Leaflet
   useEffect(() => {
-    if (!visible || Platform.OS !== 'web') return;
+    if (!visible) return;
+    if (Platform.OS !== 'web') {
+      let cancelled = false;
+      setLoadingMap(true);
+      setMapReady(true);
+      if (!initialCoords && !streetAddress) {
+        getCurrentCoordinates(7000).then((coords) => {
+          if (cancelled || hasUserMovedMapRef.current) return;
+          if (coords) {
+            const userPos = { lat: coords.latitude, lng: coords.longitude };
+            setSelectedCoords(userPos);
+            panMapTo(userPos.lat, userPos.lng, 16);
+            reverseGeocode(userPos.lat, userPos.lng);
+            checkZoneForCoords(userPos.lat, userPos.lng);
+          } else {
+            reverseGeocode(selectedCoords.lat, selectedCoords.lng);
+            checkZoneForCoords(selectedCoords.lat, selectedCoords.lng);
+          }
+        });
+      } else if (!streetAddress) {
+        reverseGeocode(selectedCoords.lat, selectedCoords.lng);
+        checkZoneForCoords(selectedCoords.lat, selectedCoords.lng);
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
     let isMounted = true;
     setLoadingMap(true);
     setMapReady(false);
@@ -522,6 +556,12 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   }, [visible, step, mapReady, zones, detectedZone?.id]);
 
   const panMapTo = (lat: number, lng: number, zoom: number = 16) => {
+    if (Platform.OS !== 'web') {
+      if (webViewRef.current) {
+        webViewRef.current.injectJavaScript(`window.__panTo && window.__panTo(${lat}, ${lng}, ${zoom}); true;`);
+      }
+      return;
+    }
     const map = mapInstanceRef.current;
     if (!map) return;
     if (mapEngineRef.current === 'google') {
@@ -534,24 +574,24 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }
   };
 
-  const handleCurrentLocation = () => {
-    if (!navigator.geolocation) return;
+  const handleCurrentLocation = async () => {
     setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocating(false);
-        const userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        panMapTo(userPos.lat, userPos.lng, 17);
-        setSelectedCoords(userPos);
-        reverseGeocode(userPos.lat, userPos.lng);
-        checkZoneForCoords(userPos.lat, userPos.lng);
-      },
-      () => {
-        setIsLocating(false);
-        alert('تعذر تحديد موقعك الحالي. يرجى تفعيل إذن الموقع في المتصفح.');
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
+    const coords = await getCurrentCoordinates(8000);
+    setIsLocating(false);
+    if (coords) {
+      const userPos = { lat: coords.latitude, lng: coords.longitude };
+      panMapTo(userPos.lat, userPos.lng, 17);
+      setSelectedCoords(userPos);
+      reverseGeocode(userPos.lat, userPos.lng);
+      checkZoneForCoords(userPos.lat, userPos.lng);
+    } else {
+      const msg = 'تعذر تحديد موقعك الحالي. يرجى تفعيل إذن الموقع (GPS) والمحاولة مرة أخرى.';
+      if (Platform.OS === 'web') {
+        alert(msg);
+      } else {
+        Alert.alert('تنبيه', msg);
+      }
+    }
   };
 
   const handleSearchAddress = async () => {
@@ -750,7 +790,45 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
             {/* Full 75% Map Area */}
             <View style={styles.mapWrapper}>
-              <div ref={mapContainerRef as any} style={{ width: '100%', height: '100%' }} />
+              {Platform.OS === 'web' ? (
+                <div ref={mapContainerRef as any} style={{ width: '100%', height: '100%' }} />
+              ) : NativeWebView ? (
+                <NativeWebView
+                  ref={webViewRef}
+                  originWhitelist={['*']}
+                  style={{ flex: 1 }}
+                  javaScriptEnabled
+                  domStorageEnabled
+                  onLoadEnd={() => setLoadingMap(false)}
+                  onMessage={(event: any) => {
+                    try {
+                      const data = JSON.parse(event.nativeEvent.data);
+                      if (data.type === 'move' && typeof data.lat === 'number' && typeof data.lng === 'number') {
+                        hasUserMovedMapRef.current = true;
+                        setSelectedCoords({ lat: data.lat, lng: data.lng });
+                        scheduleReverseGeocode(data.lat, data.lng);
+                      }
+                    } catch {}
+                  }}
+                  source={{
+                    html: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+                      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+                      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+                      <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head>
+                      <body><div id="map"></div><script>
+                        var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${selectedCoords.lat},${selectedCoords.lng}],16);
+                        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19}).addTo(map);
+                        var isProgrammatic = false;
+                        window.__panTo = function(lat,lng,z){ isProgrammatic = true; map.setView([lat,lng], z||16, {animate:false}); setTimeout(function(){isProgrammatic=false;},250); };
+                        map.on('moveend', function(){
+                          if (isProgrammatic) return;
+                          var c = map.getCenter();
+                          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'move',lat:c.lat,lng:c.lng}));
+                        });
+                      </script></body></html>`,
+                  }}
+                />
+              ) : null}
 
               {loadingMap && (
                 <View style={styles.loadingOverlay}>

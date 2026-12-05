@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Play, Pause } from 'lucide-react-native';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useTheme } from '../hooks/use-theme';
 import { normalizeMediaUrl } from '../utils/media';
 
@@ -21,66 +22,38 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ src, isMe = fa
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
   const normalizedUrl = normalizeMediaUrl(src);
+  const player = useAudioPlayer(normalizedUrl || null);
+  const status = useAudioPlayerStatus(player);
 
   useEffect(() => {
-    if (Platform.OS === 'web') {
-      const audio = new Audio(normalizedUrl);
-      audioRef.current = audio;
-
-      const handleLoadedMetadata = () => {
-        if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
-          setDuration(audio.duration);
-        }
-      };
-
-      const handleTimeUpdate = () => {
-        setCurrentTime(audio.currentTime);
-        if (!duration && audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
-          setDuration(audio.duration);
-        }
-      };
-
-      const handleEnded = () => {
-        setIsPlaying(false);
-        setCurrentTime(0);
-      };
-
-      audio.addEventListener('loadedmetadata', handleLoadedMetadata);
-      audio.addEventListener('timeupdate', handleTimeUpdate);
-      audio.addEventListener('ended', handleEnded);
-
-      return () => {
-        audio.pause();
-        audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
-        audio.removeEventListener('timeupdate', handleTimeUpdate);
-        audio.removeEventListener('ended', handleEnded);
-        audioRef.current = null;
-      };
+    setIsPlaying(Boolean(status.playing));
+    if (status.currentTime !== undefined) {
+      setCurrentTime(status.currentTime || 0);
     }
-  }, [normalizedUrl]);
+    if (status.duration && isFinite(status.duration) && status.duration > 0) {
+      setDuration(status.duration);
+    }
+  }, [status.playing, status.currentTime, status.duration]);
 
   const togglePlay = () => {
-    if (!audioRef.current) return;
-    if (isPlaying) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-    } else {
-      audioRef.current
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch((err) => {
-          console.warn('Playback error:', err);
-          setIsPlaying(false);
-        });
-    }
+    try {
+      if (status.playing) {
+        player.pause();
+      } else {
+        if (status.didJustFinish) {
+          player.seekTo(0);
+        }
+        player.play();
+      }
+    } catch {}
   };
 
   const cycleSpeed = () => {
-    if (!audioRef.current) return;
     const nextRate: 1 | 1.5 | 2 = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
-    audioRef.current.playbackRate = nextRate;
+    try {
+      player.setPlaybackRate(nextRate);
+    } catch {}
     setPlaybackRate(nextRate);
   };
 

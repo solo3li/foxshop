@@ -13,6 +13,14 @@
     },
     "android": {
       "package": "com.hatly.customer",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "RECORD_AUDIO",
+        "CAMERA",
+        "READ_MEDIA_IMAGES",
+        "POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#D70F64",
         "foregroundImage": "./assets/images/icon.png"
@@ -31,6 +39,25 @@
           "backgroundColor": "#D70F64",
           "image": "./assets/images/splash.png",
           "resizeMode": "contain"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "يحتاج تطبيق هاتلي إلى موقعك لتحديد عنوان التوصيل بدقة."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "يحتاج تطبيق هاتلي للوصول إلى الصور لرفع المرفقات والصورة الشخصية.",
+          "cameraPermission": "يحتاج تطبيق هاتلي لاستخدام الكاميرا لالتقاط الصور."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "يحتاج تطبيق هاتلي لاستخدام الميكروفون لإرسال الرسائل الصوتية في الدعم الفني."
         }
       ]
     ],

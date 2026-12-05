@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useThemeStore } from '../store/themeStore';
+import { pickImageCrossPlatform, appendMediaToFormData } from '../utils/mediaPicker';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 import { Fonts, Radius, Spacing } from '../constants/theme';
@@ -63,7 +64,13 @@ export default function EditProfileScreen() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const handlePickImage = async () => {
+    const picked = await pickImageCrossPlatform();
+    if (picked) {
+      setSelectedFile(picked);
+      setPreviewUri(picked.uri);
+    }
+  };
 
   useEffect(() => {
     api.get('/api/v1/driver/analytics/').then((res) => {
@@ -81,21 +88,6 @@ export default function EditProfileScreen() {
       }
     }).catch(() => {});
   }, []);
-
-  const handlePickImage = () => {
-    if (Platform.OS === 'web') {
-      fileInputRef.current?.click();
-    }
-  };
-
-  const handleFileChange = (e: any) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-      const url = URL.createObjectURL(file);
-      setPreviewUri(url);
-    }
-  };
 
   const handleSaveProfile = async () => {
     if (!firstName.trim()) {
@@ -120,7 +112,11 @@ export default function EditProfileScreen() {
     formData.append('license_plate', licensePlate.trim());
 
     if (selectedFile) {
-      formData.append('avatar', selectedFile);
+      if (selectedFile.uri) {
+        await appendMediaToFormData(formData, 'avatar', selectedFile);
+      } else {
+        formData.append('avatar', selectedFile);
+      }
     }
 
     const res = await updateProfile(formData);
@@ -187,16 +183,6 @@ export default function EditProfileScreen() {
         </Text>
         <View style={{ width: 38 }} />
       </View>
-
-      {Platform.OS === 'web' && (
-        <input
-          ref={fileInputRef as any}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/jpg"
-          style={{ display: 'none' }}
-          onChange={handleFileChange}
-        />
-      )}
 
       <ScrollView
         style={styles.scroll}

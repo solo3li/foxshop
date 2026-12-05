@@ -28,6 +28,7 @@ import {
   ShieldCheck,
 } from 'lucide-react-native';
 import { useAuthStore } from '../../store/authStore';
+import { pickImageCrossPlatform, appendMediaToFormData, type PickedMedia } from '../../utils/mediaPicker';
 import { useTheme } from '../../hooks/use-theme';
 import { normalizeMediaUrl } from '../../utils/media';
 
@@ -42,7 +43,7 @@ export default function EditProfileScreen() {
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [avatarFile, setAvatarFile] = useState<any>(null);
+  const [avatarFile, setAvatarFile] = useState<PickedMedia | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -58,7 +59,13 @@ export default function EditProfileScreen() {
   const [passSuccess, setPassSuccess] = useState<string | null>(null);
   const [passError, setPassError] = useState<string | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const handleAvatarPick = async () => {
+    const picked = await pickImageCrossPlatform();
+    if (picked) {
+      setAvatarFile(picked);
+      setAvatarPreview(picked.uri);
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -81,23 +88,6 @@ export default function EditProfileScreen() {
     };
   }, [avatarPreview]);
 
-  const handleAvatarPick = () => {
-    if (Platform.OS === 'web') {
-      fileInputRef.current?.click();
-    }
-  };
-
-  const handleFileChange = (e: any) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setAvatarFile(file);
-      const url = URL.createObjectURL(file);
-      setAvatarPreview(url);
-      setProfileSuccess(null);
-      setProfileError(null);
-    }
-  };
-
   const handleSaveProfile = async () => {
     setProfileSuccess(null);
     setProfileError(null);
@@ -119,7 +109,7 @@ export default function EditProfileScreen() {
       fd.append('last_name', lastName.trim());
       fd.append('email', email.trim());
       fd.append('phone_number', phoneNumber.trim());
-      fd.append('avatar', avatarFile);
+      await appendMediaToFormData(fd, 'avatar', avatarFile);
       ok = await updateProfile(fd);
     } else {
       ok = await updateProfile({
@@ -189,16 +179,6 @@ export default function EditProfileScreen() {
         <Text style={[styles.headerTitle, { color: colors.text }]}>تعديل الملف الشخصي</Text>
         <View style={{ width: 38 }} />
       </View>
-
-      {Platform.OS === 'web' && (
-        <input
-          ref={fileInputRef as any}
-          type="file"
-          accept="image/*"
-          style={{ display: 'none' }}
-          onChange={handleFileChange}
-        />
-      )}
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>

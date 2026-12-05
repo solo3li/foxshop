@@ -11,7 +11,10 @@
     "ios": {
       "icon": "./assets/images/icon.png",
       "infoPlist": {
-        "UIBackgroundModes": ["location", "fetch"]
+        "UIBackgroundModes": [
+          "location",
+          "fetch"
+        ]
       }
     },
     "android": {
@@ -21,7 +24,11 @@
         "ACCESS_FINE_LOCATION",
         "ACCESS_BACKGROUND_LOCATION",
         "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_LOCATION"
+        "FOREGROUND_SERVICE_LOCATION",
+        "RECORD_AUDIO",
+        "CAMERA",
+        "READ_MEDIA_IMAGES",
+        "POST_NOTIFICATIONS"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#0F172A",
@@ -44,6 +51,27 @@
           "backgroundColor": "#0F172A",
           "image": "./assets/images/splash.png",
           "resizeMode": "contain"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "يحتاج تطبيق هاتلي كابتن لتتبع موقعك أثناء توصيل الطلبات.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "يحتاج تطبيق هاتلي كابتن للوصول إلى الصور لرفع إيصالات التوريد والمرفقات.",
+          "cameraPermission": "يحتاج تطبيق هاتلي كابتن لاستخدام الكاميرا لتصوير إيصالات التوريد."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "يحتاج تطبيق هاتلي كابتن لاستخدام الميكروفون لإرسال الرسائل الصوتية في الدعم الفني."
         }
       ]
     ],
