@@ -14,6 +14,17 @@ class TicketMessageSerializer(serializers.ModelSerializer):
             'message_text', 'attachment', 'attachment_type', 'is_internal_note', 'created_at'
         ]
         read_only_fields = ['id', 'ticket', 'sender', 'attachment_type', 'created_at']
+        extra_kwargs = {
+            'message_text': {'required': False, 'allow_blank': True},
+            'attachment': {'required': False, 'allow_null': True},
+        }
+
+    def validate(self, attrs):
+        msg = (attrs.get('message_text') or '').strip()
+        att = attrs.get('attachment')
+        if not msg and not att:
+            raise serializers.ValidationError('يجب كتابة رسالة أو إرفاق ملف أو تسجيل صوتي.')
+        return attrs
 
     def get_sender_name(self, obj):
         return obj.sender.get_full_name() or obj.sender.username

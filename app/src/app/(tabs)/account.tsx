@@ -227,7 +227,42 @@ export default function AccountScreen() {
   }
 
   if (!isAuthenticated) {
-    return null;
+    return (
+      <SafeAreaView
+        style={[
+          styles.container,
+          {
+            backgroundColor: theme.background,
+            justifyContent: 'center',
+            alignItems: 'center',
+            paddingHorizontal: 28,
+          },
+        ]}
+      >
+        <View style={[styles.avatarCircle, { backgroundColor: 'rgba(215, 15, 100, 0.1)', marginBottom: 16 }]}>
+          <UserIcon size={34} color={theme.primary} strokeWidth={2} />
+        </View>
+        <Text style={[styles.userName, { color: theme.text, textAlign: 'center', marginBottom: 8 }]}>
+          يجب تسجيل الدخول أولاً
+        </Text>
+        <Text
+          style={[
+            styles.userSubtitle,
+            { color: theme.textSecondary, textAlign: 'center', marginBottom: 24, lineHeight: 22 },
+          ]}
+        >
+          سجّل دخولك لعرض ملفك الشخصي، متابعة طلباتك، وإدارة عناوينك بسهولة
+        </Text>
+        <TouchableOpacity
+          style={[styles.guestLoginPill, { backgroundColor: theme.primary }]}
+          onPress={() => router.push('/auth/login')}
+          activeOpacity={0.85}
+        >
+          <LogIn size={18} color="#FFFFFF" />
+          <Text style={styles.guestLoginPillText}>تسجيل الدخول / إنشاء حساب</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
   }
 
   return (

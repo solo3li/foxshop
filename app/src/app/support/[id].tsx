@@ -31,7 +31,7 @@ import {
 } from 'lucide-react-native';
 import { MediaAttachmentView } from '../../components/MediaAttachmentView';
 import { centrifugo } from '../../services/centrifugo';
-import { pickFileCrossPlatform } from '../../utils/mediaPicker';
+import { pickFileCrossPlatform, pickImageCrossPlatform } from '../../utils/mediaPicker';
 import {
   useAudioRecorder,
   useAudioPlayer,
@@ -143,10 +143,29 @@ export default function CustomerTicketChatScreen() {
   }, [activeTicket?.messages?.length]);
 
   const handlePickFile = async () => {
-    const picked = await pickFileCrossPlatform();
-    if (picked) {
-      setSelectedFile(picked);
+    if (Platform.OS === 'web') {
+      const picked = await pickFileCrossPlatform();
+      if (picked) setSelectedFile(picked);
+      return;
     }
+
+    Alert.alert('إرفاق مرفق', 'اختر نوع المرفق الذي تريد إرساله:', [
+      {
+        text: 'صورة من المعرض',
+        onPress: async () => {
+          const picked = await pickImageCrossPlatform();
+          if (picked) setSelectedFile(picked);
+        },
+      },
+      {
+        text: 'ملف أو مستند',
+        onPress: async () => {
+          const picked = await pickFileCrossPlatform();
+          if (picked) setSelectedFile(picked);
+        },
+      },
+      { text: 'إلغاء', style: 'cancel' },
+    ]);
   };
 
   const clearSelectedFile = () => {
@@ -160,13 +179,18 @@ export default function CustomerTicketChatScreen() {
     const textToSend = messageText.trim();
     const fileToSend = selectedFile;
 
-    setMessageText('');
-    clearSelectedFile();
-
-    await sendMessage(id, textToSend, fileToSend);
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 150);
+    const ok = await sendMessage(id, textToSend, fileToSend);
+    if (ok) {
+      setMessageText('');
+      clearSelectedFile();
+      setTimeout(() => {
+        scrollViewRef.current?.scrollToEnd({ animated: true });
+      }, 150);
+    } else {
+      const errMsg = useSupportStore.getState().error || 'تعذر إرسال الرسالة أو المرفق. حاول مرة أخرى.';
+      if (Platform.OS === 'web') window.alert(errMsg);
+      else Alert.alert('فشل الإرسال', errMsg);
+    }
   };
 
   const clearAudioPreview = () => {
@@ -235,7 +259,8 @@ export default function CustomerTicketChatScreen() {
 
     try {
       await audioRecorder.stop();
-      const uri = audioRecorder.uri;
+      const statusInfo: any = typeof audioRecorder.getStatus === 'function' ? audioRecorder.getStatus() : null;
+      const uri = audioRecorder.uri || statusInfo?.url;
       if (uri) {
         const isWeb = Platform.OS === 'web';
         setRecordedAudioFile({
@@ -247,6 +272,8 @@ export default function CustomerTicketChatScreen() {
         setRecordedDuration(Math.max(1, recordedSecondsRef.current));
         setPreviewPositionSec(0);
         setIsPreviewPlaying(false);
+      } else {
+        Alert.alert('تنبيه', 'لم يتم العثور على ملف التسجيل الصوتي.');
       }
     } catch {
       Alert.alert('خطأ', 'تعذر حفظ التسجيل الصوتي.');
@@ -284,11 +311,17 @@ export default function CustomerTicketChatScreen() {
     } catch {}
     setIsPreviewPlaying(false);
     const fileToSend = recordedAudioFile;
-    clearAudioPreview();
-    await sendMessage(id, 'تسجيل صوتي', fileToSend);
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
-    }, 150);
+    const ok = await sendMessage(id, 'تسجيل صوتي', fileToSend);
+    if (ok) {
+      clearAudioPreview();
+      setTimeout(() => {
+        scrollViewRef.current?.scrollToEnd({ animated: true });
+      }, 150);
+    } else {
+      const errMsg = useSupportStore.getState().error || 'تعذر إرسال التسجيل الصوتي. حاول مرة أخرى.';
+      if (Platform.OS === 'web') window.alert(errMsg);
+      else Alert.alert('فشل الإرسال', errMsg);
+    }
   };
 
   const handleCloseTicket = async () => {
