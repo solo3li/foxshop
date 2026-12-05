@@ -13,7 +13,7 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter } from 'expo-router';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import {
   User as UserIcon,
@@ -32,7 +32,6 @@ import {
   Wallet,
   Store,
 } from 'lucide-react-native';
-import Animated, { FadeInUp } from 'react-native-reanimated';
 import { useTheme } from '../../hooks/use-theme';
 import { CURRENCY, formatCurrency } from '../../constants/config';
 import { useAuthStore } from '../../store/authStore';
@@ -58,15 +57,6 @@ export default function AccountScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { user, isAuthenticated, isHydrated, logout, loadStoredAuth } = useAuthStore();
-
-  // Strict Auth Guard: immediately redirect guests away from account tab
-  useFocusEffect(
-    useCallback(() => {
-      if (isHydrated && !isAuthenticated) {
-        router.replace('/auth/login');
-      }
-    }, [isHydrated, isAuthenticated, router])
-  );
 
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState<number>(0);
@@ -255,7 +245,7 @@ export default function AccountScreen() {
         }
       >
         {/* Ambient Top Glow + Hero Header */}
-        <Animated.View entering={FadeInUp.delay(80).springify()} style={styles.heroSection}>
+        <View style={styles.heroSection}>
           {/* Subtle Ambient Radial Glow */}
           <View style={[styles.ambientGlow, { pointerEvents: 'none' as any }]}>
             <Svg width="100%" height="100%" viewBox="0 0 400 240" preserveAspectRatio="none">
@@ -330,10 +320,10 @@ export default function AccountScreen() {
               <Text style={styles.guestLoginPillText}>تسجيل الدخول / إنشاء حساب</Text>
             </TouchableOpacity>
           )}
-        </Animated.View>
+        </View>
 
         {/* Quick Glance 3-Column Stats Bar */}
-        <Animated.View entering={FadeInUp.delay(140).springify()} style={styles.statsContainer}>
+        <View style={styles.statsContainer}>
           {/* 1. Wallet */}
           <TouchableOpacity
             style={[
@@ -394,14 +384,13 @@ export default function AccountScreen() {
             </Text>
             <Text style={[styles.statLabel, { color: theme.textSecondary }]}>طلباتي النشطة</Text>
           </TouchableOpacity>
-        </Animated.View>
+        </View>
 
         {/* Categorized Menu Groups: Zero-Border Fluid Surface */}
         <View style={styles.menuGroupsWrapper}>
-          {menuGroups.map((group, groupIdx) => (
-            <Animated.View
+          {menuGroups.map((group) => (
+            <View
               key={group.id}
-              entering={FadeInUp.delay(180 + groupIdx * 60).springify()}
               style={styles.groupContainer}
             >
               <Text style={[styles.groupTitle, { color: theme.textMuted }]}>{group.title}</Text>
@@ -458,13 +447,13 @@ export default function AccountScreen() {
                   );
                 })}
               </View>
-            </Animated.View>
+            </View>
           ))}
         </View>
 
         {/* Minimalist Sleek Logout Button */}
         {isAuthenticated && (
-          <Animated.View entering={FadeInUp.delay(360).springify()} style={styles.logoutWrapper}>
+          <View style={styles.logoutWrapper}>
             <TouchableOpacity
               style={styles.logoutPill}
               onPress={handleLogout}
@@ -473,7 +462,7 @@ export default function AccountScreen() {
               <LogOut size={18} color={theme.error} strokeWidth={2} />
               <Text style={[styles.logoutText, { color: theme.error }]}>تسجيل الخروج</Text>
             </TouchableOpacity>
-          </Animated.View>
+          </View>
         )}
 
         {/* Brand Footer */}
