@@ -56,6 +56,27 @@ jobs:
             eas init --non-interactive --force
           fi
 
+      - name: Generate local Android signing keystore
+        run: |
+          if [ ! -f credentials.json ]; then
+            keytool -genkeypair -v -storetype PKCS12 -keystore hatly-release.keystore \
+              -alias hatly -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass hatlypass123 -keypass hatlypass123 \
+              -dname "CN=Hatly, OU=Mobile, O=Hatly, L=Cairo, S=Cairo, C=EG"
+            cat << 'EOF' > credentials.json
+          {
+            "android": {
+              "keystore": {
+                "keystorePath": "hatly-release.keystore",
+                "keystorePassword": "hatlypass123",
+                "keyAlias": "hatly",
+                "keyPassword": "hatlypass123"
+              }
+            }
+          }
+          EOF
+          fi
+
       - name: Build Customer APK locally with EAS
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -106,6 +127,27 @@ jobs:
         run: |
           if ! grep -q '"projectId"' app.json; then
             eas init --non-interactive --force
+          fi
+
+      - name: Generate local Android signing keystore
+        run: |
+          if [ ! -f credentials.json ]; then
+            keytool -genkeypair -v -storetype PKCS12 -keystore hatly-release.keystore \
+              -alias hatly -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass hatlypass123 -keypass hatlypass123 \
+              -dname "CN=Hatly, OU=Mobile, O=Hatly, L=Cairo, S=Cairo, C=EG"
+            cat << 'EOF' > credentials.json
+          {
+            "android": {
+              "keystore": {
+                "keystorePath": "hatly-release.keystore",
+                "keystorePassword": "hatlypass123",
+                "keyAlias": "hatly",
+                "keyPassword": "hatlypass123"
+              }
+            }
+          }
+          EOF
           fi
 
       - name: Build Driver APK locally with EAS
