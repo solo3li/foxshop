@@ -42,7 +42,7 @@ jobs:
       - name: Setup Expo & EAS CLI
         uses: expo/expo-github-action@v8
         with:
-          eas-version: latest
+          eas-version: 16.3.3
           token: ${{ secrets.EXPO_TOKEN }}
 
       - name: Install dependencies
@@ -94,7 +94,7 @@ jobs:
       - name: Setup Expo & EAS CLI
         uses: expo/expo-github-action@v8
         with:
-          eas-version: latest
+          eas-version: 16.3.3
           token: ${{ secrets.EXPO_TOKEN }}
 
       - name: Install dependencies
