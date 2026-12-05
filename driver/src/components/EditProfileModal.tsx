@@ -16,6 +16,7 @@ import { useAuthStore } from '../store/authStore';
 import { Fonts, Radius, Spacing } from '../constants/theme';
 import { Camera, User, X, Check, AlertCircle } from 'lucide-react-native';
 import { normalizeMediaUrl } from '../utils/media';
+import { pickImageCrossPlatform, appendMediaToFormData } from '../utils/mediaPicker';
 
 interface EditProfileModalProps {
   visible: boolean;
@@ -33,20 +34,11 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
   const [selectedFile, setSelectedFile] = useState<any>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const handlePickImage = () => {
-    if (Platform.OS === 'web') {
-      fileInputRef.current?.click();
-    }
-  };
-
-  const handleFileChange = (e: any) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-      const url = URL.createObjectURL(file);
-      setPreviewUri(url);
+  const handlePickImage = async () => {
+    const picked = await pickImageCrossPlatform();
+    if (picked) {
+      setSelectedFile(picked);
+      setPreviewUri(picked.uri);
     }
   };
 
@@ -63,7 +55,11 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
     formData.append('phone_number', phone.trim());
 
     if (selectedFile) {
-      formData.append('avatar', selectedFile);
+      if (selectedFile.uri) {
+        await appendMediaToFormData(formData, 'avatar', selectedFile);
+      } else {
+        formData.append('avatar', selectedFile);
+      }
     }
 
     const res = await updateProfile(formData);
@@ -90,17 +86,6 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
             </Text>
             <View style={{ width: 36 }} />
           </View>
-
-          {/* Web Hidden File Input */}
-          {Platform.OS === 'web' && (
-            <input
-              ref={fileInputRef as any}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/jpg"
-              style={{ display: 'none' }}
-              onChange={handleFileChange}
-            />
-          )}
 
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
             {/* Avatar Section */}
