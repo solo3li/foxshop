@@ -3,7 +3,8 @@ from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
 from .views import (
     RegisterView, DriverRegisterView, DriverCheckStatusView, PartnerRegisterView,
-    LoginView, ProfileView, ChangePasswordView, AddressViewSet, PublicPlatformConfigView, GeocodeSearchView
+    LoginView, ProfileView, ChangePasswordView, AddressViewSet, PublicPlatformConfigView, GeocodeSearchView,
+    OsmTileProxyView,
 )
 
 router = DefaultRouter()
@@ -21,5 +22,6 @@ urlpatterns = [
     path('me/', ProfileView.as_view(), name='user-me'),
     path('config/', PublicPlatformConfigView.as_view(), name='platform-config'),
     path('geocode-search/', GeocodeSearchView.as_view(), name='geocode-search'),
+    path('tiles/<int:z>/<int:x>/<int:y>.png', OsmTileProxyView.as_view(), name='osm-tile-proxy'),
     path('', include(router.urls)),
 ]

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, Platform, ActivityIndicator } from 'react-native';
 import polyline from '@mapbox/polyline';
 import { DEFAULT_COORDINATES } from '../constants/config';
+import { API_BASE_URL } from '../services/api';
 import { loadLeaflet } from '../utils/leafletLoader';
 
 let WebView: any = null;
@@ -356,7 +357,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}.foxshop-slim-pin{background:transparent;border:none;}</style></head>
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${rLat},${rLng}],14);
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+        L.tileLayer('${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
         var restMarker = null, custMarker = null, drvMarker = null, coveredLine = null, glowLine = null, routeLine = null;
         var hasFitted = false;
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -465,10 +466,12 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         <WebView
           ref={webViewRef}
           originWhitelist={['*']}
-          source={{ html: nativeHtml }}
+          source={{ html: nativeHtml, baseUrl: 'https://hatly.app' }}
           style={{ flex: 1, minHeight: 300 }}
           javaScriptEnabled
           domStorageEnabled
+          mixedContentMode="compatibility"
+          userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
         />
       </View>
     );

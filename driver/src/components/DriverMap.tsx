@@ -20,6 +20,7 @@ import {
 import polyline from '@mapbox/polyline';
 import { useThemeStore } from '../store/themeStore';
 import { useShiftStore } from '../store/shiftStore';
+import { API_BASE_URL } from '../services/api';
 import { NavigationStep } from '../store/tripStore';
 import { Fonts, Radius } from '../constants/theme';
 import {
@@ -388,7 +389,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}.foxshop-slim-pin{background:transparent;border:none;}</style></head>
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${dLat},${dLng}],15);
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+        L.tileLayer('${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
         var drvMarker = null, restMarker = null, custMarker = null, coveredLine = null, glowLine = null, routeLine = null;
         var hasFitted = false;
         var followDriver = false;
@@ -545,10 +546,12 @@ export const DriverMap: React.FC<DriverMapProps> = ({
         <NativeWebView
           ref={webViewRef}
           originWhitelist={['*']}
-          source={{ html: nativeHtml }}
+          source={{ html: nativeHtml, baseUrl: 'https://hatly.app' }}
           style={{ flex: 1 }}
           javaScriptEnabled
           domStorageEnabled
+          mixedContentMode="compatibility"
+          userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
           onMessage={(e: any) => {
             if (e?.nativeEvent?.data === 'free') setCameraMode('free');
           }}

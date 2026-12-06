@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -12,6 +12,7 @@ import {
   KeyboardAvoidingView,
   Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   MapPin,
   X,
@@ -25,7 +26,7 @@ import {
   FileText,
   AlertCircle,
 } from 'lucide-react-native';
-import { api } from '../services/api';
+import { api, API_BASE_URL } from '../services/api';
 import { restaurantService, BackendDeliveryZone } from '../services/restaurantService';
 import { loadLeaflet } from '../utils/leafletLoader';
 import { Address } from '../services/orderService';
@@ -579,10 +580,31 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }
   };
 
+  const nativeHtml = useMemo(() => {
+    if (Platform.OS === 'web') return '';
+    const tileUrl = `${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
+    return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head>
+      <body><div id="map"></div><script>
+        var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${selectedCoords.lat},${selectedCoords.lng}],16);
+        L.tileLayer('${tileUrl}',{maxZoom:19}).addTo(map);
+        var isProgrammatic = false;
+        window.__panTo = function(lat,lng,z){ isProgrammatic = true; map.setView([lat,lng], z||16, {animate:false}); setTimeout(function(){isProgrammatic=false;},250); };
+        map.on('moveend', function(){
+          if (isProgrammatic) return;
+          var c = map.getCenter();
+          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'move',lat:c.lat,lng:c.lng}));
+        });
+      </script></body></html>`;
+  }, []);
+
   if (!visible) return null;
 
   const content = (
-    <KeyboardAvoidingView
+    <SafeAreaView edges={['top', 'bottom']} style={styles.modalRoot}>
+      <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.modalRoot}
     >
@@ -697,6 +719,8 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   style={{ flex: 1 }}
                   javaScriptEnabled
                   domStorageEnabled
+                  mixedContentMode="compatibility"
+                  userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
                   onLoadEnd={() => setLoadingMap(false)}
                   onMessage={(event: any) => {
                     try {
@@ -709,21 +733,8 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                     } catch {}
                   }}
                   source={{
-                    html: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
-                      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-                      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-                      <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head>
-                      <body><div id="map"></div><script>
-                        var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${selectedCoords.lat},${selectedCoords.lng}],16);
-                        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
-                        var isProgrammatic = false;
-                        window.__panTo = function(lat,lng,z){ isProgrammatic = true; map.setView([lat,lng], z||16, {animate:false}); setTimeout(function(){isProgrammatic=false;},250); };
-                        map.on('moveend', function(){
-                          if (isProgrammatic) return;
-                          var c = map.getCenter();
-                          window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'move',lat:c.lat,lng:c.lng}));
-                        });
-                      </script></body></html>`,
+                    html: nativeHtml,
+                    baseUrl: 'https://hatly.app',
                   }}
                 />
               ) : null}
@@ -990,7 +1001,8 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             </TouchableOpacity>
           </ScrollView>
         )}
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 
   if (embedded) return content;

@@ -353,3 +353,50 @@ class DriverCheckStatusView(APIView):
             'status': 'ACTIVE' if user.is_active else 'PENDING',
             'message': 'تم تفعيل واعتماد الحساب بنجاح' if user.is_active else 'الحساب لا يزال قيد المراجعة والتدقيق'
         })
+
+
+_tile_session = None
+
+
+def _get_tile_session():
+    global _tile_session
+    if _tile_session is None:
+        import requests
+        _tile_session = requests.Session()
+        _tile_session.headers.update({
+            'User-Agent': 'HatlyApp/1.1 (+https://github.com/solo3li/foxshop)',
+            'Accept': 'image/png,image/*;q=0.8,*/*;q=0.5',
+        })
+    return _tile_session
+
+
+class OsmTileProxyView(APIView):
+    """Cached OpenStreetMap tile proxy so Android/iOS WebViews never get 403 blocked."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, z, x, y):
+        from django.core.cache import cache
+        from django.http import HttpResponse
+
+        if z < 0 or z > 20 or x < 0 or y < 0:
+            return HttpResponse(status=400)
+
+        cache_key = f"osm_tile:{z}:{x}:{y}"
+        tile_bytes = cache.get(cache_key)
+        if tile_bytes is None:
+            try:
+                resp = _get_tile_session().get(
+                    f"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                    timeout=6,
+                )
+                if resp.status_code != 200:
+                    return HttpResponse(status=resp.status_code)
+                tile_bytes = resp.content
+                cache.set(cache_key, tile_bytes, timeout=604800)  # 7 days
+            except Exception:
+                return HttpResponse(status=502)
+
+        http_resp = HttpResponse(tile_bytes, content_type='image/png')
+        http_resp['Cache-Control'] = 'public, max-age=604800'
+        http_resp['Access-Control-Allow-Origin'] = '*'
+        return http_resp
