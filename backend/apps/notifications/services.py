@@ -7,6 +7,8 @@ from datetime import datetime, timezone, timedelta
 
 logger = logging.getLogger(__name__)
 
+_centrifugo_session = requests.Session()
+
 def generate_centrifugo_connection_token(user_id):
     """Generates an HMAC-SHA256 connection JWT for Centrifugo v5 client"""
     payload = {
@@ -37,9 +39,9 @@ def publish_centrifugo_event(channel, event_type, data):
         'data': event_data
     }
 
-    timeout = 0.2 if getattr(settings, 'DEBUG', False) else 2.0
+    timeout = 1.0
     try:
-        response = requests.post(api_url, headers=headers, json=payload, timeout=timeout)
+        response = _centrifugo_session.post(api_url, headers=headers, json=payload, timeout=timeout)
         if response.status_code != 200:
             logger.warning(f"Centrifugo publish returned status {response.status_code}: {response.text}")
         return True

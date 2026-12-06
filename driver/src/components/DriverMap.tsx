@@ -1,29 +1,29 @@
 /**
- * DriverMap — Compact Hatly Destination & External Google Maps Card
+ * DriverMap — Full-Screen In-App OSRM & Leaflet (OSM) Map for Hatly Captain
  *
- * Clean, zero-redundancy layout:
- *  - Active trip: compact destination name, single-line OSRM distance/ETA, and primary #D70F64 Google Maps CTA
- *  - Standby: minimal ready-for-orders card with clean GPS connected status (no raw lat/lng clutter)
+ * Cross-platform (Web via Leaflet + Android/iOS via WebView) with:
+ * - Initial Full Route Overview Mode (2D fitBounds)
+ * - Toggle between Full Route Overview <-> Driving Mode (zoom 17 + live auto-follow)
+ * - Dual-tone OSRM polyline (Emerald covered vs Hatly-Pink remaining)
+ * - 3D Scooter Rider + Ultra-slim Restaurant & Customer pins
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   Platform,
-  Linking,
   Animated,
 } from 'react-native';
+import polyline from '@mapbox/polyline';
 import { useThemeStore } from '../store/themeStore';
 import { useShiftStore } from '../store/shiftStore';
-import { useSoundStore, playRadarSonarPing } from '../store/soundStore';
-import { useTripStore, NavigationStep } from '../store/tripStore';
-import { Fonts, Radius, Spacing } from '../constants/theme';
+import { NavigationStep } from '../store/tripStore';
+import { Fonts, Radius } from '../constants/theme';
 import {
   Navigation,
-  ExternalLink,
   CornerUpRight,
   CornerUpLeft,
   ArrowUpRight,
@@ -31,22 +31,37 @@ import {
   ArrowUp,
   RotateCw,
   Undo2,
-  MapPin,
-  Store,
-  Clock,
-  Route,
-  RefreshCw,
+  Maximize2,
 } from 'lucide-react-native';
+
+let NativeWebView: any = null;
+if (Platform.OS !== 'web') {
+  NativeWebView = require('react-native-webview').WebView;
+}
+
+export interface RouteProgressInfo {
+  coveredCoords: [number, number][];
+  remainingCoords: [number, number][];
+  coveredKm: number;
+  remainingKm: number;
+  totalKm: number;
+  progressPct: number;
+}
 
 export interface DriverMapProps {
   driverLocation?: { latitude: number; longitude: number; heading?: number } | null;
   destinationLocation?: { latitude: number; longitude: number } | null;
   destinationName?: string;
   destinationType?: 'RESTAURANT' | 'CUSTOMER';
+  restaurantLocation?: { latitude: number; longitude: number } | null;
+  restaurantName?: string;
+  customerLocation?: { latitude: number; longitude: number } | null;
+  customerName?: string;
   routePolyline?: string;
   distanceKm?: number;
   durationMins?: number;
   steps?: NavigationStep[];
+  routeProgress?: RouteProgressInfo;
   onRouteCalculated?: (stats: { distanceText: string; durationText: string }) => void;
   onRerouteNeeded?: () => void;
   hasActiveTrip?: boolean;
@@ -67,369 +82,559 @@ export function renderManeuverIcon(maneuver?: string, color: string = '#FFFFFF',
   return <ArrowUp size={size} color={color} />;
 }
 
+function haversineKm(a: [number, number], b: [number, number]): number {
+  const toRad = (v: number) => (v * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b[0] - a[0]);
+  const dLng = toRad(b[1] - a[1]);
+  const lat1 = toRad(a[0]);
+  const lat2 = toRad(b[0]);
+  const h =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+export function computeRouteProgress(
+  coords: [number, number][],
+  driverLat?: number | null,
+  driverLng?: number | null
+): RouteProgressInfo {
+  if (!coords || coords.length < 2) {
+    return { coveredCoords: [], remainingCoords: coords || [], coveredKm: 0, remainingKm: 0, totalKm: 0, progressPct: 0 };
+  }
+  const cumDist: number[] = [0];
+  for (let i = 1; i < coords.length; i++) {
+    cumDist.push(cumDist[i - 1] + haversineKm(coords[i - 1], coords[i]));
+  }
+  const totalKm = cumDist[cumDist.length - 1];
+  if (!driverLat || !driverLng || totalKm <= 0) {
+    return { coveredCoords: [], remainingCoords: coords, coveredKm: 0, remainingKm: totalKm, totalKm, progressPct: 0 };
+  }
+  let closestIdx = 0;
+  let minD = Infinity;
+  for (let i = 0; i < coords.length; i++) {
+    const d = haversineKm([driverLat, driverLng], coords[i]);
+    if (d < minD) {
+      minD = d;
+      closestIdx = i;
+    }
+  }
+  const coveredKm = cumDist[closestIdx];
+  const remainingKm = Math.max(0, totalKm - coveredKm);
+  const progressPct = Math.min(100, Math.max(0, Math.round((coveredKm / totalKm) * 100)));
+  const snapPt = coords[closestIdx];
+  const coveredCoords = closestIdx > 0 ? [...coords.slice(0, closestIdx), snapPt] : [];
+  const remainingCoords = [snapPt, ...coords.slice(closestIdx + 1)];
+  return { coveredCoords, remainingCoords, coveredKm, remainingKm, totalKm, progressPct };
+}
+
 export const DriverMap: React.FC<DriverMapProps> = ({
   driverLocation,
   destinationLocation,
   destinationName,
-  destinationType,
-  distanceKm,
-  durationMins,
-  onRerouteNeeded,
+  destinationType = 'CUSTOMER',
+  restaurantLocation,
+  restaurantName,
+  customerLocation,
+  customerName,
+  routePolyline,
+  routeProgress: routeProgressProp,
   hasActiveTrip = false,
 }) => {
   const { colors } = useThemeStore();
-  const { isOnline, status } = useShiftStore();
-  const { radarSoundEnabled } = useSoundStore();
-  const { incomingOffer } = useTripStore();
+  const { isOnline } = useShiftStore();
 
-  const pulseScale = useRef(new Animated.Value(1)).current;
-  const pulseOpacity = useRef(new Animated.Value(0.45)).current;
-  const pulseScale2 = useRef(new Animated.Value(1)).current;
-  const pulseOpacity2 = useRef(new Animated.Value(0.45)).current;
+  const webViewRef = useRef<any>(null);
+  const webMapContainerRef = useRef<HTMLDivElement | null>(null);
+  const webMapRef = useRef<any>(null);
+  const webLayersRef = useRef<{ drv?: any; rest?: any; cust?: any; covered?: any; glow?: any; route?: any; fitted?: boolean }>({});
+  const followDriverRef = useRef<boolean>(false);
+  const [isLeafletReady, setIsLeafletReady] = useState(false);
+  const [cameraMode, setCameraMode] = useState<'driving' | 'overview' | 'free'>('overview');
 
+  const pulseAnim = useRef(new Animated.Value(1)).current;
   useEffect(() => {
     if (isOnline && !hasActiveTrip) {
-      const makeWave = (scaleVal: Animated.Value, opacityVal: Animated.Value, delayMs: number) =>
-        Animated.loop(
-          Animated.sequence([
-            Animated.delay(delayMs),
-            Animated.parallel([
-              Animated.timing(scaleVal, {
-                toValue: 11,
-                duration: 2400,
-                useNativeDriver: Platform.OS !== 'web',
-              }),
-              Animated.timing(opacityVal, {
-                toValue: 0,
-                duration: 2400,
-                useNativeDriver: Platform.OS !== 'web',
-              }),
-            ]),
-            Animated.parallel([
-              Animated.timing(scaleVal, {
-                toValue: 1,
-                duration: 0,
-                useNativeDriver: Platform.OS !== 'web',
-              }),
-              Animated.timing(opacityVal, {
-                toValue: 0.45,
-                duration: 0,
-                useNativeDriver: Platform.OS !== 'web',
-              }),
-            ]),
-          ])
-        );
-
-      const wave1 = makeWave(pulseScale, pulseOpacity, 0);
-      const wave2 = makeWave(pulseScale2, pulseOpacity2, 1200);
-      wave1.start();
-      wave2.start();
-      return () => {
-        wave1.stop();
-        wave2.stop();
-      };
-    } else {
-      pulseScale.setValue(1);
-      pulseOpacity.setValue(0);
-      pulseScale2.setValue(1);
-      pulseOpacity2.setValue(0);
+      const loop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, { toValue: 1.35, duration: 900, useNativeDriver: Platform.OS !== 'web' }),
+          Animated.timing(pulseAnim, { toValue: 1, duration: 900, useNativeDriver: Platform.OS !== 'web' }),
+        ])
+      );
+      loop.start();
+      return () => loop.stop();
     }
-  }, [isOnline, hasActiveTrip]);
+    pulseAnim.setValue(1);
+  }, [isOnline, hasActiveTrip, pulseAnim]);
 
-  // Synchronized soft sonar sound every 2.4s while radar is actively searching
+  const decodedRouteCoords = useMemo(() => {
+    if (!routePolyline || !routePolyline.trim()) return [];
+    try {
+      return polyline.decode(routePolyline) as [number, number][];
+    } catch {
+      return [];
+    }
+  }, [routePolyline]);
+
+  const dLat = driverLocation?.latitude || 30.0444;
+  const dLng = driverLocation?.longitude || 31.2357;
+  const dHeading = driverLocation?.heading || 0;
+
+  const routeProgress = useMemo(
+    () => routeProgressProp ?? computeRouteProgress(decodedRouteCoords, driverLocation?.latitude, driverLocation?.longitude),
+    [routeProgressProp, decodedRouteCoords, driverLocation?.latitude, driverLocation?.longitude]
+  );
+
+  const restCoords = useMemo(() => {
+    if (restaurantLocation?.latitude && restaurantLocation?.longitude) {
+      return { lat: restaurantLocation.latitude, lng: restaurantLocation.longitude };
+    }
+    if (destinationType === 'RESTAURANT' && destinationLocation?.latitude && destinationLocation?.longitude) {
+      return { lat: destinationLocation.latitude, lng: destinationLocation.longitude };
+    }
+    return null;
+  }, [restaurantLocation?.latitude, restaurantLocation?.longitude, destinationType, destinationLocation?.latitude, destinationLocation?.longitude]);
+
+  const custCoords = useMemo(() => {
+    if (customerLocation?.latitude && customerLocation?.longitude) {
+      return { lat: customerLocation.latitude, lng: customerLocation.longitude };
+    }
+    if (destinationType === 'CUSTOMER' && destinationLocation?.latitude && destinationLocation?.longitude) {
+      return { lat: destinationLocation.latitude, lng: destinationLocation.longitude };
+    }
+    return null;
+  }, [customerLocation?.latitude, customerLocation?.longitude, destinationType, destinationLocation?.latitude, destinationLocation?.longitude]);
+
+  const restLabel = (restaurantName || (destinationType === 'RESTAURANT' ? destinationName : '') || 'المتجر').slice(0, 18);
+  const custLabel = (customerName || (destinationType === 'CUSTOMER' ? destinationName : '') || 'العميل').slice(0, 18);
+
+  const escapeHtml = (s: string) =>
+    String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  const createSlimPinHtml = (color: string, label: string, kind: 'driver' | 'restaurant' | 'customer', headingDeg = 0) => {
+    if (kind === 'driver') {
+      return `<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
+        <svg width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate(${Math.round(headingDeg)}deg);transition:transform 0.35s ease;">
+          <defs>
+            <linearGradient id="beamG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
+            <linearGradient id="bodyG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+            <linearGradient id="boxG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>
+            <radialGradient id="helmG" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
+          </defs>
+          <polygon points="20,9 13,1 27,1" fill="url(#beamG)"/>
+          <ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>
+          <rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+          <rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+          <path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/>
+          <circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>
+          <rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#bodyG)" stroke="#475569" stroke-width="0.7"/>
+          <rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#boxG)" stroke="#FFFFFF" stroke-width="0.9"/>
+          <line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>
+          <path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>
+          <path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="20" cy="17.5" r="4.6" fill="url(#helmG)" stroke="#0F172A" stroke-width="0.7"/>
+          <path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>
+        </svg>
+      </div>`;
+    }
+    const svgIcon =
+      kind === 'restaurant'
+        ? `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/></svg>`
+        : `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>`;
+    return `<div style="width:120px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;pointer-events:none;">
+      <div style="font-size:10px;line-height:14px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.95);color:#0F172A;border:1px solid ${color};white-space:nowrap;font-weight:700;margin-bottom:2px;box-shadow:0 1px 3px rgba(0,0,0,0.14);font-family:sans-serif;">${escapeHtml(label)}</div>
+      <div style="width:18px;height:18px;border-radius:9px;background:${color};border:1.5px solid #FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.26);">${svgIcon}</div>
+      <div style="width:1.5px;height:9px;background:${color};border-radius:1px;"></div>
+    </div>`;
+  };
+
+  // Web Leaflet Map setup
   useEffect(() => {
-    if (isOnline && !hasActiveTrip && !incomingOffer && radarSoundEnabled) {
-      playRadarSonarPing();
-      const soundInterval = setInterval(() => {
-        playRadarSonarPing();
-      }, 2400);
-      return () => clearInterval(soundInterval);
-    }
-  }, [isOnline, hasActiveTrip, !!incomingOffer, radarSoundEnabled]);
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    let mounted = true;
 
-  const openExternalGoogleMaps = () => {
-    if (!destinationLocation) return;
-    const { latitude, longitude } = destinationLocation;
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}&travelmode=driving`;
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank', 'noopener,noreferrer');
+    const initLeaflet = () => {
+      const L = (window as any).L;
+      if (!L || !webMapContainerRef.current) return;
+      if (!webMapRef.current) {
+        const map = L.map(webMapContainerRef.current, { zoomControl: false, attributionControl: false }).setView([dLat, dLng], 15);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+        map.on('dragstart', () => {
+          followDriverRef.current = false;
+          setCameraMode('free');
+        });
+        webMapRef.current = map;
+      }
+      if (mounted) setIsLeafletReady(true);
+    };
+
+    if (!(window as any).L) {
+      if (!document.querySelector('link[href*="leaflet.css"]')) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        document.head.appendChild(link);
+      }
+      const script = document.createElement('script');
+      script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+      script.async = true;
+      script.onload = () => mounted && initLeaflet();
+      document.body.appendChild(script);
     } else {
-      Linking.openURL(url).catch(() => {});
+      initLeaflet();
+    }
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Update Web Leaflet layers
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !isLeafletReady || !webMapRef.current || !(window as any).L) return;
+    const L = (window as any).L;
+    const map = webMapRef.current;
+    const layers = webLayersRef.current;
+    const pts: [number, number][] = [];
+
+    const makeIcon = (color: string, label: string, kind: 'driver' | 'restaurant' | 'customer', headingDeg = 0) =>
+      L.divIcon({
+        className: 'foxshop-slim-pin',
+        html: createSlimPinHtml(color, label, kind, headingDeg),
+        iconSize: kind === 'driver' ? [36, 36] : [120, 44],
+        iconAnchor: kind === 'driver' ? [18, 18] : [60, 44],
+      });
+
+    if (driverLocation?.latitude && driverLocation?.longitude) {
+      const p: [number, number] = [driverLocation.latitude, driverLocation.longitude];
+      pts.push(p);
+      const drvIcon = makeIcon('#0F172A', '', 'driver', dHeading);
+      if (!layers.drv) {
+        layers.drv = L.marker(p, { icon: drvIcon, zIndexOffset: 300 }).addTo(map);
+      } else {
+        layers.drv.setLatLng(p).setIcon(drvIcon);
+      }
+      if (layers.fitted && followDriverRef.current) {
+        map.panTo(p, { animate: true, duration: 0.5 });
+      }
+    }
+
+    if (hasActiveTrip && restCoords) {
+      const p: [number, number] = [restCoords.lat, restCoords.lng];
+      pts.push(p);
+      const restIcon = makeIcon('#D70F64', restLabel, 'restaurant');
+      if (!layers.rest) {
+        layers.rest = L.marker(p, { icon: restIcon, zIndexOffset: 200 }).addTo(map);
+      } else {
+        layers.rest.setLatLng(p).setIcon(restIcon);
+      }
+    } else if (layers.rest) {
+      map.removeLayer(layers.rest);
+      layers.rest = null;
+    }
+
+    if (hasActiveTrip && custCoords) {
+      const p: [number, number] = [custCoords.lat, custCoords.lng];
+      pts.push(p);
+      const custIcon = makeIcon('#10B981', custLabel, 'customer');
+      if (!layers.cust) {
+        layers.cust = L.marker(p, { icon: custIcon, zIndexOffset: 250 }).addTo(map);
+      } else {
+        layers.cust.setLatLng(p).setIcon(custIcon);
+      }
+    } else if (layers.cust) {
+      map.removeLayer(layers.cust);
+      layers.cust = null;
+    }
+
+    if (layers.covered) { map.removeLayer(layers.covered); layers.covered = null; }
+    if (layers.glow) { map.removeLayer(layers.glow); layers.glow = null; }
+    if (layers.route) { map.removeLayer(layers.route); layers.route = null; }
+
+    if (hasActiveTrip && decodedRouteCoords.length > 1) {
+      if (routeProgress.coveredCoords.length > 1) {
+        layers.covered = L.polyline(routeProgress.coveredCoords, {
+          color: '#10B981',
+          weight: 3.5,
+          opacity: 0.9,
+          dashArray: '5, 5',
+        }).addTo(map);
+      }
+      if (routeProgress.remainingCoords.length > 1) {
+        layers.glow = L.polyline(routeProgress.remainingCoords, { color: '#EA580C', weight: 8, opacity: 0.2 }).addTo(map);
+        layers.route = L.polyline(routeProgress.remainingCoords, { color: '#D70F64', weight: 4, opacity: 0.95 }).addTo(map);
+      }
+      pts.push(...decodedRouteCoords);
+    }
+
+    if (pts.length > 1 && !layers.fitted) {
+      map.fitBounds(L.latLngBounds(pts), { padding: [55, 55] });
+      layers.fitted = true;
+    } else if (pts.length === 1 && !layers.fitted) {
+      map.setView(pts[0], 15);
+      layers.fitted = true;
+    }
+  }, [isLeafletReady, driverLocation, dHeading, restCoords, custCoords, restLabel, custLabel, hasActiveTrip, decodedRouteCoords, routeProgress]);
+
+  // Native WebView HTML (Leaflet 2D)
+  const nativeHtml = useMemo(() => {
+    if (Platform.OS === 'web') return '';
+    return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}.foxshop-slim-pin{background:transparent;border:none;}</style></head>
+      <body><div id="map"></div><script>
+        var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${dLat},${dLng}],15);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+        var drvMarker = null, restMarker = null, custMarker = null, coveredLine = null, glowLine = null, routeLine = null;
+        var hasFitted = false;
+        var followDriver = false;
+        map.on('dragstart', function(){ followDriver = false; if (window.ReactNativeWebView) { window.ReactNativeWebView.postMessage('free'); } });
+        function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+        function makeSlimIcon(color, label, kind, headingDeg) {
+          var html = '';
+          if (kind === 'driver') {
+            html = '<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">'
+              + '<svg width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate('+Math.round(headingDeg||0)+'deg);transition:transform 0.35s ease;">'
+              + '<defs>'
+              + '<linearGradient id="beamG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>'
+              + '<linearGradient id="bodyG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>'
+              + '<linearGradient id="boxG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>'
+              + '<radialGradient id="helmG" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>'
+              + '</defs>'
+              + '<polygon points="20,9 13,1 27,1" fill="url(#beamG)"/>'
+              + '<ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>'
+              + '<rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
+              + '<rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
+              + '<path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>'
+              + '<circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>'
+              + '<rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#bodyG)" stroke="#475569" stroke-width="0.7"/>'
+              + '<rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#boxG)" stroke="#FFFFFF" stroke-width="0.9"/>'
+              + '<line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>'
+              + '<path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>'
+              + '<path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>'
+              + '<circle cx="20" cy="17.5" r="4.6" fill="url(#helmG)" stroke="#0F172A" stroke-width="0.7"/>'
+              + '<path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>'
+              + '<path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>'
+              + '</svg></div>';
+          } else {
+            var svg = kind === 'restaurant'
+              ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/></svg>'
+              : '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>';
+            html = '<div style="width:120px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;pointer-events:none;">'
+              + '<div style="font-size:10px;line-height:14px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.94);color:#0F172A;border:1px solid '+color+';white-space:nowrap;font-weight:700;margin-bottom:2px;box-shadow:0 1px 3px rgba(0,0,0,0.14);font-family:sans-serif;">'+esc(label)+'</div>'
+              + '<div style="width:18px;height:18px;border-radius:9px;background:'+color+';border:1.5px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.26);">'+svg+'</div>'
+              + '<div style="width:1.5px;height:9px;background:'+color+';border-radius:1px;"></div>'
+              + '</div>';
+          }
+          return L.divIcon({className:'foxshop-slim-pin',html:html,iconSize:kind==='driver'?[36,36]:[120,44],iconAnchor:kind==='driver'?[18,18]:[60,44]});
+        }
+        window.__updateDriverMap = function(drv, rest, cust, restLbl, custLbl, coveredPts, remPts, active) {
+          var pts = [];
+          if (drv && drv.lat && drv.lng) {
+            var dIcon = makeSlimIcon('#0F172A', '', 'driver', drv.heading || 0);
+            if (!drvMarker) drvMarker = L.marker([drv.lat, drv.lng], {icon:dIcon, zIndexOffset:300}).addTo(map);
+            else { drvMarker.setLatLng([drv.lat, drv.lng]); drvMarker.setIcon(dIcon); }
+            pts.push([drv.lat, drv.lng]);
+            if (hasFitted && followDriver) { map.panTo([drv.lat, drv.lng], {animate:true, duration:0.5}); }
+          }
+          if (active && rest && rest.lat && rest.lng) {
+            var rIcon = makeSlimIcon('#D70F64', restLbl || 'المتجر', 'restaurant', 0);
+            if (!restMarker) restMarker = L.marker([rest.lat, rest.lng], {icon:rIcon, zIndexOffset:200}).addTo(map);
+            else { restMarker.setLatLng([rest.lat, rest.lng]); restMarker.setIcon(rIcon); }
+            pts.push([rest.lat, rest.lng]);
+          } else if (restMarker) { map.removeLayer(restMarker); restMarker = null; }
+          if (active && cust && cust.lat && cust.lng) {
+            var cIcon = makeSlimIcon('#10B981', custLbl || 'العميل', 'customer', 0);
+            if (!custMarker) custMarker = L.marker([cust.lat, cust.lng], {icon:cIcon, zIndexOffset:250}).addTo(map);
+            else { custMarker.setLatLng([cust.lat, cust.lng]); custMarker.setIcon(cIcon); }
+            pts.push([cust.lat, cust.lng]);
+          } else if (custMarker) { map.removeLayer(custMarker); custMarker = null; }
+          if (coveredLine) { map.removeLayer(coveredLine); coveredLine = null; }
+          if (glowLine) { map.removeLayer(glowLine); glowLine = null; }
+          if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+          if (active) {
+            if (coveredPts && coveredPts.length > 1) {
+              coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
+              pts = pts.concat(coveredPts);
+            }
+            if (remPts && remPts.length > 1) {
+              glowLine = L.polyline(remPts, {color:'#EA580C',weight:8,opacity:0.2}).addTo(map);
+              routeLine = L.polyline(remPts, {color:'#D70F64',weight:4,opacity:0.95}).addTo(map);
+              pts = pts.concat(remPts);
+            }
+          }
+          if (!hasFitted) {
+            if (pts.length > 1) { map.fitBounds(pts, {padding:[55, 55]}); hasFitted = true; }
+            else if (pts.length === 1) { map.setView(pts[0], 15); hasFitted = true; }
+          }
+        };
+        window.__setCameraMode = function(mode, lat, lng, allPts) {
+          if (mode === 'driving') {
+            followDriver = true;
+            map.setView([lat, lng], 17, {animate:true});
+          } else {
+            followDriver = false;
+            if (allPts && allPts.length > 1) {
+              map.fitBounds(allPts, {padding:[55, 55], animate:true});
+            } else {
+              map.setView([lat, lng], 14, {animate:true});
+            }
+          }
+        };
+        window.__updateDriverMap(
+          ${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading })},
+          ${JSON.stringify(restCoords)},
+          ${JSON.stringify(custCoords)},
+          ${JSON.stringify(restLabel)},
+          ${JSON.stringify(custLabel)},
+          ${JSON.stringify(routeProgress.coveredCoords)},
+          ${JSON.stringify(routeProgress.remainingCoords)},
+          ${hasActiveTrip ? 'true' : 'false'}
+        );
+      </script></body></html>`;
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !webViewRef.current) return;
+    webViewRef.current.injectJavaScript(
+      `window.__updateDriverMap && window.__updateDriverMap(${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading })}, ${JSON.stringify(restCoords)}, ${JSON.stringify(custCoords)}, ${JSON.stringify(restLabel)}, ${JSON.stringify(custLabel)}, ${JSON.stringify(routeProgress.coveredCoords)}, ${JSON.stringify(routeProgress.remainingCoords)}, ${hasActiveTrip ? 'true' : 'false'}); true;`
+    );
+  }, [dLat, dLng, dHeading, restCoords, custCoords, restLabel, custLabel, routeProgress, hasActiveTrip]);
+
+  const allTripPoints = useMemo(() => {
+    const pts: [number, number][] = [[dLat, dLng]];
+    if (restCoords) pts.push([restCoords.lat, restCoords.lng]);
+    if (custCoords) pts.push([custCoords.lat, custCoords.lng]);
+    if (decodedRouteCoords.length > 0) pts.push(...decodedRouteCoords);
+    return pts;
+  }, [dLat, dLng, restCoords, custCoords, decodedRouteCoords]);
+
+  const handleToggleCameraMode = () => {
+    const nextMode: 'driving' | 'overview' =
+      !hasActiveTrip ? 'driving' : cameraMode === 'driving' ? 'overview' : 'driving';
+    setCameraMode(nextMode);
+    followDriverRef.current = nextMode === 'driving';
+
+    if (Platform.OS === 'web') {
+      const L = (window as any).L;
+      const map = webMapRef.current;
+      if (!map) return;
+      if (nextMode === 'driving') {
+        map.setView([dLat, dLng], 17, { animate: true });
+      } else if (L && allTripPoints.length > 1) {
+        map.fitBounds(L.latLngBounds(allTripPoints), { padding: [55, 55], animate: true });
+      } else {
+        map.setView([dLat, dLng], 14, { animate: true });
+      }
+    } else {
+      webViewRef.current?.injectJavaScript(
+        `window.__setCameraMode && window.__setCameraMode('${nextMode}', ${dLat}, ${dLng}, ${JSON.stringify(allTripPoints)}); true;`
+      );
     }
   };
 
-  const isStore = destinationType === 'RESTAURANT';
-  const phaseColor = isStore ? colors.secondary : colors.success;
-  const phaseBg = isStore ? colors.secondaryLight : colors.successLight;
-
-  if (hasActiveTrip && destinationLocation) {
-    return (
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.card,
-          },
-        ]}
-      >
-        {/* Compact Destination Header */}
-        <View style={styles.destHeaderRow}>
-          <View style={styles.destMetaCol}>
-            <View style={[styles.destIconPill, { backgroundColor: phaseBg }]}>
-              {isStore ? (
-                <Store size={15} color={phaseColor} />
-              ) : (
-                <MapPin size={15} color={phaseColor} />
-              )}
-              <Text style={[styles.destTypeLabel, { color: phaseColor, fontFamily: Fonts.bold }]}>
-                {isStore ? 'نقطة الاستلام' : 'وجهة التسليم'}
-              </Text>
-            </View>
-            <Text
-              style={[styles.destTitle, { color: colors.text, fontFamily: Fonts.extraBold }]}
-              numberOfLines={1}
-            >
-              {destinationName || (isStore ? 'المتجر' : 'موقع العميل')}
-            </Text>
-          </View>
-
-          {onRerouteNeeded && (
-            <TouchableOpacity
-              onPress={onRerouteNeeded}
-              style={[styles.refreshBtn, { backgroundColor: colors.surface }]}
-              accessibilityLabel="تحديث المسار"
-            >
-              <RefreshCw size={15} color={colors.textSecondary} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Single-line OSRM Distance & ETA */}
-        <View style={[styles.metricsStrip, { backgroundColor: colors.surface }]}>
-          <View style={styles.metricItem}>
-            <Route size={15} color={colors.primary} />
-            <Text style={[styles.metricValue, { color: colors.text, fontFamily: Fonts.bold }]}>
-              {distanceKm !== undefined ? `${distanceKm.toFixed(1)} كم` : '—'}
-            </Text>
-          </View>
-
-          <View style={[styles.metricDivider, { backgroundColor: colors.border }]} />
-
-          <View style={styles.metricItem}>
-            <Clock size={15} color={colors.secondary} />
-            <Text style={[styles.metricValue, { color: colors.text, fontFamily: Fonts.bold }]}>
-              {durationMins !== undefined ? `${durationMins} دقيقة` : '—'}
-            </Text>
-          </View>
-        </View>
-
-        {/* Primary Hatly Brand Action: Open Google Maps */}
-        <TouchableOpacity
-          onPress={openExternalGoogleMaps}
-          activeOpacity={0.88}
-          style={[styles.primaryNavBtn, { backgroundColor: colors.primary }]}
-        >
-          <Navigation size={17} color="#FFFFFF" />
-          <Text style={[styles.primaryNavText, { fontFamily: Fonts.extraBold }]}>
-            فتح الملاحة في خرائط جوجل
-          </Text>
-          <ExternalLink size={14} color="rgba(255,255,255,0.85)" />
-        </TouchableOpacity>
-      </View>
-    );
-  }
-
-  const isBreak = status === 'BREAK';
-
   return (
-    <View style={styles.standbyCanvas}>
-      {/* Minimal Radar Dot */}
-      <View style={styles.radarCenterBox}>
-        {isOnline && (
-          <>
-            <Animated.View
-              style={[
-                styles.radarPulseWave,
-                {
-                  borderColor: colors.primary,
-                  transform: [{ scale: pulseScale }],
-                  opacity: pulseOpacity,
-                },
-              ]}
-            />
-            <Animated.View
-              style={[
-                styles.radarPulseWave,
-                {
-                  borderColor: colors.primary,
-                  transform: [{ scale: pulseScale2 }],
-                  opacity: pulseOpacity2,
-                },
-              ]}
-            />
-          </>
-        )}
-        <View
-          style={[
-            styles.radarOuterHalo,
-            {
-              backgroundColor: isOnline
-                ? 'rgba(215, 15, 100, 0.14)'
-                : isBreak
-                ? 'rgba(245, 158, 11, 0.14)'
-                : 'rgba(148, 163, 184, 0.16)',
-            },
-          ]}
-        >
-          <View
+    <View style={styles.mapRoot}>
+      {Platform.OS === 'web' ? (
+        <div ref={webMapContainerRef as any} style={{ width: '100%', height: '100%', position: 'relative', zIndex: 1 }} />
+      ) : NativeWebView ? (
+        <NativeWebView
+          ref={webViewRef}
+          originWhitelist={['*']}
+          source={{ html: nativeHtml }}
+          style={{ flex: 1 }}
+          javaScriptEnabled
+          domStorageEnabled
+          onMessage={(e: any) => {
+            if (e?.nativeEvent?.data === 'free') setCameraMode('free');
+          }}
+        />
+      ) : null}
+
+      {!hasActiveTrip && (
+        <View style={[styles.standbyPill, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Animated.View
             style={[
-              styles.radarCoreDot,
+              styles.standbyDot,
               {
-                backgroundColor: isOnline
-                  ? colors.primary
-                  : isBreak
-                  ? colors.warning
-                  : colors.textMuted,
+                backgroundColor: isOnline ? colors.success : colors.textMuted,
+                transform: [{ scale: pulseAnim }],
               },
             ]}
           />
+          <Text style={[styles.standbyText, { color: colors.text, fontFamily: Fonts.bold }]}>
+            {isOnline ? 'متصل — بانتظار طلبات جديدة' : 'غير متصل — فعّل المناوبة من الإعدادات'}
+          </Text>
         </View>
-      </View>
+      )}
 
-      <Text style={[styles.standbyTitle, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-        {isOnline
-          ? 'جاري البحث عن طلبات...'
-          : isBreak
-          ? 'أنت في وقت استراحة'
-          : 'أنت غير متصل حالياً'}
-      </Text>
-
-      <Text style={[styles.standbySub, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-        {isOnline
-          ? 'ابقَ متصلاً، سيصلك إشعار فور توفر طلب قريب منك.'
-          : 'فعّل حالة الاتصال من الأعلى لبدء استقبال طلبات التوصيل.'}
-      </Text>
+      {/* Camera Mode Toggle Button (Full Route Overview <-> Driving Mode) */}
+      <TouchableOpacity
+        onPress={handleToggleCameraMode}
+        activeOpacity={0.85}
+        style={[
+          styles.recenterBtn,
+          {
+            backgroundColor: hasActiveTrip && cameraMode === 'driving' ? colors.primary : colors.card,
+            borderColor: hasActiveTrip && cameraMode === 'driving' ? colors.primary : colors.border,
+          },
+        ]}
+        accessibilityLabel={cameraMode === 'driving' ? 'عرض المسار كامل' : 'وضع القيادة'}
+      >
+        {hasActiveTrip && cameraMode === 'overview' ? (
+          <Maximize2 size={18} color={colors.text} />
+        ) : (
+          <Navigation size={18} color={hasActiveTrip && cameraMode === 'driving' ? '#FFFFFF' : colors.primary} />
+        )}
+      </TouchableOpacity>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  card: {
-    width: '100%',
-    borderRadius: Radius.lg,
-    padding: Spacing.md,
-    gap: Spacing.sm + 2,
-  },
-  destHeaderRow: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  destMetaCol: {
+  mapRoot: {
     flex: 1,
-    alignItems: 'flex-end',
-    gap: 4,
-  },
-  destIconPill: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: Radius.full,
-  },
-  destTypeLabel: {
-    fontSize: 11,
-  },
-  destTitle: {
-    fontSize: 18,
-    textAlign: 'right',
-  },
-  refreshBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: Radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  metricsStrip: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    borderRadius: Radius.md,
-    paddingVertical: 9,
-  },
-  metricItem: {
-    flex: 1,
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  metricDivider: {
-    width: 1,
-    height: 18,
-  },
-  metricValue: {
-    fontSize: 14,
-  },
-  primaryNavBtn: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 13,
-    borderRadius: Radius.md,
-  },
-  primaryNavText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-  },
-  standbyCanvas: {
+    position: 'relative',
     width: '100%',
-    paddingVertical: 88,
-    paddingHorizontal: Spacing.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    overflow: 'visible',
+    height: '100%',
   },
-  radarCenterBox: {
-    width: 84,
-    height: 84,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-    overflow: 'visible',
-  },
-  radarPulseWave: {
+  standbyPill: {
     position: 'absolute',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    backgroundColor: 'rgba(215, 15, 100, 0.08)',
+    bottom: 24,
+    alignSelf: 'center',
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    zIndex: 1000,
+    elevation: 10,
   },
-  radarOuterHalo: {
+  standbyDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  standbyText: {
+    fontSize: 13,
+  },
+  recenterBtn: {
+    position: 'absolute',
+    bottom: 24,
+    left: 16,
     width: 44,
     height: 44,
     borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  radarCoreDot: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-  },
-  standbyTitle: {
-    fontSize: 20,
-    textAlign: 'center',
-  },
-  standbySub: {
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 21,
-    maxWidth: 280,
+    zIndex: 1000,
+    elevation: 10,
   },
 });

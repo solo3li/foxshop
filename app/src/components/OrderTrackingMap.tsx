@@ -24,23 +24,99 @@ export interface OrderTrackingMapProps {
   isDark?: boolean;
 }
 
+function haversineKm(a: [number, number], b: [number, number]): number {
+  const toRad = (v: number) => (v * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b[0] - a[0]);
+  const dLng = toRad(b[1] - a[1]);
+  const lat1 = toRad(a[0]);
+  const lat2 = toRad(b[0]);
+  const h =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+export function computeRouteProgress(
+  coords: [number, number][],
+  driverLat?: number | null,
+  driverLng?: number | null
+) {
+  if (!coords || coords.length < 2) {
+    return { coveredCoords: [] as [number, number][], remainingCoords: coords || ([] as [number, number][]), coveredKm: 0, remainingKm: 0, totalKm: 0, progressPct: 0 };
+  }
+  const cumDist: number[] = [0];
+  for (let i = 1; i < coords.length; i++) {
+    cumDist.push(cumDist[i - 1] + haversineKm(coords[i - 1], coords[i]));
+  }
+  const totalKm = cumDist[cumDist.length - 1];
+  if (!driverLat || !driverLng || totalKm <= 0) {
+    return { coveredCoords: [] as [number, number][], remainingCoords: coords, coveredKm: 0, remainingKm: totalKm, totalKm, progressPct: 0 };
+  }
+  let closestIdx = 0;
+  let minD = Infinity;
+  for (let i = 0; i < coords.length; i++) {
+    const d = haversineKm([driverLat, driverLng], coords[i]);
+    if (d < minD) {
+      minD = d;
+      closestIdx = i;
+    }
+  }
+  const coveredKm = cumDist[closestIdx];
+  const remainingKm = Math.max(0, totalKm - coveredKm);
+  const progressPct = Math.min(100, Math.max(0, Math.round((coveredKm / totalKm) * 100)));
+  const snapPt = coords[closestIdx];
+  const coveredCoords = closestIdx > 0 ? [...coords.slice(0, closestIdx), snapPt] : ([] as [number, number][]);
+  const remainingCoords = [snapPt, ...coords.slice(closestIdx + 1)];
+  return { coveredCoords, remainingCoords, coveredKm, remainingKm, totalKm, progressPct };
+}
+
 export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
   restaurantLocation,
   customerLocation,
   driverLocation,
   routePolyline,
+  orderStatus,
   isDark = false,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const webViewRef = useRef<any>(null);
   const mapInstanceRef = useRef<any>(null);
   const restMarkerRef = useRef<any>(null);
   const custMarkerRef = useRef<any>(null);
   const driverMarkerRef = useRef<any>(null);
+  const coveredPolylineRef = useRef<any>(null);
   const glowPolylineRef = useRef<any>(null);
   const routePolylineRef = useRef<any>(null);
   const hasFittedBoundsRef = useRef<boolean>(false);
+  const hasFittedRouteRef = useRef<boolean>(false);
 
   const [leafletReady, setLeafletReady] = useState(false);
+
+  const decodedRouteCoords = useMemo(() => {
+    if (!routePolyline || !routePolyline.trim()) return [];
+    try {
+      return polyline.decode(routePolyline) as [number, number][];
+    } catch {
+      return [];
+    }
+  }, [routePolyline]);
+
+  const routeProgress = useMemo(
+    () => computeRouteProgress(decodedRouteCoords, driverLocation?.latitude, driverLocation?.longitude),
+    [decodedRouteCoords, driverLocation?.latitude, driverLocation?.longitude]
+  );
+
+  const headingDirectionLabel = useMemo(() => {
+    const s = (orderStatus || '').toUpperCase();
+    if (s === 'PICKED_UP' || s === 'ON_THE_WAY' || s === 'ARRIVED_AT_CUSTOMER') {
+      return 'الكابتن متجه إليك';
+    }
+    if (s === 'ACCEPTED' || s === 'ARRIVED_AT_STORE' || s === 'PREPARING' || s === 'READY') {
+      return 'الكابتن متجه إلى المطعم';
+    }
+    return 'تتبع الكابتن المباشر';
+  }, [orderStatus]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -96,6 +172,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         restMarkerRef.current = null;
         custMarkerRef.current = null;
         driverMarkerRef.current = null;
+        coveredPolylineRef.current = null;
         glowPolylineRef.current = null;
         routePolylineRef.current = null;
         hasFittedBoundsRef.current = false;
@@ -111,48 +188,79 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
 
     const points: [number, number][] = [];
 
+    const esc = (s: string) =>
+      String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const makeSlimWebPin = (color: string, label: string, kind: 'restaurant' | 'customer') => {
+      const svg =
+        kind === 'restaurant'
+          ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/></svg>'
+          : '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>';
+      return L.divIcon({
+        className: 'foxshop-slim-pin',
+        html: `<div style="width:120px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;pointer-events:none;">
+          <div style="font-size:10px;line-height:14px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.95);color:#0F172A;border:1px solid ${color};white-space:nowrap;font-weight:700;margin-bottom:2px;box-shadow:0 1px 3px rgba(0,0,0,0.14);font-family:sans-serif;">${esc(label)}</div>
+          <div style="width:18px;height:18px;border-radius:9px;background:${color};border:1.5px solid #FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.26);">${svg}</div>
+          <div style="width:1.5px;height:9px;background:${color};border-radius:1px;"></div>
+        </div>`,
+        iconSize: [120, 44],
+        iconAnchor: [60, 44],
+      });
+    };
+
     if (restaurantLocation?.latitude && restaurantLocation?.longitude) {
       const pos: [number, number] = [restaurantLocation.latitude, restaurantLocation.longitude];
       points.push(pos);
-      const icon = L.divIcon({
-        className: 'foxshop-rest-marker',
-        html: `<img src="${getRestaurantMarkerSvg()}" style="width:46px;height:56px;" />`,
-        iconSize: [46, 56],
-        iconAnchor: [23, 54],
-      });
+      const icon = makeSlimWebPin('#D70F64', (restaurantLocation.name || 'المطعم').slice(0, 18), 'restaurant');
       if (!restMarkerRef.current) {
-        restMarkerRef.current = L.marker(pos, { icon }).addTo(map);
-        if (restaurantLocation.name) restMarkerRef.current.bindPopup(restaurantLocation.name);
+        restMarkerRef.current = L.marker(pos, { icon, zIndexOffset: 200 }).addTo(map);
       } else {
-        restMarkerRef.current.setLatLng(pos);
+        restMarkerRef.current.setLatLng(pos).setIcon(icon);
       }
     }
 
     if (customerLocation?.latitude && customerLocation?.longitude) {
       const pos: [number, number] = [customerLocation.latitude, customerLocation.longitude];
       points.push(pos);
-      const icon = L.divIcon({
-        className: 'foxshop-cust-marker',
-        html: `<img src="${getCustomerMarkerSvg()}" style="width:46px;height:56px;" />`,
-        iconSize: [46, 56],
-        iconAnchor: [23, 54],
-      });
+      const icon = makeSlimWebPin('#10B981', 'موقعك', 'customer');
       if (!custMarkerRef.current) {
-        custMarkerRef.current = L.marker(pos, { icon }).addTo(map);
+        custMarkerRef.current = L.marker(pos, { icon, zIndexOffset: 250 }).addTo(map);
       } else {
-        custMarkerRef.current.setLatLng(pos);
+        custMarkerRef.current.setLatLng(pos).setIcon(icon);
       }
     }
 
     if (driverLocation?.latitude && driverLocation?.longitude) {
       const pos: [number, number] = [driverLocation.latitude, driverLocation.longitude];
       points.push(pos);
-      const deg = driverLocation.heading || 0;
+      const deg = Math.round(driverLocation.heading || 0);
       const icon = L.divIcon({
         className: 'foxshop-driver-marker',
-        html: `<img src="${getScooterMarkerSvg('#D70F64', deg)}" style="width:52px;height:52px;transition:transform 0.3s ease;" />`,
-        iconSize: [52, 52],
-        iconAnchor: [26, 26],
+        html: `<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
+          <svg width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate(${deg}deg);transition:transform 0.35s ease;">
+            <defs>
+              <linearGradient id="cBeamG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
+              <linearGradient id="cBodyG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+              <linearGradient id="cBoxG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>
+              <radialGradient id="cHelmG" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
+            </defs>
+            <polygon points="20,9 13,1 27,1" fill="url(#cBeamG)"/>
+            <ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>
+            <rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+            <rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+            <path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>
+            <rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#cBodyG)" stroke="#475569" stroke-width="0.7"/>
+            <rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#cBoxG)" stroke="#FFFFFF" stroke-width="0.9"/>
+            <line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>
+            <path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>
+            <path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="20" cy="17.5" r="4.6" fill="url(#cHelmG)" stroke="#0F172A" stroke-width="0.7"/>
+            <path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>
+          </svg>
+        </div>`,
+        iconSize: [36, 36],
+        iconAnchor: [18, 18],
       });
       if (!driverMarkerRef.current) {
         driverMarkerRef.current = L.marker(pos, { icon, zIndexOffset: 1000 }).addTo(map);
@@ -162,7 +270,11 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       }
     }
 
-    // Draw OSRM Polyline
+    // Draw Dual-Tone OSRM Polyline (Covered vs Remaining)
+    if (coveredPolylineRef.current) {
+      coveredPolylineRef.current.remove();
+      coveredPolylineRef.current = null;
+    }
     if (glowPolylineRef.current) {
       glowPolylineRef.current.remove();
       glowPolylineRef.current = null;
@@ -172,35 +284,40 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       routePolylineRef.current = null;
     }
 
-    if (routePolyline && routePolyline.trim().length > 0) {
-      try {
-        const decoded = polyline.decode(routePolyline) as [number, number][];
-        if (decoded.length > 0) {
-          decoded.forEach((pt) => points.push(pt));
-          glowPolylineRef.current = L.polyline(decoded, {
-            color: '#EA580C',
-            weight: 10,
-            opacity: 0.25,
-          }).addTo(map);
-          routePolylineRef.current = L.polyline(decoded, {
-            color: '#D70F64',
-            weight: 5,
-            opacity: 0.9,
-          }).addTo(map);
-        }
-      } catch (e) {
-        console.warn('[OrderTrackingMap] Polyline decode failed:', e);
+    if (decodedRouteCoords.length > 1) {
+      decodedRouteCoords.forEach((pt) => points.push(pt));
+      if (routeProgress.coveredCoords.length > 1) {
+        coveredPolylineRef.current = L.polyline(routeProgress.coveredCoords, {
+          color: '#10B981',
+          weight: 3.5,
+          opacity: 0.9,
+          dashArray: '5, 5',
+        }).addTo(map);
+      }
+      if (routeProgress.remainingCoords.length > 1) {
+        glowPolylineRef.current = L.polyline(routeProgress.remainingCoords, {
+          color: '#EA580C',
+          weight: 8,
+          opacity: 0.2,
+        }).addTo(map);
+        routePolylineRef.current = L.polyline(routeProgress.remainingCoords, {
+          color: '#D70F64',
+          weight: 4,
+          opacity: 0.95,
+        }).addTo(map);
       }
     }
 
-    if (points.length > 1 && !hasFittedBoundsRef.current) {
-      map.fitBounds(L.latLngBounds(points), { padding: [45, 45] });
+    const hasRouteNow = decodedRouteCoords.length > 1;
+    if (points.length > 1 && (!hasFittedBoundsRef.current || (hasRouteNow && !hasFittedRouteRef.current))) {
+      map.fitBounds(L.latLngBounds(points), { padding: [55, 55] });
       hasFittedBoundsRef.current = true;
+      if (hasRouteNow) hasFittedRouteRef.current = true;
     } else if (points.length === 1 && !hasFittedBoundsRef.current) {
       map.setView(points[0], 15);
       hasFittedBoundsRef.current = true;
     }
-  }, [restaurantLocation, customerLocation, driverLocation, routePolyline, leafletReady]);
+  }, [restaurantLocation, customerLocation, driverLocation, decodedRouteCoords, routeProgress, leafletReady]);
 
   const handleRecenter = useCallback(() => {
     const map = mapInstanceRef.current;
@@ -218,7 +335,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       pts.push([driverLocation.latitude, driverLocation.longitude]);
     }
     if (pts.length > 1) {
-      map.fitBounds(L.latLngBounds(pts), { padding: [45, 45] });
+      map.fitBounds(L.latLngBounds(pts), { padding: [55, 55] });
     } else if (pts.length === 1) {
       map.setView(pts[0], 15);
     }
@@ -232,35 +349,121 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     const cLng = customerLocation?.longitude || 0;
     const dLat = driverLocation?.latitude || 0;
     const dLng = driverLocation?.longitude || 0;
+    const dHead = driverLocation?.heading || 0;
     return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
       <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
       <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-      <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head>
+      <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}.foxshop-slim-pin{background:transparent;border:none;}</style></head>
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${rLat},${rLng}],14);
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19}).addTo(map);
-        var pts = [];
-        if (${restaurantLocation ? 'true' : 'false'}) {
-          L.circleMarker([${rLat},${rLng}],{radius:10,color:'#fff',weight:3,fillColor:'#D70F64',fillOpacity:1}).addTo(map).bindPopup('${(restaurantLocation?.name || 'المطعم').replace(/'/g, '')}');
-          pts.push([${rLat},${rLng}]);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+        var restMarker = null, custMarker = null, drvMarker = null, coveredLine = null, glowLine = null, routeLine = null;
+        var hasFitted = false;
+        function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+        function makeSlimIcon(color, label, kind, headingDeg) {
+          var html = '';
+          if (kind === 'driver') {
+            html = '<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">'
+              + '<svg width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate('+Math.round(headingDeg||0)+'deg);transition:transform 0.35s ease;">'
+              + '<defs>'
+              + '<linearGradient id="nBeamG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>'
+              + '<linearGradient id="nBodyG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>'
+              + '<linearGradient id="nBoxG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>'
+              + '<radialGradient id="nHelmG" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>'
+              + '</defs>'
+              + '<polygon points="20,9 13,1 27,1" fill="url(#nBeamG)"/>'
+              + '<ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>'
+              + '<rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
+              + '<rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
+              + '<path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>'
+              + '<circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>'
+              + '<rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#nBodyG)" stroke="#475569" stroke-width="0.7"/>'
+              + '<rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#nBoxG)" stroke="#FFFFFF" stroke-width="0.9"/>'
+              + '<line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>'
+              + '<path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>'
+              + '<path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>'
+              + '<circle cx="20" cy="17.5" r="4.6" fill="url(#nHelmG)" stroke="#0F172A" stroke-width="0.7"/>'
+              + '<path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>'
+              + '<path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>'
+              + '</svg></div>';
+          } else {
+            var svg = kind === 'restaurant'
+              ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/></svg>'
+              : '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>';
+            html = '<div style="width:120px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;pointer-events:none;">'
+              + '<div style="font-size:10px;line-height:14px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.94);color:#0F172A;border:1px solid '+color+';white-space:nowrap;font-weight:700;margin-bottom:2px;box-shadow:0 1px 3px rgba(0,0,0,0.14);font-family:sans-serif;">'+esc(label)+'</div>'
+              + '<div style="width:18px;height:18px;border-radius:9px;background:'+color+';border:1.5px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.26);">'+svg+'</div>'
+              + '<div style="width:1.5px;height:9px;background:'+color+';border-radius:1px;"></div>'
+              + '</div>';
+          }
+          return L.divIcon({className:'foxshop-slim-pin',html:html,iconSize:kind==='driver'?[36,36]:[120,44],iconAnchor:kind==='driver'?[18,18]:[60,44]});
         }
-        if (${cLat} && ${cLng}) {
-          L.circleMarker([${cLat},${cLng}],{radius:10,color:'#fff',weight:3,fillColor:'#10B981',fillOpacity:1}).addTo(map).bindPopup('موقعك');
-          pts.push([${cLat},${cLng}]);
-        }
-        if (${dLat} && ${dLng}) {
-          L.circleMarker([${dLat},${dLng}],{radius:11,color:'#fff',weight:3,fillColor:'#0F172A',fillOpacity:1}).addTo(map).bindPopup('الكابتن');
-          pts.push([${dLat},${dLng}]);
-        }
-        if (pts.length > 1) map.fitBounds(pts,{padding:[40,40]});
-        else if (pts.length === 1) map.setView(pts[0],15);
+        window.__updateTracking = function(r, c, d, coveredPts, remPts) {
+          var pts = [];
+          if (r && r.lat && r.lng) {
+            var rIcon = makeSlimIcon('#D70F64', r.name || 'المطعم', 'restaurant', 0);
+            if (!restMarker) restMarker = L.marker([r.lat,r.lng],{icon:rIcon,zIndexOffset:200}).addTo(map);
+            else { restMarker.setLatLng([r.lat,r.lng]); restMarker.setIcon(rIcon); }
+            pts.push([r.lat,r.lng]);
+          }
+          if (c && c.lat && c.lng) {
+            var cIcon = makeSlimIcon('#10B981', 'موقعك', 'customer', 0);
+            if (!custMarker) custMarker = L.marker([c.lat,c.lng],{icon:cIcon,zIndexOffset:250}).addTo(map);
+            else { custMarker.setLatLng([c.lat,c.lng]); custMarker.setIcon(cIcon); }
+            pts.push([c.lat,c.lng]);
+          }
+          if (d && d.lat && d.lng) {
+            var dIcon = makeSlimIcon('#0F172A', '', 'driver', d.heading || 0);
+            if (!drvMarker) drvMarker = L.marker([d.lat,d.lng],{icon:dIcon,zIndexOffset:300}).addTo(map);
+            else { drvMarker.setLatLng([d.lat,d.lng]); drvMarker.setIcon(dIcon); }
+            pts.push([d.lat,d.lng]);
+          }
+          if (coveredLine) { map.removeLayer(coveredLine); coveredLine = null; }
+          if (glowLine) { map.removeLayer(glowLine); glowLine = null; }
+          if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+          if (coveredPts && coveredPts.length > 1) {
+            coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
+            pts = pts.concat(coveredPts);
+          }
+          if (remPts && remPts.length > 1) {
+            glowLine = L.polyline(remPts, {color:'#EA580C',weight:8,opacity:0.2}).addTo(map);
+            routeLine = L.polyline(remPts, {color:'#D70F64',weight:4,opacity:0.95}).addTo(map);
+            pts = pts.concat(remPts);
+          }
+          if (!hasFitted) {
+            if (pts.length > 1) { map.fitBounds(pts,{padding:[42,42]}); hasFitted = true; }
+            else if (pts.length === 1) { map.setView(pts[0],15); hasFitted = true; }
+          }
+        };
+        window.__updateTracking(
+          ${restaurantLocation ? JSON.stringify({ lat: rLat, lng: rLng, name: restaurantLocation.name || 'المطعم' }) : 'null'},
+          ${cLat && cLng ? JSON.stringify({ lat: cLat, lng: cLng }) : 'null'},
+          ${dLat && dLng ? JSON.stringify({ lat: dLat, lng: dLng, heading: dHead }) : 'null'},
+          ${JSON.stringify(routeProgress.coveredCoords)},
+          ${JSON.stringify(routeProgress.remainingCoords)}
+        );
       </script></body></html>`;
-  }, [restaurantLocation, customerLocation, driverLocation]);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !webViewRef.current) return;
+    const payload = {
+      r: restaurantLocation ? { lat: restaurantLocation.latitude, lng: restaurantLocation.longitude, name: restaurantLocation.name || 'المطعم' } : null,
+      c: customerLocation?.latitude && customerLocation?.longitude ? { lat: customerLocation.latitude, lng: customerLocation.longitude } : null,
+      d: driverLocation?.latitude && driverLocation?.longitude ? { lat: driverLocation.latitude, lng: driverLocation.longitude, heading: driverLocation.heading || 0 } : null,
+      covered: routeProgress.coveredCoords,
+      rem: routeProgress.remainingCoords,
+    };
+    webViewRef.current.injectJavaScript(
+      `window.__updateTracking && window.__updateTracking(${JSON.stringify(payload.r)}, ${JSON.stringify(payload.c)}, ${JSON.stringify(payload.d)}, ${JSON.stringify(payload.covered)}, ${JSON.stringify(payload.rem)}); true;`
+    );
+  }, [restaurantLocation, customerLocation, driverLocation, routeProgress]);
 
   if (Platform.OS !== 'web' && WebView) {
     return (
       <View style={styles.container}>
         <WebView
+          ref={webViewRef}
           originWhitelist={['*']}
           source={{ html: nativeHtml }}
           style={{ flex: 1, minHeight: 300 }}
@@ -277,7 +480,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         ref={(el) => {
           mapContainerRef.current = el;
         }}
-        style={{ width: '100%', height: '100%', minHeight: 300 }}
+        style={{ width: '100%', height: '100%', minHeight: 300, position: 'relative', zIndex: 1 }}
       />
 
       {!leafletReady && (
@@ -330,9 +533,10 @@ const styles = StyleSheet.create({
   },
   recenterBtn: {
     position: 'absolute',
-    bottom: 20,
+    bottom: 24,
     left: 16,
-    zIndex: 600,
+    zIndex: 1000,
+    elevation: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -344,11 +548,53 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.15,
     shadowRadius: 6,
-    elevation: 4,
   },
   recenterText: {
     color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
+  },
+  progressPill: {
+    position: 'absolute',
+    top: 86,
+    left: 12,
+    right: 12,
+    zIndex: 1000,
+    elevation: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E2E8F0',
+  },
+  progressHeaderRow: {
+    flexDirection: 'row-reverse',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  progressDirText: {
+    color: '#D70F64',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  progressStatsText: {
+    color: '#334155',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  progressTrack: {
+    height: 3,
+    width: '100%',
+    backgroundColor: '#E2E8F0',
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#D70F64',
+    borderRadius: 2,
   },
 });

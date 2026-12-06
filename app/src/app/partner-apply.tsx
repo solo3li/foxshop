@@ -33,7 +33,6 @@ import {
   BackendDeliveryZone,
 } from '../services/restaurantService';
 import { loadLeaflet } from '../utils/leafletLoader';
-import { fetchGoogleMapsKey, loadGoogleMapsScript } from '../utils/googleMapsLoader';
 import { DEFAULT_COORDINATES } from '../constants/config';
 import { CreativeLocationPin } from '../components/CreativeLocationPin';
 
@@ -141,48 +140,12 @@ export default function PartnerApplyScreen() {
     }, 350);
   }, []);
 
-  // 3. Initialize interactive Web Map (Google Maps primary, OpenStreetMap fallback)
+  // 3. Initialize interactive Web Map (100% OpenStreetMap / Leaflet)
   useEffect(() => {
     if (Platform.OS !== 'web' || successData) return;
     let isCancelled = false;
 
     const initMap = async () => {
-      const key = await fetchGoogleMapsKey();
-      if (isCancelled || !mapContainerRef.current) return;
-
-      if (key) {
-        const loaded = await loadGoogleMapsScript(key);
-        if (isCancelled || !mapContainerRef.current) return;
-        if (loaded && (window as any).google?.maps?.Map) {
-          const google = (window as any).google;
-          mapEngineRef.current = 'google';
-          const map = new google.maps.Map(mapContainerRef.current, {
-            center: { lat: coords.latitude, lng: coords.longitude },
-            zoom: 12,
-            disableDefaultUI: true,
-            zoomControl: true,
-            gestureHandling: 'greedy',
-          });
-
-          map.addListener('idle', () => {
-            const center = map.getCenter();
-            if (!center) return;
-            const lat = Number(center.lat().toFixed(6));
-            const lng = Number(center.lng().toFixed(6));
-            setCoords({ latitude: lat, longitude: lng });
-            runZoneDetection(lat, lng);
-          });
-
-          map.addListener('click', (e: any) => {
-            if (e?.latLng) map.panTo(e.latLng);
-          });
-
-          mapRef.current = map;
-          setMapReady(true);
-          return;
-        }
-      }
-
       try {
         const L = await loadLeaflet();
         if (isCancelled || !mapContainerRef.current || mapRef.current) return;

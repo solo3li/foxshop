@@ -9,6 +9,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { OrdersListSkeleton } from '../../components/Skeleton';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { orderService, OrderResponse, isOrderActive } from '../../services/orderService';
 import { useAuthStore } from '../../store/authStore';
@@ -205,10 +206,9 @@ export default function OrdersScreen() {
           </TouchableOpacity>
         </ScrollView>
       ) : loading ? (
-        <View style={styles.loadingBox}>
-          <ActivityIndicator size="large" color={theme.primary} />
-          <Text style={[styles.loadingText, { color: theme.textSecondary }]}>جاري تحميل طلباتك...</Text>
-        </View>
+        <ScrollView style={{ flex: 1 }}>
+          <OrdersListSkeleton />
+        </ScrollView>
       ) : filteredOrders.length === 0 ? (
         <ScrollView
           contentContainerStyle={styles.emptyContainer}

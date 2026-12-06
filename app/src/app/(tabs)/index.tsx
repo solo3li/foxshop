@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Animated, 
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { notificationService } from '../../services/notificationService';
 import { CategoryItem } from '../../components/CategoryItem';
+import { HomeSkeleton } from '../../components/Skeleton';
 import { RestaurantCard } from '../../components/RestaurantCard';
 import { FoodItemCard } from '../../components/FoodItemCard';
 import { restaurantService, mapBackendRestaurantToModel, mapBackendMenuItemToFoodItem, BackendStoreSector } from '../../services/restaurantService';
@@ -219,9 +220,9 @@ export default function HomeScreen() {
     return (
       <SafeAreaView
         edges={['top']}
-        style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: theme.background }}
+        style={{ flex: 1, backgroundColor: theme.background }}
       >
-        <ActivityIndicator size="large" color={theme.primary} />
+        <HomeSkeleton />
       </SafeAreaView>
     );
   }
@@ -350,7 +351,7 @@ export default function HomeScreen() {
             </View>
           </View>
           {isLoading ? (
-            <ActivityIndicator size="small" color={theme.primary} style={{ marginVertical: 20 }} />
+            <HomeSkeleton />
           ) : filteredRestaurants.length === 0 ? (
             <View style={styles.noFilterResultsBox}>
               <Text style={styles.emptyText}>

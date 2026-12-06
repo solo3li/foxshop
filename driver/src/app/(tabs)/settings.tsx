@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
+import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
@@ -49,7 +50,13 @@ export default function DriverSettingsScreen() {
             style={styles.avatarWrapper}
           >
             {user?.avatar ? (
-              <Image source={{ uri: normalizeMediaUrl(user.avatar) }} style={styles.avatarImage} />
+              <Image
+                source={{ uri: normalizeMediaUrl(user.avatar) }}
+                style={styles.avatarImage}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={150}
+              />
             ) : (
               <View style={[styles.avatarBox, { backgroundColor: colors.primaryLight }]}>
                 <User size={36} color={colors.primary} />

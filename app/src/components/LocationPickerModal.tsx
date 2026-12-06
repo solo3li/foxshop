@@ -49,71 +49,6 @@ interface LocationPickerModalProps {
   embedded?: boolean;
 }
 
-let cachedGoogleKey: string | null | undefined = undefined;
-let googleLoadPromise: Promise<boolean> | null = null;
-
-async function fetchGoogleKey(): Promise<string | null> {
-  if (cachedGoogleKey) return cachedGoogleKey;
-  try {
-    const res = await api.get('/api/v1/auth/config/');
-    const key = res.data?.google_maps_client_key;
-    if (key && typeof key === 'string' && key.trim().length > 0) {
-      cachedGoogleKey = key.trim();
-      return cachedGoogleKey;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function loadGoogleMaps(apiKey: string): Promise<boolean> {
-  if (typeof window !== 'undefined' && (window as any).google?.maps?.Map) {
-    return Promise.resolve(true);
-  }
-  if (googleLoadPromise) return googleLoadPromise;
-
-  googleLoadPromise = new Promise((resolve) => {
-    const existing = document.querySelector('script[src*="maps.googleapis.com"]');
-    if (existing) {
-      let n = 0;
-      const t = setInterval(() => {
-        n++;
-        if ((window as any).google?.maps?.Map) {
-          clearInterval(t);
-          resolve(true);
-        } else if (n > 40) {
-          clearInterval(t);
-          resolve(false);
-        }
-      }, 100);
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places&language=ar`;
-    script.async = true;
-    script.defer = true;
-    script.onload = () => {
-      let n = 0;
-      const t = setInterval(() => {
-        n++;
-        if ((window as any).google?.maps?.Map) {
-          clearInterval(t);
-          resolve(true);
-        } else if (n > 40) {
-          clearInterval(t);
-          resolve(false);
-        }
-      }, 100);
-    };
-    script.onerror = () => resolve(false);
-    document.head.appendChild(script);
-  });
-
-  return googleLoadPromise;
-}
-
 export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   visible,
   onClose,
@@ -261,20 +196,6 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     setMapReady(false);
 
     (async () => {
-      const key = await fetchGoogleKey();
-      if (!isMounted) return;
-
-      if (key) {
-        const ok = await loadGoogleMaps(key);
-        if (!isMounted) return;
-        if (ok) {
-          mapEngineRef.current = 'google';
-          setMapReady(true);
-          setLoadingMap(false);
-          return;
-        }
-      }
-
       try {
         await loadLeaflet();
         if (isMounted) {
@@ -303,29 +224,6 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     lastGeocodedRef.current = { lat, lng };
     setIsGeocoding(true);
     try {
-      if (mapEngineRef.current === 'google' && (window as any).google?.maps?.Geocoder) {
-        if (!googleGeocoderRef.current) {
-          googleGeocoderRef.current = new (window as any).google.maps.Geocoder();
-        }
-        const ok = await new Promise<boolean>((resolve) => {
-          googleGeocoderRef.current.geocode({ location: { lat, lng } }, (results: any, status: any) => {
-            if (reqId !== geocodeReqIdRef.current) {
-              resolve(true);
-              return;
-            }
-            if (status === 'OK' && results?.[0]?.formatted_address) {
-              if (!isManualAddressRef.current) {
-                setStreetAddress(results[0].formatted_address);
-              }
-              resolve(true);
-            } else {
-              resolve(false);
-            }
-          });
-        });
-        if (ok) return;
-      }
-
       const resp = await fetch(
         `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=ar`
       );
@@ -443,7 +341,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         if (cancelled) return;
         const c = map.getCenter();
         if (c) {
-          const pos = { lat: c.lat, lng: c.lng() };
+          const pos = { lat: c.lat, lng: c.lng };
           if (!isSameCoord(pos.lat, pos.lng)) {
             setSelectedCoords(pos);
             scheduleReverseGeocode(pos.lat, pos.lng);
@@ -817,7 +715,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                       <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head>
                       <body><div id="map"></div><script>
                         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${selectedCoords.lat},${selectedCoords.lng}],16);
-                        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19}).addTo(map);
+                        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
                         var isProgrammatic = false;
                         window.__panTo = function(lat,lng,z){ isProgrammatic = true; map.setView([lat,lng], z||16, {animate:false}); setTimeout(function(){isProgrammatic=false;},250); };
                         map.on('moveend', function(){

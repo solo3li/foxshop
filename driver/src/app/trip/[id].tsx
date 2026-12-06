@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { TripDetailsSkeleton } from '../../components/Skeleton';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { api } from '../../services/api';
 import { DeliveryTrip } from '../../store/tripStore';
@@ -36,8 +37,10 @@ export default function DriverTripDetailScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={[styles.centerContainer, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
+      <SafeAreaView style={[styles.container, { backgroundColor: colors.card }]}>
+        <ScrollView>
+          <TripDetailsSkeleton />
+        </ScrollView>
       </SafeAreaView>
     );
   }

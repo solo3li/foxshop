@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { OrderDetailsSkeleton } from '../../components/Skeleton';
 import { orderService, OrderResponse } from '../../services/orderService';
 import { centrifugo } from '../../services/centrifugo';
 import { useTheme } from '../../hooks/use-theme';
@@ -147,9 +148,10 @@ export default function OrderTrackingScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={[styles.centeredScreen, { backgroundColor: theme.background }]}>
-        <ActivityIndicator size="large" color={theme.primary} />
-        <Text style={[styles.loadingText, { color: theme.textSecondary }]}>جارٍ تحميل تفاصيل وتتبع الطلب...</Text>
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.card }]}>
+        <ScrollView showsVerticalScrollIndicator={false}>
+          <OrderDetailsSkeleton />
+        </ScrollView>
       </SafeAreaView>
     );
   }

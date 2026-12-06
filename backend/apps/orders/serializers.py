@@ -123,6 +123,34 @@ class OrderDetailSerializer(serializers.ModelSerializer):
                     driver_lat = profile.current_latitude
                     driver_lng = profile.current_longitude
 
+            route_polyline = ''
+            try:
+                from django.core.cache import cache as dj_cache
+                from apps.deliveries.osrm_service import get_driving_route
+
+                route_cache_key = f"order_route:{trip.id}:{trip.status}"
+                route_polyline = dj_cache.get(route_cache_key) or ''
+                if not route_polyline:
+                    rest_lat = getattr(obj.restaurant, 'latitude', None)
+                    rest_lng = getattr(obj.restaurant, 'longitude', None)
+                    addr = getattr(obj, 'delivery_address_snapshot', None) or {}
+                    cust_lat = addr.get('latitude') if isinstance(addr, dict) else None
+                    cust_lng = addr.get('longitude') if isinstance(addr, dict) else None
+
+                    orig_lat, orig_lng, dst_lat, dst_lng = None, None, None, None
+                    if trip.status in ('ACCEPTED', 'ARRIVED_AT_STORE') and driver_lat and driver_lng and rest_lat and rest_lng:
+                        orig_lat, orig_lng, dst_lat, dst_lng = float(driver_lat), float(driver_lng), float(rest_lat), float(rest_lng)
+                    elif rest_lat and rest_lng and cust_lat and cust_lng:
+                        orig_lat, orig_lng, dst_lat, dst_lng = float(rest_lat), float(rest_lng), float(cust_lat), float(cust_lng)
+
+                    if orig_lat is not None and dst_lat is not None:
+                        osrm_res = get_driving_route(orig_lat, orig_lng, dst_lat, dst_lng, overview=True)
+                        if osrm_res and osrm_res.get('polyline'):
+                            route_polyline = osrm_res['polyline']
+                            dj_cache.set(route_cache_key, route_polyline, timeout=60)
+            except Exception:
+                pass
+
             return {
                 'id': str(trip.id),
                 'status': trip.status,
@@ -134,6 +162,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
                 'driver_longitude': driver_lng,
                 'driver_heading': driver_heading,
                 'driver_speed': driver_speed,
+                'route_polyline': route_polyline,
                 'delivery_otp': trip.delivery_otp,
                 'picked_up_at': trip.picked_up_at.isoformat() if trip.picked_up_at else None,
                 'completed_at': trip.completed_at.isoformat() if trip.completed_at else None,

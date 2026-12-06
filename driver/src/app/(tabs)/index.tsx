@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, Platform, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, Platform, TouchableOpacity, Modal, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
@@ -7,13 +7,14 @@ import { useShiftStore } from '../../store/shiftStore';
 import { useTripStore, DeliveryTrip } from '../../store/tripStore';
 import { useThemeStore } from '../../store/themeStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
-import { DriverMap, renderManeuverIcon } from '../../components/DriverMap';
+import polyline from '@mapbox/polyline';
+import { DriverMap, computeRouteProgress } from '../../components/DriverMap';
 import { TripOfferModal } from '../../components/TripOfferModal';
 import { ActiveTripCard } from '../../components/ActiveTripCard';
 import { DriverBellSvg } from '../../components/DriverNavIcons';
 import { driverNotificationService } from '../../services/notificationService';
 import { centrifugo } from '../../services/centrifugo';
-import { ShieldAlert, Clock, Settings } from 'lucide-react-native';
+import { ShieldAlert, Clock, Settings, Package, Store, MapPin, Route, RefreshCw } from 'lucide-react-native';
 import * as Location from 'expo-location';
 
 export default function DriverHomeScreen() {
@@ -33,7 +34,7 @@ export default function DriverHomeScreen() {
   } = useTripStore();
 
   const [routeStats, setRouteStats] = useState<{ distanceText?: string; durationText?: string } | null>(null);
-  const [isTripCardOpen, setIsTripCardOpen] = useState(true);
+  const [isTripCardOpen, setIsTripCardOpen] = useState(false);
 
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
@@ -101,6 +102,29 @@ export default function DriverHomeScreen() {
   // Periodic GPS tracker
   useEffect(() => {
     let watcher: any = null;
+    let prevPos: { lat: number; lng: number } | null = null;
+
+    const resolveHeading = (lat: number, lng: number, rawHeading?: number | null) => {
+      if (typeof rawHeading === 'number' && !isNaN(rawHeading) && rawHeading >= 0) {
+        prevPos = { lat, lng };
+        return rawHeading;
+      }
+      if (prevPos) {
+        const dLat = (lat - prevPos.lat) * (Math.PI / 180);
+        const dLng = (lng - prevPos.lng) * (Math.PI / 180);
+        if (Math.abs(dLat) > 0.000018 || Math.abs(dLng) > 0.000018) {
+          const lat1 = prevPos.lat * (Math.PI / 180);
+          const lat2 = lat * (Math.PI / 180);
+          const y = Math.sin(dLng) * Math.cos(lat2);
+          const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+          const brng = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+          prevPos = { lat, lng };
+          return brng;
+        }
+      }
+      prevPos = { lat, lng };
+      return lastHeading || 0;
+    };
 
     const startGpsWatch = async () => {
       try {
@@ -115,7 +139,7 @@ export default function DriverHomeScreen() {
                 updateLocation(
                   pos.coords.latitude,
                   pos.coords.longitude,
-                  pos.coords.heading ?? 0,
+                  resolveHeading(pos.coords.latitude, pos.coords.longitude, pos.coords.heading),
                   pos.coords.speed ?? 0
                 );
               },
@@ -128,12 +152,12 @@ export default function DriverHomeScreen() {
                 updateLocation(
                   pos.coords.latitude,
                   pos.coords.longitude,
-                  pos.coords.heading ?? 0,
+                  resolveHeading(pos.coords.latitude, pos.coords.longitude, pos.coords.heading),
                   pos.coords.speed ?? 0
                 );
               },
               () => {},
-              { enableHighAccuracy: true, maximumAge: 5000 }
+              { enableHighAccuracy: true, maximumAge: 1000, timeout: 8000 }
             );
             watcher = { remove: () => navigator.geolocation.clearWatch(watchId) };
             return;
@@ -142,25 +166,25 @@ export default function DriverHomeScreen() {
 
         const { status: permStatus } = await Location.requestForegroundPermissionsAsync();
         if (permStatus === 'granted') {
-          const loc = await Location.getCurrentPositionAsync({});
+          const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
           updateLocation(
             loc.coords.latitude,
             loc.coords.longitude,
-            loc.coords.heading ?? 0,
+            resolveHeading(loc.coords.latitude, loc.coords.longitude, loc.coords.heading),
             loc.coords.speed ?? 0
           );
 
           watcher = await Location.watchPositionAsync(
             {
-              accuracy: Location.Accuracy.Balanced,
-              timeInterval: 4000,
-              distanceInterval: 10,
+              accuracy: Location.Accuracy.BestForNavigation,
+              timeInterval: 2000,
+              distanceInterval: 3,
             },
             (newLoc) => {
               updateLocation(
                 newLoc.coords.latitude,
                 newLoc.coords.longitude,
-                newLoc.coords.heading ?? 0,
+                resolveHeading(newLoc.coords.latitude, newLoc.coords.longitude, newLoc.coords.heading),
                 newLoc.coords.speed ?? 0
               );
             }
@@ -236,6 +260,26 @@ export default function DriverHomeScreen() {
     return dest ? { latitude: dest.lat, longitude: dest.lon } : null;
   }, [dest?.lat, dest?.lon]);
 
+  const restaurantLocationProp = useMemo(() => {
+    if (!activeTrip) return null;
+    const rawLat = activeTrip.restaurant?.latitude ?? (activeTrip as any).restaurant_latitude;
+    const rawLon = activeTrip.restaurant?.longitude ?? (activeTrip as any).restaurant_longitude;
+    const lat = rawLat !== undefined && rawLat !== null ? Number(rawLat) : null;
+    const lon = rawLon !== undefined && rawLon !== null ? Number(rawLon) : null;
+    if (lat === null || lon === null || isNaN(lat) || isNaN(lon)) return null;
+    return { latitude: lat, longitude: lon };
+  }, [activeTrip?.id, activeTrip?.restaurant?.latitude, activeTrip?.restaurant?.longitude]);
+
+  const customerLocationProp = useMemo(() => {
+    if (!activeTrip) return null;
+    const rawLat = activeTrip.delivery_address?.latitude ?? (activeTrip as any).delivery_address_latitude;
+    const rawLon = activeTrip.delivery_address?.longitude ?? (activeTrip as any).delivery_address_longitude;
+    const lat = rawLat !== undefined && rawLat !== null ? Number(rawLat) : null;
+    const lon = rawLon !== undefined && rawLon !== null ? Number(rawLon) : null;
+    if (lat === null || lon === null || isNaN(lat) || isNaN(lon)) return null;
+    return { latitude: lat, longitude: lon };
+  }, [activeTrip?.id, activeTrip?.delivery_address?.latitude, activeTrip?.delivery_address?.longitude]);
+
   // Whenever active trip id or status changes, ensure up-to-date route is fetched
   useEffect(() => {
     if (activeTrip?.id) {
@@ -258,7 +302,7 @@ export default function DriverHomeScreen() {
     if (dest) {
       return { latitude: dest.lat - 0.015, longitude: dest.lon - 0.012, heading: lastHeading };
     }
-    return { latitude: 24.7136, longitude: 46.6753, heading: 0 };
+    return { latitude: 30.0444, longitude: 31.2357, heading: 0 };
   }, [
     lastLatitude,
     lastLongitude,
@@ -291,113 +335,207 @@ export default function DriverHomeScreen() {
     }
   }, [activeTrip?.id, lastLatitude, lastLongitude]);
 
+  const decodedRouteCoords = useMemo(() => {
+    if (!currentRoute?.polyline || !currentRoute.polyline.trim()) return [];
+    try {
+      return polyline.decode(currentRoute.polyline) as [number, number][];
+    } catch {
+      return [];
+    }
+  }, [currentRoute?.polyline]);
+
+  const routeProgress = useMemo(
+    () => computeRouteProgress(decodedRouteCoords, resolvedDriverLoc?.latitude, resolvedDriverLoc?.longitude),
+    [decodedRouteCoords, resolvedDriverLoc?.latitude, resolvedDriverLoc?.longitude]
+  );
+
+  const formattedEta =
+    typeof currentRoute?.duration_minutes === 'number' && currentRoute.duration_minutes > 0
+      ? `${Math.round(currentRoute.duration_minutes)} د`
+      : '—';
+  const formattedFallbackDist =
+    typeof currentRoute?.distance_km === 'number' && currentRoute.distance_km > 0
+      ? `${currentRoute.distance_km.toFixed(1)} كم`
+      : '—';
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Clean Top Header */}
-      <View style={[styles.header, Shadows.soft, { backgroundColor: colors.card }]}>
-        <View style={styles.driverInfo}>
-          <Text style={[styles.greeting, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-            {activeTrip ? `طلب #${activeTrip.order_number || ''}` : 'مرحباً بك'}
-          </Text>
-          <Text style={[styles.driverName, { color: colors.text, fontFamily: Fonts.bold }]}>
-            {activeTrip
-              ? dest?.type === 'RESTAURANT'
-                ? 'التوجه للمتجر'
-                : 'التوجه للعميل'
-              : `كابتن ${user?.first_name || 'السائق'}`}
-          </Text>
-        </View>
-
-        <View style={styles.headerLeftControls}>
-          {/* Notifications Bell */}
-          <TouchableOpacity
-            onPress={() => router.push('/notifications' as any)}
-            activeOpacity={0.8}
-            style={[styles.bellBtn, { backgroundColor: colors.surface }]}
-            accessibilityLabel="إشعارات الكابتن"
-          >
-            <DriverBellSvg size={20} color={colors.text} hasUnread={unreadNotificationCount > 0} />
-            {unreadNotificationCount > 0 && (
-              <View style={[styles.bellBadge, { backgroundColor: colors.danger }]}>
-                <Text style={styles.bellBadgeText}>
-                  {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
-                </Text>
+      {/* Unified Top Header (includes route progress when trip is active) */}
+      <View
+        style={[
+          styles.headerWrapper,
+          Shadows.soft,
+          { backgroundColor: colors.card, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+        ]}
+      >
+        <View style={styles.header}>
+          <View style={styles.headerRightCol}>
+            {activeTrip && (
+              <View
+                style={[
+                  styles.headerDestIcon,
+                  { backgroundColor: dest?.type === 'RESTAURANT' ? colors.primaryLight : colors.successLight },
+                ]}
+              >
+                {dest?.type === 'RESTAURANT' ? (
+                  <Store size={16} color={colors.primary} />
+                ) : (
+                  <MapPin size={16} color={colors.success} />
+                )}
               </View>
             )}
-          </TouchableOpacity>
+            <View style={styles.driverInfo}>
+              <Text style={[styles.greeting, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={1}>
+                {activeTrip
+                  ? `${dest?.type === 'RESTAURANT' ? 'متجه إلى المطعم' : 'متجه إلى العميل'} · #${activeTrip.order_number || ''}`
+                  : 'مرحباً بك'}
+              </Text>
+              <Text style={[styles.driverName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
+                {activeTrip
+                  ? dest?.name || (dest?.type === 'RESTAURANT' ? 'المطعم' : 'العميل')
+                  : `كابتن ${user?.first_name || 'السائق'}`}
+              </Text>
+            </View>
+          </View>
 
-          {/* Shift Status Pill */}
-          <TouchableOpacity
-            onPress={() => router.push('/(tabs)/settings')}
-            activeOpacity={0.8}
-            style={[
-              styles.statusPill,
-              {
-                backgroundColor:
-                  status === 'ONLINE'
-                    ? colors.successLight
-                    : status === 'BREAK'
-                    ? colors.warningLight
-                    : colors.dangerLight,
-              },
-            ]}
-          >
-            <View
+          <View style={styles.headerLeftControls}>
+            {activeTrip && (
+              <TouchableOpacity
+                onPress={handleRerouteNeeded}
+                activeOpacity={0.8}
+                style={[styles.bellBtn, { backgroundColor: colors.surface }]}
+                accessibilityLabel="تحديث المسار"
+              >
+                <RefreshCw size={16} color={colors.primary} />
+              </TouchableOpacity>
+            )}
+
+            {/* Notifications Bell */}
+            <TouchableOpacity
+              onPress={() => router.push('/notifications' as any)}
+              activeOpacity={0.8}
+              style={[styles.bellBtn, { backgroundColor: colors.surface }]}
+              accessibilityLabel="إشعارات الكابتن"
+            >
+              <DriverBellSvg size={20} color={colors.text} hasUnread={unreadNotificationCount > 0} />
+              {unreadNotificationCount > 0 && (
+                <View style={[styles.bellBadge, { backgroundColor: colors.danger }]}>
+                  <Text style={styles.bellBadgeText}>
+                    {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+
+            {/* Shift Status Pill */}
+            <TouchableOpacity
+              onPress={() => router.push('/(tabs)/settings')}
+              activeOpacity={0.8}
               style={[
-                styles.statusDot,
+                styles.statusPill,
                 {
                   backgroundColor:
                     status === 'ONLINE'
-                      ? colors.success
+                      ? colors.successLight
                       : status === 'BREAK'
-                      ? colors.warning
-                      : colors.danger,
-                },
-              ]}
-            />
-            <Text
-              style={[
-                styles.statusText,
-                {
-                  color:
-                    status === 'ONLINE'
-                      ? colors.success
-                      : status === 'BREAK'
-                      ? colors.warning
-                      : colors.danger,
-                  fontFamily: Fonts.bold,
+                      ? colors.warningLight
+                      : colors.dangerLight,
                 },
               ]}
             >
-              {status === 'ONLINE' ? 'متصل' : status === 'BREAK' ? 'استراحة' : 'غير متصل'}
-            </Text>
-            <Settings
-              size={12}
-              color={
-                status === 'ONLINE'
-                  ? colors.success
-                  : status === 'BREAK'
-                  ? colors.warning
-                  : colors.danger
-              }
-            />
-          </TouchableOpacity>
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor:
+                      status === 'ONLINE'
+                        ? colors.success
+                        : status === 'BREAK'
+                        ? colors.warning
+                        : colors.danger,
+                  },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.statusText,
+                  {
+                    color:
+                      status === 'ONLINE'
+                        ? colors.success
+                        : status === 'BREAK'
+                        ? colors.warning
+                        : colors.danger,
+                    fontFamily: Fonts.bold,
+                  },
+                ]}
+              >
+                {status === 'ONLINE' ? 'متصل' : status === 'BREAK' ? 'استراحة' : 'غير متصل'}
+              </Text>
+              <Settings
+                size={12}
+                color={
+                  status === 'ONLINE'
+                    ? colors.success
+                    : status === 'BREAK'
+                    ? colors.warning
+                    : colors.danger
+                }
+              />
+            </TouchableOpacity>
+          </View>
         </View>
+
+        {activeTrip && (
+          <View style={[styles.headerTripRow, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}>
+            {routeProgress.totalKm > 0 && (
+              <View style={[styles.headerProgressTrack, { backgroundColor: colors.surface }]}>
+                <View
+                  style={[
+                    styles.headerProgressFill,
+                    {
+                      backgroundColor: dest?.type === 'RESTAURANT' ? colors.primary : colors.success,
+                      width: `${routeProgress.progressPct}%`,
+                    },
+                  ]}
+                />
+              </View>
+            )}
+            <View style={styles.headerStatsRow}>
+              <View style={styles.headerStatItem}>
+                <Clock size={13} color={colors.primary} />
+                <Text style={[styles.headerStatText, { color: colors.text, fontFamily: Fonts.bold }]}>{formattedEta}</Text>
+              </View>
+              <View style={styles.headerStatItem}>
+                <Route size={13} color={colors.secondary} />
+                <Text style={[styles.headerStatText, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
+                  {routeProgress.totalKm > 0
+                    ? `انقطع ${routeProgress.coveredKm.toFixed(1)} كم (${routeProgress.progressPct}%) · متبقي ${routeProgress.remainingKm.toFixed(1)} كم`
+                    : formattedFallbackDist}
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
       </View>
 
-      {/* Driver Cockpit Content Area (Zero overlapping floats) */}
-      <ScrollView
-        style={styles.cockpitScroll}
-        contentContainerStyle={styles.cockpitContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Lightweight Navigation / Standby Card */}
+      {/* Full-Screen OSRM Map + Floating Order Button + Side Drawer */}
+      <View style={styles.mapFullContainer}>
         <DriverMap
           driverLocation={resolvedDriverLoc}
           destinationLocation={destinationLocationProp}
           destinationName={dest?.name}
           destinationType={dest?.type}
+          restaurantLocation={restaurantLocationProp}
+          restaurantName={activeTrip?.restaurant?.name || (activeTrip as any)?.restaurant_name}
+          customerLocation={customerLocationProp}
+          customerName={
+            activeTrip?.customer
+              ? `${activeTrip.customer.first_name || ''} ${activeTrip.customer.last_name || ''}`.trim()
+              : (activeTrip as any)?.customer_name
+          }
           routePolyline={currentRoute?.polyline}
+          routeProgress={routeProgress}
           distanceKm={currentRoute?.distance_km}
           durationMins={currentRoute?.duration_minutes}
           steps={currentRoute?.steps}
@@ -408,13 +546,40 @@ export default function DriverHomeScreen() {
           onToggleTripCard={() => setIsTripCardOpen((prev) => !prev)}
         />
 
-        {/* Active Trip Action Card (inline below navigation card, no overlap) */}
-        {activeTrip && (
-          <View style={styles.inlineTripCardWrap}>
-            <ActiveTripCard trip={activeTrip} />
-          </View>
+        {activeTrip && !isTripCardOpen && (
+          <TouchableOpacity
+            onPress={() => setIsTripCardOpen((prev) => !prev)}
+            activeOpacity={0.85}
+            style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: colors.primary }]}
+            accessibilityLabel="فتح تفاصيل الطلب"
+          >
+            <Package size={22} color="#FFFFFF" />
+          </TouchableOpacity>
         )}
-      </ScrollView>
+      </View>
+
+      {/* Side Drawer Modal for Active Trip Details */}
+      <Modal
+        visible={!!activeTrip && isTripCardOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsTripCardOpen(false)}
+      >
+        <View style={styles.drawerOverlay}>
+          <Pressable
+            style={styles.drawerBackdrop}
+            onPress={() => setIsTripCardOpen(false)}
+          />
+          <View style={[styles.sideDrawer, { backgroundColor: colors.card }]}>
+            {activeTrip && (
+              <ActiveTripCard
+                trip={activeTrip}
+                onClose={() => setIsTripCardOpen(false)}
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
 
       {/* Incoming Offer Modal */}
       <TripOfferModal
@@ -434,6 +599,9 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  headerWrapper: {
+    zIndex: 40,
+  },
   header: {
     flexDirection: 'row-reverse',
     justifyContent: 'space-between',
@@ -442,9 +610,54 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.sm + 2,
     gap: 8,
   },
+  headerRightCol: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 8,
+  },
+  headerDestIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   driverInfo: {
+    flex: 1,
     alignItems: 'flex-end',
     minWidth: 0,
+  },
+  headerTripRow: {
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 7,
+    gap: 6,
+  },
+  headerProgressTrack: {
+    height: 3,
+    width: '100%',
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  headerProgressFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+  headerStatsRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  headerStatItem: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 5,
+  },
+  headerStatText: {
+    fontSize: 12,
   },
   greeting: {
     fontSize: 11,
@@ -515,29 +728,34 @@ const styles = StyleSheet.create({
   statsPillDot: {
     fontSize: 10,
   },
-  cockpitScroll: {
+  mapFullContainer: {
+    flex: 1,
+    position: 'relative',
+  },
+  floatingOrderBtn: {
+    position: 'absolute',
+    bottom: 24,
+    right: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 50,
+  },
+  drawerOverlay: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+  },
+  drawerBackdrop: {
     flex: 1,
   },
-  cockpitContent: {
-    padding: Spacing.md,
-    gap: Spacing.md,
-    maxWidth: 560,
-    width: '100%',
-    alignSelf: 'center',
-    paddingBottom: 32,
-  },
-  inlineTripCardWrap: {
-    width: '100%',
-  },
-  sideCardContainer: {
-    position: 'absolute',
-    top: Spacing.sm,
-    right: Spacing.sm,
-    bottom: Spacing.sm,
-    width: 380,
-    maxWidth: '92%',
-    maxHeight: '94%',
-    zIndex: 95,
+  sideDrawer: {
+    width: '86%',
+    maxWidth: 380,
+    height: '100%',
   },
   headerLeftControls: {
     flexDirection: 'row-reverse',

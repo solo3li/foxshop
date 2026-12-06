@@ -21,8 +21,8 @@ interface ShiftState {
   syncStatus: () => Promise<void>;
 }
 
-const DEFAULT_LAT = 24.7136;
-const DEFAULT_LON = 46.6753;
+const DEFAULT_LAT = 30.0444;
+const DEFAULT_LON = 31.2357;
 
 export const useShiftStore = create<ShiftState>((set, get) => ({
   isOnline: false,

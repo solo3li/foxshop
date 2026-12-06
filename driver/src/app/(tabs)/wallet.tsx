@@ -44,6 +44,7 @@ import {
   Camera,
 } from 'lucide-react-native';
 import { pickImageCrossPlatform, appendMediaToFormData, type PickedMedia } from '../../utils/mediaPicker';
+import { WalletTransactionsSkeleton } from '../../components/Skeleton';
 
 function showAlert(title: string, message: string) {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -538,9 +539,7 @@ export default function DriverWalletScreen() {
           {/* Transactions List */}
           <View style={styles.transactionsList}>
             {isLoadingTransactions && filteredTransactions.length === 0 ? (
-              <View style={{ paddingVertical: Spacing.lg, alignItems: 'center' }}>
-                <ActivityIndicator size="small" color={colors.primary} />
-              </View>
+              <WalletTransactionsSkeleton />
             ) : filteredTransactions.length === 0 ? (
               <Text style={{ textAlign: 'center', color: colors.textSecondary, fontFamily: Fonts.regular, paddingVertical: Spacing.md }}>
                 لا توجد معاملات مالية مسجلة حتى الآن

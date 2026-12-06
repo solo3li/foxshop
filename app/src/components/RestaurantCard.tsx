@@ -1,5 +1,7 @@
 import React from 'react';
-import { View, Text, StyleSheet, Pressable, Image } from 'react-native';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { Image } from 'expo-image';
+import { normalizeMediaUrl } from '../utils/media';
 import { Star, Heart, Bike, MapPin, Clock } from 'lucide-react-native';
 import Animated, { FadeInUp, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { Restaurant } from '../types/models';
@@ -46,7 +48,13 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
           style={[styles.container, { backgroundColor: theme.card }, animatedStyle]}
         >
           <View style={styles.imageContainer}>
-            <Image source={{ uri: restaurant.image }} style={styles.image} />
+            <Image
+              source={{ uri: normalizeMediaUrl(restaurant.image) }}
+              style={styles.image}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={150}
+            />
 
             <Pressable
               style={[styles.heartBtn, { backgroundColor: theme.card, zIndex: 10 }]}

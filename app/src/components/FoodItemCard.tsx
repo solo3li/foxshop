@@ -4,12 +4,13 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Image,
   Alert,
   Platform,
   StyleProp,
   ViewStyle,
 } from 'react-native';
+import { Image } from 'expo-image';
+import { normalizeMediaUrl } from '../utils/media';
 import { Plus, Minus, Store, Heart, Flame, UtensilsCrossed } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { FoodItem } from '../types/models';
@@ -212,8 +213,11 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = ({
         >
           {showImage ? (
             <Image
-              source={{ uri: item.image }}
+              source={{ uri: normalizeMediaUrl(item.image) }}
               style={styles.image}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={150}
               resizeMode="cover"
               onError={() => setImageError(true)}
             />

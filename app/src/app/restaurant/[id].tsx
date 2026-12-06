@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { RestaurantDetailsSkeleton } from '../../components/Skeleton';
 import { Restaurant, FoodItem } from '../../types/models';
 import {
   restaurantService,
@@ -317,11 +318,7 @@ export default function RestaurantScreen() {
         {/* Menu Section */}
         <View style={styles.menuContainer}>
           {isLoading ? (
-            <ActivityIndicator
-              size="small"
-              color={theme.primary}
-              style={{ marginVertical: 30 }}
-            />
+            <RestaurantDetailsSkeleton />
           ) : totalFilteredItemsCount === 0 ? (
             <View style={styles.emptyFilteredBox}>
               <View style={[styles.emptyFilterIconWrap, { backgroundColor: theme.surfaceSecondary }]}>

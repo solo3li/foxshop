@@ -49,6 +49,7 @@ export interface DeliveryInfo {
   driver_longitude?: number | null;
   driver_heading?: number;
   driver_speed?: number;
+  route_polyline?: string;
   delivery_otp?: string;
   picked_up_at?: string | null;
   completed_at?: string | null;

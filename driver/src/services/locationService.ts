@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { api } from './api';
@@ -5,7 +6,7 @@ import { api } from './api';
 export const LOCATION_TASK_NAME = 'BACKGROUND_DRIVER_LOCATION_TASK';
 
 // Register background location task
-if (typeof TaskManager.defineTask === 'function') {
+if (Platform.OS !== 'web' && typeof TaskManager.defineTask === 'function') {
   TaskManager.defineTask(LOCATION_TASK_NAME, async ({ data, error }: any) => {
     if (error) {
       console.warn('[locationService] Background location task error:', error);
@@ -49,6 +50,7 @@ export async function requestLocationPermissions(): Promise<boolean> {
 }
 
 export async function startBackgroundLocationTracking(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
   try {
     const hasPermission = await requestLocationPermissions();
     if (!hasPermission) {
@@ -57,10 +59,10 @@ export async function startBackgroundLocationTracking(): Promise<boolean> {
     }
 
     await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
-      accuracy: Location.Accuracy.Balanced,
-      distanceInterval: 10, // 10 meters filter for battery efficiency
-      timeInterval: 10000,   // 10 seconds
-      deferredUpdatesInterval: 5000,
+      accuracy: Location.Accuracy.High,
+      distanceInterval: 5, // 5 meters filter for smooth real-time tracking
+      timeInterval: 4000,   // 4 seconds
+      deferredUpdatesInterval: 2000,
       showsBackgroundLocationIndicator: true,
       foregroundService: {
         notificationTitle: 'هاتلي - وضع الكابتن',
@@ -75,6 +77,7 @@ export async function startBackgroundLocationTracking(): Promise<boolean> {
 }
 
 export async function stopBackgroundLocationTracking(): Promise<void> {
+  if (Platform.OS === 'web') return;
   try {
     if (typeof Location.stopLocationUpdatesAsync === 'function') {
       await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);

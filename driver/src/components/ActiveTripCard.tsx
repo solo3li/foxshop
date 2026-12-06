@@ -21,6 +21,11 @@ import {
   MessageSquare,
   Send,
   Image as ImageIcon,
+  Store,
+  User,
+  Navigation,
+  Wallet,
+  Receipt,
 } from 'lucide-react-native';
 import { Modal } from 'react-native';
 
@@ -32,7 +37,7 @@ interface ActiveTripCardProps {
 export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose }) => {
   const router = useRouter();
   const { colors } = useThemeStore();
-  const { pickupTrip, verifyOtpAndComplete, completeContactless, isActionLoading } = useTripStore();
+  const { pickupTrip, verifyOtpAndComplete, completeContactless, isActionLoading, currentRoute } = useTripStore();
   const { tickets, createTicket } = useSupportStore();
   const [isOpeningSupport, setIsOpeningSupport] = useState(false);
 
@@ -173,115 +178,240 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
     <View
       style={[
         styles.card,
-        Shadows.soft,
         { backgroundColor: colors.card },
         isCollapsed && styles.cardCollapsed,
       ]}
     >
-      {/* Top Status Bar (tap to toggle collapse/expand) */}
-      <TouchableOpacity
-        style={styles.topBar}
-        onPress={() => setIsCollapsed((prev) => !prev)}
-        activeOpacity={0.7}
+      {/* Top Status Bar */}
+      <View
+        style={[
+          styles.topBar,
+          { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+        ]}
       >
         <View style={styles.topBarRight}>
           <View style={[styles.badge, { backgroundColor: badge.color }]}>
-            <Text style={[styles.badgeText, { fontFamily: Fonts.bold }]}>{badge.label}</Text>
+            <Text style={[styles.badgeText, { fontFamily: Fonts.bold }]} numberOfLines={1}>
+              {badge.label}
+            </Text>
           </View>
-          <Text style={[styles.orderNum, { color: colors.text, fontFamily: Fonts.bold }]}>
-            طلب #{trip.order_number}
+          <Text
+            style={[styles.orderNum, { color: colors.text, fontFamily: Fonts.bold }]}
+            numberOfLines={1}
+            ellipsizeMode="middle"
+          >
+            #{trip.order_number}
           </Text>
         </View>
 
         <View style={styles.topBarLeft}>
-          {onClose && (
+          {onClose ? (
             <TouchableOpacity
               onPress={onClose}
-              style={[styles.closeIconBox, { backgroundColor: colors.surface }]}
+              style={styles.closeIconBox}
               accessibilityLabel="إغلاق اللوحة الجانبية"
             >
-              <X size={18} color={colors.textSecondary} />
+              <X size={20} color={colors.text} />
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              onPress={() => setIsCollapsed((prev) => !prev)}
+              style={styles.collapseIconBox}
+            >
+              {isCollapsed ? (
+                <ChevronUp size={18} color={colors.text} />
+              ) : (
+                <ChevronDown size={18} color={colors.text} />
+              )}
             </TouchableOpacity>
           )}
-          <View style={[styles.collapseIconBox, { backgroundColor: colors.surface }]}>
-            {isCollapsed ? (
-              <ChevronUp size={18} color={colors.text} />
-            ) : (
-              <ChevronDown size={18} color={colors.text} />
-            )}
-          </View>
         </View>
-      </TouchableOpacity>
+      </View>
 
-      {/* Body content (hidden when collapsed) */}
+      {/* Body content — Full seamless trip & order details separated by thin hairline dividers */}
       {!isCollapsed && (
         <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ gap: Spacing.md, paddingBottom: 4 }}
-          style={{ maxHeight: 540 }}
+          contentContainerStyle={styles.scrollContent}
+          style={styles.scrollBody}
         >
+          {/* 1. Trip & Financial Summary */}
+          <View style={styles.sectionBlock}>
+            <View style={styles.metricsRow}>
+              <View style={styles.metricItem}>
+                <View style={styles.metricLabelRow}>
+                  <Navigation size={13} color={colors.primary} />
+                  <Text style={[styles.metricLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                    المسافة
+                  </Text>
+                </View>
+                <Text style={[styles.metricValue, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  {Number(currentRoute?.distance_km ?? trip.distance_km ?? 0).toFixed(1)} كم
+                  {currentRoute?.duration_minutes ? ` · ${currentRoute.duration_minutes} د` : ''}
+                </Text>
+              </View>
 
-      {/* PHASE 1: TO RESTAURANT */}
-      {localPhase === 'TO_STORE' && (
-        <View style={styles.phaseContainer}>
-          <View style={styles.infoRow}>
-            <View style={styles.infoTextContainer}>
-              <Text style={[styles.targetLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                مطعم الاستلام
-              </Text>
-              <Text style={[styles.targetName, { color: colors.text, fontFamily: Fonts.bold }]}>
-                {trip.restaurant?.name || (trip as any).restaurant_name || 'المطعم'}
-              </Text>
-              <Text style={[styles.targetAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                {trip.restaurant?.address_text || (trip as any).restaurant_address || 'العنوان محدد في الخريطة'}
-              </Text>
-            </View>
+              <View style={[styles.verticalHairline, { backgroundColor: colors.border }]} />
 
-            <View style={styles.quickActions}>
-              <TouchableOpacity
-                onPress={() => handleCall(trip.restaurant?.phone_number || (trip as any).restaurant_phone)}
-                style={[styles.circleButton, { backgroundColor: colors.surface }]}
-              >
-                <Phone size={18} color={colors.primary} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleOpenOrderSupport}
-                disabled={isOpeningSupport}
-                style={[styles.circleButton, { backgroundColor: colors.primaryLight }]}
-                accessibilityLabel="الدعم الفني للطلب"
-              >
-                {isOpeningSupport ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : (
-                  <Headphones size={18} color={colors.primary} />
-                )}
-              </TouchableOpacity>
+              <View style={styles.metricItem}>
+                <View style={styles.metricLabelRow}>
+                  <Wallet size={13} color={colors.success} />
+                  <Text style={[styles.metricLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                    أرباحك
+                  </Text>
+                </View>
+                <Text style={[styles.metricValue, { color: colors.success, fontFamily: Fonts.bold }]}>
+                  {trip.driver_earnings || '0'} ج.م
+                </Text>
+              </View>
+
+              <View style={[styles.verticalHairline, { backgroundColor: colors.border }]} />
+
+              <View style={styles.metricItem}>
+                <View style={styles.metricLabelRow}>
+                  <Banknote size={13} color={trip.payment_method === 'COD' ? colors.warning : colors.primary} />
+                  <Text style={[styles.metricLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                    {trip.payment_method === 'COD' ? 'تحصيل كاش' : 'مدفوع إلكترونياً'}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.metricValue,
+                    { color: trip.payment_method === 'COD' ? colors.warning : colors.text, fontFamily: Fonts.bold },
+                  ]}
+                >
+                  {trip.payment_method === 'COD' ? (trip.cash_to_collect || trip.total_amount) : trip.total_amount} ج.م
+                </Text>
+              </View>
             </View>
           </View>
 
-          <TouchableOpacity
-            onPress={() => setLocalPhase('AT_STORE')}
-            style={[styles.primaryActionBtn, { backgroundColor: colors.primary }]}
-          >
-            <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>
-              وصلت إلى المطعم
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
+          <View style={[styles.hairlineDivider, { backgroundColor: colors.border }]} />
 
-      {/* PHASE 2: AT RESTAURANT (Check items & Pickup) */}
-      {localPhase === 'AT_STORE' && (
-        <View style={styles.phaseContainer}>
-          <View style={[styles.instructionBox, { backgroundColor: colors.surface }]}>
-            <PackageCheck size={20} color={colors.primary} />
-            <Text style={[styles.instructionText, { color: colors.text, fontFamily: Fonts.medium }]}>
-              يرجى مراجعة الأصناف ومطابقة رقم الطلب #{trip.order_number} مع فاتورة المطعم
-            </Text>
+          {/* 2. Restaurant (Pickup) Details */}
+          <View style={styles.sectionBlock}>
+            <View style={styles.infoRow}>
+              <View style={styles.infoTextContainer}>
+                <View style={styles.sectionHeaderRow}>
+                  <Store size={14} color={colors.primary} />
+                  <Text style={[styles.targetLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                    نقطة الاستلام · المطعم
+                  </Text>
+                </View>
+                <Text style={[styles.targetName, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  {trip.restaurant?.name || (trip as any).restaurant_name || 'المطعم'}
+                </Text>
+                <Text style={[styles.targetAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                  {trip.restaurant?.address_text || (trip as any).restaurant_address || 'العنوان محدد في الخريطة'}
+                </Text>
+              </View>
+
+              <View style={styles.quickActions}>
+                <TouchableOpacity
+                  onPress={() => handleCall(trip.restaurant?.phone_number || (trip as any).restaurant_phone)}
+                  style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }]}
+                  accessibilityLabel="الاتصال بالمطعم"
+                >
+                  <Phone size={16} color={colors.primary} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleOpenOrderSupport}
+                  disabled={isOpeningSupport}
+                  style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }]}
+                  accessibilityLabel="الدعم الفني للطلب"
+                >
+                  {isOpeningSupport ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Headphones size={16} color={colors.primary} />
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
           </View>
 
-          {/* Items Checklist */}
-          <ScrollView style={styles.itemsList} nestedScrollEnabled>
+          <View style={[styles.hairlineDivider, { backgroundColor: colors.border }]} />
+
+          {/* 3. Customer (Dropoff) Details */}
+          <View style={styles.sectionBlock}>
+            <View style={styles.infoRow}>
+              <View style={styles.infoTextContainer}>
+                <View style={styles.sectionHeaderRow}>
+                  <User size={14} color={colors.secondary} />
+                  <Text style={[styles.targetLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                    نقطة التسليم · العميل
+                  </Text>
+                </View>
+                <Text style={[styles.targetName, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  {trip.customer
+                    ? `${trip.customer.first_name || ''} ${trip.customer.last_name || ''}`.trim() || 'العميل'
+                    : ((trip as any).customer_name || 'العميل')}
+                </Text>
+                <Text style={[styles.targetAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                  {[
+                    trip.delivery_address?.title,
+                    trip.delivery_address?.street || 'العنوان محدد في الخريطة',
+                    trip.delivery_address?.building_number ? `عمارة ${trip.delivery_address.building_number}` : '',
+                    trip.delivery_address?.floor ? `طابق ${trip.delivery_address.floor}` : '',
+                    trip.delivery_address?.apartment_number ? `شقة ${trip.delivery_address.apartment_number}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+                {trip.delivery_address?.delivery_instructions ? (
+                  <Text style={[styles.instructions, { color: colors.secondary, fontFamily: Fonts.medium }]}>
+                    ملاحظات التوصيل: {trip.delivery_address.delivery_instructions}
+                  </Text>
+                ) : null}
+                {trip.customer_notes ? (
+                  <Text style={[styles.instructions, { color: colors.primary, fontFamily: Fonts.medium }]}>
+                    ملاحظات الطلب: {trip.customer_notes}
+                  </Text>
+                ) : null}
+              </View>
+
+              <View style={styles.quickActions}>
+                <TouchableOpacity
+                  onPress={() => setShowQuickChatModal(true)}
+                  style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }]}
+                  accessibilityLabel="رسائل سريعة للعميل"
+                >
+                  <MessageSquare size={16} color={colors.primary} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => handleCall(trip.customer?.phone_number || (trip as any).customer_phone)}
+                  style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }]}
+                  accessibilityLabel="الاتصال بالعميل"
+                >
+                  <Phone size={16} color={colors.primary} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => handleWhatsApp(trip.customer?.phone_number || (trip as any).customer_phone)}
+                  style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }]}
+                  accessibilityLabel="واتساب العميل"
+                >
+                  <MessageCircle size={16} color={colors.success} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+
+          <View style={[styles.hairlineDivider, { backgroundColor: colors.border }]} />
+
+          {/* 4. Order Items & Total */}
+          <View style={styles.sectionBlock}>
+            <View style={[styles.sectionHeaderRow, { justifyContent: 'space-between', marginBottom: 4 }]}>
+              <Text style={[styles.totalValue, { color: colors.text, fontFamily: Fonts.bold }]}>
+                الإجمالي: {trip.total_amount} ج.م
+              </Text>
+              <View style={styles.sectionHeaderRow}>
+                <Receipt size={14} color={colors.primary} />
+                <Text style={[styles.targetLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                  أصناف الطلب ({(trip.items || []).length})
+                </Text>
+              </View>
+            </View>
+
             {(trip.items || []).map((item, idx) => {
               const isChecked = !!checkedItems[idx];
               return (
@@ -291,7 +421,10 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
                   activeOpacity={0.7}
                   style={[
                     styles.itemRow,
-                    isChecked && { backgroundColor: colors.surface },
+                    idx < (trip.items || []).length - 1 && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: colors.border,
+                    },
                   ]}
                 >
                   <View style={styles.itemQuantityBadge}>
@@ -309,203 +442,147 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
                     >
                       {item.name}
                     </Text>
+                    {item.modifiers && item.modifiers.length > 0 ? (
+                      <Text style={[styles.itemSubText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                        {item.modifiers.map((m) => m.name).join('، ')}
+                      </Text>
+                    ) : null}
+                    {item.notes ? (
+                      <Text style={[styles.itemSubText, { color: colors.secondary, fontFamily: Fonts.regular }]}>
+                        ملاحظة: {item.notes}
+                      </Text>
+                    ) : null}
                   </View>
+                  <Text style={[styles.itemPriceText, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                    {item.total_price} ج.م
+                  </Text>
                   <CheckCircle2
-                    size={22}
+                    size={19}
                     color={isChecked ? colors.success : colors.border}
                     fill={isChecked ? colors.successLight : 'transparent'}
                   />
                 </TouchableOpacity>
               );
             })}
-          </ScrollView>
+          </View>
 
-          <TouchableOpacity
-            onPress={handlePickup}
-            disabled={isActionLoading}
-            style={[styles.primaryActionBtn, { backgroundColor: colors.secondary }]}
-          >
-            {isActionLoading ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
+          <View style={[styles.hairlineDivider, { backgroundColor: colors.border }]} />
+
+          {/* 5. Current Phase Action */}
+          {localPhase === 'TO_STORE' && (
+            <TouchableOpacity
+              onPress={() => setLocalPhase('AT_STORE')}
+              style={[styles.primaryActionBtn, { backgroundColor: colors.primary }]}
+            >
               <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>
-                استلمت الطلب وبدء التحرك للعميل
+                وصلت إلى المطعم
               </Text>
-            )}
-          </TouchableOpacity>
-        </View>
-      )}
+            </TouchableOpacity>
+          )}
 
-      {/* PHASE 3: TO CUSTOMER */}
-      {localPhase === 'TO_CUST' && (
-        <View style={styles.phaseContainer}>
-          <View style={styles.infoRow}>
-            <View style={styles.infoTextContainer}>
-              <Text style={[styles.targetLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                العميل ومكان التسليم
-              </Text>
-              <Text style={[styles.targetName, { color: colors.text, fontFamily: Fonts.bold }]}>
-                {trip.customer
-                  ? `${trip.customer.first_name || ''} ${trip.customer.last_name || ''}`.trim()
-                  : ((trip as any).customer_name || 'العميل')}
-              </Text>
-              <Text style={[styles.targetAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                {trip.delivery_address?.street || 'العنوان محدد في الخريطة'}
-                {trip.delivery_address?.building_number ? ` - عمارة ${trip.delivery_address.building_number}` : ''}
-                {trip.delivery_address?.floor ? ` - طابق ${trip.delivery_address.floor}` : ''}
-              </Text>
-              {trip.delivery_address?.delivery_instructions ? (
-                <Text style={[styles.instructions, { color: colors.secondary, fontFamily: Fonts.medium }]}>
-                  ملاحظات: {trip.delivery_address.delivery_instructions}
+          {localPhase === 'AT_STORE' && (
+            <View style={styles.phaseContainer}>
+              <View style={styles.instructionBox}>
+                <PackageCheck size={18} color={colors.primary} />
+                <Text style={[styles.instructionText, { color: colors.text, fontFamily: Fonts.medium }]}>
+                  طابق الأصناف أعلاه ورقم الطلب #{trip.order_number} مع فاتورة المطعم قبل الاستلام
                 </Text>
-              ) : null}
-            </View>
-
-            <View style={styles.quickActions}>
+              </View>
               <TouchableOpacity
-                onPress={() => setShowQuickChatModal(true)}
-                style={[styles.circleButton, { backgroundColor: colors.surface }]}
-                accessibilityLabel="رسائل سريعة للعميل"
+                onPress={handlePickup}
+                disabled={isActionLoading}
+                style={[styles.primaryActionBtn, { backgroundColor: colors.secondary }]}
               >
-                <MessageSquare size={18} color={colors.primary} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => handleCall(trip.customer?.phone_number || (trip as any).customer_phone)}
-                style={[styles.circleButton, { backgroundColor: colors.surface }]}
-              >
-                <Phone size={18} color={colors.primary} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => handleWhatsApp(trip.customer?.phone_number || (trip as any).customer_phone)}
-                style={[styles.circleButton, { backgroundColor: colors.successLight }]}
-              >
-                <MessageCircle size={18} color={colors.success} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleOpenOrderSupport}
-                disabled={isOpeningSupport}
-                style={[styles.circleButton, { backgroundColor: colors.primaryLight }]}
-                accessibilityLabel="الدعم الفني للطلب"
-              >
-                {isOpeningSupport ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
+                {isActionLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Headphones size={18} color={colors.primary} />
+                  <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>
+                    استلمت الطلب وبدء التحرك للعميل
+                  </Text>
                 )}
               </TouchableOpacity>
             </View>
-          </View>
-
-          <TouchableOpacity
-            onPress={() => setLocalPhase('AT_CUST')}
-            style={[styles.primaryActionBtn, { backgroundColor: colors.primary }]}
-          >
-            <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>
-              وصلت لموقع العميل
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* PHASE 4: AT CUSTOMER (COD Alert & OTP Input) */}
-      {localPhase === 'AT_CUST' && (
-        <View style={styles.phaseContainer}>
-          {/* COD or Paid Online Banner */}
-          {trip.payment_method === 'COD' ? (
-            <View style={[styles.paymentBanner, { backgroundColor: colors.warningLight }]}>
-              <Banknote size={24} color={colors.warning} />
-              <View style={styles.paymentBannerText}>
-                <Text style={[styles.paymentBannerTitle, { color: colors.warning, fontFamily: Fonts.bold }]}>
-                  تحصيل كاش من العميل
-                </Text>
-                <Text style={[styles.paymentBannerAmount, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-                  المبلغ المطلوب تحصيله: {trip.cash_to_collect || trip.total_amount} ج.م
-                </Text>
-              </View>
-            </View>
-          ) : (
-            <View style={[styles.paymentBanner, { backgroundColor: colors.successLight }]}>
-              <ShieldCheck size={24} color={colors.success} />
-              <View style={styles.paymentBannerText}>
-                <Text style={[styles.paymentBannerTitle, { color: colors.success, fontFamily: Fonts.bold }]}>
-                  الطلب مدفوع إلكترونياً
-                </Text>
-                <Text style={[styles.paymentBannerAmount, { color: colors.text, fontFamily: Fonts.medium }]}>
-                  لا تحصّل أي مبالغ نقدية من العميل
-                </Text>
-              </View>
-            </View>
           )}
 
-          {/* OTP Verification Box */}
-          <View style={[styles.otpSection, { backgroundColor: colors.surface }]}>
-            <Text style={[styles.otpTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
-              رمز تسليم الطلب (OTP)
-            </Text>
-            <Text style={[styles.otpSubtitle, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-              اطلب من العميل إعطائك رمز التأكيد المكون من 4 أرقام
-            </Text>
-
-            <TextInput
-              style={[
-                styles.otpInput,
-                Shadows.soft,
-                {
-                  backgroundColor: colors.card,
-                  borderWidth: otpError ? 1.5 : 0,
-                  borderColor: otpError ? colors.danger : 'transparent',
-                  color: colors.text,
-                  fontFamily: Fonts.extraBold,
-                },
-              ]}
-              value={otpInput}
-              onChangeText={(text) => {
-                setOtpInput(text);
-                setOtpError(null);
-              }}
-              placeholder="----"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="number-pad"
-              maxLength={4}
-              textAlign="center"
-            />
-
-            {otpError && (
-              <Text style={[styles.errorText, { color: colors.danger, fontFamily: Fonts.medium }]}>
-                {otpError}
-              </Text>
-            )}
-          </View>
-
-          <TouchableOpacity
-            onPress={handleCompleteOtp}
-            disabled={isActionLoading}
-            style={[styles.primaryActionBtn, { backgroundColor: colors.success }]}
-          >
-            {isActionLoading ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
+          {localPhase === 'TO_CUST' && (
+            <TouchableOpacity
+              onPress={() => setLocalPhase('AT_CUST')}
+              style={[styles.primaryActionBtn, { backgroundColor: colors.primary }]}
+            >
               <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>
-                تأكيد التسليم وإنهاء الطلب
+                وصلت لموقع العميل
               </Text>
-            )}
-          </TouchableOpacity>
+            </TouchableOpacity>
+          )}
 
-          {/* Fallback Contactless POD Trigger */}
-          <TouchableOpacity
-            onPress={() => setShowContactlessModal(true)}
-            style={styles.contactlessToggleBtn}
-            activeOpacity={0.7}
-          >
-            <Camera size={16} color={colors.primary} />
-            <Text style={[styles.contactlessToggleText, { color: colors.primary, fontFamily: Fonts.medium }]}>
-              تعذر الحصول على OTP؟ تسليم بدون تواصل بالصورة
-            </Text>
-          </TouchableOpacity>
-        </View>
+          {localPhase === 'AT_CUST' && (
+            <View style={styles.phaseContainer}>
+              <View style={styles.otpSection}>
+                <Text style={[styles.otpTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  رمز تسليم الطلب (OTP)
+                </Text>
+                <Text style={[styles.otpSubtitle, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                  اطلب من العميل إعطائك رمز التأكيد المكون من 4 أرقام
+                </Text>
+
+                <TextInput
+                  style={[
+                    styles.otpInput,
+                    {
+                      backgroundColor: colors.surface,
+                      borderWidth: otpError ? 1.5 : StyleSheet.hairlineWidth,
+                      borderColor: otpError ? colors.danger : colors.border,
+                      color: colors.text,
+                      fontFamily: Fonts.extraBold,
+                    },
+                  ]}
+                  value={otpInput}
+                  onChangeText={(text) => {
+                    setOtpInput(text);
+                    setOtpError(null);
+                  }}
+                  placeholder="----"
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="number-pad"
+                  maxLength={4}
+                  textAlign="center"
+                />
+
+                {otpError && (
+                  <Text style={[styles.errorText, { color: colors.danger, fontFamily: Fonts.medium }]}>
+                    {otpError}
+                  </Text>
+                )}
+              </View>
+
+              <TouchableOpacity
+                onPress={handleCompleteOtp}
+                disabled={isActionLoading}
+                style={[styles.primaryActionBtn, { backgroundColor: colors.success }]}
+              >
+                {isActionLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>
+                    تأكيد التسليم وإنهاء الطلب
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => setShowContactlessModal(true)}
+                style={styles.contactlessToggleBtn}
+                activeOpacity={0.7}
+              >
+                <Camera size={16} color={colors.primary} />
+                <Text style={[styles.contactlessToggleText, { color: colors.primary, fontFamily: Fonts.medium }]}>
+                  تعذر الحصول على OTP؟ تسليم بدون تواصل بالصورة
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </ScrollView>
       )}
-    </ScrollView>
-  )}
 
   {/* Quick Chat Canned Messages Modal */}
   <Modal
@@ -660,21 +737,34 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: Radius.xl,
-    padding: Spacing.lg,
-    gap: Spacing.sm,
-    maxHeight: '100%',
+    flex: 1,
+    width: '100%',
   },
   cardCollapsed: {
-    paddingVertical: Spacing.sm,
-    gap: 0,
+    flex: 0,
   },
   topBar: {
     flexDirection: 'row-reverse',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
+  },
+  scrollBody: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: Spacing.lg,
+    gap: Spacing.md,
+    paddingBottom: Spacing.xl,
+  },
+  hairlineDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
   },
   topBarRight: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: Spacing.sm,
@@ -683,6 +773,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
+  },
+  sectionBlock: {
+    gap: 6,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 6,
+  },
+  metricsRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  metricItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 3,
+  },
+  metricLabelRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 4,
+  },
+  metricLabel: {
+    fontSize: 11,
+  },
+  metricValue: {
+    fontSize: 13,
+  },
+  verticalHairline: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
+  },
+  totalValue: {
+    fontSize: 14,
+  },
+  itemSubText: {
+    fontSize: 11,
+    marginTop: 2,
+    textAlign: 'right',
+  },
+  itemPriceText: {
+    fontSize: 12,
   },
   closeIconBox: {
     width: 32,
@@ -708,7 +844,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   orderNum: {
-    fontSize: 16,
+    fontSize: 13,
+    flexShrink: 1,
   },
   phaseContainer: {
     gap: Spacing.md,
@@ -760,8 +897,7 @@ const styles = StyleSheet.create({
   },
   instructionBox: {
     flexDirection: 'row-reverse',
-    padding: Spacing.md,
-    borderRadius: Radius.md,
+    paddingVertical: Spacing.sm,
     alignItems: 'center',
     gap: Spacing.sm,
   },
@@ -771,15 +907,13 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   itemsList: {
-    maxHeight: 160,
+    maxHeight: 220,
   },
   itemRow: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderRadius: Radius.md,
-    marginBottom: 4,
+    paddingVertical: 12,
+    paddingHorizontal: 4,
     gap: Spacing.sm,
   },
   itemQuantityBadge: {
@@ -803,8 +937,7 @@ const styles = StyleSheet.create({
   },
   paymentBanner: {
     flexDirection: 'row-reverse',
-    padding: Spacing.md,
-    borderRadius: Radius.lg,
+    paddingVertical: Spacing.md,
     alignItems: 'center',
     gap: Spacing.md,
   },
@@ -820,8 +953,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   otpSection: {
-    padding: Spacing.lg,
-    borderRadius: Radius.lg,
+    paddingVertical: Spacing.md,
     alignItems: 'center',
     gap: 6,
   },

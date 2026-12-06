@@ -10,8 +10,8 @@ import {
   Modal,
   RefreshControl,
   ActivityIndicator,
-  Image,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
@@ -313,7 +313,9 @@ export default function AccountScreen() {
                 <Image
                   source={{ uri: normalizeMediaUrl(user.avatar) }}
                   style={{ width: '100%', height: '100%' }}
-                  resizeMode="cover"
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={150}
                 />
               ) : isAuthenticated ? (
                 <Text style={styles.avatarText}>{userInitial}</Text>

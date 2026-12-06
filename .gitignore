@@ -1,0 +1,14 @@
+# OSRM map data (large binaries)
+osrm-data/
+osrm_data/
+*.osm.pbf
+*.osrm*
+
+# Python cache
+**/__pycache__/
+*.py[cod]
+*.pyo
+
+# OS / Editor
+.DS_Store
+Thumbs.db

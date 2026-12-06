@@ -210,41 +210,63 @@ class GeocodeSearchView(APIView):
             except (ValueError, TypeError):
                 customer_coords = None
 
-        cache_key = f"geocode_search:{hashlib.md5(q.lower().encode('utf-8')).hexdigest()}"
+        coord_suffix = f"{round(customer_coords[0], 2)}:{round(customer_coords[1], 2)}" if customer_coords else "eg"
+        cache_key = f"geocode_search:eg_v2:{coord_suffix}:{hashlib.md5(q.lower().encode('utf-8')).hexdigest()}"
         raw_results = cache.get(cache_key)
         is_cached = raw_results is not None
 
         if raw_results is None:
             raw_results = []
-            setting = PlatformSetting.get_settings()
-            api_key = getattr(setting, 'google_maps_server_key', '') or ''
-
-            if api_key:
+            # Use Photon (fast OSM autocomplete with lat/lon bias) then Nominatim restricted to Egypt
+            if not raw_results:
                 try:
-                    resp = requests.get(
-                        'https://maps.googleapis.com/maps/api/geocode/json',
-                        params={'address': q, 'key': api_key, 'language': 'ar'},
-                        timeout=5,
+                    photon_params = {'q': q, 'limit': 10}
+                    if customer_coords:
+                        photon_params['lat'] = customer_coords[0]
+                        photon_params['lon'] = customer_coords[1]
+                    p_resp = requests.get(
+                        'https://photon.komoot.io/api/',
+                        params=photon_params,
+                        headers={'User-Agent': 'HatlyApp/1.0'},
+                        timeout=4,
                     )
-                    g_data = resp.json()
-                    if g_data.get('status') == 'OK':
-                        for item in g_data.get('results', [])[:8]:
-                            loc = item.get('geometry', {}).get('location', {})
-                            if loc.get('lat') is not None and loc.get('lng') is not None:
-                                raw_results.append({
-                                    'display_name': item.get('formatted_address', q),
-                                    'lat': float(loc['lat']),
-                                    'lng': float(loc['lng']),
-                                    'source': 'google',
-                                })
+                    if p_resp.status_code == 200:
+                        for feat in (p_resp.json().get('features') or []):
+                            props = feat.get('properties') or {}
+                            coords = (feat.get('geometry') or {}).get('coordinates') or []
+                            if len(coords) < 2:
+                                continue
+                            country_code = str(props.get('countrycode') or '').upper()
+                            if country_code and country_code != 'EG':
+                                continue
+                            parts = [p for p in [props.get('name'), props.get('street'), props.get('district'), props.get('city'), props.get('state')] if p]
+                            label = '، '.join(dict.fromkeys(parts)) or q
+                            raw_results.append({
+                                'display_name': label,
+                                'lat': float(coords[1]),
+                                'lng': float(coords[0]),
+                                'source': 'photon',
+                            })
+                            if len(raw_results) >= 8:
+                                break
                 except Exception:
                     pass
 
             if not raw_results:
                 try:
+                    nom_params = {
+                        'format': 'json',
+                        'q': q,
+                        'countrycodes': 'eg',
+                        'accept-language': 'ar',
+                        'limit': 8,
+                    }
+                    if customer_coords:
+                        c_lat, c_lng = customer_coords
+                        nom_params['viewbox'] = f"{c_lng - 0.35},{c_lat + 0.35},{c_lng + 0.35},{c_lat - 0.35}"
                     resp = requests.get(
                         'https://nominatim.openstreetmap.org/search',
-                        params={'format': 'json', 'q': q, 'accept-language': 'ar', 'limit': 8},
+                        params=nom_params,
                         headers={'User-Agent': 'HatlyApp/1.0'},
                         timeout=5,
                     )

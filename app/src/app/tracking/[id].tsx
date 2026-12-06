@@ -8,13 +8,17 @@ import {
   Linking,
   Platform,
   Alert,
+  Modal,
+  Pressable,
+  ScrollView,
 } from 'react-native';
+import polyline from '@mapbox/polyline';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Bike, Clock, AlertCircle, ChevronLeft, Navigation, ShieldCheck } from 'lucide-react-native';
+import { Bike, Clock, AlertCircle, ChevronLeft, ShieldCheck, Package, X } from 'lucide-react-native';
 import { orderService, OrderResponse } from '../../services/orderService';
 import { centrifugo } from '../../services/centrifugo';
-import { OrderTrackingMap } from '../../components/OrderTrackingMap';
+import { OrderTrackingMap, computeRouteProgress } from '../../components/OrderTrackingMap';
 import { useTheme } from '../../hooks/use-theme';
 import {
   PhoneCallSvg,
@@ -31,6 +35,7 @@ export default function OrderLiveTrackingScreen() {
   const [order, setOrder] = useState<OrderResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   // Real-time live driver coordinates
   const [liveDriverLoc, setLiveDriverLoc] = useState<{
@@ -137,6 +142,21 @@ export default function OrderLiveTrackingScreen() {
     return order.status_display || 'جارٍ متابعة مسار الطلب';
   }, [order?.status, isDelivered, isCancelled, order?.status_display]);
 
+  const decodedRouteCoords = useMemo(() => {
+    const raw = order?.delivery_info?.route_polyline;
+    if (!raw || !raw.trim()) return [];
+    try {
+      return polyline.decode(raw) as [number, number][];
+    } catch {
+      return [];
+    }
+  }, [order?.delivery_info?.route_polyline]);
+
+  const routeProgress = useMemo(
+    () => computeRouteProgress(decodedRouteCoords, liveDriverLoc?.latitude, liveDriverLoc?.longitude),
+    [decodedRouteCoords, liveDriverLoc?.latitude, liveDriverLoc?.longitude]
+  );
+
   if (loading) {
     return (
       <SafeAreaView style={[styles.centeredScreen, { backgroundColor: theme.background }]}>
@@ -189,143 +209,204 @@ export default function OrderLiveTrackingScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* ── 1. Full-Bleed Interactive Live Map ── */}
+      {/* ── 1. Full-Screen Interactive Live Map ── */}
       <View style={styles.mapLayer}>
         <OrderTrackingMap
           restaurantLocation={restLoc}
           customerLocation={custLoc}
           driverLocation={liveDriverLoc}
-          orderStatus={order.status}
+          routePolyline={order.delivery_info?.route_polyline}
+          orderStatus={order.delivery_info?.status || order.status}
           isDark={theme.isDark}
         />
       </View>
 
-      {/* ── 2. Floating Top Glass Header ── */}
-      <SafeAreaView edges={['top']} style={styles.topHeaderWrapper}>
-        <View style={[styles.topHeader, { backgroundColor: glassBg }]}>
-          {/* Back button */}
-          <TouchableOpacity
-            style={[styles.backBtn, { backgroundColor: theme.surfaceSecondary }]}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-            activeOpacity={0.8}
-            accessibilityLabel="رجوع لتفاصيل الطلب"
-          >
-            <BackArrowSvg size={20} color={theme.text} />
-          </TouchableOpacity>
-
-          {/* Title & Order info */}
-          <View style={styles.headerInfoCol}>
-            <View style={styles.headerTitleRow}>
-              <Text style={[styles.headerOrderNum, { color: theme.text }]}>طلب #{order.order_number}</Text>
-            </View>
-            <Text style={[styles.headerRestaurantName, { color: theme.textSecondary }]} numberOfLines={1}>
-              {order.restaurant_name}
-            </Text>
-          </View>
-
-          {/* Live indicator chip */}
-          <View style={[styles.liveChip, { backgroundColor: isDelivered ? (theme.isDark ? '#064E3B' : '#ECFDF5') : (theme.isDark ? '#831843' : theme.primaryLight) }]}>
-            <View style={[styles.livePulseDot, { backgroundColor: isDelivered ? '#10B981' : theme.primary }]} />
-            <Text style={[styles.liveChipText, { color: isDelivered ? '#10B981' : theme.primary }]}>
-              {isDelivered ? 'مكتمل' : liveDriverLoc ? 'مباشر' : 'متصل'}
-            </Text>
-          </View>
-        </View>
+      {/* ── 2. Minimal Floating Back Button (Top Right) ── */}
+      <SafeAreaView edges={['top']} style={styles.floatingBackWrap} pointerEvents="box-none">
+        <TouchableOpacity
+          style={[styles.floatingBackBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
+          activeOpacity={0.85}
+          accessibilityLabel="رجوع"
+        >
+          <BackArrowSvg size={20} color={theme.text} />
+        </TouchableOpacity>
       </SafeAreaView>
 
-      {/* ── 3. Floating Bottom Glass HUD Panel ── */}
-      <SafeAreaView edges={['bottom']} style={styles.bottomHudWrapper}>
-        <View style={[styles.hudCard, { backgroundColor: glassBg }]}>
-          {/* Delivery OTP code banner if available & active */}
-          {order.delivery_info?.delivery_otp && !isDelivered && !isCancelled && (
-            <View style={[styles.otpBanner, { backgroundColor: theme.primaryLight }]}>
-              <View style={[styles.otpIconCircle, { backgroundColor: theme.card }]}>
-                <ShieldCheck size={20} color={theme.primary} />
-              </View>
-              <View style={styles.otpTextCol}>
-                <Text style={[styles.otpTitle, { color: theme.primary }]}>رمز تأكيد الاستلام (OTP)</Text>
-                <Text style={[styles.otpSubtitle, { color: theme.textSecondary }]}>أعطه للكابتن فقط عند وصول الوجبة إليك</Text>
-              </View>
-              <View style={[styles.otpCodeBadge, { backgroundColor: theme.primary }]}>
-                <Text style={styles.otpCodeText}>{order.delivery_info.delivery_otp}</Text>
-              </View>
-            </View>
-          )}
+      {/* ── 3. Floating Box Icon Button to Open Side Drawer (Bottom Right) ── */}
+      {!isDrawerOpen && (
+        <TouchableOpacity
+          onPress={() => setIsDrawerOpen(true)}
+          activeOpacity={0.85}
+          style={[styles.floatingBoxBtn, { backgroundColor: theme.primary }]}
+          accessibilityLabel="فتح تفاصيل الطلب"
+        >
+          <Package size={22} color="#FFFFFF" />
+        </TouchableOpacity>
+      )}
 
-          {/* Driver & Trip status bar */}
-          <View style={styles.statusBannerRow}>
-            <MapRadarSvg size={18} color={theme.primary} />
-            <Text style={[styles.statusBannerText, { color: theme.text }]}>{statusLabel}</Text>
-          </View>
-
-          {/* Driver Information & Action Buttons */}
-          {order.delivery_info?.driver_name ? (
-            <View style={styles.driverSection}>
-              <View style={styles.driverInfoRow}>
-                <View style={[styles.driverAvatar, { backgroundColor: theme.surfaceSecondary }]}>
-                  <Bike size={22} color={theme.primary} />
+      {/* ── 4. Seamless Side Drawer with Thin Hairline Dividers ── */}
+      <Modal
+        visible={isDrawerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsDrawerOpen(false)}
+      >
+        <View style={styles.drawerOverlay}>
+          <Pressable style={styles.drawerBackdrop} onPress={() => setIsDrawerOpen(false)} />
+          <SafeAreaView edges={['top', 'bottom']} style={[styles.sideDrawer, { backgroundColor: theme.card }]}>
+            {/* Drawer Header */}
+            <View style={[styles.drawerHeader, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border }]}>
+              <View style={styles.drawerHeaderRight}>
+                <View style={[styles.liveChip, { backgroundColor: isDelivered ? (theme.isDark ? '#064E3B' : '#ECFDF5') : (theme.isDark ? '#831843' : theme.primaryLight) }]}>
+                  <View style={[styles.livePulseDot, { backgroundColor: isDelivered ? '#10B981' : theme.primary }]} />
+                  <Text style={[styles.liveChipText, { color: isDelivered ? '#10B981' : theme.primary }]}>
+                    {isDelivered ? 'مكتمل' : liveDriverLoc ? 'مباشر' : 'متصل'}
+                  </Text>
                 </View>
-                <View style={styles.driverDetailsCol}>
-                  <Text style={[styles.driverRole, { color: theme.textSecondary }]}>كابتن التوصيل</Text>
-                  <Text style={[styles.driverName, { color: theme.text }]}>{order.delivery_info.driver_name}</Text>
-                  {liveDriverLoc?.speed ? (
-                    <Text style={styles.driverSpeedText}>
-                      السرعة الحالية: {Math.round(liveDriverLoc.speed * 3.6)} كم/ساعة
-                    </Text>
-                  ) : null}
-                </View>
-
-                {/* Call & WhatsApp actions */}
-                <View style={styles.driverActionsGroup}>
-                  <TouchableOpacity
-                    style={[styles.hudActionBtn, styles.callActionBtn]}
-                    onPress={() => handleCall(order.delivery_info?.driver_phone)}
-                    activeOpacity={0.8}
-                    accessibilityLabel="اتصال بالكابتن"
-                  >
-                    <PhoneCallSvg size={18} color="#FFFFFF" />
-                    <Text style={styles.hudActionBtnText}>اتصال</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.hudActionBtn, styles.whatsappActionBtn]}
-                    onPress={() => handleWhatsApp(order.delivery_info?.driver_phone)}
-                    activeOpacity={0.8}
-                    accessibilityLabel="محادثة واتساب"
-                  >
-                    <WhatsAppSvg size={18} color="#FFFFFF" />
-                    <Text style={styles.hudActionBtnText}>واتساب</Text>
-                  </TouchableOpacity>
+                <View style={styles.drawerTitleCol}>
+                  <Text style={[styles.headerOrderNum, { color: theme.text }]} numberOfLines={1} ellipsizeMode="middle">
+                    #{order.order_number}
+                  </Text>
+                  <Text style={[styles.headerRestaurantName, { color: theme.textSecondary }]} numberOfLines={1}>
+                    {order.restaurant_name}
+                  </Text>
                 </View>
               </View>
-            </View>
-          ) : (
-            <View style={styles.pendingDriverBox}>
-              <View style={[styles.pendingDriverIconWrap, { backgroundColor: theme.surfaceSecondary }]}>
-                <Clock size={20} color={theme.primary} />
-              </View>
-              <View style={styles.pendingDriverTextCol}>
-                <Text style={[styles.pendingDriverTitle, { color: theme.text }]}>جارٍ تخصيص كابتن التوصيل</Text>
-                <Text style={[styles.pendingDriverSub, { color: theme.textSecondary }]}>
-                  سيظهر موقع الكابتن وبياناته هنا فور قبول المهمة
-                </Text>
-              </View>
-            </View>
-          )}
 
-          {/* Footer details link */}
-          <TouchableOpacity
-            style={styles.orderDetailsLink}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-            activeOpacity={0.8}
-          >
-            <View style={styles.orderDetailsLinkContent}>
-              <Text style={[styles.orderDetailsLinkText, { color: theme.primary }]}>عرض الفاتورة وتفاصيل الطلب الكاملة</Text>
-              <ChevronLeft size={16} color={theme.primary} />
+              <TouchableOpacity
+                onPress={() => setIsDrawerOpen(false)}
+                style={styles.drawerCloseBtn}
+                accessibilityLabel="إغلاق"
+              >
+                <X size={20} color={theme.text} />
+              </TouchableOpacity>
             </View>
-          </TouchableOpacity>
+
+            {/* Drawer Seamless Body */}
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.drawerScrollContent}>
+              {/* Route Progress */}
+              {routeProgress.totalKm > 0 && (
+                <>
+                  <View style={styles.drawerSection}>
+                    <View style={styles.drawerStatsRow}>
+                      <Text style={[styles.drawerDirLabel, { color: theme.primary }]}>
+                        {order.delivery_info?.status === 'PICKED_UP' || order.status === 'ON_THE_WAY'
+                          ? 'الكابتن متجه إليك'
+                          : 'الكابتن متجه إلى المطعم'}
+                      </Text>
+                      <Text style={[styles.drawerDistLabel, { color: theme.textSecondary }]}>
+                        انقطع {routeProgress.coveredKm.toFixed(1)} كم ({routeProgress.progressPct}%) · متبقي {routeProgress.remainingKm.toFixed(1)} كم
+                      </Text>
+                    </View>
+                    <View style={[styles.drawerProgressTrack, { backgroundColor: theme.surfaceSecondary }]}>
+                      <View style={[styles.drawerProgressFill, { backgroundColor: theme.primary, width: `${routeProgress.progressPct}%` }]} />
+                    </View>
+                  </View>
+                  <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
+                </>
+              )}
+
+              {/* Trip Status */}
+              <View style={styles.drawerSection}>
+                <View style={styles.statusBannerRow}>
+                  <MapRadarSvg size={18} color={theme.primary} />
+                  <Text style={[styles.statusBannerText, { color: theme.text }]}>{statusLabel}</Text>
+                </View>
+              </View>
+
+              {/* Delivery OTP */}
+              {order.delivery_info?.delivery_otp && !isDelivered && !isCancelled && (
+                <>
+                  <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
+                  <View style={styles.drawerSection}>
+                    <View style={styles.otpInlineRow}>
+                      <View style={[styles.otpCodeBadge, { backgroundColor: theme.primary }]}>
+                        <Text style={styles.otpCodeText}>{order.delivery_info.delivery_otp}</Text>
+                      </View>
+                      <View style={styles.otpTextCol}>
+                        <Text style={[styles.otpTitle, { color: theme.text }]}>رمز تأكيد الاستلام (OTP)</Text>
+                        <Text style={[styles.otpSubtitle, { color: theme.textSecondary }]}>أعطه للكابتن فقط عند وصول الوجبة إليك</Text>
+                      </View>
+                      <ShieldCheck size={20} color={theme.primary} />
+                    </View>
+                  </View>
+                </>
+              )}
+
+              <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
+
+              {/* Driver Info & Actions */}
+              <View style={styles.drawerSection}>
+                {order.delivery_info?.driver_name ? (
+                  <View style={{ gap: 12 }}>
+                    <View style={styles.driverInfoRow}>
+                      <View style={[styles.driverAvatar, { backgroundColor: theme.surfaceSecondary }]}>
+                        <Bike size={20} color={theme.primary} />
+                      </View>
+                      <View style={styles.driverDetailsCol}>
+                        <Text style={[styles.driverRole, { color: theme.textSecondary }]}>كابتن التوصيل</Text>
+                        <Text style={[styles.driverName, { color: theme.text }]}>{order.delivery_info.driver_name}</Text>
+                        {liveDriverLoc?.speed ? (
+                          <Text style={styles.driverSpeedText}>
+                            السرعة الحالية: {Math.round(liveDriverLoc.speed * 3.6)} كم/ساعة
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+
+                    <View style={styles.driverActionsGroup}>
+                      <TouchableOpacity
+                        style={[styles.hudActionBtn, styles.whatsappActionBtn, { flex: 1, justifyContent: 'center' }]}
+                        onPress={() => handleWhatsApp(order.delivery_info?.driver_phone)}
+                        activeOpacity={0.8}
+                      >
+                        <WhatsAppSvg size={18} color="#FFFFFF" />
+                        <Text style={styles.hudActionBtnText}>واتساب</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.hudActionBtn, styles.callActionBtn, { flex: 1, justifyContent: 'center' }]}
+                        onPress={() => handleCall(order.delivery_info?.driver_phone)}
+                        activeOpacity={0.8}
+                      >
+                        <PhoneCallSvg size={18} color="#FFFFFF" />
+                        <Text style={styles.hudActionBtnText}>اتصال</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : (
+                  <View style={styles.pendingDriverBox}>
+                    <Clock size={18} color={theme.primary} />
+                    <View style={styles.pendingDriverTextCol}>
+                      <Text style={[styles.pendingDriverTitle, { color: theme.text }]}>جارٍ تخصيص كابتن التوصيل</Text>
+                      <Text style={[styles.pendingDriverSub, { color: theme.textSecondary }]}>
+                        سيظهر موقع الكابتن وبياناته هنا فور قبول المهمة
+                      </Text>
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
+
+              {/* Full Order Details Link */}
+              <TouchableOpacity
+                style={styles.orderDetailsLink}
+                onPress={() => {
+                  setIsDrawerOpen(false);
+                  router.canGoBack() ? router.back() : router.replace('/(tabs)');
+                }}
+                activeOpacity={0.8}
+              >
+                <View style={styles.orderDetailsLinkContent}>
+                  <Text style={[styles.orderDetailsLinkText, { color: theme.primary }]}>عرض الفاتورة وتفاصيل الطلب الكاملة</Text>
+                  <ChevronLeft size={16} color={theme.primary} />
+                </View>
+              </TouchableOpacity>
+            </ScrollView>
+          </SafeAreaView>
         </View>
-      </SafeAreaView>
+      </Modal>
     </View>
   );
 }
@@ -340,6 +421,123 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+  },
+  floatingBackWrap: {
+    position: 'absolute',
+    top: 12,
+    right: 16,
+    zIndex: 60,
+  },
+  floatingBackBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
+    elevation: 5,
+  },
+  floatingBoxBtn: {
+    position: 'absolute',
+    bottom: 24,
+    right: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 60,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  drawerOverlay: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+  },
+  drawerBackdrop: {
+    flex: 1,
+  },
+  sideDrawer: {
+    width: '86%',
+    maxWidth: 380,
+    height: '100%',
+  },
+  drawerHeader: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  drawerHeaderRight: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 10,
+  },
+  drawerTitleCol: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-end',
+  },
+  drawerCloseBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  drawerScrollContent: {
+    padding: 16,
+    gap: 14,
+    paddingBottom: 28,
+  },
+  drawerSection: {
+    gap: 6,
+  },
+  drawerStatsRow: {
+    flexDirection: 'row-reverse',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  drawerDirLabel: {
+    fontSize: 13,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  drawerDistLabel: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_500Medium',
+  },
+  drawerProgressTrack: {
+    height: 3,
+    width: '100%',
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  drawerProgressFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+  hairlineDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
+  },
+  otpInlineRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 10,
   },
   centeredScreen: {
     flex: 1,

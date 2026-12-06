@@ -35,7 +35,14 @@ class UserSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)
-        ret['avatar'] = build_imgproxy_url(ret.get('avatar'), request=self.context.get('request'), width=300, height=300, quality=75)
+        if getattr(instance, 'avatar', None):
+            from apps.support.services import build_support_attachment_url
+            ret['avatar'] = build_support_attachment_url(
+                instance.avatar,
+                request=self.context.get('request'),
+            )
+        else:
+            ret['avatar'] = None
         return ret
 
 

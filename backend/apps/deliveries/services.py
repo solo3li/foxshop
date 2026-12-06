@@ -25,13 +25,15 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
     spd = float(speed or 0.0)
     now_ts = time.time()
 
-    # 1. Update Redis Geospatial & Fast In-Memory Location Cache (always)
+    # 1. Update Redis Geospatial & Fast In-Memory Location Cache in one pipeline
     r = get_redis_client()
+    cached_trip_meta = None
+    trip_meta_key = f"driver:{driver_user.id}:active_trip_meta"
     if r:
         try:
-            r.geoadd("drivers:active", (lon, lat, str(driver_user.id)))
-            # Fast in-memory key with 5-minute TTL for zero-DB lookups
-            r.set(
+            pipe = r.pipeline()
+            pipe.geoadd("drivers:active", (lon, lat, str(driver_user.id)))
+            pipe.set(
                 f"driver:{driver_user.id}:pos",
                 json.dumps({
                     'latitude': lat,
@@ -42,6 +44,10 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
                 }),
                 ex=300
             )
+            pipe.get(trip_meta_key)
+            _, _, raw_meta = pipe.execute()
+            if raw_meta:
+                cached_trip_meta = json.loads(raw_meta)
         except Exception as e:
             logger.warning(f"Redis GPS update warning: {e}")
 
@@ -66,16 +72,31 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
         profile.save(update_fields=['current_latitude', 'current_longitude'])
         cache.set(throttle_key, (lat, lon, now_ts), timeout=30)
 
-    # 3. Broadcast to Centrifugo in real-time
-    active_trip = DeliveryTrip.objects.filter(
-        driver=driver_user,
-        status__in=[
-            DeliveryTrip.Status.ACCEPTED,
-            DeliveryTrip.Status.ARRIVED_AT_STORE,
-            DeliveryTrip.Status.PICKED_UP,
-            DeliveryTrip.Status.ARRIVED_AT_CUSTOMER
-        ]
-    ).select_related('order').first()
+    # 3. Resolve active trip from Redis cache first (15s TTL) to avoid DB hit on every GPS ping
+    if cached_trip_meta is None:
+        active_trip = DeliveryTrip.objects.filter(
+            driver=driver_user,
+            status__in=[
+                DeliveryTrip.Status.ACCEPTED,
+                DeliveryTrip.Status.ARRIVED_AT_STORE,
+                DeliveryTrip.Status.PICKED_UP,
+                DeliveryTrip.Status.ARRIVED_AT_CUSTOMER
+            ]
+        ).select_related('order').first()
+        cached_trip_meta = (
+            {
+                'trip_id': str(active_trip.id),
+                'order_id': str(active_trip.order.id),
+                'status': active_trip.status,
+            }
+            if active_trip
+            else {}
+        )
+        if r:
+            try:
+                r.set(trip_meta_key, json.dumps(cached_trip_meta), ex=15)
+            except Exception:
+                pass
 
     base_loc_data = {
         'driver_id': str(driver_user.id),
@@ -86,34 +107,36 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
         'timestamp': now_ts,
     }
 
+    has_trip = bool(cached_trip_meta and cached_trip_meta.get('trip_id'))
+
     # Always publish to Supervisor Live Radar channel
     publish_centrifugo_event(
         channel="supervisor:radar",
         event_type="DRIVER_LOCATION",
         data={
             **base_loc_data,
-            'trip_id': str(active_trip.id) if active_trip else None,
-            'order_id': str(active_trip.order.id) if active_trip else None,
-            'trip_status': active_trip.status if active_trip else None,
+            'trip_id': cached_trip_meta.get('trip_id') if has_trip else None,
+            'order_id': cached_trip_meta.get('order_id') if has_trip else None,
+            'trip_status': cached_trip_meta.get('status') if has_trip else None,
         }
     )
 
-    if active_trip:
+    if has_trip:
         loc_data = {
             **base_loc_data,
-            'order_id': str(active_trip.order.id),
-            'trip_id': str(active_trip.id),
-            'trip_status': active_trip.status
+            'order_id': cached_trip_meta['order_id'],
+            'trip_id': cached_trip_meta['trip_id'],
+            'trip_status': cached_trip_meta['status'],
         }
         # Publish to customer order tracking channel
         publish_centrifugo_event(
-            channel=f"orders:order_{active_trip.order.id}",
+            channel=f"orders:order_{cached_trip_meta['order_id']}",
             event_type="DRIVER_LOCATION",
             data=loc_data
         )
         # Publish to driver trip channel
         publish_centrifugo_event(
-            channel=f"trip:{active_trip.id}",
+            channel=f"trip:{cached_trip_meta['trip_id']}",
             event_type="DRIVER_LOCATION",
             data=loc_data
         )

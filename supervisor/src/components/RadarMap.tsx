@@ -137,7 +137,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
       // Init Google Map
       const google = (window as any).google;
       const map = new google.maps.Map(mapContainerRef.current, {
-        center: { lat: 24.7136, lng: 46.6753 },
+        center: { lat: 30.0444, lng: 31.2357 },
         zoom: 12,
         mapTypeId: 'roadmap',
         disableDefaultUI: true,
@@ -170,7 +170,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
         // Clear container content first
         mapContainerRef.current.innerHTML = '';
         const map = L.map(mapContainerRef.current, {
-          center: [24.7136, 46.6753],
+          center: [30.0444, 31.2357],
           zoom: 12,
           zoomControl: false,
         });
@@ -222,8 +222,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
     // 1. Render Driver Markers
     filteredDrivers.forEach((driver) => {
-      const lat = driver.latitude || 24.7136;
-      const lng = driver.longitude || 46.6753;
+      const lat = driver.latitude || 30.0444;
+      const lng = driver.longitude || 31.2357;
       bounds.extend([lat, lng]);
 
       const isSelected = selectedDriver?.id === driver.id;
@@ -346,10 +346,10 @@ export const RadarMap: React.FC<RadarMapProps> = ({
     // 2. Render Active Delivery Route if selected driver has an active trip
     if (selectedDriver && selectedDriver.active_trip && tripMarkersLayer) {
       const trip = selectedDriver.active_trip;
-      const driverLat = selectedDriver.latitude || 24.7136;
-      const driverLng = selectedDriver.longitude || 46.6753;
-      const restLat = trip.restaurant_latitude || 24.7136;
-      const restLng = trip.restaurant_longitude || 46.6753;
+      const driverLat = selectedDriver.latitude || 30.0444;
+      const driverLng = selectedDriver.longitude || 31.2357;
+      const restLat = trip.restaurant_latitude || 30.0444;
+      const restLng = trip.restaurant_longitude || 31.2357;
       const custLat = trip.customer_latitude || 24.715;
       const custLng = trip.customer_longitude || 46.678;
 
@@ -500,8 +500,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
     const bounds = new google.maps.LatLngBounds();
 
     filteredDrivers.forEach((driver) => {
-      const lat = driver.latitude || 24.7136;
-      const lng = driver.longitude || 46.6753;
+      const lat = driver.latitude || 30.0444;
+      const lng = driver.longitude || 31.2357;
       const pos = { lat, lng };
       bounds.extend(pos);
 
@@ -541,8 +541,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
     // If a driver with an active trip is selected, render Restaurant, Customer, and Directions
     if (selectedDriver && selectedDriver.active_trip) {
       const trip = selectedDriver.active_trip;
-      const driverPos = { lat: selectedDriver.latitude || 24.7136, lng: selectedDriver.longitude || 46.6753 };
-      const restPos = { lat: trip.restaurant_latitude || 24.7136, lng: trip.restaurant_longitude || 46.6753 };
+      const driverPos = { lat: selectedDriver.latitude || 30.0444, lng: selectedDriver.longitude || 31.2357 };
+      const restPos = { lat: trip.restaurant_latitude || 30.0444, lng: trip.restaurant_longitude || 31.2357 };
       const custPos = { lat: trip.customer_latitude || 24.715, lng: trip.customer_longitude || 46.678 };
 
       // Restaurant marker
@@ -641,8 +641,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
     if (!selectedDriver?.active_trip) return;
     const trip = selectedDriver.active_trip;
     const pts = [
-      [selectedDriver.latitude || 24.7136, selectedDriver.longitude || 46.6753],
-      [trip.restaurant_latitude || 24.7136, trip.restaurant_longitude || 46.6753],
+      [selectedDriver.latitude || 30.0444, selectedDriver.longitude || 31.2357],
+      [trip.restaurant_latitude || 30.0444, trip.restaurant_longitude || 31.2357],
       [trip.customer_latitude || 24.715, trip.customer_longitude || 46.678],
     ];
 

@@ -6,6 +6,7 @@ import { useTripStore, DeliveryTrip } from '../../store/tripStore';
 import { useThemeStore } from '../../store/themeStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
 import { Store, User, ChevronLeft, MapPin, Package, Clock, ArrowRight } from 'lucide-react-native';
+import { TripsListSkeleton } from '../../components/Skeleton';
 
 export default function DriverTripsScreen() {
   const router = useRouter();
@@ -167,7 +168,9 @@ export default function DriverTripsScreen() {
         contentContainerStyle={styles.listContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         ListEmptyComponent={
-          !isLoading ? (
+          isLoading ? (
+            <TripsListSkeleton />
+          ) : (
             <View style={styles.emptyContainer}>
               <Package size={52} color={colors.textMuted} />
               <Text style={[styles.emptyTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
@@ -177,7 +180,7 @@ export default function DriverTripsScreen() {
                 عندما تبدأ في استقبال الرحلات وإنهاء التوصيل ستظهر هنا بالتفصيل
               </Text>
             </View>
-          ) : null
+          )
         }
       />
     </SafeAreaView>

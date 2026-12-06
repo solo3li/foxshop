@@ -257,6 +257,8 @@ CENTRIFUGO_API_KEY = os.getenv('CENTRIFUGO_API_KEY', 'foxshop-super-secret-centr
 CENTRIFUGO_HMAC_SECRET = os.getenv('CENTRIFUGO_HMAC_SECRET', 'foxshop-super-secret-centrifugo-token-key-2026')
 
 # Jazzmin Admin UI Configuration & Hatly Branding
+OSRM_BACKEND_URL = os.environ.get('OSRM_BACKEND_URL', '')
+
 JAZZMIN_SETTINGS = {
     "site_title": "إدارة هاتلي | Hatly Admin",
     "site_header": "هاتلي",
