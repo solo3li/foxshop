@@ -225,14 +225,25 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     lastGeocodedRef.current = { lat, lng };
     setIsGeocoding(true);
     try {
-      const resp = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=ar`
+      const apiResp = await api.get<{ display_name?: string }>(
+        `/api/v1/auth/reverse-geocode/?lat=${lat}&lng=${lng}`
       );
       if (reqId !== geocodeReqIdRef.current) return;
-      if (resp.ok) {
-        const data = await resp.json();
-        if (reqId === geocodeReqIdRef.current && data?.display_name && !isManualAddressRef.current) {
-          setStreetAddress(data.display_name);
+      if (apiResp.data?.display_name && !isManualAddressRef.current) {
+        setStreetAddress(apiResp.data.display_name);
+        return;
+      }
+
+      if (Platform.OS === 'web') {
+        const resp = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=ar`
+        );
+        if (reqId !== geocodeReqIdRef.current) return;
+        if (resp.ok) {
+          const data = await resp.json();
+          if (reqId === geocodeReqIdRef.current && data?.display_name && !isManualAddressRef.current) {
+            setStreetAddress(data.display_name);
+          }
         }
       }
     } catch {
@@ -407,7 +418,21 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   }, [visible, step]);
 
   useEffect(() => {
-    if (!visible || step !== 'map' || !mapReady || !mapInstanceRef.current || zones.length === 0 || Platform.OS !== 'web') return;
+    if (!visible || step !== 'map' || zones.length === 0) return;
+
+    if (Platform.OS !== 'web') {
+      if (webViewRef.current) {
+        const compactZones = zones
+          .filter((z) => z.polygon_coordinates && z.polygon_coordinates.length >= 3)
+          .map((z) => ({ id: z.id, name: z.name, coords: z.polygon_coordinates }));
+        webViewRef.current.injectJavaScript(
+          `window.__setZones && window.__setZones(${JSON.stringify(compactZones)}, ${JSON.stringify(detectedZone?.id || null)}); true;`
+        );
+      }
+      return;
+    }
+
+    if (!mapReady || !mapInstanceRef.current) return;
 
     mapPolygonsRef.current.forEach((p) => {
       try {
@@ -591,6 +616,22 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${selectedCoords.lat},${selectedCoords.lng}],16);
         L.tileLayer('${tileUrl}',{maxZoom:19}).addTo(map);
         var isProgrammatic = false;
+        var zoneLayers = [];
+        window.__setZones = function(zonesList, activeId) {
+          zoneLayers.forEach(function(l){ try{ map.removeLayer(l); }catch(e){} });
+          zoneLayers = [];
+          (zonesList || []).forEach(function(z){
+            if (!z.coords || z.coords.length < 3) return;
+            var isMatched = activeId && String(z.id) === String(activeId);
+            var poly = L.polygon(z.coords, {
+              color: isMatched ? '#D70F64' : '#64748B',
+              weight: isMatched ? 2.2 : 1.2,
+              fillColor: isMatched ? '#D70F64' : '#94A3B8',
+              fillOpacity: isMatched ? 0.16 : 0.08,
+            }).addTo(map);
+            zoneLayers.push(poly);
+          });
+        };
         window.__panTo = function(lat,lng,z){ isProgrammatic = true; map.setView([lat,lng], z||16, {animate:false}); setTimeout(function(){isProgrammatic=false;},250); };
         map.on('moveend', function(){
           if (isProgrammatic) return;
@@ -721,7 +762,17 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   domStorageEnabled
                   mixedContentMode="compatibility"
                   userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
-                  onLoadEnd={() => setLoadingMap(false)}
+                  onLoadEnd={() => {
+                    setLoadingMap(false);
+                    if (webViewRef.current && zones.length > 0) {
+                      const compactZones = zones
+                        .filter((z) => z.polygon_coordinates && z.polygon_coordinates.length >= 3)
+                        .map((z) => ({ id: z.id, name: z.name, coords: z.polygon_coordinates }));
+                      webViewRef.current.injectJavaScript(
+                        `window.__setZones && window.__setZones(${JSON.stringify(compactZones)}, ${JSON.stringify(detectedZone?.id || null)}); true;`
+                      );
+                    }
+                  }}
                   onMessage={(event: any) => {
                     try {
                       const data = JSON.parse(event.nativeEvent.data);

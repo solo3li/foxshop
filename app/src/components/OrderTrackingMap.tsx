@@ -89,6 +89,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
   const coveredPolylineRef = useRef<any>(null);
   const glowPolylineRef = useRef<any>(null);
   const routePolylineRef = useRef<any>(null);
+  const arrowMarkersRef = useRef<any[]>([]);
   const hasFittedBoundsRef = useRef<boolean>(false);
   const hasFittedRouteRef = useRef<boolean>(false);
 
@@ -284,6 +285,10 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       routePolylineRef.current.remove();
       routePolylineRef.current = null;
     }
+    if (arrowMarkersRef.current.length > 0) {
+      arrowMarkersRef.current.forEach((m) => m.remove());
+      arrowMarkersRef.current = [];
+    }
 
     if (decodedRouteCoords.length > 1) {
       decodedRouteCoords.forEach((pt) => points.push(pt));
@@ -306,6 +311,30 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           weight: 4,
           opacity: 0.95,
         }).addTo(map);
+        const rem = routeProgress.remainingCoords;
+        const count = rem.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((rem.length - 1) / 3)));
+        for (let k = 1; k <= count; k++) {
+          const idx = Math.min(rem.length - 2, Math.max(0, Math.floor((k * (rem.length - 1)) / (count + 1))));
+          const p1 = rem[idx];
+          const p2 = rem[idx + 1];
+          const dLat = p2[0] - p1[0];
+          const dLng = (p2[1] - p1[1]) * Math.cos(((p1[0] + p2[0]) / 2) * (Math.PI / 180));
+          if (dLat === 0 && dLng === 0) continue;
+          const deg = Math.round((Math.atan2(dLng, dLat) * 180) / Math.PI);
+          const arrowIcon = L.divIcon({
+            className: 'foxshop-slim-pin',
+            html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;pointer-events:none;transform:rotate(${deg}deg)"><svg width="16" height="16" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><circle cx="9" cy="9" r="7.5" fill="#FFFFFF" stroke="#D70F64" stroke-width="1.6"/><path d="M5.8 10.6 L9 6.6 L12.2 10.6" fill="none" stroke="#D70F64" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`,
+            iconSize: [18, 18],
+            iconAnchor: [9, 9],
+          });
+          arrowMarkersRef.current.push(
+            L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], {
+              icon: arrowIcon,
+              interactive: false,
+              zIndexOffset: 200,
+            }).addTo(map)
+          );
+        }
       }
     }
 
@@ -358,7 +387,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${rLat},${rLng}],14);
         L.tileLayer('${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
-        var restMarker = null, custMarker = null, drvMarker = null, coveredLine = null, glowLine = null, routeLine = null;
+        var restMarker = null, custMarker = null, drvMarker = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [];
         var hasFitted = false;
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
         function makeSlimIcon(color, label, kind, headingDeg) {
@@ -422,6 +451,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           if (coveredLine) { map.removeLayer(coveredLine); coveredLine = null; }
           if (glowLine) { map.removeLayer(glowLine); glowLine = null; }
           if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+          if (arrowMarkers.length) { arrowMarkers.forEach(function(m){ map.removeLayer(m); }); arrowMarkers = []; }
           if (coveredPts && coveredPts.length > 1) {
             coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
             pts = pts.concat(coveredPts);
@@ -429,6 +459,22 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           if (remPts && remPts.length > 1) {
             glowLine = L.polyline(remPts, {color:'#EA580C',weight:8,opacity:0.2}).addTo(map);
             routeLine = L.polyline(remPts, {color:'#D70F64',weight:4,opacity:0.95}).addTo(map);
+            var cnt = remPts.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((remPts.length - 1) / 3)));
+            for (var k = 1; k <= cnt; k++) {
+              var idx = Math.min(remPts.length - 2, Math.max(0, Math.floor((k * (remPts.length - 1)) / (cnt + 1))));
+              var p1 = remPts[idx], p2 = remPts[idx + 1];
+              var dLat = p2[0] - p1[0];
+              var dLng = (p2[1] - p1[1]) * Math.cos(((p1[0] + p2[0]) / 2) * (Math.PI / 180));
+              if (dLat === 0 && dLng === 0) continue;
+              var deg = Math.round((Math.atan2(dLng, dLat) * 180) / Math.PI);
+              var aIcon = L.divIcon({
+                className: 'foxshop-slim-pin',
+                html: '<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;pointer-events:none;transform:rotate('+deg+'deg)"><svg width="16" height="16" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><circle cx="9" cy="9" r="7.5" fill="#FFFFFF" stroke="#D70F64" stroke-width="1.6"/><path d="M5.8 10.6 L9 6.6 L12.2 10.6" fill="none" stroke="#D70F64" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>',
+                iconSize: [18, 18],
+                iconAnchor: [9, 9]
+              });
+              arrowMarkers.push(L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], {icon: aIcon, interactive: false, zIndexOffset: 200}).addTo(map));
+            }
             pts = pts.concat(remPts);
           }
           if (!hasFitted) {

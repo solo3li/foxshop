@@ -400,3 +400,41 @@ class OsmTileProxyView(APIView):
         http_resp['Cache-Control'] = 'public, max-age=604800'
         http_resp['Access-Control-Allow-Origin'] = '*'
         return http_resp
+
+
+class ReverseGeocodeView(APIView):
+    """Cached Arabic reverse geocoding via Nominatim with official User-Agent."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from django.core.cache import cache
+
+        lat_raw = request.query_params.get('lat')
+        lng_raw = request.query_params.get('lng')
+        try:
+            lat = float(lat_raw)
+            lng = float(lng_raw)
+        except (TypeError, ValueError):
+            return Response({'display_name': ''}, status=status.HTTP_400_BAD_REQUEST)
+
+        cache_key = f"revgeo:v1:{round(lat, 5)}:{round(lng, 5)}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response({'display_name': cached, 'cached': True})
+
+        display_name = ''
+        try:
+            resp = _get_tile_session().get(
+                'https://nominatim.openstreetmap.org/reverse',
+                params={'format': 'json', 'lat': lat, 'lon': lng, 'accept-language': 'ar'},
+                timeout=6,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                display_name = (data.get('display_name') or '').strip()
+                if display_name:
+                    cache.set(cache_key, display_name, timeout=86400)
+        except Exception:
+            pass
+
+        return Response({'display_name': display_name, 'cached': False})

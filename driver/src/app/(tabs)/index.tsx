@@ -570,14 +570,14 @@ export default function DriverHomeScreen() {
             style={styles.drawerBackdrop}
             onPress={() => setIsTripCardOpen(false)}
           />
-          <View style={[styles.sideDrawer, { backgroundColor: colors.card }]}>
+          <SafeAreaView edges={['top', 'bottom']} style={[styles.sideDrawer, { backgroundColor: colors.card }]}>
             {activeTrip && (
               <ActiveTripCard
                 trip={activeTrip}
                 onClose={() => setIsTripCardOpen(false)}
               />
             )}
-          </View>
+          </SafeAreaView>
         </View>
       </Modal>
 

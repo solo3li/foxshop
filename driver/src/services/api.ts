@@ -138,24 +138,57 @@ class ApiService {
     return headers;
   }
 
+  private sendMultipartXhr(
+    url: string,
+    method: string,
+    formData: FormData,
+    headers: Record<string, string>
+  ): Promise<{ status: number; ok: boolean; text: () => Promise<string>; json: () => Promise<any> }> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, url);
+      Object.entries(headers).forEach(([k, v]) => {
+        if (k.toLowerCase() !== 'content-type' && v) {
+          xhr.setRequestHeader(k, v);
+        }
+      });
+      xhr.onload = () => {
+        const bodyText = xhr.responseText || '';
+        resolve({
+          status: xhr.status,
+          ok: xhr.status >= 200 && xhr.status < 300,
+          text: async () => bodyText,
+          json: async () => JSON.parse(bodyText || '{}'),
+        });
+      };
+      xhr.onerror = () => reject(new Error('تعذر رفع الملف عبر الشبكة'));
+      xhr.ontimeout = () => reject(new Error('انتهت مهلة رفع الملف'));
+      xhr.timeout = 45000;
+      xhr.send(formData as any);
+    });
+  }
+
   async request<T = any>(
     endpoint: string,
     options: RequestInit = {},
     isRetry = false
   ): Promise<ApiResponse<T>> {
     const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
-    const headers = await this.getHeaders(
-      options.body instanceof FormData ? '' : 'application/json'
-    );
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+    const headers = await this.getHeaders(isFormData ? '' : 'application/json');
 
     try {
-      const response = await fetch(url, {
-        ...options,
-        headers: {
-          ...headers,
-          ...(options.headers as Record<string, string>),
-        },
-      });
+      const mergedHeaders = {
+        ...headers,
+        ...(options.headers as Record<string, string>),
+      };
+      const response: any =
+        isFormData && Platform.OS !== 'web'
+          ? await this.sendMultipartXhr(url, options.method || 'POST', options.body as FormData, mergedHeaders)
+          : await fetch(url, {
+              ...options,
+              headers: mergedHeaders,
+            });
 
       // 401 Unauthorized Interceptor with Mutex & Queue
       if (response.status === 401 && !this.isAuthEndpoint(endpoint) && !isRetry) {

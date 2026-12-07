@@ -119,7 +119,11 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     if (payload.file) {
       const formData = new FormData();
       formData.append('message_text', payload.initial_message || 'مرفق وسائط');
-      formData.append('attachment', payload.file);
+      if (payload.file.uri) {
+        await appendMediaToFormData(formData, 'attachment', payload.file);
+      } else {
+        formData.append('attachment', payload.file);
+      }
       await api.post(`/api/v1/support/tickets/${newTicket.id}/messages/`, formData);
     }
 

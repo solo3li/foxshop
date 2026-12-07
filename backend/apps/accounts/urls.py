@@ -5,6 +5,7 @@ from .views import (
     RegisterView, DriverRegisterView, DriverCheckStatusView, PartnerRegisterView,
     LoginView, ProfileView, ChangePasswordView, AddressViewSet, PublicPlatformConfigView, GeocodeSearchView,
     OsmTileProxyView,
+    ReverseGeocodeView,
 )
 
 router = DefaultRouter()
@@ -23,5 +24,6 @@ urlpatterns = [
     path('config/', PublicPlatformConfigView.as_view(), name='platform-config'),
     path('geocode-search/', GeocodeSearchView.as_view(), name='geocode-search'),
     path('tiles/<int:z>/<int:x>/<int:y>.png', OsmTileProxyView.as_view(), name='osm-tile-proxy'),
+    path('reverse-geocode/', ReverseGeocodeView.as_view(), name='reverse-geocode'),
     path('', include(router.urls)),
 ]

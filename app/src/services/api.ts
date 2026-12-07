@@ -129,6 +129,36 @@ class ApiClient {
     return headers;
   }
 
+  private sendMultipartXhr(
+    url: string,
+    method: string,
+    formData: FormData,
+    headers: Record<string, string>
+  ): Promise<{ status: number; ok: boolean; text: () => Promise<string>; json: () => Promise<any> }> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, url);
+      Object.entries(headers).forEach(([k, v]) => {
+        if (k.toLowerCase() !== 'content-type' && v) {
+          xhr.setRequestHeader(k, v);
+        }
+      });
+      xhr.onload = () => {
+        const bodyText = xhr.responseText || '';
+        resolve({
+          status: xhr.status,
+          ok: xhr.status >= 200 && xhr.status < 300,
+          text: async () => bodyText,
+          json: async () => JSON.parse(bodyText || '{}'),
+        });
+      };
+      xhr.onerror = () => reject(new Error('تعذر رفع الملف عبر الشبكة'));
+      xhr.ontimeout = () => reject(new Error('انتهت مهلة رفع الملف'));
+      xhr.timeout = 45000;
+      xhr.send(formData as any);
+    });
+  }
+
   async request<T = any>(
     endpoint: string,
     options: RequestInit = {},
@@ -139,7 +169,10 @@ class ApiClient {
       const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
       const headers = await this.getHeaders((options.headers as Record<string, string>) || {}, isFormData);
 
-      const res = await fetch(url, { ...options, headers });
+      const res: any =
+        isFormData && Platform.OS !== 'web'
+          ? await this.sendMultipartXhr(url, options.method || 'POST', options.body as FormData, headers)
+          : await fetch(url, { ...options, headers });
 
       // 401 Unauthorized Interceptor with Mutex & Queue
       if (res.status === 401 && !this.isAuthEndpoint(endpoint) && !isRetry) {
