@@ -299,3 +299,184 @@ def apply_general_cash_settlement(driver_user, profile, amount, reference_number
         )
 
     return balance_before, balance_after, surplus
+
+
+def get_driver_store_pending_custody(driver_user, restaurant):
+    """
+    Returns pending COD custody owed by driver_user to the given restaurant
+    from previously delivered COD orders that have not yet been settled with the merchant.
+    """
+    from decimal import Decimal
+    from django.db.models import Sum
+    from apps.orders.models import Order
+    from apps.deliveries.models import ShiftSettlement
+
+    if not driver_user or not restaurant:
+        return None
+
+    unsettled_qs = Order.objects.filter(
+        restaurant=restaurant,
+        delivery_trip__driver=driver_user,
+        status=Order.Status.DELIVERED,
+        payment_method=Order.PaymentMethod.COD,
+        is_settled_with_merchant=False,
+    )
+    orders_count = unsettled_qs.count()
+    if orders_count == 0:
+        return None
+
+    total_goods = unsettled_qs.aggregate(total=Sum('subtotal'))['total'] or Decimal('0.00')
+    pending_shift = ShiftSettlement.objects.filter(
+        restaurant=restaurant,
+        driver=driver_user,
+        status=ShiftSettlement.Status.PENDING,
+    ).order_by('-created_at').first()
+
+    return {
+        'has_pending_custody': True,
+        'restaurant_id': str(restaurant.id),
+        'restaurant_name': restaurant.name,
+        'orders_count': orders_count,
+        'total_amount': float(total_goods),
+        'pending_settlement_id': str(pending_shift.id) if pending_shift else None,
+        'has_otp': bool(pending_shift and not pending_shift.is_expired),
+    }
+
+
+def build_driver_settlement_route(driver_user, profile, cur_lat=None, cur_lng=None, include_polyline=True):
+    """
+    Build nearest-neighbor multi-stop settlement route for all unsettled COD stores
+    owed by driver_user. Reused by both Driver App and Supervisor Radar/Settlements.
+    """
+    import math
+    from decimal import Decimal
+    from django.db.models import Sum
+    from apps.orders.models import Order
+    from apps.deliveries.models import ShiftSettlement
+    from .osrm_service import get_multi_stop_route
+
+    unsettled_orders = (
+        Order.objects.filter(
+            delivery_trip__driver=driver_user,
+            status=Order.Status.DELIVERED,
+            payment_method=Order.PaymentMethod.COD,
+            is_settled_with_merchant=False,
+        )
+        .select_related('restaurant')
+    )
+
+    by_store = {}
+    for o in unsettled_orders:
+        r = o.restaurant
+        if not r:
+            continue
+        sid = str(r.id)
+        if sid not in by_store:
+            by_store[sid] = {
+                'restaurant_id': sid,
+                'restaurant_name': r.name,
+                'address_text': getattr(r, 'address_text', '') or '',
+                'phone': getattr(r, 'phone', '') or '',
+                'latitude': float(r.latitude) if r.latitude else None,
+                'longitude': float(r.longitude) if r.longitude else None,
+                'orders_count': 0,
+                'total_goods_amount': Decimal('0.00'),
+            }
+        by_store[sid]['orders_count'] += 1
+        by_store[sid]['total_goods_amount'] += Decimal(str(o.subtotal or '0.00'))
+
+    pending_shifts = {
+        str(s.restaurant_id): s
+        for s in ShiftSettlement.objects.filter(
+            driver=driver_user,
+            status=ShiftSettlement.Status.PENDING,
+        )
+    }
+
+    stops_raw = list(by_store.values())
+    for st in stops_raw:
+        ps = pending_shifts.get(st['restaurant_id'])
+        st['total_goods_amount'] = float(st['total_goods_amount'])
+        st['pending_settlement_id'] = str(ps.id) if ps else None
+        st['has_otp'] = bool(ps and not ps.is_expired)
+
+    if cur_lat is None and profile and profile.current_latitude:
+        cur_lat = float(profile.current_latitude)
+    if cur_lng is None and profile and profile.current_longitude:
+        cur_lng = float(profile.current_longitude)
+
+    def hav(lat1, lng1, lat2, lng2):
+        if lat1 is None or lng1 is None or lat2 is None or lng2 is None:
+            return 999999.0
+        r = 6371.0
+        p1, p2 = math.radians(lat1), math.radians(lat2)
+        dp = math.radians(lat2 - lat1)
+        dl = math.radians(lng2 - lng1)
+        a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+        return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+    ordered_stops = []
+    remaining = list(stops_raw)
+    ref_lat, ref_lng = cur_lat, cur_lng
+    while remaining:
+        remaining.sort(key=lambda s: hav(ref_lat, ref_lng, s['latitude'], s['longitude']))
+        nxt = remaining.pop(0)
+        nxt['distance_from_prev_km'] = round(hav(ref_lat, ref_lng, nxt['latitude'], nxt['longitude']), 2) if (ref_lat and nxt['latitude']) else 0.0
+        nxt['stop_order'] = len(ordered_stops) + 1
+        ordered_stops.append(nxt)
+        if nxt['latitude'] and nxt['longitude']:
+            ref_lat, ref_lng = nxt['latitude'], nxt['longitude']
+
+    route_res = None
+    if include_polyline:
+        waypoints = []
+        if cur_lat and cur_lng:
+            waypoints.append((cur_lat, cur_lng))
+        for st in ordered_stops:
+            if st['latitude'] and st['longitude']:
+                waypoints.append((st['latitude'], st['longitude']))
+        route_res = get_multi_stop_route(waypoints) if len(waypoints) >= 2 else None
+
+    from datetime import timedelta
+    from django.utils import timezone
+    recent_cutoff = timezone.now() - timedelta(hours=12)
+    completed_qs = (
+        ShiftSettlement.objects.filter(
+            driver=driver_user,
+            status=ShiftSettlement.Status.COMPLETED,
+            settled_at__gte=recent_cutoff,
+        )
+        .select_related('restaurant')
+        .order_by('settled_at')
+    )
+    settled_stops = []
+    seen_settled = set()
+    for cs in completed_qs:
+        r = cs.restaurant
+        if not r:
+            continue
+        sid = str(r.id)
+        if sid in by_store or sid in seen_settled:
+            continue
+        seen_settled.add(sid)
+        settled_stops.append({
+            'restaurant_id': sid,
+            'restaurant_name': r.name,
+            'address_text': getattr(r, 'address_text', '') or '',
+            'latitude': float(r.latitude) if r.latitude else None,
+            'longitude': float(r.longitude) if r.longitude else None,
+            'orders_count': cs.orders_count,
+            'total_goods_amount': float(cs.total_goods_amount),
+            'settled_at': cs.settled_at.isoformat() if cs.settled_at else None,
+            'settled': True,
+        })
+
+    return {
+        'stops': ordered_stops,
+        'stops_count': len(ordered_stops),
+        'settled_stops': settled_stops,
+        'settled_count': len(settled_stops),
+        'polyline': route_res['polyline'] if route_res else '',
+        'total_distance_km': route_res['distance_km'] if route_res else 0.0,
+        'duration_mins': route_res['duration_mins'] if route_res else 0,
+    }

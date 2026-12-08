@@ -8,7 +8,8 @@ from .views_supervisor import (
     SupervisorPayoutActionView,
     SupervisorRecordSettlementView,
     SupervisorDriversRosterView,
-    SupervisorDriverActionView
+    SupervisorDriverActionView,
+    SupervisorSettlementRoutesView,
 )
 from .views_ops import (
     SupervisorTeamView,
@@ -59,4 +60,5 @@ from apps.orders.views_returns import (
 urlpatterns += [
     path('returns/', SupervisorReturnsListView.as_view(), name='supervisor-returns-list'),
     path('returns/<uuid:return_id>/assign-driver/', SupervisorAssignReturnDriverView.as_view(), name='supervisor-return-assign-driver'),
+    path('settlement-routes/', SupervisorSettlementRoutesView.as_view(), name='supervisor-settlement-routes'),
 ]

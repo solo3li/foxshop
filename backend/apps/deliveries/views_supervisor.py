@@ -152,9 +152,13 @@ class SupervisorDriverRadarView(APIView):
             if r_pos and r_pos.get('latitude') is not None and r_pos.get('longitude') is not None:
                 lat = float(r_pos['latitude'])
                 lng = float(r_pos['longitude'])
+                heading = float(r_pos.get('heading', 0.0) or 0.0)
+                speed = float(r_pos.get('speed', 0.0) or 0.0)
             else:
                 lat = float(p.current_latitude) if p.current_latitude else round(DEFAULT_LAT + (idx * 0.007 % 0.05), 6)
                 lng = float(p.current_longitude) if p.current_longitude else round(DEFAULT_LNG + (idx * 0.009 % 0.05), 6)
+                heading = 0.0
+                speed = 0.0
             cash = float(p.cash_in_hand or 0.0)
 
             # Find active trip if any
@@ -203,6 +207,25 @@ class SupervisorDriverRadarView(APIView):
             is_over_limit = cash >= cod_ceiling
             limit_percent = round((cash / cod_ceiling) * 100, 1) if cod_ceiling > 0 else 0
 
+            settlement_route = None
+            if p.is_settling_custody or (not active_trip and cash > 0):
+                from .services import build_driver_settlement_route
+                s_route = build_driver_settlement_route(
+                    user,
+                    p,
+                    cur_lat=lat,
+                    cur_lng=lng,
+                    include_polyline=True,
+                )
+                if s_route['stops_count'] > 0:
+                    settlement_route = s_route
+
+            work_mode = (
+                'DELIVERING_ORDER'
+                if active_trip
+                else ('SETTLING_CUSTODY' if p.is_settling_custody else ('AVAILABLE' if p.is_online else 'OFFLINE'))
+            )
+
             results.append({
                 'id': str(user.id),
                 'profile_id': p.id,
@@ -212,11 +235,15 @@ class SupervisorDriverRadarView(APIView):
                 'is_active': user.is_active,
                 'is_online': p.is_online,
                 'is_busy': p.is_busy,
+                'is_settling_custody': bool(p.is_settling_custody),
+                'work_mode': work_mode,
                 'vehicle_type': p.vehicle_type,
                 'vehicle_type_display': p.get_vehicle_type_display(),
                 'license_plate': p.license_plate,
                 'latitude': lat,
                 'longitude': lng,
+                'heading': heading,
+                'speed': speed,
                 'cash_in_hand': cash,
                 'cod_max_ceiling': cod_ceiling,
                 'is_over_limit': is_over_limit,
@@ -224,6 +251,7 @@ class SupervisorDriverRadarView(APIView):
                 'rating': float(p.rating),
                 'total_delivered_orders': p.total_delivered_orders,
                 'active_trip': active_trip,
+                'settlement_route': settlement_route,
             })
 
         return Response({
@@ -1093,3 +1121,59 @@ class SupervisorDriverActionView(APIView):
             })
 
         return Response({'error': f"إجراء غير معروف: {action_type}"}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class SupervisorSettlementRoutesView(APIView):
+    """
+    GET /api/v1/supervisor/settlement-routes/
+    Lists all drivers currently in custody settlement mode or holding unsettled store cash,
+    along with recent ShiftSettlement history.
+    """
+    permission_classes = [IsSupervisorOrAdmin]
+
+    def get(self, request):
+        from .models import ShiftSettlement
+        from .services import build_driver_settlement_route
+
+        profiles = DriverProfile.objects.select_related('user').filter(
+            user__role=User.Roles.DRIVER
+        ).order_by('-is_settling_custody', '-cash_in_hand')
+
+        active_routes = []
+        for p in profiles:
+            cash = float(p.cash_in_hand or 0.0)
+            if not p.is_settling_custody and cash <= 0:
+                continue
+            route_data = build_driver_settlement_route(p.user, p, include_polyline=True)
+            if not p.is_settling_custody and route_data['stops_count'] == 0:
+                continue
+            active_routes.append({
+                'driver_id': str(p.user_id),
+                'driver_name': p.user.get_full_name() or p.user.username,
+                'driver_phone': p.user.phone_number or '',
+                'is_settling_custody': bool(p.is_settling_custody),
+                'is_online': bool(p.is_online),
+                'cash_in_hand': cash,
+                **route_data,
+            })
+
+        recent = ShiftSettlement.objects.select_related('restaurant', 'driver').order_by('-created_at')[:50]
+        recent_list = [
+            {
+                'id': str(s.id),
+                'restaurant_name': s.restaurant.name,
+                'driver_name': s.driver.get_full_name() or s.driver.username,
+                'orders_count': s.orders_count,
+                'total_goods_amount': float(s.total_goods_amount),
+                'platform_commission_amount': float(s.platform_commission_amount),
+                'status': s.status,
+                'status_display': s.get_status_display(),
+                'settled_at': s.settled_at.isoformat() if s.settled_at else None,
+                'created_at': s.created_at.isoformat(),
+            }
+            for s in recent
+        ]
+        return Response({
+            'active_routes': active_routes,
+            'recent_settlements': recent_list,
+        })

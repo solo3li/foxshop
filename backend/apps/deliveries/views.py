@@ -226,9 +226,20 @@ class DriverPickupOrderView(APIView):
 
     def post(self, request, id):
         try:
-            trip = DeliveryTrip.objects.get(id=id, driver=request.user)
+            trip = DeliveryTrip.objects.select_related('order', 'order__restaurant').get(id=id, driver=request.user)
         except DeliveryTrip.DoesNotExist:
             return Response({'error': 'رحلة التوصيل غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+
+        from .services import get_driver_store_pending_custody
+        custody = get_driver_store_pending_custody(request.user, trip.order.restaurant)
+        if custody:
+            return Response(
+                {
+                    'error': f"عليك عهدة كاش سابقة لمتجر {custody['restaurant_name']} بقيمة {custody['total_amount']} ج.م ({custody['orders_count']} طلب). يرجى تسليم العهدة وإدخال رمز OTP المتجر أولاً.",
+                    'pending_store_custody': custody,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         pickup_photo = (
             request.FILES.get('pickup_photo')
@@ -721,68 +732,10 @@ class DriverWalletCashDepositView(APIView):
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request):
-        from decimal import Decimal, InvalidOperation
-        from django.db import transaction
-        from .models import DriverCashSettlement
-        from apps.support.services import build_support_attachment_url
-
-        raw_amount = request.data.get('amount')
-        reference_number = str(request.data.get('reference_number', '') or '').strip()
-        receipt_screenshot = request.FILES.get('receipt_screenshot')
-
-        if raw_amount is None or str(raw_amount).strip() == '':
-            return Response({'error': 'يرجى تحديد مبلغ التوريد'}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            amount = Decimal(str(raw_amount))
-        except (InvalidOperation, ValueError, TypeError):
-            return Response({'error': 'قيمة المبلغ غير صالحة'}, status=status.HTTP_400_BAD_REQUEST)
-
-        if not amount.is_finite():
-            return Response({'error': 'قيمة المبلغ غير صالحة'}, status=status.HTTP_400_BAD_REQUEST)
-
-        if amount <= Decimal('0.00'):
-            return Response({'error': 'المبلغ يجب أن يكون أكبر من صفر'}, status=status.HTTP_400_BAD_REQUEST)
-
-        if not reference_number:
-            return Response({'error': 'يرجى إدخال رقم الإيصال أو المرجع'}, status=status.HTTP_400_BAD_REQUEST)
-
-        if not receipt_screenshot:
-            return Response({'error': 'يرجى إرفاق صورة (سكرين شوت) إيصال التوريد'}, status=status.HTTP_400_BAD_REQUEST)
-
-        with transaction.atomic():
-            profile, _ = DriverProfile.objects.select_for_update().get_or_create(user=request.user)
-            balance_before = Decimal(str(profile.cash_in_hand))
-            # Do NOT deduct cash_in_hand here; deduction & surplus wallet credit happen upon approval
-            projected_after = max(Decimal('0.00'), balance_before - amount)
-
-            settlement = DriverCashSettlement.objects.create(
-                driver=request.user,
-                supervisor=None,
-                amount=amount,
-                balance_before=balance_before,
-                balance_after=projected_after,
-                status=DriverCashSettlement.Status.PENDING_APPROVAL,
-                reference_number=reference_number,
-                receipt_screenshot=receipt_screenshot,
-                notes=f"توريد عهدة نقدية - مرجع: {reference_number}"
-            )
-
-        return Response({
-            'message': f'تم إرسال إيصال توريد الكاش بمبلغ {amount} ج.م وبانتظار المراجعة والاعتماد',
-            'settlement': {
-                'id': str(settlement.id),
-                'amount': str(settlement.amount),
-                'reference_number': settlement.reference_number,
-                'receipt_screenshot_url': build_support_attachment_url(settlement.receipt_screenshot, request=request),
-                'status': settlement.status,
-                'status_display': settlement.get_status_display(),
-                'balance_before': str(settlement.balance_before),
-                'balance_after': str(settlement.balance_after),
-                'notes': settlement.notes,
-                'created_at': settlement.created_at.isoformat(),
-            }
-        }, status=status.HTTP_201_CREATED)
+        return Response(
+            {'error': 'تم إيقاف التوريد العام للمنصة؛ يرجى تسليم العهدة للمتجر مباشرة عبر رمز OTP المتجر.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
 
 class DriverWalletTransactionsView(APIView):

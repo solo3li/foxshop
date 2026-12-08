@@ -67,6 +67,15 @@ class TicketMessage(models.Model):
     message_text = models.TextField(blank=True, default='', verbose_name="نص الرسالة")
     attachment = models.FileField(upload_to='support/attachments/', null=True, blank=True, verbose_name="مرفق")
     is_internal_note = models.BooleanField(default=False, verbose_name="ملاحظة داخلية (لفريق الدعم فقط)")
+    seen_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='seen_support_messages',
+        verbose_name="شوهد بواسطة",
+    )
+    seen_at = models.DateTimeField(null=True, blank=True, verbose_name="وقت المشاهدة")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإرسال")
 
     class Meta:

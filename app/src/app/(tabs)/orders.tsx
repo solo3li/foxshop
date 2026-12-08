@@ -281,6 +281,17 @@ export default function OrdersScreen() {
                   )}
                 </View>
 
+                {order.active_return && (
+                  <View style={{ backgroundColor: '#FFF7ED', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#C2410C' }}>
+                      مرتجع: {order.active_return.status_display}
+                    </Text>
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#EA580C' }}>
+                      {order.active_return.refund_amount} ج.م
+                    </Text>
+                  </View>
+                )}
+
                 {/* Divider */}
                 <View style={[styles.cardDivider, { backgroundColor: theme.borderSubtle }]} />
 

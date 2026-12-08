@@ -12,6 +12,8 @@ import { DriverMap, computeRouteProgress } from '../../components/DriverMap';
 import { TripOfferModal } from '../../components/TripOfferModal';
 import { ActiveTripCard } from '../../components/ActiveTripCard';
 import { ActiveReturnBanner } from '../../components/ActiveReturnBanner';
+import { SettlementRouteCard, SettlementRouteData, SettlementStop } from '../../components/SettlementRouteCard';
+import { api } from '../../services/api';
 import { DriverBellSvg } from '../../components/DriverNavIcons';
 import { driverNotificationService } from '../../services/notificationService';
 import { centrifugo } from '../../services/centrifugo';
@@ -28,6 +30,8 @@ export default function DriverHomeScreen() {
     incomingOffer,
     currentRoute,
     fetchCurrentTrip,
+    fetchAnalytics,
+    analytics,
     setIncomingOffer,
     acceptTrip,
     rejectTrip,
@@ -36,6 +40,27 @@ export default function DriverHomeScreen() {
 
   const [routeStats, setRouteStats] = useState<{ distanceText?: string; durationText?: string } | null>(null);
   const [isTripCardOpen, setIsTripCardOpen] = useState(false);
+  const [settlementRoute, setSettlementRoute] = useState<SettlementRouteData | null>(null);
+  const [settledStopsHistory, setSettledStopsHistory] = useState<SettlementStop[]>([]);
+  const [isSettlementMode, setIsSettlementMode] = useState(false);
+  const [isSettlementCardOpen, setIsSettlementCardOpen] = useState(false);
+
+  const loadSettlementRoute = useCallback(async (startMode = false, originOverride?: { lat: number; lng: number }) => {
+    const lat = originOverride?.lat ?? lastLatitude ?? undefined;
+    const lng = originOverride?.lng ?? lastLongitude ?? undefined;
+    const body = { lat, lng };
+    const qs = lat && lng ? `?lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}` : '';
+    const res = startMode
+      ? await api.post<SettlementRouteData>('/api/v1/driver/settlement/route/', body)
+      : await api.get<SettlementRouteData>(`/api/v1/driver/settlement/route/${qs}`);
+    if (res.data) {
+      setSettlementRoute(res.data);
+      if (startMode || res.data.is_settling_custody || (res.data.ceiling_reached && res.data.stops_count > 0)) {
+        setIsSettlementMode(res.data.stops_count > 0);
+        if (startMode) syncStatus();
+      }
+    }
+  }, [lastLatitude, lastLongitude, syncStatus]);
 
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
@@ -49,12 +74,7 @@ export default function DriverHomeScreen() {
     });
   }, [isAuthenticated]);
 
-  // Whenever an active trip is started/loaded, ensure side card is open
-  useEffect(() => {
-    if (activeTrip?.id) {
-      setIsTripCardOpen(true);
-    }
-  }, [activeTrip?.id]);
+  // Keep side card closed by default; driver opens it via floating button when needed
 
   // Active navigation maneuver step memoized
   const activeStep = useMemo(() => {
@@ -67,6 +87,8 @@ export default function DriverHomeScreen() {
     if (!isAuthenticated) return;
     syncStatus();
     fetchCurrentTrip();
+    fetchAnalytics();
+    loadSettlementRoute(false);
   }, [isAuthenticated]);
 
   // Subscribe to Centrifugo for realtime order pushes
@@ -337,18 +359,38 @@ export default function DriverHomeScreen() {
   }, [activeTrip?.id, lastLatitude, lastLongitude]);
 
   const decodedRouteCoords = useMemo(() => {
-    if (!currentRoute?.polyline || !currentRoute.polyline.trim()) return [];
+    const poly = isSettlementMode ? settlementRoute?.polyline : currentRoute?.polyline;
+    if (!poly || !poly.trim()) return [];
     try {
-      return polyline.decode(currentRoute.polyline) as [number, number][];
+      return polyline.decode(poly) as [number, number][];
     } catch {
       return [];
     }
-  }, [currentRoute?.polyline]);
+  }, [isSettlementMode, settlementRoute?.polyline, currentRoute?.polyline]);
 
-  const routeProgress = useMemo(
-    () => computeRouteProgress(decodedRouteCoords, resolvedDriverLoc?.latitude, resolvedDriverLoc?.longitude),
-    [decodedRouteCoords, resolvedDriverLoc?.latitude, resolvedDriverLoc?.longitude]
-  );
+  const settlementMapStops = useMemo(() => {
+    if (!isSettlementMode || !settlementRoute) return [];
+    const backendDone = (settlementRoute.settled_stops || []).map((s) => ({ ...s, stop_order: s.stop_order || 0, settled: true }));
+    const localDone = settledStopsHistory
+      .filter((s) => !backendDone.some((b) => b.restaurant_id === s.restaurant_id))
+      .map((s) => ({ ...s, settled: true }));
+    const pending = (settlementRoute.stops || []).map((s) => ({ ...s, settled: false }));
+    return [...backendDone, ...localDone, ...pending];
+  }, [isSettlementMode, settlementRoute, settledStopsHistory]);
+
+  const routeProgress = useMemo(() => {
+    if (isSettlementMode) {
+      return {
+        coveredCoords: [] as [number, number][],
+        remainingCoords: decodedRouteCoords,
+        coveredKm: 0,
+        remainingKm: settlementRoute?.total_distance_km || 0,
+        totalKm: settlementRoute?.total_distance_km || 0,
+        progressPct: 0,
+      };
+    }
+    return computeRouteProgress(decodedRouteCoords, resolvedDriverLoc?.latitude, resolvedDriverLoc?.longitude);
+  }, [isSettlementMode, settlementRoute?.total_distance_km, decodedRouteCoords, resolvedDriverLoc?.latitude, resolvedDriverLoc?.longitude]);
 
   const formattedEta =
     typeof currentRoute?.duration_minutes === 'number' && currentRoute.duration_minutes > 0
@@ -487,6 +529,38 @@ export default function DriverHomeScreen() {
           </View>
         </View>
 
+        {!activeTrip && isSettlementMode && settlementRoute && (
+          <View style={[styles.headerTripRow, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}>
+            {routeProgress.totalKm > 0 && (
+              <View style={[styles.headerProgressTrack, { backgroundColor: colors.surface }]}>
+                <View
+                  style={[
+                    styles.headerProgressFill,
+                    {
+                      backgroundColor: '#EA580C',
+                      width: `${Math.min(100, Math.max(4, routeProgress.progressPct))}%`,
+                    },
+                  ]}
+                />
+              </View>
+            )}
+            <View style={styles.headerStatsRow}>
+              <View style={styles.headerStatItem}>
+                <Clock size={13} color="#EA580C" />
+                <Text style={[styles.headerStatText, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  ~{settlementRoute.duration_mins} د
+                </Text>
+              </View>
+              <View style={styles.headerStatItem}>
+                <Store size={13} color="#EA580C" />
+                <Text style={[styles.headerStatText, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
+                  تخليص العهد ({settlementRoute.stops_count} متاجر) • {settlementRoute.total_distance_km} كم • {settlementRoute.cash_in_hand.toFixed(0)} ج.م
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
+
         {activeTrip && (
           <View style={[styles.headerTripRow, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }]}>
             {routeProgress.totalKm > 0 && (
@@ -524,9 +598,17 @@ export default function DriverHomeScreen() {
       <View style={styles.mapFullContainer}>
         <DriverMap
           driverLocation={resolvedDriverLoc}
-          destinationLocation={destinationLocationProp}
-          destinationName={dest?.name}
-          destinationType={dest?.type}
+          destinationLocation={
+            isSettlementMode && settlementRoute?.stops[0]?.latitude && settlementRoute?.stops[0]?.longitude
+              ? { latitude: settlementRoute.stops[0].latitude, longitude: settlementRoute.stops[0].longitude }
+              : destinationLocationProp
+          }
+          destinationName={
+            isSettlementMode && settlementRoute?.stops[0]?.restaurant_name
+              ? settlementRoute.stops[0].restaurant_name
+              : dest?.name
+          }
+          destinationType={isSettlementMode ? 'RESTAURANT' : dest?.type}
           restaurantLocation={restaurantLocationProp}
           restaurantName={activeTrip?.restaurant?.name || (activeTrip as any)?.restaurant_name}
           customerLocation={customerLocationProp}
@@ -535,17 +617,57 @@ export default function DriverHomeScreen() {
               ? `${activeTrip.customer.first_name || ''} ${activeTrip.customer.last_name || ''}`.trim()
               : (activeTrip as any)?.customer_name
           }
-          routePolyline={currentRoute?.polyline}
+          settlementStops={settlementMapStops}
+          routePolyline={isSettlementMode ? settlementRoute?.polyline : currentRoute?.polyline}
           routeProgress={routeProgress}
-          distanceKm={currentRoute?.distance_km}
-          durationMins={currentRoute?.duration_minutes}
+          distanceKm={isSettlementMode ? settlementRoute?.total_distance_km : currentRoute?.distance_km}
+          durationMins={isSettlementMode ? settlementRoute?.duration_mins : currentRoute?.duration_minutes}
           steps={currentRoute?.steps}
           onRouteCalculated={handleRouteCalculated}
           onRerouteNeeded={handleRerouteNeeded}
-          hasActiveTrip={!!activeTrip}
+          hasActiveTrip={!!activeTrip || (isSettlementMode && !!settlementRoute?.polyline)}
           isTripCardOpen={isTripCardOpen}
           onToggleTripCard={() => setIsTripCardOpen((prev) => !prev)}
         />
+
+        {!activeTrip && !isSettlementMode && parseFloat(String(analytics?.cash_in_hand || '0')) > 0 && (
+          <TouchableOpacity
+            onPress={() => loadSettlementRoute(true)}
+            activeOpacity={0.85}
+            style={[
+              Shadows.floating,
+              {
+                position: 'absolute',
+                bottom: 20,
+                left: 16,
+                zIndex: 40,
+                backgroundColor: '#EA580C',
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                borderRadius: 999,
+                flexDirection: 'row-reverse',
+                alignItems: 'center',
+                gap: 6,
+              },
+            ]}
+          >
+            <Store size={16} color="#FFFFFF" />
+            <Text style={{ color: '#FFFFFF', fontFamily: Fonts.bold, fontSize: 12 }}>
+              تخليص العهد ({analytics?.cash_in_hand} ج.م)
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {isSettlementMode && settlementRoute && !isSettlementCardOpen && !activeTrip && (
+          <TouchableOpacity
+            onPress={() => setIsSettlementCardOpen(true)}
+            activeOpacity={0.85}
+            style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: '#EA580C' }]}
+            accessibilityLabel="فتح تفاصيل رحلة تخليص العهد"
+          >
+            <Store size={22} color="#FFFFFF" />
+          </TouchableOpacity>
+        )}
 
         {activeTrip && !isTripCardOpen && (
           <TouchableOpacity
@@ -561,25 +683,61 @@ export default function DriverHomeScreen() {
         <ActiveReturnBanner />
       </View>
 
-      {/* Side Drawer Modal for Active Trip Details */}
+      {/* Side Drawer Modal for Active Trip OR Settlement Route */}
       <Modal
-        visible={!!activeTrip && isTripCardOpen}
+        visible={(!!activeTrip && isTripCardOpen) || (isSettlementMode && !!settlementRoute && isSettlementCardOpen && !activeTrip)}
         transparent
         animationType="fade"
-        onRequestClose={() => setIsTripCardOpen(false)}
+        onRequestClose={() => {
+          setIsTripCardOpen(false);
+          setIsSettlementCardOpen(false);
+        }}
       >
         <View style={styles.drawerOverlay}>
           <Pressable
             style={styles.drawerBackdrop}
-            onPress={() => setIsTripCardOpen(false)}
+            onPress={() => {
+              setIsTripCardOpen(false);
+              setIsSettlementCardOpen(false);
+            }}
           />
           <SafeAreaView edges={['top', 'bottom']} style={[styles.sideDrawer, { backgroundColor: colors.card }]}>
-            {activeTrip && (
+            {activeTrip ? (
               <ActiveTripCard
                 trip={activeTrip}
                 onClose={() => setIsTripCardOpen(false)}
               />
-            )}
+            ) : isSettlementMode && settlementRoute ? (
+              <SettlementRouteCard
+                routeData={settlementRoute}
+                onStopSettled={(stop) => {
+                  setSettledStopsHistory((prev) =>
+                    prev.some((p) => p.restaurant_id === stop.restaurant_id) ? prev : [...prev, stop]
+                  );
+                }}
+                onRefreshRoute={async (settledStop) => {
+                  const origin =
+                    settledStop?.latitude && settledStop?.longitude
+                      ? { lat: Number(settledStop.latitude), lng: Number(settledStop.longitude) }
+                      : undefined;
+                  await Promise.all([loadSettlementRoute(false, origin), fetchAnalytics()]);
+                }}
+                onAllSettled={() => {
+                  setIsSettlementMode(false);
+                  setIsSettlementCardOpen(false);
+                  setSettlementRoute(null);
+                  setSettledStopsHistory([]);
+                  syncStatus();
+                  fetchAnalytics();
+                }}
+                onClose={() => setIsSettlementCardOpen(false)}
+                onExitMode={() => {
+                  setIsSettlementMode(false);
+                  setIsSettlementCardOpen(false);
+                  setSettledStopsHistory([]);
+                }}
+              />
+            ) : null}
           </SafeAreaView>
         </View>
       </Modal>

@@ -34,6 +34,9 @@ interface TicketMessage {
   attachment?: string | null;
   attachment_type?: 'image' | 'audio' | 'video' | 'file' | null;
   is_internal_note: boolean;
+  seen_by_name?: string | null;
+  seen_by_role?: string | null;
+  seen_at?: string | null;
   created_at: string;
 }
 
@@ -231,6 +234,12 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
     if (!ticketId) return;
     centrifugo.connect();
     const unsubTicket = centrifugo.subscribe(`support:ticket_${ticketId}`, (data) => {
+      if (data?.event === 'ticket_messages_seen' && data?.ticket_id === ticketId) {
+        api.getSupportTicketDetail(ticketId).then((res) => {
+          if (res.data) setActiveTicket(res.data);
+        });
+        return;
+      }
       if (data?.event === 'ticket_status_changed' && data?.ticket_id === ticketId) {
         setActiveTicket((prev) =>
           prev && prev.id === ticketId
@@ -258,6 +267,9 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
           if (msgs.some((m) => m.id === incoming.id)) return prev;
           return { ...prev, messages: [...msgs, incoming] };
         });
+        if (data.sender_id && data.sender_id !== currentUser?.id) {
+          api.markSupportTicketRead(ticketId).catch(() => {});
+        }
       }
     });
     return () => {
@@ -766,18 +778,23 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
                           : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
                       }`}
                     >
-                      {!isMine && (
-                        <p className="text-[11px] font-bold text-primary mb-1">{msg.sender_name}</p>
-                      )}
+                      <p className={`text-[11px] font-bold mb-1 ${isMine ? 'text-white/90' : 'text-primary'}`}>
+                        {msg.sender_name} ({msg.sender_role === 'ADMIN' || msg.sender_role === 'SUPERVISOR' ? 'الدعم' : msg.sender_role === 'DRIVER' ? 'كابتن' : msg.sender_role === 'MERCHANT' ? 'تاجر' : 'عميل'})
+                      </p>
                       {msg.message_text && msg.message_text !== 'تسجيل صوتي 🎙️' && (
                         <p className="text-xs leading-relaxed whitespace-pre-wrap">{msg.message_text}</p>
                       )}
                       {msg.attachment && (
                         <MediaAttachment attachment={msg.attachment} type={msg.attachment_type} isMine={isMine} />
                       )}
-                      <p className={`text-[10px] mt-1 ${isMine ? 'text-white/75' : 'text-slate-400'}`}>
-                        {new Date(msg.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
-                      </p>
+                      <div className={`text-[10px] mt-1 flex flex-wrap items-center justify-between gap-2 ${isMine ? 'text-white/75' : 'text-slate-400'}`}>
+                        <span>{new Date(msg.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+                        {msg.seen_by_name && msg.seen_at && (
+                          <span className="font-bold">
+                            شوهد: {msg.seen_by_name} ({new Date(msg.seen_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })})
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

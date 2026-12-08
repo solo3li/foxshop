@@ -49,8 +49,18 @@ export interface RouteProgressInfo {
   progressPct: number;
 }
 
+export interface SettlementMapStop {
+  stop_order: number;
+  restaurant_id: string;
+  restaurant_name: string;
+  total_goods_amount: number;
+  latitude?: number | null;
+  longitude?: number | null;
+  settled?: boolean;
+}
+
 export interface DriverMapProps {
-  driverLocation?: { latitude: number; longitude: number; heading?: number } | null;
+  driverLocation?: { latitude: number; longitude: number; heading?: number; speed?: number } | null;
   destinationLocation?: { latitude: number; longitude: number } | null;
   destinationName?: string;
   destinationType?: 'RESTAURANT' | 'CUSTOMER';
@@ -58,6 +68,7 @@ export interface DriverMapProps {
   restaurantName?: string;
   customerLocation?: { latitude: number; longitude: number } | null;
   customerName?: string;
+  settlementStops?: SettlementMapStop[];
   routePolyline?: string;
   distanceKm?: number;
   durationMins?: number;
@@ -139,6 +150,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   restaurantName,
   customerLocation,
   customerName,
+  settlementStops = [],
   routePolyline,
   routeProgress: routeProgressProp,
   hasActiveTrip = false,
@@ -149,7 +161,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   const webViewRef = useRef<any>(null);
   const webMapContainerRef = useRef<HTMLDivElement | null>(null);
   const webMapRef = useRef<any>(null);
-  const webLayersRef = useRef<{ drv?: any; rest?: any; cust?: any; covered?: any; glow?: any; route?: any; arrows?: any[]; fitted?: boolean }>({});
+  const webLayersRef = useRef<{ drv?: any; rest?: any; cust?: any; lead?: any; covered?: any; glow?: any; route?: any; arrows?: any[]; stops?: any[]; fitted?: boolean; fittedRoute?: boolean; lastPoly?: string }>({});
   const followDriverRef = useRef<boolean>(false);
   const [isLeafletReady, setIsLeafletReady] = useState(false);
   const [cameraMode, setCameraMode] = useState<'driving' | 'overview' | 'free'>('overview');
@@ -181,6 +193,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   const dLat = driverLocation?.latitude || 30.0444;
   const dLng = driverLocation?.longitude || 31.2357;
   const dHeading = driverLocation?.heading || 0;
+  const dSpeed = driverLocation?.speed || 0;
 
   const routeProgress = useMemo(
     () => routeProgressProp ?? computeRouteProgress(decodedRouteCoords, driverLocation?.latitude, driverLocation?.longitude),
@@ -213,9 +226,12 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   const escapeHtml = (s: string) =>
     String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-  const createSlimPinHtml = (color: string, label: string, kind: 'driver' | 'restaurant' | 'customer', headingDeg = 0) => {
+  const createSlimPinHtml = (color: string, label: string, kind: 'driver' | 'restaurant' | 'customer', headingDeg = 0, isMoving = false) => {
     if (kind === 'driver') {
-      return `<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
+      const noseArrow = isMoving
+        ? `<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="#D70F64" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
+        : '';
+      return `<div style="position:relative;width:36px;height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
         <svg width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate(${Math.round(headingDeg)}deg);transition:transform 0.35s ease;">
           <defs>
             <linearGradient id="beamG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
@@ -223,6 +239,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
             <linearGradient id="boxG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>
             <radialGradient id="helmG" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
           </defs>
+          ${noseArrow}
           <polygon points="20,9 13,1 27,1" fill="url(#beamG)"/>
           <ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>
           <rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
@@ -239,6 +256,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           <path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
           <path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>
         </svg>
+        ${!isMoving ? '<div style="margin-top:-4px;background:#0F172A;color:#fff;font-size:8px;padding:0 4px;border-radius:6px;border:1px solid #fff;line-height:12px;">⏸</div>' : ''}
       </div>`;
     }
     const svgIcon =
@@ -301,18 +319,18 @@ export const DriverMap: React.FC<DriverMapProps> = ({
     const layers = webLayersRef.current;
     const pts: [number, number][] = [];
 
-    const makeIcon = (color: string, label: string, kind: 'driver' | 'restaurant' | 'customer', headingDeg = 0) =>
+    const makeIcon = (color: string, label: string, kind: 'driver' | 'restaurant' | 'customer', headingDeg = 0, isMoving = false) =>
       L.divIcon({
         className: 'foxshop-slim-pin',
-        html: createSlimPinHtml(color, label, kind, headingDeg),
-        iconSize: kind === 'driver' ? [36, 36] : [120, 44],
+        html: createSlimPinHtml(color, label, kind, headingDeg, isMoving),
+        iconSize: kind === 'driver' ? [36, 42] : [120, 44],
         iconAnchor: kind === 'driver' ? [18, 18] : [60, 44],
       });
 
     if (driverLocation?.latitude && driverLocation?.longitude) {
       const p: [number, number] = [driverLocation.latitude, driverLocation.longitude];
       pts.push(p);
-      const drvIcon = makeIcon('#0F172A', '', 'driver', dHeading);
+      const drvIcon = makeIcon('#0F172A', '', 'driver', dHeading, dSpeed > 0.5);
       if (!layers.drv) {
         layers.drv = L.marker(p, { icon: drvIcon, zIndexOffset: 300 }).addTo(map);
       } else {
@@ -351,6 +369,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       layers.cust = null;
     }
 
+    if (layers.lead) { map.removeLayer(layers.lead); layers.lead = null; }
     if (layers.covered) { map.removeLayer(layers.covered); layers.covered = null; }
     if (layers.glow) { map.removeLayer(layers.glow); layers.glow = null; }
     if (layers.route) { map.removeLayer(layers.route); layers.route = null; }
@@ -358,6 +377,33 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       layers.arrows.forEach((m: any) => map.removeLayer(m));
     }
     layers.arrows = [];
+    if (Array.isArray(layers.stops)) {
+      layers.stops.forEach((m: any) => map.removeLayer(m));
+    }
+    layers.stops = [];
+
+    if (settlementStops && settlementStops.length > 0) {
+      settlementStops.forEach((st) => {
+        if (!st.latitude || !st.longitude) return;
+        const bg = st.settled ? '#10B981' : '#EA580C';
+        const stopIcon = L.divIcon({
+          className: 'foxshop-slim-pin',
+          html: `<div style="width:20px;height:26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">
+            <div style="width:16px;height:16px;border-radius:8px;background:${bg};border:1px solid #FFFFFF;color:#FFFFFF;font-size:9px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:sans-serif;">${st.settled ? '✓' : st.stop_order}</div>
+            <div style="width:1.5px;height:9px;background:${bg};border-radius:1px;"></div>
+          </div>`,
+          iconSize: [20, 26],
+          iconAnchor: [10, 26],
+        });
+        const p: [number, number] = [Number(st.latitude), Number(st.longitude)];
+        const marker = L.marker(p, { icon: stopIcon, zIndexOffset: 280 }).addTo(map);
+        marker.bindPopup(
+          `<div style="font-family:sans-serif;text-align:right;font-size:12px;font-weight:700;">${escapeHtml(st.restaurant_name)}<br/><span style="color:#EA580C;">${Math.round(st.total_goods_amount)} ج.م</span></div>`
+        );
+        layers.stops!.push(marker);
+        pts.push(p);
+      });
+    }
 
     if (hasActiveTrip && decodedRouteCoords.length > 1) {
       if (routeProgress.coveredCoords.length > 1) {
@@ -369,6 +415,15 @@ export const DriverMap: React.FC<DriverMapProps> = ({
         }).addTo(map);
       }
       if (routeProgress.remainingCoords.length > 1) {
+        const remStart = routeProgress.remainingCoords[0];
+        if (haversineKm([dLat, dLng], remStart) > 0.015) {
+          layers.lead = L.polyline([[dLat, dLng], remStart], {
+            color: '#38BDF8',
+            weight: 3.5,
+            opacity: 0.65,
+            dashArray: '4, 8',
+          }).addTo(map);
+        }
         layers.glow = L.polyline(routeProgress.remainingCoords, { color: '#EA580C', weight: 8, opacity: 0.2 }).addTo(map);
         layers.route = L.polyline(routeProgress.remainingCoords, { color: '#D70F64', weight: 4, opacity: 0.95 }).addTo(map);
         const rem = routeProgress.remainingCoords;
@@ -399,14 +454,23 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       pts.push(...decodedRouteCoords);
     }
 
-    if (pts.length > 1 && !layers.fitted) {
+    if (!hasActiveTrip) {
+      layers.fittedRoute = false;
+      layers.lastPoly = '';
+    }
+
+    const hasRouteNow = hasActiveTrip && decodedRouteCoords.length > 1;
+    const polyChanged = Boolean(settlementStops && settlementStops.length > 0 && routePolyline && layers.lastPoly !== routePolyline);
+    if (pts.length > 1 && (!layers.fitted || (hasRouteNow && !layers.fittedRoute) || polyChanged)) {
       map.fitBounds(L.latLngBounds(pts), { padding: [55, 55] });
       layers.fitted = true;
+      if (hasRouteNow) layers.fittedRoute = true;
+      if (routePolyline) layers.lastPoly = routePolyline;
     } else if (pts.length === 1 && !layers.fitted) {
       map.setView(pts[0], 15);
       layers.fitted = true;
     }
-  }, [isLeafletReady, driverLocation, dHeading, restCoords, custCoords, restLabel, custLabel, hasActiveTrip, decodedRouteCoords, routeProgress]);
+  }, [isLeafletReady, driverLocation, dHeading, restCoords, custCoords, restLabel, custLabel, settlementStops, hasActiveTrip, decodedRouteCoords, routeProgress]);
 
   // Native WebView HTML (Leaflet 2D)
   const nativeHtml = useMemo(() => {
@@ -418,15 +482,16 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${dLat},${dLng}],15);
         L.tileLayer('${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
-        var drvMarker = null, restMarker = null, custMarker = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [];
-        var hasFitted = false;
+        var drvMarker = null, restMarker = null, custMarker = null, leadLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [], stopMarkers = [];
+        var hasFitted = false, hasFittedRoute = false, lastRemKey = '';
         var followDriver = false;
         map.on('dragstart', function(){ followDriver = false; if (window.ReactNativeWebView) { window.ReactNativeWebView.postMessage('free'); } });
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-        function makeSlimIcon(color, label, kind, headingDeg) {
+        function makeSlimIcon(color, label, kind, headingDeg, isMoving) {
           var html = '';
           if (kind === 'driver') {
-            html = '<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">'
+            var nose = isMoving ? '<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="#D70F64" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>' : '';
+            html = '<div style="position:relative;width:36px;height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">'
               + '<svg width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate('+Math.round(headingDeg||0)+'deg);transition:transform 0.35s ease;">'
               + '<defs>'
               + '<linearGradient id="beamG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>'
@@ -434,6 +499,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
               + '<linearGradient id="boxG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>'
               + '<radialGradient id="helmG" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>'
               + '</defs>'
+              + nose
               + '<polygon points="20,9 13,1 27,1" fill="url(#beamG)"/>'
               + '<ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>'
               + '<rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
@@ -448,7 +514,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
               + '<circle cx="20" cy="17.5" r="4.6" fill="url(#helmG)" stroke="#0F172A" stroke-width="0.7"/>'
               + '<path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>'
               + '<path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>'
-              + '</svg></div>';
+              + '</svg>' + (!isMoving ? '<div style="margin-top:-4px;background:#0F172A;color:#fff;font-size:8px;padding:0 4px;border-radius:6px;border:1px solid #fff;line-height:12px;">⏸</div>' : '') + '</div>';
           } else {
             var svg = kind === 'restaurant'
               ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/></svg>'
@@ -461,10 +527,10 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           }
           return L.divIcon({className:'foxshop-slim-pin',html:html,iconSize:kind==='driver'?[36,36]:[120,44],iconAnchor:kind==='driver'?[18,18]:[60,44]});
         }
-        window.__updateDriverMap = function(drv, rest, cust, restLbl, custLbl, coveredPts, remPts, active) {
+        window.__updateDriverMap = function(drv, rest, cust, restLbl, custLbl, coveredPts, remPts, active, stops) {
           var pts = [];
           if (drv && drv.lat && drv.lng) {
-            var dIcon = makeSlimIcon('#0F172A', '', 'driver', drv.heading || 0);
+            var dIcon = makeSlimIcon('#0F172A', '', 'driver', drv.heading || 0, (drv.speed || 0) > 0.5);
             if (!drvMarker) drvMarker = L.marker([drv.lat, drv.lng], {icon:dIcon, zIndexOffset:300}).addTo(map);
             else { drvMarker.setLatLng([drv.lat, drv.lng]); drvMarker.setIcon(dIcon); }
             pts.push([drv.lat, drv.lng]);
@@ -482,16 +548,42 @@ export const DriverMap: React.FC<DriverMapProps> = ({
             else { custMarker.setLatLng([cust.lat, cust.lng]); custMarker.setIcon(cIcon); }
             pts.push([cust.lat, cust.lng]);
           } else if (custMarker) { map.removeLayer(custMarker); custMarker = null; }
+          if (leadLine) { map.removeLayer(leadLine); leadLine = null; }
           if (coveredLine) { map.removeLayer(coveredLine); coveredLine = null; }
           if (glowLine) { map.removeLayer(glowLine); glowLine = null; }
           if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
           if (arrowMarkers.length) { arrowMarkers.forEach(function(m){ map.removeLayer(m); }); arrowMarkers = []; }
+          if (stopMarkers.length) { stopMarkers.forEach(function(m){ map.removeLayer(m); }); stopMarkers = []; }
+          if (stops && stops.length) {
+            stops.forEach(function(st) {
+              if (!st.latitude || !st.longitude) return;
+              var bg = st.settled ? '#10B981' : '#EA580C';
+              var sIcon = L.divIcon({
+                className: 'foxshop-slim-pin',
+                html: '<div style="width:20px;height:26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">'
+                  + '<div style="width:16px;height:16px;border-radius:8px;background:'+bg+';border:1px solid #FFFFFF;color:#FFFFFF;font-size:9px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:sans-serif;">'+(st.settled ? '✓' : st.stop_order)+'</div>'
+                  + '<div style="width:1.5px;height:9px;background:'+bg+';border-radius:1px;"></div></div>',
+                iconSize: [20, 26],
+                iconAnchor: [10, 26]
+              });
+              var mk = L.marker([Number(st.latitude), Number(st.longitude)], {icon: sIcon, zIndexOffset: 280}).addTo(map);
+              mk.bindPopup('<div style="font-family:sans-serif;text-align:right;font-size:12px;font-weight:700;">'+esc(st.restaurant_name)+'<br/><span style="color:#EA580C;">'+Math.round(st.total_goods_amount)+' ج.م</span></div>');
+              stopMarkers.push(mk);
+              pts.push([Number(st.latitude), Number(st.longitude)]);
+            });
+          }
           if (active) {
             if (coveredPts && coveredPts.length > 1) {
               coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
               pts = pts.concat(coveredPts);
             }
             if (remPts && remPts.length > 1) {
+              if (drv && drv.lat && drv.lng) {
+                var dLatDiff = Math.abs(drv.lat - remPts[0][0]) + Math.abs(drv.lng - remPts[0][1]);
+                if (dLatDiff > 0.00015) {
+                  leadLine = L.polyline([[drv.lat, drv.lng], remPts[0]], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
+                }
+              }
               glowLine = L.polyline(remPts, {color:'#EA580C',weight:8,opacity:0.2}).addTo(map);
               routeLine = L.polyline(remPts, {color:'#D70F64',weight:4,opacity:0.95}).addTo(map);
               var cnt = remPts.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((remPts.length - 1) / 3)));
@@ -513,9 +605,20 @@ export const DriverMap: React.FC<DriverMapProps> = ({
               pts = pts.concat(remPts);
             }
           }
-          if (!hasFitted) {
-            if (pts.length > 1) { map.fitBounds(pts, {padding:[55, 55]}); hasFitted = true; }
-            else if (pts.length === 1) { map.setView(pts[0], 15); hasFitted = true; }
+          if (!active) { hasFittedRoute = false; lastRemKey = ''; }
+          var remKey = (stops && stops.length && remPts && remPts.length) ? (remPts.length + ':' + remPts[0][0] + ',' + remPts[remPts.length - 1][0]) : '';
+          var routeChanged = !!(remKey && remKey !== lastRemKey);
+          var hasRouteNow = !!(active && ((remPts && remPts.length > 1) || (coveredPts && coveredPts.length > 1)));
+          if (!hasFitted || (hasRouteNow && !hasFittedRoute) || routeChanged) {
+            if (pts.length > 1) {
+              map.fitBounds(pts, {padding:[55, 55]});
+              hasFitted = true;
+              if (hasRouteNow) hasFittedRoute = true;
+              if (remKey) lastRemKey = remKey;
+            } else if (pts.length === 1 && !hasFitted) {
+              map.setView(pts[0], 15);
+              hasFitted = true;
+            }
           }
         };
         window.__setCameraMode = function(mode, lat, lng, allPts) {
@@ -532,14 +635,15 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           }
         };
         window.__updateDriverMap(
-          ${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading })},
+          ${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed })},
           ${JSON.stringify(restCoords)},
           ${JSON.stringify(custCoords)},
           ${JSON.stringify(restLabel)},
           ${JSON.stringify(custLabel)},
           ${JSON.stringify(routeProgress.coveredCoords)},
           ${JSON.stringify(routeProgress.remainingCoords)},
-          ${hasActiveTrip ? 'true' : 'false'}
+          ${hasActiveTrip ? 'true' : 'false'},
+          ${JSON.stringify(settlementStops)}
         );
       </script></body></html>`;
   }, []);
@@ -547,17 +651,20 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   useEffect(() => {
     if (Platform.OS === 'web' || !webViewRef.current) return;
     webViewRef.current.injectJavaScript(
-      `window.__updateDriverMap && window.__updateDriverMap(${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading })}, ${JSON.stringify(restCoords)}, ${JSON.stringify(custCoords)}, ${JSON.stringify(restLabel)}, ${JSON.stringify(custLabel)}, ${JSON.stringify(routeProgress.coveredCoords)}, ${JSON.stringify(routeProgress.remainingCoords)}, ${hasActiveTrip ? 'true' : 'false'}); true;`
+      `window.__updateDriverMap && window.__updateDriverMap(${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed })}, ${JSON.stringify(restCoords)}, ${JSON.stringify(custCoords)}, ${JSON.stringify(restLabel)}, ${JSON.stringify(custLabel)}, ${JSON.stringify(routeProgress.coveredCoords)}, ${JSON.stringify(routeProgress.remainingCoords)}, ${hasActiveTrip ? 'true' : 'false'}, ${JSON.stringify(settlementStops)}); true;`
     );
-  }, [dLat, dLng, dHeading, restCoords, custCoords, restLabel, custLabel, routeProgress, hasActiveTrip]);
+  }, [dLat, dLng, dHeading, restCoords, custCoords, restLabel, custLabel, settlementStops, routeProgress, hasActiveTrip]);
 
   const allTripPoints = useMemo(() => {
     const pts: [number, number][] = [[dLat, dLng]];
     if (restCoords) pts.push([restCoords.lat, restCoords.lng]);
     if (custCoords) pts.push([custCoords.lat, custCoords.lng]);
+    settlementStops.forEach((st) => {
+      if (st.latitude && st.longitude) pts.push([Number(st.latitude), Number(st.longitude)]);
+    });
     if (decodedRouteCoords.length > 0) pts.push(...decodedRouteCoords);
     return pts;
-  }, [dLat, dLng, restCoords, custCoords, decodedRouteCoords]);
+  }, [dLat, dLng, restCoords, custCoords, settlementStops, decodedRouteCoords]);
 
   const handleToggleCameraMode = () => {
     const nextMode: 'driving' | 'overview' =

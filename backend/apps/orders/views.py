@@ -232,6 +232,36 @@ class MerchantUpdateOrderStatusView(APIView):
 
             if new_status == Order.Status.CANCELLED:
                 _refund_or_release_order(order, note_prefix="استرداد قيمة الطلب المرفوض/الملغي من المتجر")
+                try:
+                    from apps.deliveries.models import DeliveryTrip, DeliveryOffer
+                    from apps.notifications.services import publish_centrifugo_event
+                    DeliveryOffer.objects.filter(
+                        order=order,
+                        status=DeliveryOffer.Status.PENDING,
+                    ).update(status=DeliveryOffer.Status.REVOKED)
+                    trip = DeliveryTrip.objects.select_related('driver').filter(order=order).first()
+                    if trip and trip.status not in [DeliveryTrip.Status.COMPLETED, DeliveryTrip.Status.CANCELLED]:
+                        assigned_driver = trip.driver
+                        trip.status = DeliveryTrip.Status.CANCELLED
+                        trip.save(update_fields=['status'])
+                        if assigned_driver:
+                            if hasattr(assigned_driver, 'driver_profile'):
+                                dp = assigned_driver.driver_profile
+                                dp.is_busy = False
+                                dp.save(update_fields=['is_busy'])
+                            publish_centrifugo_event(
+                                f"orders:driver_{assigned_driver.id}",
+                                "TRIP_CANCELLED",
+                                {
+                                    'event': 'TRIP_CANCELLED',
+                                    'trip_id': str(trip.id),
+                                    'order_id': str(order.id),
+                                    'order_number': order.order_number,
+                                    'reason': reason or 'تم إلغاء الطلب من المتجر',
+                                },
+                            )
+                except Exception:
+                    pass
 
             # F9: Idempotent commission deduction on STORE_OWN_FLEET COD orders
             if new_status == Order.Status.DELIVERED and order.restaurant.delivery_mode == Restaurant.DeliveryMode.STORE_OWN_FLEET:

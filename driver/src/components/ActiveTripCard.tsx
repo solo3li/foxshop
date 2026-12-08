@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Linking, TextInput, ScrollView, ActivityIndicator, Alert, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import { DeliveryTrip, useTripStore } from '../store/tripStore';
+import { api } from '../services/api';
 import { capturePhotoCrossPlatform, PickedMedia } from '../utils/mediaPicker';
 import { useSupportStore } from '../store/supportStore';
 import { useThemeStore } from '../store/themeStore';
@@ -38,7 +39,7 @@ interface ActiveTripCardProps {
 export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose }) => {
   const router = useRouter();
   const { colors } = useThemeStore();
-  const { pickupTrip, verifyOtpAndComplete, completeContactless, isActionLoading, currentRoute } = useTripStore();
+  const { pickupTrip, verifyOtpAndComplete, completeContactless, fetchCurrentTrip, fetchAnalytics, isActionLoading, currentRoute } = useTripStore();
   const { tickets, createTicket } = useSupportStore();
   const [isOpeningSupport, setIsOpeningSupport] = useState(false);
 
@@ -123,6 +124,9 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
   const [pickupPhoto, setPickupPhoto] = useState<PickedMedia | null>(null);
   const [pickupPhotoError, setPickupPhotoError] = useState<string | null>(null);
   const [deliveryPhoto, setDeliveryPhoto] = useState<PickedMedia | null>(null);
+  const [storeSettleOtp, setStoreSettleOtp] = useState('');
+  const [storeSettleError, setStoreSettleError] = useState<string | null>(null);
+  const [isSettlingStore, setIsSettlingStore] = useState(false);
   const [checkedItems, setCheckedItems] = useState<Record<number, boolean>>({});
   const [isCollapsed, setIsCollapsed] = useState(false);
 
@@ -525,6 +529,91 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
 
           {localPhase === 'AT_STORE' && (
             <View style={styles.phaseContainer}>
+              {trip.pending_store_custody?.has_pending_custody ? (
+                <View style={{ backgroundColor: '#FFF7ED', borderWidth: 1.5, borderColor: '#EA580C', borderRadius: 12, padding: 12, gap: 8 }}>
+                  <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
+                    <AlertTriangle size={18} color="#EA580C" />
+                    <Text style={{ color: '#9A3412', fontFamily: Fonts.extraBold, fontSize: 13, flex: 1, textAlign: 'right' }}>
+                      عليك عهدة سابقة لمتجر {trip.pending_store_custody.restaurant_name} ({trip.pending_store_custody.total_amount} ج.م)
+                    </Text>
+                  </View>
+                  <Text style={{ color: '#9A3412', fontFamily: Fonts.regular, fontSize: 12, textAlign: 'right' }}>
+                    سلّم العهدة للتاجر وأدخل رمز التسوية (6 أرقام) هنا قبل استلام الطلب الجديد:
+                  </Text>
+                  <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
+                    <TextInput
+                      value={storeSettleOtp}
+                      onChangeText={(t) => {
+                        setStoreSettleOtp(t);
+                        setStoreSettleError(null);
+                      }}
+                      placeholder="OTP المتجر"
+                      placeholderTextColor={colors.textMuted}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      textAlign="center"
+                      style={{
+                        width: 120,
+                        height: 42,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: storeSettleError ? colors.danger : '#FDBA74',
+                        backgroundColor: '#FFFFFF',
+                        color: colors.text,
+                        fontFamily: Fonts.extraBold,
+                        fontSize: 16,
+                        letterSpacing: 3,
+                      }}
+                    />
+                    <TouchableOpacity
+                      disabled={isSettlingStore}
+                      onPress={async () => {
+                        if (storeSettleOtp.trim().length < 4) {
+                          setStoreSettleError('يرجى إدخال رمز تسوية المتجر');
+                          return;
+                        }
+                        setIsSettlingStore(true);
+                        setStoreSettleError(null);
+                        const res = await api.post('/api/v1/driver/settlement/verify-otp/', {
+                          settlement_id: trip.pending_store_custody?.pending_settlement_id || undefined,
+                          restaurant_id: trip.pending_store_custody?.restaurant_id,
+                          otp_code: storeSettleOtp.trim(),
+                        });
+                        setIsSettlingStore(false);
+                        if (res.data) {
+                          setStoreSettleOtp('');
+                          await Promise.all([fetchCurrentTrip(), fetchAnalytics()]);
+                          Alert.alert('تمت التسوية', 'تم تسليم العهدة السابقة بنجاح، يمكنك الآن تصوير واستلام الطلب الجديد.');
+                        } else {
+                          setStoreSettleError(res.error || 'رمز تسوية المتجر غير صحيح');
+                        }
+                      }}
+                      style={{
+                        flex: 1,
+                        height: 42,
+                        borderRadius: 10,
+                        backgroundColor: '#EA580C',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {isSettlingStore ? (
+                        <ActivityIndicator color="#FFFFFF" />
+                      ) : (
+                        <Text style={{ color: '#FFFFFF', fontFamily: Fonts.bold, fontSize: 12 }}>
+                          تأكيد تسليم العهدة
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                  {storeSettleError && (
+                    <Text style={{ color: colors.danger, fontFamily: Fonts.medium, fontSize: 11, textAlign: 'right' }}>
+                      {storeSettleError}
+                    </Text>
+                  )}
+                </View>
+              ) : null}
+
               <View style={styles.instructionBox}>
                 <PackageCheck size={18} color={colors.primary} />
                 <Text style={[styles.instructionText, { color: colors.text, fontFamily: Fonts.medium }]}>

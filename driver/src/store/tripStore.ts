@@ -55,6 +55,15 @@ export interface DeliveryTrip {
   accepted_at?: string;
   picked_up_at?: string;
   completed_at?: string;
+  pending_store_custody?: {
+    has_pending_custody: boolean;
+    restaurant_id: string;
+    restaurant_name: string;
+    orders_count: number;
+    total_amount: number;
+    pending_settlement_id?: string | null;
+    has_otp?: boolean;
+  } | null;
 }
 
 export interface NavigationStep {

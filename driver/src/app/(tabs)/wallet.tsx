@@ -336,15 +336,15 @@ export default function DriverWalletScreen() {
 
           <TouchableOpacity
             onPress={() => {
-              setSettlementAmount(cashInHand > 0 ? String(cashInHand) : '');
-              setShowSettlementModal(true);
+              fetchPendingStoreSettlements();
+              setShowStoreSettlementModal(true);
             }}
             activeOpacity={0.8}
             style={[styles.actionBtn, { backgroundColor: colors.secondary }]}
           >
             <ArrowDownLeft size={20} color="#FFFFFF" />
             <Text style={[styles.actionBtnText, { fontFamily: Fonts.bold }]}>
-              توريد الكاش
+              تسليم كاش المتجر
             </Text>
           </TouchableOpacity>
         </View>
@@ -424,7 +424,7 @@ export default function DriverWalletScreen() {
             <View style={[styles.warningBox, { backgroundColor: colors.dangerLight }]}>
               <AlertTriangle size={18} color={colors.danger} />
               <Text style={[styles.warningText, { color: colors.danger, fontFamily: Fonts.medium }]}>
-                اقتربت من الحد الأقصى للنقدية. يرجى توريد الكاش للفرع أو عبر فوري لمتابعة استقبال طلبات الدفع عند الاستلام.
+                اقتربت من الحد الأقصى للنقدية. يرجى تسليم العهدة للمتاجر عبر رمز OTP لمتابعة استقبال طلبات الدفع عند الاستلام.
               </Text>
             </View>
           )}

@@ -32,6 +32,7 @@ class DriverProfile(models.Model):
     
     is_online = models.BooleanField(default=False, verbose_name="متصل ومستعد للعمل")
     is_busy = models.BooleanField(default=False, verbose_name="في مهمة توصيل حالية")
+    is_settling_custody = models.BooleanField(default=False, verbose_name="في رحلة تصفية عهد")
     
     current_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     current_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)

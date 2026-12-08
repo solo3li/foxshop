@@ -63,11 +63,44 @@ export interface DriverRadarItem {
   is_active: boolean;
   is_online: boolean;
   is_busy: boolean;
+  is_settling_custody?: boolean;
+  work_mode?: 'DELIVERING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  settlement_route?: {
+    stops: Array<{
+      stop_order: number;
+      restaurant_id: string;
+      restaurant_name: string;
+      address_text?: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      orders_count: number;
+      total_goods_amount: number;
+      distance_from_prev_km: number;
+    }>;
+    stops_count: number;
+    settled_stops?: Array<{
+      restaurant_id: string;
+      restaurant_name: string;
+      address_text?: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      orders_count: number;
+      total_goods_amount: number;
+      settled_at?: string | null;
+      settled?: boolean;
+    }>;
+    settled_count?: number;
+    polyline: string;
+    total_distance_km: number;
+    duration_mins: number;
+  } | null;
   vehicle_type: 'MOTORCYCLE' | 'CAR' | 'BICYCLE' | string;
   vehicle_type_display: string;
   license_plate: string;
   latitude: number;
   longitude: number;
+  heading?: number;
+  speed?: number;
   cash_in_hand: number;
   cod_max_ceiling: number;
   is_over_limit: boolean;
@@ -241,6 +274,37 @@ export interface DriverRosterItem {
   is_active: boolean;
   is_online: boolean;
   is_busy: boolean;
+  is_settling_custody?: boolean;
+  work_mode?: 'DELIVERING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  settlement_route?: {
+    stops: Array<{
+      stop_order: number;
+      restaurant_id: string;
+      restaurant_name: string;
+      address_text?: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      orders_count: number;
+      total_goods_amount: number;
+      distance_from_prev_km: number;
+    }>;
+    stops_count: number;
+    settled_stops?: Array<{
+      restaurant_id: string;
+      restaurant_name: string;
+      address_text?: string;
+      latitude?: number | null;
+      longitude?: number | null;
+      orders_count: number;
+      total_goods_amount: number;
+      settled_at?: string | null;
+      settled?: boolean;
+    }>;
+    settled_count?: number;
+    polyline: string;
+    total_distance_km: number;
+    duration_mins: number;
+  } | null;
   vehicle_type: string;
   vehicle_type_display: string;
   license_plate: string;

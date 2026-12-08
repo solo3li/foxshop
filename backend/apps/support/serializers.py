@@ -6,14 +6,18 @@ class TicketMessageSerializer(serializers.ModelSerializer):
     sender_name = serializers.SerializerMethodField()
     sender_role = serializers.SerializerMethodField()
     attachment_type = serializers.CharField(read_only=True)
+    seen_by_name = serializers.SerializerMethodField()
+    seen_by_role = serializers.SerializerMethodField()
+    seen_at = serializers.SerializerMethodField()
 
     class Meta:
         model = TicketMessage
         fields = [
             'id', 'ticket', 'sender', 'sender_name', 'sender_role',
-            'message_text', 'attachment', 'attachment_type', 'is_internal_note', 'created_at'
+            'message_text', 'attachment', 'attachment_type', 'is_internal_note',
+            'seen_by_name', 'seen_by_role', 'seen_at', 'created_at'
         ]
-        read_only_fields = ['id', 'ticket', 'sender', 'attachment_type', 'created_at']
+        read_only_fields = ['id', 'ticket', 'sender', 'attachment_type', 'seen_by_name', 'seen_by_role', 'seen_at', 'created_at']
         extra_kwargs = {
             'message_text': {'required': False, 'allow_blank': True},
             'attachment': {'required': False, 'allow_null': True},
@@ -31,6 +35,30 @@ class TicketMessageSerializer(serializers.ModelSerializer):
 
     def get_sender_role(self, obj):
         return getattr(obj.sender, 'role', 'USER')
+
+    def _is_admin_viewer(self):
+        req = self.context.get('request')
+        user = getattr(req, 'user', None)
+        return bool(
+            user
+            and user.is_authenticated
+            and (user.is_staff or user.is_superuser or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR', 'OPS_MANAGER'])
+        )
+
+    def get_seen_by_name(self, obj):
+        if not self._is_admin_viewer() or not obj.seen_by:
+            return None
+        return obj.seen_by.get_full_name() or obj.seen_by.username
+
+    def get_seen_by_role(self, obj):
+        if not self._is_admin_viewer() or not obj.seen_by:
+            return None
+        return getattr(obj.seen_by, 'role', 'USER')
+
+    def get_seen_at(self, obj):
+        if not self._is_admin_viewer() or not obj.seen_at:
+            return None
+        return obj.seen_at.isoformat()
 
     def create(self, validated_data):
         user = self.context['request'].user

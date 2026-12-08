@@ -23,6 +23,7 @@ import {
   LifeBuoy
 } from 'lucide-react';
 import { useSupportStore } from '../store/supportStore';
+import { api } from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import { centrifugo } from '../api/centrifugo';
 import { soundNotifier } from '../utils/sound';
@@ -178,6 +179,7 @@ export const SupportCenter: React.FC = () => {
         addIncomingMessage(ticketId, incomingMsg);
         if (data.sender_id && data.sender_id !== user?.id) {
           soundNotifier.playNewOrderAlert();
+          api.request(`/api/v1/support/tickets/${ticketId}/mark-read/`, { method: 'POST' }).catch(() => {});
         }
       }
     });

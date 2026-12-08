@@ -235,9 +235,13 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       const pos: [number, number] = [driverLocation.latitude, driverLocation.longitude];
       points.push(pos);
       const deg = Math.round(driverLocation.heading || 0);
+      const isMoving = Number((driverLocation as any).speed || 0) > 0.5;
+      const noseArrow = isMoving
+        ? `<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="#D70F64" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
+        : '';
       const icon = L.divIcon({
         className: 'foxshop-driver-marker',
-        html: `<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
+        html: `<div style="position:relative;width:36px;height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
           <svg width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate(${deg}deg);transition:transform 0.35s ease;">
             <defs>
               <linearGradient id="cBeamG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
@@ -245,6 +249,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
               <linearGradient id="cBoxG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>
               <radialGradient id="cHelmG" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
             </defs>
+            ${noseArrow}
             <polygon points="20,9 13,1 27,1" fill="url(#cBeamG)"/>
             <ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>
             <rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
@@ -260,8 +265,9 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
             <path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
             <path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>
           </svg>
+          ${!isMoving ? '<div style="margin-top:-4px;background:#0F172A;color:#fff;font-size:8px;padding:0 4px;border-radius:6px;border:1px solid #fff;line-height:12px;">⏸</div>' : ''}
         </div>`,
-        iconSize: [36, 36],
+        iconSize: [36, 42],
         iconAnchor: [18, 18],
       });
       if (!driverMarkerRef.current) {
@@ -390,10 +396,11 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         var restMarker = null, custMarker = null, drvMarker = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [];
         var hasFitted = false;
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-        function makeSlimIcon(color, label, kind, headingDeg) {
+        function makeSlimIcon(color, label, kind, headingDeg, isMoving) {
           var html = '';
           if (kind === 'driver') {
-            html = '<div style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">'
+            var nose = isMoving ? '<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="#D70F64" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>' : '';
+            html = '<div style="position:relative;width:36px;height:42px;display:flex;flex-direction:column;align-items:center;justify-content:center;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">'
               + '<svg width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate('+Math.round(headingDeg||0)+'deg);transition:transform 0.35s ease;">'
               + '<defs>'
               + '<linearGradient id="nBeamG" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>'
@@ -401,6 +408,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
               + '<linearGradient id="nBoxG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>'
               + '<radialGradient id="nHelmG" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>'
               + '</defs>'
+              + nose
               + '<polygon points="20,9 13,1 27,1" fill="url(#nBeamG)"/>'
               + '<ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>'
               + '<rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
@@ -415,7 +423,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
               + '<circle cx="20" cy="17.5" r="4.6" fill="url(#nHelmG)" stroke="#0F172A" stroke-width="0.7"/>'
               + '<path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>'
               + '<path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>'
-              + '</svg></div>';
+              + '</svg>' + (!isMoving ? '<div style="margin-top:-4px;background:#0F172A;color:#fff;font-size:8px;padding:0 4px;border-radius:6px;border:1px solid #fff;line-height:12px;">⏸</div>' : '') + '</div>';
           } else {
             var svg = kind === 'restaurant'
               ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/></svg>'
@@ -443,7 +451,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
             pts.push([c.lat,c.lng]);
           }
           if (d && d.lat && d.lng) {
-            var dIcon = makeSlimIcon('#0F172A', '', 'driver', d.heading || 0);
+            var dIcon = makeSlimIcon('#0F172A', '', 'driver', d.heading || 0, (d.speed || 0) > 0.5);
             if (!drvMarker) drvMarker = L.marker([d.lat,d.lng],{icon:dIcon,zIndexOffset:300}).addTo(map);
             else { drvMarker.setLatLng([d.lat,d.lng]); drvMarker.setIcon(dIcon); }
             pts.push([d.lat,d.lng]);
@@ -497,7 +505,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     const payload = {
       r: restaurantLocation ? { lat: restaurantLocation.latitude, lng: restaurantLocation.longitude, name: restaurantLocation.name || 'المطعم' } : null,
       c: customerLocation?.latitude && customerLocation?.longitude ? { lat: customerLocation.latitude, lng: customerLocation.longitude } : null,
-      d: driverLocation?.latitude && driverLocation?.longitude ? { lat: driverLocation.latitude, lng: driverLocation.longitude, heading: driverLocation.heading || 0 } : null,
+      d: driverLocation?.latitude && driverLocation?.longitude ? { lat: driverLocation.latitude, lng: driverLocation.longitude, heading: driverLocation.heading || 0, speed: (driverLocation as any).speed || 0 } : null,
       covered: routeProgress.coveredCoords,
       rem: routeProgress.remainingCoords,
     };

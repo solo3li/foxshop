@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
+import { api } from '../../services/api';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -8,7 +9,7 @@ import { useTripStore } from '../../store/tripStore';
 import { useThemeStore } from '../../store/themeStore';
 import { useSoundStore } from '../../store/soundStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
-import { User, Moon, Sun, Volume2, Radio, LogOut, ChevronLeft, Bike, Shield, Camera, Edit3, Headphones, ArrowRight, ClipboardList, Wallet } from 'lucide-react-native';
+import { User, Moon, Sun, Volume2, Radio, LogOut, ChevronLeft, Bike, Shield, Camera, Edit3, Headphones, ArrowRight, ClipboardList, Wallet, Store, Route } from 'lucide-react-native';
 import { ShiftSlider } from '../../components/ShiftSlider';
 import { normalizeMediaUrl } from '../../utils/media';
 
@@ -18,6 +19,19 @@ export default function DriverSettingsScreen() {
   const { radarSoundEnabled, orderSoundEnabled, setRadarSoundEnabled, setOrderSoundEnabled } = useSoundStore();
   const { user, logout } = useAuthStore();
   const { analytics } = useTripStore();
+  const [settlementSummary, setSettlementSummary] = useState<{ stops_count: number; cash_in_hand: number; is_settling_custody?: boolean } | null>(null);
+
+  useEffect(() => {
+    api.get<any>('/api/v1/driver/settlement/route/').then((res) => {
+      if (res.data) {
+        setSettlementSummary({
+          stops_count: res.data.stops_count || 0,
+          cash_in_hand: Number(res.data.cash_in_hand || 0),
+          is_settling_custody: !!res.data.is_settling_custody,
+        });
+      }
+    }).catch(() => {});
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -219,6 +233,46 @@ export default function DriverSettingsScreen() {
           </View>
         </View>
 
+
+        {/* Section: Settlement Trips */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+            رحلات تصفية العهد
+          </Text>
+
+          <View style={[styles.cardGroup, Shadows.soft, { backgroundColor: colors.card }]}>
+            <TouchableOpacity
+              onPress={async () => {
+                if (settlementSummary && settlementSummary.stops_count > 0) {
+                  await api.post('/api/v1/driver/settlement/route/', {});
+                  router.replace('/(tabs)');
+                } else {
+                  Alert.alert('تصفية العهد', 'لا توجد عهد متاجر معلقة لديك حالياً ✅');
+                }
+              }}
+              style={styles.settingItem}
+            >
+              <ChevronLeft size={18} color={colors.textSecondary} />
+              <View style={styles.settingItemRight}>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.bold }]}>
+                    {settlementSummary?.is_settling_custody
+                      ? 'متابعة رحلة تصفية العهد النشطة'
+                      : 'بدء رحلة تصفية العهد للمتاجر'}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textSecondary, fontFamily: Fonts.regular }}>
+                    {settlementSummary && settlementSummary.stops_count > 0
+                      ? `${settlementSummary.stops_count} متاجر • ${settlementSummary.cash_in_hand.toFixed(0)} ج.م`
+                      : 'لا توجد عهد معلقة'}
+                  </Text>
+                </View>
+                <View style={[styles.iconCircle, { backgroundColor: '#FFF7ED' }]}>
+                  <Route size={18} color="#EA580C" />
+                </View>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
 
         {/* Section: Support */}
         <View style={styles.section}>

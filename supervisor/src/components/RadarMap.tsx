@@ -26,12 +26,44 @@ import L from 'leaflet';
 interface RadarMapProps {
   drivers: DriverRadarItem[];
   codCeiling: number;
+  focusDriverId?: string | null;
   onSelectDriverForDispatch?: (driver: DriverRadarItem) => void;
+}
+
+function decodePolyline(str: string): [number, number][] {
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+  const coordinates: [number, number][] = [];
+  while (index < str.length) {
+    let shift = 0;
+    let result = 0;
+    let b: number;
+    do {
+      b = str.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    const dlat = (result & 1) ? ~(result >> 1) : (result >> 1);
+    lat += dlat;
+    shift = 0;
+    result = 0;
+    do {
+      b = str.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    const dlng = (result & 1) ? ~(result >> 1) : (result >> 1);
+    lng += dlng;
+    coordinates.push([lat / 1e5, lng / 1e5]);
+  }
+  return coordinates;
 }
 
 export const RadarMap: React.FC<RadarMapProps> = ({
   drivers,
   codCeiling,
+  focusDriverId,
   onSelectDriverForDispatch,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -57,6 +89,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
   const googleTrafficLayerRef = useRef<any>(null);
 
   const [selectedDriver, setSelectedDriver] = useState<DriverRadarItem | null>(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [filterMode, setFilterMode] = useState<'all' | 'online' | 'busy' | 'over_debt'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -90,15 +123,22 @@ export const RadarMap: React.FC<RadarMapProps> = ({
     return true;
   });
 
-  // Keep selectedDriver in sync with updated data
+  // Keep selectedDriver in sync with updated data & focusDriverId
   useEffect(() => {
+    if (focusDriverId) {
+      const target = drivers.find((d) => d.id === focusDriverId);
+      if (target) {
+        setSelectedDriver(target);
+        return;
+      }
+    }
     if (selectedDriver) {
       const found = drivers.find((d) => d.id === selectedDriver.id);
       if (found) {
         setSelectedDriver(found);
       }
     }
-  }, [drivers]);
+  }, [drivers, focusDriverId]);
 
   // Clean up Leaflet
   const cleanupLeaflet = useCallback(() => {
@@ -233,9 +273,13 @@ export const RadarMap: React.FC<RadarMapProps> = ({
       let statusText = 'متصل ومستعد';
       let statusBadgeClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
 
-      if (driver.is_busy) {
+      if (driver.is_settling_custody) {
+        bgColor = '#ea580c'; // orange settling custody
+        statusText = 'في رحلة تصفية عهد';
+        statusBadgeClass = 'bg-orange-50 text-orange-700 border-orange-200';
+      } else if (driver.is_busy || driver.active_trip) {
         bgColor = '#f59e0b'; // amber busy
-        statusText = 'مشغول في مهمة';
+        statusText = 'في رحلة توصيل طلب';
         statusBadgeClass = 'bg-amber-50 text-amber-700 border-amber-200';
       } else if (!driver.is_online) {
         bgColor = '#64748b'; // slate offline
@@ -248,68 +292,72 @@ export const RadarMap: React.FC<RadarMapProps> = ({
         statusBadgeClass = 'bg-rose-50 text-rose-700 border-rose-200';
       }
 
-      const vehicleSvg =
-        driver.vehicle_type === 'CAR'
-          ? `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>`
-          : `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`;
+      const headingDeg = Math.round(driver.heading || 0);
+      const isMoving = Number(driver.speed || 0) > 0.5;
+      const gid = driver.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'drv';
+      const scooterSize = isSelected ? 42 : 36;
+      const arrowHead = isMoving
+        ? `<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="#D70F64" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
+        : '';
+      const riderSvg = `
+        <svg width="${scooterSize}" height="${scooterSize}" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform: rotate(${headingDeg}deg); transition: transform 0.35s ease; filter: drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
+          <defs>
+            <linearGradient id="beam_${gid}" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
+            <linearGradient id="body_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+            <linearGradient id="box_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>
+            <radialGradient id="helm_${gid}" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
+          </defs>
+          ${arrowHead}
+          <polygon points="20,9 13,1 27,1" fill="url(#beam_${gid})"/>
+          <ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>
+          <rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+          <rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+          <path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>
+          <rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#body_${gid})" stroke="#475569" stroke-width="0.7"/>
+          <rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#box_${gid})" stroke="#FFFFFF" stroke-width="0.9"/>
+          <line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>
+          <path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>
+          <path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="20" cy="17.5" r="4.6" fill="url(#helm_${gid})" stroke="#0F172A" stroke-width="0.7"/>
+          <path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.8" stroke-linecap="round"/>
+        </svg>
+      `;
 
       const iconHtml = `
-        <div style="position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer;">
+        <div style="position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer;">
+          <div style="position: relative; display: flex; align-items: center; justify-content: center;">
+            ${riderSvg}
+            ${
+              driver.is_over_limit
+                ? `<div style="position: absolute; top: -4px; right: -8px; background: #ef4444; color: #fff; font-size: 8px; font-weight: bold; padding: 0 4px; border-radius: 5px; border: 1px solid #fff;">سقف</div>`
+                : ''
+            }
+          </div>
           <div style="
-            width: ${isSelected ? '44px' : '36px'};
-            height: ${isSelected ? '44px' : '36px'};
-            border-radius: 50%;
-            background-color: ${bgColor};
-            border: ${isSelected ? '3px solid #D70F64' : '2.5px solid #ffffff'};
-            box-shadow: 0 4px 12px rgba(15,23,42,0.25);
+            margin-top: 1px;
+            background: rgba(15, 23, 42, 0.92);
+            color: #ffffff;
+            font-size: 9.5px;
+            font-weight: 800;
+            padding: 1px 6px;
+            border-radius: 999px;
+            border: 1.5px solid ${bgColor};
+            white-space: nowrap;
             display: flex;
             align-items: center;
-            justify-content: center;
-            color: #ffffff;
-            transition: all 0.2s ease;
-          ">
-            ${vehicleSvg}
-          </div>
-          ${
-            driver.is_over_limit
-              ? `<div style="
-                  position: absolute;
-                  top: -4px;
-                  right: -4px;
-                  background: #ef4444;
-                  color: #fff;
-                  font-size: 9px;
-                  font-weight: bold;
-                  padding: 1px 4px;
-                  border-radius: 6px;
-                  border: 1px solid #fff;
-                ">سقف</div>`
-              : ''
-          }
-          ${
-            isSelected
-              ? `<div style="
-                  position: absolute;
-                  bottom: -18px;
-                  background: #0f172a;
-                  color: #ffffff;
-                  font-size: 10px;
-                  font-weight: bold;
-                  padding: 1px 6px;
-                  border-radius: 6px;
-                  white-space: nowrap;
-                  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
-                ">${driver.name}</div>`
-              : ''
-          }
+            gap: 4px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.24);
+          "><span style="width: 6px; height: 6px; border-radius: 3px; background: ${bgColor}; display: inline-block;"></span>${!isMoving ? '<span style="font-size:8px;opacity:0.9;">⏸</span>' : ''}${driver.name}</div>
         </div>
       `;
 
       const customIcon = L.divIcon({
         className: 'custom-driver-pin',
         html: iconHtml,
-        iconSize: [isSelected ? 44 : 36, isSelected ? 44 : 36],
-        iconAnchor: [isSelected ? 22 : 18, isSelected ? 22 : 18],
+        iconSize: [96, 62],
+        iconAnchor: [48, 22],
         popupAnchor: [0, -22],
       });
 
@@ -469,6 +517,101 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
       // Fit trip bounds smoothly
       map.fitBounds(tripBounds, { padding: [80, 80], maxZoom: 15 });
+    } else if (selectedDriver && !selectedDriver.active_trip && selectedDriver.settlement_route?.stops?.length && tripMarkersLayer) {
+      const sRoute = selectedDriver.settlement_route;
+      const driverLat = selectedDriver.latitude || 30.0444;
+      const driverLng = selectedDriver.longitude || 31.2357;
+      const sBounds = L.latLngBounds([[driverLat, driverLng]]);
+
+      // Settled stops: slim green pins with NO route line touching them
+      (sRoute.settled_stops || []).forEach((st) => {
+        if (!st.latitude || !st.longitude) return;
+        const pos: [number, number] = [Number(st.latitude), Number(st.longitude)];
+        sBounds.extend(pos);
+        const doneIcon = L.divIcon({
+          className: 'custom-stop-marker',
+          html: `<div style="width:20px;height:26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">
+            <div style="width:16px;height:16px;border-radius:8px;background:#10B981;border:1px solid #fff;color:#fff;font-size:9px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.28);">✓</div>
+            <div style="width:1.5px;height:9px;background:#10B981;border-radius:1px;"></div>
+          </div>`,
+          iconSize: [20, 26],
+          iconAnchor: [10, 26],
+        });
+        const m = L.marker(pos, { icon: doneIcon }).bindPopup(
+          `<div dir="rtl" style="font-family:sans-serif;font-size:12px;"><strong style="color:#10B981;">✓ تمت التسوية: ${st.restaurant_name}</strong><br/>المبلغ: ${st.total_goods_amount} ج.م</div>`
+        );
+        tripMarkersLayer.addLayer(m);
+      });
+
+      sRoute.stops.forEach((st) => {
+        if (!st.latitude || !st.longitude) return;
+        const pos: [number, number] = [Number(st.latitude), Number(st.longitude)];
+        sBounds.extend(pos);
+        const stopIcon = L.divIcon({
+          className: 'custom-stop-marker',
+          html: `<div style="width:20px;height:26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">
+            <div style="width:16px;height:16px;border-radius:8px;background:#EA580C;border:1px solid #fff;color:#fff;font-size:9px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.28);">${st.stop_order}</div>
+            <div style="width:1.5px;height:9px;background:#EA580C;border-radius:1px;"></div>
+          </div>`,
+          iconSize: [20, 26],
+          iconAnchor: [10, 26],
+        });
+        const m = L.marker(pos, { icon: stopIcon }).bindPopup(
+          `<div dir="rtl" style="font-family:sans-serif;font-size:12px;"><strong>${st.stop_order}. ${st.restaurant_name}</strong><br/>العهدة: ${st.total_goods_amount} ج.م</div>`
+        );
+        tripMarkersLayer.addLayer(m);
+      });
+
+      const polyCoords: [number, number][] = sRoute.polyline
+        ? decodePolyline(sRoute.polyline)
+        : [
+            [driverLat, driverLng],
+            ...sRoute.stops
+              .filter((s) => s.latitude && s.longitude)
+              .map((s) => [Number(s.latitude), Number(s.longitude)] as [number, number]),
+          ];
+
+      if (polyCoords.length > 1) {
+        // Faint sky-blue dotted connector from driver current GPS to start of drawn route
+        const dLatDiff = Math.abs(driverLat - polyCoords[0][0]) + Math.abs(driverLng - polyCoords[0][1]);
+        if (dLatDiff > 0.00015) {
+          const lead = L.polyline([[driverLat, driverLng], polyCoords[0]], {
+            color: '#38BDF8',
+            weight: 3.5,
+            opacity: 0.65,
+            dashArray: '4, 8',
+          });
+          tripMarkersLayer.addLayer(lead);
+        }
+
+        const poly = L.polyline(polyCoords, { color: '#EA580C', weight: 4.5, opacity: 0.92 }).addTo(map);
+        leafletRouteRef.current = poly;
+        polyCoords.forEach((pt) => sBounds.extend(pt));
+
+        // Add directional chevron arrows along the OSRM settlement route
+        const count = polyCoords.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((polyCoords.length - 1) / 3)));
+        for (let k = 1; k <= count; k++) {
+          const idx = Math.min(polyCoords.length - 2, Math.max(0, Math.floor((k * (polyCoords.length - 1)) / (count + 1))));
+          const p1 = polyCoords[idx];
+          const p2 = polyCoords[idx + 1];
+          const dLat = p2[0] - p1[0];
+          const dLng = (p2[1] - p1[1]) * Math.cos(((p1[0] + p2[0]) / 2) * (Math.PI / 180));
+          if (dLat === 0 && dLng === 0) continue;
+          const deg = Math.round((Math.atan2(dLng, dLat) * 180) / Math.PI);
+          const arrowIcon = L.divIcon({
+            className: 'custom-stop-marker',
+            html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;pointer-events:none;transform:rotate(${deg}deg)"><svg width="16" height="16" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><circle cx="9" cy="9" r="7.5" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.6"/><path d="M5.8 10.6 L9 6.6 L12.2 10.6" fill="none" stroke="#EA580C" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`,
+            iconSize: [18, 18],
+            iconAnchor: [9, 9],
+          });
+          tripMarkersLayer.addLayer(
+            L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], { icon: arrowIcon, interactive: false, zIndexOffset: 200 })
+          );
+        }
+      }
+      if (sBounds.isValid()) {
+        map.fitBounds(sBounds, { padding: [70, 70], maxZoom: 15 });
+      }
     } else if (filteredDrivers.length > 0 && bounds.isValid() && !selectedDriver) {
       map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
     }
@@ -720,188 +863,224 @@ export const RadarMap: React.FC<RadarMapProps> = ({
           </div>
         </div>
 
-        {/* Live Trip Tracking HUD Overlay (When a Driver with Active Trip is Selected) */}
-        {selectedDriver && selectedDriver.active_trip && (
-          <div className="absolute top-20 right-4 z-[400] max-w-sm w-full bg-white/95 backdrop-blur-md p-4 rounded-2xl border border-slate-200 shadow-xl transition animate-in fade-in slide-in-from-top-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-primary-50 text-primary border border-primary-100 flex items-center justify-center">
-                  <Route className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-xs font-extrabold text-slate-900">
-                    تتبع الرحلة #{selectedDriver.active_trip.order_number}
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-medium">
-                    {selectedDriver.active_trip.status_display}
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedDriver(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Path Steps */}
-            <div className="space-y-2.5 text-xs">
-              {/* 1. Driver Location */}
-              <div className="flex items-start justify-between bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
-                  <div>
-                    <div className="font-bold text-slate-800">موقع الكابتن الحالي</div>
-                    <div className="text-[11px] text-slate-500">{selectedDriver.name}</div>
-                  </div>
-                </div>
-                <button
-                  onClick={() =>
-                    selectedDriver.latitude &&
-                    selectedDriver.longitude &&
-                    handleCenterOn(selectedDriver.latitude, selectedDriver.longitude, 16)
-                  }
-                  className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-700 hover:bg-slate-50"
-                >
-                  تركيز
-                </button>
-              </div>
-
-              {/* 2. Restaurant Pickup Location */}
-              <div className="flex items-start justify-between bg-emerald-50/60 p-2.5 rounded-xl border border-emerald-100">
-                <div className="flex items-center gap-2">
-                  <Store className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <div>
-                    <div className="font-bold text-emerald-900">
-                      {selectedDriver.active_trip.restaurant_name}
-                    </div>
-                    <div className="text-[11px] text-emerald-700">
-                      {selectedDriver.active_trip.restaurant_address || 'عنوان المتجر'}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  onClick={() =>
-                    selectedDriver.active_trip?.restaurant_latitude &&
-                    selectedDriver.active_trip?.restaurant_longitude &&
-                    handleCenterOn(
-                      selectedDriver.active_trip.restaurant_latitude,
-                      selectedDriver.active_trip.restaurant_longitude,
-                      16
-                    )
-                  }
-                  className="px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[10px] font-bold text-emerald-800 hover:bg-emerald-50"
-                >
-                  تركيز
-                </button>
-              </div>
-
-              {/* 3. Customer Destination Location */}
-              <div className="flex items-start justify-between bg-indigo-50/60 p-2.5 rounded-xl border border-indigo-100">
-                <div className="flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-indigo-600 shrink-0" />
-                  <div>
-                    <div className="font-bold text-indigo-900">
-                      {selectedDriver.active_trip.customer_name || 'العميل'}
-                    </div>
-                    <div className="text-[11px] text-indigo-700">
-                      {selectedDriver.active_trip.customer_address || 'عنوان التسليم'}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  onClick={() =>
-                    selectedDriver.active_trip?.customer_latitude &&
-                    selectedDriver.active_trip?.customer_longitude &&
-                    handleCenterOn(
-                      selectedDriver.active_trip.customer_latitude,
-                      selectedDriver.active_trip.customer_longitude,
-                      16
-                    )
-                  }
-                  className="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-bold text-indigo-800 hover:bg-indigo-50"
-                >
-                  تركيز
-                </button>
-              </div>
-            </div>
-
-            {/* Trip Action Footer */}
-            <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between">
-              <div className="text-[11px] text-slate-500">
-                المسافة: <strong className="text-slate-800">{selectedDriver.active_trip.distance_km || 0} كم</strong>
-              </div>
-              <button
-                onClick={handleFitEntireRoute}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition shadow-sm shadow-primary/20"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span>عرض كامل المسار</span>
-              </button>
-            </div>
-          </div>
+        {/* Floating Icon Button to open Side Drawer (like Driver App) */}
+        {selectedDriver && !isDrawerOpen && (
+          <button
+            onClick={() => setIsDrawerOpen(true)}
+            title="فتح تفاصيل الكابتن والمسار"
+            className={`absolute bottom-5 right-4 z-[420] flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-white text-xs font-extrabold shadow-xl transition hover:scale-105 cursor-pointer ${
+              selectedDriver.is_settling_custody || (selectedDriver.settlement_route && selectedDriver.settlement_route.stops.length > 0 && !selectedDriver.active_trip)
+                ? 'bg-orange-600 hover:bg-orange-700'
+                : selectedDriver.active_trip
+                ? 'bg-primary hover:bg-primary-dark'
+                : 'bg-slate-800 hover:bg-slate-900'
+            }`}
+          >
+            {selectedDriver.is_settling_custody || (selectedDriver.settlement_route && selectedDriver.settlement_route.stops.length > 0 && !selectedDriver.active_trip) ? (
+              <Store className="w-4 h-4" />
+            ) : selectedDriver.active_trip ? (
+              <Route className="w-4 h-4" />
+            ) : (
+              <Bike className="w-4 h-4" />
+            )}
+            <span>{selectedDriver.name}</span>
+          </button>
         )}
 
-        {/* Selected Idle Driver Quick Card */}
-        {selectedDriver && !selectedDriver.active_trip && (
-          <div className="absolute top-20 right-4 z-[400] max-w-sm w-full bg-white/95 backdrop-blur-md p-4 rounded-2xl border border-slate-200 shadow-xl transition animate-in fade-in">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-2">
-              <div className="flex items-center gap-2">
+        {/* Unified Side Drawer Slider for Selected Driver / Trip / Settlement Route */}
+        {selectedDriver && isDrawerOpen && (
+          <div className="absolute top-0 right-0 bottom-0 w-80 sm:w-96 max-w-[92%] z-[450] bg-white/98 backdrop-blur-md border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+            {/* Drawer Header */}
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/80">
+              <div className="flex items-center gap-2.5">
                 <div
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                    selectedDriver.is_online ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    selectedDriver.is_settling_custody
+                      ? 'bg-orange-100 text-orange-600'
+                      : selectedDriver.active_trip
+                      ? 'bg-primary-50 text-primary'
+                      : selectedDriver.is_online
+                      ? 'bg-emerald-50 text-emerald-600'
+                      : 'bg-slate-100 text-slate-500'
                   }`}
                 >
-                  {selectedDriver.vehicle_type === 'CAR' ? <Car className="w-4 h-4" /> : <Bike className="w-4 h-4" />}
+                  {selectedDriver.is_settling_custody ? (
+                    <Store className="w-4 h-4" />
+                  ) : selectedDriver.vehicle_type === 'CAR' ? (
+                    <Car className="w-4 h-4" />
+                  ) : (
+                    <Bike className="w-4 h-4" />
+                  )}
                 </div>
                 <div>
                   <div className="text-xs font-extrabold text-slate-900">{selectedDriver.name}</div>
-                  <div className="text-[10px] text-slate-500">
-                    {selectedDriver.is_online ? 'متصل ومتاح للطلب' : 'غير متصل حالياً'}
+                  <div className="text-[10px] font-bold text-slate-500">
+                    {selectedDriver.is_settling_custody
+                      ? 'في رحلة تصفية عهد'
+                      : selectedDriver.active_trip
+                      ? `توصيل طلب #${selectedDriver.active_trip.order_number}`
+                      : selectedDriver.is_online
+                      ? 'متصل ومتاح للطلب'
+                      : 'غير متصل حالياً'}
                   </div>
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedDriver(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-1.5 text-xs text-slate-600">
-              <div className="flex items-center justify-between">
-                <span>الهاتف:</span>
-                <a href={`tel:${selectedDriver.phone_number}`} className="font-bold text-sky-600 hover:underline">
-                  {selectedDriver.phone_number || '-'}
-                </a>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>المركبة:</span>
-                <span className="font-medium text-slate-800">
-                  {selectedDriver.vehicle_type_display} ({selectedDriver.license_plate})
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>الكاش بيده:</span>
-                <span
-                  className={`font-bold ${selectedDriver.is_over_limit ? 'text-rose-600' : 'text-emerald-600'}`}
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setIsDrawerOpen(false)}
+                  title="إخفاء الشريط الجانبي"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
                 >
-                  {selectedDriver.cash_in_hand} ج.م / سقف {codCeiling} ج.م
-                </span>
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
-            {onSelectDriverForDispatch && selectedDriver.is_online && (
+            {/* Drawer Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {/* Driver Info Summary */}
+              <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 space-y-1.5 text-xs text-slate-600">
+                <div className="flex items-center justify-between">
+                  <span>الهاتف:</span>
+                  <a href={`tel:${selectedDriver.phone_number}`} className="font-bold text-sky-600 hover:underline">
+                    {selectedDriver.phone_number || '-'}
+                  </a>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>المركبة:</span>
+                  <span className="font-medium text-slate-800">
+                    {selectedDriver.vehicle_type_display} ({selectedDriver.license_plate || '-'})
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>الكاش بيده:</span>
+                  <span className={`font-bold ${selectedDriver.is_over_limit ? 'text-rose-600' : 'text-emerald-600'}`}>
+                    {selectedDriver.cash_in_hand} ج.م / سقف {codCeiling} ج.م
+                  </span>
+                </div>
+                {selectedDriver.latitude && selectedDriver.longitude && (
+                  <button
+                    onClick={() => handleCenterOn(selectedDriver.latitude, selectedDriver.longitude, 16)}
+                    className="w-full mt-2 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    تركيز على موقع الكابتن
+                  </button>
+                )}
+              </div>
+
+              {/* Settlement Route Stops */}
+              {!selectedDriver.active_trip && selectedDriver.settlement_route && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-slate-900">
+                      محطات تصفية العهد ({selectedDriver.settlement_route.stops_count} متبقية)
+                    </span>
+                    <span className="text-[11px] font-bold text-orange-700">
+                      {selectedDriver.settlement_route.total_distance_km} كم • ~{selectedDriver.settlement_route.duration_mins} د
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    {(selectedDriver.settlement_route.settled_stops || []).map((st) => (
+                      <div key={`done-${st.restaurant_id}`} className="flex items-center justify-between bg-emerald-50/80 px-2.5 py-2 rounded-xl border border-emerald-200">
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center">✓</span>
+                          <span className="font-bold text-emerald-900">{st.restaurant_name}</span>
+                        </div>
+                        <span className="font-bold text-emerald-700">{st.total_goods_amount} ج.م (تمت)</span>
+                      </div>
+                    ))}
+                    {selectedDriver.settlement_route.stops.map((st) => (
+                      <div key={st.restaurant_id} className="flex items-center justify-between bg-orange-50/70 px-2.5 py-2 rounded-xl border border-orange-100">
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-orange-600 text-white text-[10px] font-black flex items-center justify-center">{st.stop_order}</span>
+                          <span className="font-bold text-slate-800">{st.restaurant_name}</span>
+                        </div>
+                        <span className="font-bold text-orange-700">{st.total_goods_amount} ج.م</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Active Order Trip Steps */}
+              {selectedDriver.active_trip && (
+                <div className="space-y-2.5 text-xs">
+                  <div className="text-xs font-extrabold text-slate-900">
+                    تفاصيل الرحلة ({selectedDriver.active_trip.status_display})
+                  </div>
+                  <div className="flex items-start justify-between bg-emerald-50/60 p-2.5 rounded-xl border border-emerald-100">
+                    <div className="flex items-center gap-2">
+                      <Store className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div>
+                        <div className="font-bold text-emerald-900">{selectedDriver.active_trip.restaurant_name}</div>
+                        <div className="text-[11px] text-emerald-700">{selectedDriver.active_trip.restaurant_address || 'عنوان المتجر'}</div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() =>
+                        selectedDriver.active_trip?.restaurant_latitude &&
+                        selectedDriver.active_trip?.restaurant_longitude &&
+                        handleCenterOn(selectedDriver.active_trip.restaurant_latitude, selectedDriver.active_trip.restaurant_longitude, 16)
+                      }
+                      className="px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[10px] font-bold text-emerald-800"
+                    >
+                      تركيز
+                    </button>
+                  </div>
+
+                  <div className="flex items-start justify-between bg-indigo-50/60 p-2.5 rounded-xl border border-indigo-100">
+                    <div className="flex items-center gap-2">
+                      <MapPin className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <div>
+                        <div className="font-bold text-indigo-900">{selectedDriver.active_trip.customer_name || 'العميل'}</div>
+                        <div className="text-[11px] text-indigo-700">{selectedDriver.active_trip.customer_address || 'عنوان التسليم'}</div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() =>
+                        selectedDriver.active_trip?.customer_latitude &&
+                        selectedDriver.active_trip?.customer_longitude &&
+                        handleCenterOn(selectedDriver.active_trip.customer_latitude, selectedDriver.active_trip.customer_longitude, 16)
+                      }
+                      className="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-bold text-indigo-800"
+                    >
+                      تركيز
+                    </button>
+                  </div>
+
+                  <button
+                    onClick={handleFitEntireRoute}
+                    className="w-full py-2 px-3 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>عرض كامل المسار ({selectedDriver.active_trip.distance_km || 0} كم)</span>
+                  </button>
+                </div>
+              )}
+
+              {onSelectDriverForDispatch && !selectedDriver.active_trip && selectedDriver.is_online && (
+                <button
+                  onClick={() => onSelectDriverForDispatch(selectedDriver)}
+                  className="w-full py-2 px-3 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>تكليف بطلب في لوحة التوزيع</span>
+                </button>
+              )}
+            </div>
+
+            {/* Drawer Footer: Unselect */}
+            <div className="p-3 border-t border-slate-100 bg-slate-50/60">
               <button
-                onClick={() => onSelectDriverForDispatch(selectedDriver)}
-                className="w-full mt-3 py-2 px-3 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm shadow-primary/20"
+                onClick={() => {
+                  setIsDrawerOpen(false);
+                  setSelectedDriver(null);
+                }}
+                className="w-full py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold text-slate-600"
               >
-                <Send className="w-3.5 h-3.5" />
-                <span>تكليف بطلب في لوحة التوزيع</span>
+                إلغاء تحديد الكابتن وعرض كل الأسطول
               </button>
-            )}
+            </div>
           </div>
         )}
 
@@ -984,9 +1163,17 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                     <div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs font-bold text-slate-900">{driver.name}</span>
-                        {driver.is_busy ? (
+                        {driver.is_settling_custody ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold">
+                            تصفية عهد
+                          </span>
+                        ) : driver.settlement_route && driver.settlement_route.stops_count > 0 && !driver.active_trip ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-50 text-orange-700 font-bold border border-orange-200">
+                            عليه عهدة
+                          </span>
+                        ) : driver.is_busy || driver.active_trip ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
-                            في رحلة
+                            توصيل طلب
                           </span>
                         ) : driver.is_online ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">

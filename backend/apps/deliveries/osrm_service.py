@@ -61,3 +61,37 @@ def get_driving_route(origin_lat, origin_lng, dest_lat, dest_lng, overview=False
         except Exception as e:
             logger.warning(f"OSRM route request failed ({base_url}): {e}")
     return None
+
+
+def get_multi_stop_route(waypoints):
+    """
+    Query OSRM for a single continuous driving route across multiple (lat, lng) waypoints.
+    Returns {'distance_km', 'duration_mins', 'polyline', 'success': True} or None.
+    """
+    if not waypoints or len(waypoints) < 2:
+        return None
+    configured_url = getattr(settings, 'OSRM_BACKEND_URL', '').rstrip('/')
+    base_urls = [u for u in [configured_url, PUBLIC_OSRM_URL] if u]
+    seen = set()
+    candidates = [u for u in base_urls if not (u in seen or seen.add(u))]
+    coords_str = ';'.join(f"{float(lng)},{float(lat)}" for lat, lng in waypoints)
+
+    for base_url in candidates:
+        endpoint = f"{base_url}/route/v1/driving/{coords_str}?overview=full&geometries=polyline"
+        timeout = 3.0 if 'osrm:' in base_url or 'localhost' in base_url else 6.0
+        try:
+            resp = requests.get(endpoint, timeout=timeout)
+            if resp.status_code == 200:
+                data = resp.json()
+                routes = data.get('routes', [])
+                if routes:
+                    route = routes[0]
+                    return {
+                        'distance_km': round(route['distance'] / 1000.0, 2),
+                        'duration_mins': max(1, round(route['duration'] / 60.0)),
+                        'polyline': route.get('geometry', ''),
+                        'success': True,
+                    }
+        except Exception as e:
+            logger.warning(f"OSRM multi-stop route failed ({base_url}): {e}")
+    return None

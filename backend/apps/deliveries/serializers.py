@@ -29,6 +29,7 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
     delivery_otp = serializers.CharField(read_only=True)
     pickup_photo_url = serializers.SerializerMethodField()
     pod_photo_url = serializers.SerializerMethodField()
+    pending_store_custody = serializers.SerializerMethodField()
     items = serializers.SerializerMethodField()
 
     class Meta:
@@ -37,9 +38,15 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             'id', 'order_number', 'status', 'status_display', 'distance_km', 'driver_earnings',
             'restaurant', 'customer', 'delivery_address',
             'customer_notes', 'total_amount', 'cash_to_collect', 'payment_method',
-            'delivery_otp', 'pickup_photo_url', 'pod_photo_url', 'items',
+            'delivery_otp', 'pickup_photo_url', 'pod_photo_url', 'pending_store_custody', 'items',
             'offered_at', 'accepted_at', 'picked_up_at', 'completed_at'
         ]
+
+    def get_pending_store_custody(self, obj):
+        if not obj.driver or not obj.order or not obj.order.restaurant:
+            return None
+        from .services import get_driver_store_pending_custody
+        return get_driver_store_pending_custody(obj.driver, obj.order.restaurant)
 
     def get_pickup_photo_url(self, obj):
         if not obj.pickup_photo:

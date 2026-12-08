@@ -41,6 +41,34 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
             return SupportTicketDetailSerializer
         return SupportTicketListSerializer
 
+    def _mark_ticket_messages_seen(self, ticket, viewer):
+        from django.utils import timezone
+        unread_qs = ticket.messages.filter(seen_at__isnull=True).exclude(sender=viewer)
+        if unread_qs.exists():
+            now = timezone.now()
+            unread_qs.update(seen_by=viewer, seen_at=now)
+            try:
+                from apps.notifications.services import publish_centrifugo_event
+                publish_centrifugo_event(
+                    f"support:ticket_{ticket.id}",
+                    "ticket_messages_seen",
+                    {'ticket_id': str(ticket.id), 'seen_by': viewer.get_full_name() or viewer.username},
+                )
+            except Exception:
+                pass
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        self._mark_ticket_messages_seen(instance, request.user)
+        serializer = self.get_serializer(instance)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=['post'], url_path='mark-read')
+    def mark_read(self, request, pk=None):
+        ticket = self.get_object()
+        self._mark_ticket_messages_seen(ticket, request.user)
+        return Response({'ok': True})
+
     @action(detail=True, methods=['post'], url_path='messages')
     def add_message(self, request, pk=None):
         ticket = self.get_object()

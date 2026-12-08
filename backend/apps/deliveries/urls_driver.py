@@ -9,7 +9,8 @@ from .views import (
 )
 from .views_settlement import (
     DriverPendingSettlementsView,
-    DriverVerifySettlementOTPView
+    DriverVerifySettlementOTPView,
+    DriverSettlementRouteView,
 )
 
 urlpatterns = [
@@ -26,6 +27,7 @@ urlpatterns = [
     # Shift Settlements
     path('settlement/pending/', DriverPendingSettlementsView.as_view(), name='driver-settlement-pending'),
     path('settlements/pending/', DriverPendingSettlementsView.as_view(), name='driver-settlements-pending'),
+    path('settlement/route/', DriverSettlementRouteView.as_view(), name='driver-settlement-route'),
     path('settlement/verify-otp/', DriverVerifySettlementOTPView.as_view(), name='driver-settlement-verify-otp'),
     path('settlements/verify-otp/', DriverVerifySettlementOTPView.as_view(), name='driver-settlements-verify-otp'),
 

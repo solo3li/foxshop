@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSupportStore, TicketMessage } from '../../store/supportStore';
+import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { useTheme } from '../../hooks/use-theme';
 import {
@@ -122,6 +123,9 @@ export default function CustomerTicketChatScreen() {
           created_at: data.created_at || new Date().toISOString(),
         };
         addIncomingMessage(id, incomingMsg);
+        if (data.sender_id && data.sender_id !== user?.id) {
+          api.post(`/api/v1/support/tickets/${id}/mark-read/`, {}).catch(() => {});
+        }
         setTimeout(() => {
           scrollViewRef.current?.scrollToEnd({ animated: true });
         }, 100);

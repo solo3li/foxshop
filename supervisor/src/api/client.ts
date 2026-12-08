@@ -526,6 +526,16 @@ class SupervisorApiClient {
     });
   }
 
+  async markSupportTicketRead(ticketId: string) {
+    return this.request<any>(`/api/v1/support/tickets/${ticketId}/mark-read/`, {
+      method: 'POST',
+    });
+  }
+
+  async getSettlementRoutes() {
+    return this.request<{ active_routes: any[]; recent_settlements: any[] }>('/api/v1/supervisor/settlement-routes/');
+  }
+
   async createTicketReturn(
     ticketId: string,
     payload: {

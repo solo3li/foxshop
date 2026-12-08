@@ -116,6 +116,35 @@ class DriverVerifySettlementOTPView(APIView):
                 description=f"عمولة المنصة عن تسوية كاش شفت مع الكابتن {request.user.username} - متجر {settlement.restaurant.name}"
             )
 
+        all_settled = not Order.objects.filter(
+            delivery_trip__driver=request.user,
+            status=Order.Status.DELIVERED,
+            payment_method=Order.PaymentMethod.COD,
+            is_settled_with_merchant=False,
+        ).exists()
+        close_shift = bool(request.data.get('close_shift_when_done'))
+        if all_settled:
+            update_fields = []
+            if profile.is_settling_custody:
+                profile.is_settling_custody = False
+                update_fields.append('is_settling_custody')
+            if close_shift and profile.is_online:
+                profile.is_online = False
+                update_fields.append('is_online')
+            if update_fields:
+                profile.save(update_fields=update_fields)
+
+        publish_centrifugo_event(
+            channel="supervisor:operations",
+            event_type="SETTLEMENT_ROUTE_UPDATED",
+            data={
+                'driver_id': str(request.user.id),
+                'is_settling_custody': bool(profile.is_settling_custody),
+                'all_settled': all_settled,
+                'remaining_cash_in_hand': float(profile.cash_in_hand),
+            },
+        )
+
         # Real-time WebSocket notifications to both parties
         publish_centrifugo_event(
             channel=f"orders:merchant_{settlement.restaurant.owner_id}",
@@ -144,8 +173,80 @@ class DriverVerifySettlementOTPView(APIView):
         return Response({
             'message': 'تم التحقق بنجاح وإتمام تسوية الشفت النقدية',
             'settlement': ShiftSettlementSerializer(settlement).data,
-            'remaining_cash_in_hand': float(profile.cash_in_hand)
+            'remaining_cash_in_hand': float(profile.cash_in_hand),
+            'all_settled': all_settled,
+            'is_online': bool(profile.is_online),
         }, status=status.HTTP_200_OK)
+
+
+class DriverSettlementRouteView(APIView):
+    """
+    GET / POST /api/v1/driver/settlement/route/
+    Builds a single multi-stop nearest-neighbor route connecting all stores
+    where the driver currently owes unsettled COD cash, so the driver can settle
+    all custodies in one continuous trip and close their shift.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _build_route(self, request, pause_offers=False):
+        from .services import build_driver_settlement_route
+
+        profile, _ = DriverProfile.objects.get_or_create(user=request.user)
+        platform_setting = PlatformSetting.get_settings()
+        cod_ceiling = float(getattr(platform_setting, 'driver_cod_max_ceiling', 1000.00))
+        cash_in_hand = float(profile.cash_in_hand or 0.0)
+
+        raw_lat = request.query_params.get('lat') or request.data.get('lat')
+        raw_lng = request.query_params.get('lng') or request.data.get('lng')
+        cur_lat = float(raw_lat) if raw_lat else None
+        cur_lng = float(raw_lng) if raw_lng else None
+
+        route_data = build_driver_settlement_route(
+            request.user,
+            profile,
+            cur_lat=cur_lat,
+            cur_lng=cur_lng,
+            include_polyline=True,
+        )
+
+        if pause_offers:
+            profile.is_online = False
+            profile.is_settling_custody = route_data['stops_count'] > 0
+            profile.save(update_fields=['is_online', 'is_settling_custody'])
+            publish_centrifugo_event(
+                channel="supervisor:operations",
+                event_type="SETTLEMENT_ROUTE_UPDATED",
+                data={
+                    'driver_id': str(request.user.id),
+                    'is_settling_custody': profile.is_settling_custody,
+                    'stops_count': route_data['stops_count'],
+                },
+            )
+
+        return Response({
+            **route_data,
+            'cash_in_hand': cash_in_hand,
+            'cod_max_ceiling': cod_ceiling,
+            'ceiling_reached': cash_in_hand >= cod_ceiling and cod_ceiling > 0,
+            'is_online': bool(profile.is_online),
+            'is_settling_custody': bool(profile.is_settling_custody),
+        })
+
+    def get(self, request):
+        return self._build_route(request, pause_offers=False)
+
+    def post(self, request):
+        if str(request.data.get('action', '')).lower() == 'stop':
+            profile, _ = DriverProfile.objects.get_or_create(user=request.user)
+            profile.is_settling_custody = False
+            profile.save(update_fields=['is_settling_custody'])
+            publish_centrifugo_event(
+                channel="supervisor:operations",
+                event_type="SETTLEMENT_ROUTE_UPDATED",
+                data={'driver_id': str(request.user.id), 'is_settling_custody': False},
+            )
+            return Response({'is_settling_custody': False})
+        return self._build_route(request, pause_offers=True)
 
 
 class MerchantSettlementsListView(APIView):

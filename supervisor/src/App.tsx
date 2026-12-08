@@ -23,6 +23,7 @@ import {
   BarChart3,
   Shield,
   Headphones,
+  Route,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -45,9 +46,10 @@ import { AuditLogViewer } from './components/AuditLogViewer';
 import { PendingApprovals } from './components/PendingApprovals';
 import { OpsAnalytics } from './components/OpsAnalytics';
 import { SupportDesk } from './components/SupportDesk';
+import { SettlementRoutesPanel } from './components/SettlementRoutesPanel';
 import { centrifugo } from './api/centrifugo';
 
-type TabId = 'radar' | 'dispatch' | 'cash' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'dispatch' | 'cash' | 'settlements' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 export function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(api.getCurrentUser());
@@ -67,6 +69,8 @@ export function App() {
   const [rosterFilter, setRosterFilter] = useState('all');
   const [rosterSearch, setRosterSearch] = useState('');
   const [openSupportTicketsCount, setOpenSupportTicketsCount] = useState(0);
+  const [focusRadarDriverId, setFocusRadarDriverId] = useState<string | null>(null);
+  const [settlementRefreshTrigger, setSettlementRefreshTrigger] = useState(0);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
@@ -140,6 +144,7 @@ export function App() {
 
     const unsubscribeOps = centrifugo.subscribe('supervisor:operations', () => {
       loadFleetData();
+      setSettlementRefreshTrigger((n) => n + 1);
     });
 
     const unsubscribeRadar = centrifugo.subscribe('supervisor:radar', (msg: any) => {
@@ -148,7 +153,13 @@ export function App() {
       setDrivers((prev) =>
         prev.map((d) =>
           d.id === String(payload.driver_id)
-            ? { ...d, latitude: Number(payload.latitude), longitude: Number(payload.longitude) }
+            ? {
+                ...d,
+                latitude: Number(payload.latitude),
+                longitude: Number(payload.longitude),
+                heading: payload.heading != null ? Number(payload.heading) : d.heading,
+                speed: payload.speed != null ? Number(payload.speed) : d.speed,
+              }
             : d
         )
       );
@@ -256,6 +267,11 @@ export function App() {
       icon: DollarSign,
       badge: totalCashActionsCount > 0 ? totalCashActionsCount : undefined,
       badgeColor: totalCashActionsCount > 0 ? 'bg-rose-500 text-white' : undefined,
+    },
+    {
+      id: 'settlements',
+      label: 'تصفية العهد',
+      icon: Route,
     },
     {
       id: 'drivers',
@@ -522,6 +538,7 @@ export function App() {
                 {activeTab === 'radar' && 'متابعة الأسطول والمسارات الحية على الخريطة'}
                 {activeTab === 'dispatch' && 'تعيين وتوزيع الطلبات على الكباتن يدوياً وآلياً'}
                 {activeTab === 'cash' && 'مراقبة ومعالجة الكاش والتسويات المباشرة'}
+                {activeTab === 'settlements' && 'تتبع رحلات تصفية العهد للمتاجر لحظياً'}
                 {activeTab === 'drivers' && 'مراجعة وتفعيل حسابات الكباتن الجدد'}
                 {activeTab === 'support' && 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار'}
                 {activeTab === 'approvals' && 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف'}
@@ -556,7 +573,17 @@ export function App() {
             <RadarMap
               drivers={radarDrivers}
               codCeiling={codCeiling}
+              focusDriverId={focusRadarDriverId}
               onSelectDriverForDispatch={() => setActiveTab('dispatch')}
+            />
+          )}
+          {activeTab === 'settlements' && (
+            <SettlementRoutesPanel
+              refreshTrigger={settlementRefreshTrigger}
+              onTrackDriverOnRadar={(driverId) => {
+                setFocusRadarDriverId(driverId);
+                setActiveTab('radar');
+              }}
             />
           )}
           {activeTab === 'dispatch' && (
