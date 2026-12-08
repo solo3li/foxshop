@@ -50,3 +50,13 @@ urlpatterns = [
     path('ops/analytics/', SupervisorOpsAnalyticsView.as_view(), name='ops-analytics-kpis'),
     path('ops/zones/', SupervisorDeliveryZonesView.as_view(), name='ops-delivery-zones'),
 ]
+
+from apps.orders.views_returns import (
+    SupervisorReturnsListView,
+    SupervisorAssignReturnDriverView,
+)
+
+urlpatterns += [
+    path('returns/', SupervisorReturnsListView.as_view(), name='supervisor-returns-list'),
+    path('returns/<uuid:return_id>/assign-driver/', SupervisorAssignReturnDriverView.as_view(), name='supervisor-return-assign-driver'),
+]

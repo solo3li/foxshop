@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
+import { appendMediaToFormData, PickedMedia } from '../utils/mediaPicker';
 import { useShiftStore } from './shiftStore';
 
 export interface TripItem {
@@ -110,8 +111,8 @@ interface TripState {
   fetchAnalytics: () => Promise<void>;
   acceptTrip: (tripId: string) => Promise<boolean>;
   rejectTrip: (tripId: string) => Promise<boolean>;
-  pickupTrip: (tripId: string) => Promise<boolean>;
-  verifyOtpAndComplete: (tripId: string, otp: string) => Promise<{ success: boolean; error?: string }>;
+  pickupTrip: (tripId: string, photo: PickedMedia) => Promise<{ success: boolean; error?: string }>;
+  verifyOtpAndComplete: (tripId: string, otp: string, photo: PickedMedia) => Promise<{ success: boolean; error?: string }>;
   completeContactless: (tripId: string, note?: string) => Promise<{ success: boolean; error?: string }>;
 }
 
@@ -216,24 +217,29 @@ export const useTripStore = create<TripState>((set, get) => ({
     return !res.error;
   },
 
-  pickupTrip: async (tripId: string) => {
+  pickupTrip: async (tripId: string, photo: PickedMedia) => {
     set({ isActionLoading: true });
-    const res = await api.post(`/api/v1/driver/trips/${tripId}/pickup/`);
+    const formData = new FormData();
+    await appendMediaToFormData(formData, 'pickup_photo', photo);
+    const res = await api.post(`/api/v1/driver/trips/${tripId}/pickup/`, formData);
     if (res.data?.trip) {
       set({
         activeTrip: res.data.trip,
         isActionLoading: false,
       });
       get().fetchRoute(tripId);
-      return true;
+      return { success: true };
     }
     set({ isActionLoading: false });
-    return false;
+    return { success: false, error: res.error || 'تعذر تأكيد استلام الطلب بالصورة' };
   },
 
-  verifyOtpAndComplete: async (tripId: string, otp: string) => {
+  verifyOtpAndComplete: async (tripId: string, otp: string, photo: PickedMedia) => {
     set({ isActionLoading: true });
-    const res = await api.post(`/api/v1/driver/trips/${tripId}/verify-otp/`, { otp });
+    const formData = new FormData();
+    formData.append('otp', otp.trim());
+    await appendMediaToFormData(formData, 'pod_photo', photo);
+    const res = await api.post(`/api/v1/driver/trips/${tripId}/verify-otp/`, formData);
     if (res.data?.trip) {
       set({
         activeTrip: null,
@@ -245,7 +251,7 @@ export const useTripStore = create<TripState>((set, get) => ({
       return { success: true };
     }
     set({ isActionLoading: false });
-    return { success: false, error: res.error || 'رمز التحقق غير صحيح' };
+    return { success: false, error: res.error || 'رمز التحقق أو الصورة غير صالحة' };
   },
 
   completeContactless: async (tripId: string, note?: string) => {

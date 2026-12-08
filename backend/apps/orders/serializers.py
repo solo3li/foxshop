@@ -2,7 +2,7 @@ from rest_framework import serializers
 from decimal import Decimal
 from django.db import transaction
 from core.image_utils import build_imgproxy_url
-from .models import Order, OrderItem, OrderItemModifier, OrderStatusHistory
+from .models import Order, OrderItem, OrderItemModifier, OrderStatusHistory, OrderReturn
 from apps.restaurants.models import Restaurant
 from apps.accounts.models import Address
 from apps.menus.models import MenuItem, Modifier
@@ -41,6 +41,77 @@ class OrderStatusHistorySerializer(serializers.ModelSerializer):
         fields = ['id', 'status', 'note', 'created_at']
 
 
+class OrderReturnSerializer(serializers.ModelSerializer):
+    order_number = serializers.CharField(source='order.order_number', read_only=True)
+    restaurant_name = serializers.CharField(source='restaurant.name', read_only=True)
+    restaurant_address = serializers.CharField(source='restaurant.address_text', read_only=True, default='')
+    customer_name = serializers.SerializerMethodField()
+    customer_phone = serializers.CharField(source='customer.phone_number', read_only=True, default='')
+    driver_name = serializers.SerializerMethodField()
+    driver_phone = serializers.CharField(source='driver.phone_number', read_only=True, default='')
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    return_type_display = serializers.CharField(source='get_return_type_display', read_only=True)
+    liability_display = serializers.CharField(source='get_liability_display', read_only=True)
+    return_pickup_otp = serializers.SerializerMethodField()
+    return_store_otp = serializers.SerializerMethodField()
+    pickup_photo_url = serializers.SerializerMethodField()
+    store_dropoff_photo_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OrderReturn
+        fields = [
+            'id', 'order', 'order_number', 'ticket',
+            'restaurant', 'restaurant_name', 'restaurant_address',
+            'customer', 'customer_name', 'customer_phone',
+            'driver', 'driver_name', 'driver_phone',
+            'return_type', 'return_type_display',
+            'liability', 'liability_display',
+            'status', 'status_display',
+            'refund_amount', 'reason',
+            'return_pickup_otp', 'return_store_otp',
+            'pickup_photo_url', 'store_dropoff_photo_url',
+            'is_refund_executed', 'approved_at', 'picked_up_at', 'completed_at', 'created_at',
+        ]
+
+    def get_customer_name(self, obj):
+        return obj.customer.get_full_name() or obj.customer.username if obj.customer else ''
+
+    def get_driver_name(self, obj):
+        return obj.driver.get_full_name() or obj.driver.username if obj.driver else None
+
+    def get_return_pickup_otp(self, obj):
+        req = self.context.get('request')
+        user = getattr(req, 'user', None)
+        if not user or not user.is_authenticated:
+            return None
+        is_staff = user.is_superuser or user.is_staff or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR', 'OPS_MANAGER']
+        if is_staff or obj.driver_id == user.id:
+            return obj.return_pickup_otp
+        return None
+
+    def get_return_store_otp(self, obj):
+        req = self.context.get('request')
+        user = getattr(req, 'user', None)
+        if not user or not user.is_authenticated:
+            return None
+        is_staff = user.is_superuser or user.is_staff or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR', 'OPS_MANAGER']
+        if is_staff or (obj.restaurant and obj.restaurant.owner_id == user.id):
+            return obj.return_store_otp
+        return None
+
+    def get_pickup_photo_url(self, obj):
+        if not obj.pickup_photo:
+            return None
+        from apps.support.services import build_support_attachment_url
+        return build_support_attachment_url(obj.pickup_photo, request=self.context.get('request'))
+
+    def get_store_dropoff_photo_url(self, obj):
+        if not obj.store_dropoff_photo:
+            return None
+        from apps.support.services import build_support_attachment_url
+        return build_support_attachment_url(obj.store_dropoff_photo, request=self.context.get('request'))
+
+
 class OrderDetailSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     status_history = OrderStatusHistorySerializer(many=True, read_only=True)
@@ -56,6 +127,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     customer_name = serializers.SerializerMethodField()
     customer_phone = serializers.CharField(source='customer.phone_number', read_only=True, default='')
     delivery_info = serializers.SerializerMethodField()
+    active_return = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -68,9 +140,15 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'discount_amount', 'coupon_code', 'coupon_funded_by', 'preauth_hold_amount', 'total_amount',
             'is_weight_confirmed', 'is_settled_with_merchant',
             'prep_time_minutes', 'customer_notes', 'delivery_address_snapshot',
-            'customer_name', 'customer_phone', 'delivery_info',
+            'customer_name', 'customer_phone', 'delivery_info', 'active_return',
             'items', 'status_history', 'created_at'
         ]
+
+    def get_active_return(self, obj):
+        ret = obj.returns.first()
+        if not ret:
+            return None
+        return OrderReturnSerializer(ret, context=self.context).data
 
     def get_customer_name(self, obj):
         if obj.customer:

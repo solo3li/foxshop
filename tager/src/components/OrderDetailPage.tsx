@@ -237,6 +237,40 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
         </div>
       </div>
 
+      {/* Active Return & Store OTP Banner */}
+      {order.active_return && (
+        <div className="bg-orange-50 border border-orange-200 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-4 shadow-xs">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full bg-orange-600 text-white text-[11px] font-black">
+                {order.active_return.return_type_display || 'طلب إرجاع'}
+              </span>
+              <span className="text-xs font-black text-orange-900">
+                {order.active_return.status_display} • مبلغ الاسترداد: {order.active_return.refund_amount} {order.currency || 'ج.م'}
+              </span>
+            </div>
+            {order.active_return.driver_name && (
+              <p className="text-xs text-orange-800 font-bold">
+                كابتن المرتجع: {order.active_return.driver_name} {order.active_return.driver_phone ? `(${order.active_return.driver_phone})` : ''}
+              </p>
+            )}
+            {order.active_return.reason && (
+              <p className="text-[11px] text-orange-700">السبب: {order.active_return.reason}</p>
+            )}
+          </div>
+
+          {order.active_return.return_store_otp && order.active_return.return_type === 'PHYSICAL_RETURN' && (
+            <div className="bg-white border-2 border-orange-400 rounded-xl px-4 py-2 text-center shadow-xs">
+              <p className="text-[11px] font-bold text-slate-600">رمز استلام المرتجع من الكابتن (OTP)</p>
+              <p className="text-2xl font-black tracking-[0.25em] text-orange-600 font-mono mt-0.5">
+                {order.active_return.return_store_otp}
+              </p>
+              <p className="text-[10px] text-slate-400">أعطه للكابتن فقط عند تسليمك المرتجع</p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Interactive Status Transition Actions (If active) */}
       {order.status !== 'DELIVERED' && order.status !== 'CANCELLED' && (
         <div className="bg-gradient-to-r from-slate-900 to-slate-800 p-4 rounded-2xl text-white flex flex-wrap items-center justify-between gap-3 shadow-md">

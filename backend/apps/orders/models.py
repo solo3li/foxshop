@@ -166,3 +166,173 @@ class OrderStatusHistory(models.Model):
 
     def __str__(self):
         return f"{self.order.order_number} -> {self.status} at {self.created_at}"
+
+
+class OrderReturn(models.Model):
+    class ReturnType(models.TextChoices):
+        REFUND_ONLY = 'REFUND_ONLY', 'استرداد مالي بدون إرجاع بضاعة'
+        PHYSICAL_RETURN = 'PHYSICAL_RETURN', 'إرجاع فعلي عبر كابتن'
+
+    class Liability(models.TextChoices):
+        MERCHANT = 'MERCHANT', 'على حساب المتجر'
+        DRIVER = 'DRIVER', 'على حساب الكابتن'
+        PLATFORM = 'PLATFORM', 'على حساب المنصة'
+
+    class Status(models.TextChoices):
+        PENDING_APPROVAL = 'PENDING_APPROVAL', 'بانتظار اعتماد المشرف'
+        APPROVED = 'APPROVED', 'معتمد - بانتظار تعيين كابتن'
+        ASSIGNED = 'ASSIGNED', 'تم تعيين كابتن للاستلام'
+        PICKED_UP_FROM_CUSTOMER = 'PICKED_UP_FROM_CUSTOMER', 'تم تسليم المرتجع للكابتن'
+        RETURNED_TO_STORE = 'RETURNED_TO_STORE', 'تم تسليم المرتجع للمتجر'
+        COMPLETED = 'COMPLETED', 'مكتمل وتم رد المبلغ'
+        REJECTED = 'REJECTED', 'مرفوض'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='returns')
+    ticket = models.ForeignKey(
+        'support.SupportTicket',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='return_requests',
+    )
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='order_returns',
+    )
+    restaurant = models.ForeignKey(
+        Restaurant,
+        on_delete=models.CASCADE,
+        related_name='order_returns',
+    )
+    driver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='assigned_returns',
+    )
+    return_type = models.CharField(
+        max_length=25,
+        choices=ReturnType.choices,
+        default=ReturnType.REFUND_ONLY,
+    )
+    liability = models.CharField(
+        max_length=20,
+        choices=Liability.choices,
+        default=Liability.PLATFORM,
+    )
+    status = models.CharField(
+        max_length=30,
+        choices=Status.choices,
+        default=Status.PENDING_APPROVAL,
+    )
+    refund_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    reason = models.TextField(blank=True)
+
+    # OTP shown to the Driver; Customer enters it in Customer App to confirm handover
+    return_pickup_otp = models.CharField(max_length=6, blank=True)
+    # OTP shown to the Merchant; Driver enters it when returning items to the store
+    return_store_otp = models.CharField(max_length=6, blank=True)
+
+    pickup_photo = models.ImageField(upload_to='orders/return_pickups/', null=True, blank=True)
+    store_dropoff_photo = models.ImageField(upload_to='orders/return_dropoffs/', null=True, blank=True)
+
+    is_refund_executed = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='created_returns',
+    )
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='approved_returns',
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    picked_up_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def save(self, *args, **kwargs):
+        import random
+        from core.image_utils import compress_model_images
+        if not self.return_pickup_otp:
+            self.return_pickup_otp = str(random.randint(1000, 9999))
+        if not self.return_store_otp:
+            self.return_store_otp = str(random.randint(1000, 9999))
+        compress_model_images(self, [('pickup_photo', (1000, 1000), 75), ('store_dropoff_photo', (1000, 1000), 75)])
+        super().save(*args, **kwargs)
+
+    def execute_refund(self):
+        """
+        Idempotently credit refund_amount to customer's Wallet and deduct from liable party.
+        Must be called inside transaction.atomic().
+        """
+        from decimal import Decimal
+        from django.utils import timezone
+        from apps.payments.models import Wallet, Transaction
+
+        if self.is_refund_executed:
+            return False
+
+        amt = Decimal(str(self.refund_amount or '0.00'))
+        if amt <= Decimal('0.00'):
+            self.is_refund_executed = True
+            self.save(update_fields=['is_refund_executed'])
+            return True
+
+        currency = getattr(self.order, 'currency', None) or 'EGP'
+        cust_wallet, _ = Wallet.objects.select_for_update().get_or_create(
+            user=self.customer,
+            defaults={'currency': currency, 'balance': Decimal('0.00')},
+        )
+        cust_wallet.balance = Decimal(str(cust_wallet.balance)) + amt
+        cust_wallet.save(update_fields=['balance', 'updated_at'])
+        Transaction.objects.create(
+            wallet=cust_wallet,
+            amount=amt,
+            transaction_type=Transaction.Types.REFUND,
+            reference_id=f"RET-{str(self.id)[:8].upper()}",
+            description=f"استرداد مرتجع للطلب #{self.order.order_number}",
+        )
+
+        # Deduct from liable party if MERCHANT or DRIVER
+        liable_user = None
+        if self.liability == self.Liability.MERCHANT and self.restaurant and self.restaurant.owner_id:
+            liable_user = self.restaurant.owner
+        elif self.liability == self.Liability.DRIVER:
+            liable_user = self.driver or (getattr(getattr(self.order, 'delivery_trip', None), 'driver', None))
+
+        if liable_user is not None:
+            liable_wallet, _ = Wallet.objects.select_for_update().get_or_create(
+                user=liable_user,
+                defaults={'currency': currency, 'balance': Decimal('0.00')},
+            )
+            liable_wallet.balance = Decimal(str(liable_wallet.balance)) - amt
+            liable_wallet.save(update_fields=['balance', 'updated_at'])
+            Transaction.objects.create(
+                wallet=liable_wallet,
+                amount=-amt,
+                transaction_type=Transaction.Types.PAYOUT,
+                reference_id=f"RETLIAB-{str(self.id)[:8].upper()}",
+                description=f"خصم تسوية مرتجع الطلب #{self.order.order_number}",
+            )
+
+        self.is_refund_executed = True
+        if not self.completed_at:
+            self.completed_at = timezone.now()
+        self.save(update_fields=['is_refund_executed', 'completed_at'])
+        return True
+
+    def __str__(self):
+        return f"Return {self.order.order_number} ({self.get_status_display()})"

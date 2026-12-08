@@ -106,6 +106,20 @@ export interface Order {
   prep_time_minutes?: number;
   created_at: string;
   items: OrderItem[];
+  active_return?: {
+    id: string;
+    return_type: 'REFUND_ONLY' | 'PHYSICAL_RETURN';
+    return_type_display?: string;
+    status: string;
+    status_display: string;
+    refund_amount: string;
+    reason?: string;
+    driver_name?: string | null;
+    driver_phone?: string | null;
+    return_store_otp?: string | null;
+    pickup_photo_url?: string | null;
+    store_dropoff_photo_url?: string | null;
+  } | null;
 }
 
 export interface MenuItem {

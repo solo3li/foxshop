@@ -11,6 +11,7 @@ import polyline from '@mapbox/polyline';
 import { DriverMap, computeRouteProgress } from '../../components/DriverMap';
 import { TripOfferModal } from '../../components/TripOfferModal';
 import { ActiveTripCard } from '../../components/ActiveTripCard';
+import { ActiveReturnBanner } from '../../components/ActiveReturnBanner';
 import { DriverBellSvg } from '../../components/DriverNavIcons';
 import { driverNotificationService } from '../../services/notificationService';
 import { centrifugo } from '../../services/centrifugo';
@@ -556,6 +557,8 @@ export default function DriverHomeScreen() {
             <Package size={22} color="#FFFFFF" />
           </TouchableOpacity>
         )}
+
+        <ActiveReturnBanner />
       </View>
 
       {/* Side Drawer Modal for Active Trip Details */}

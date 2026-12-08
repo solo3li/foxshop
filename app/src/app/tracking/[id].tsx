@@ -11,6 +11,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  TextInput,
 } from 'react-native';
 import polyline from '@mapbox/polyline';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -36,6 +37,9 @@ export default function OrderLiveTrackingScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [returnOtp, setReturnOtp] = useState('');
+  const [returnOtpError, setReturnOtpError] = useState<string | null>(null);
+  const [isConfirmingReturn, setIsConfirmingReturn] = useState(false);
 
   // Real-time live driver coordinates
   const [liveDriverLoc, setLiveDriverLoc] = useState<{
@@ -127,6 +131,27 @@ export default function OrderLiveTrackingScreen() {
     }
     const clean = phoneNumber.replace(/[^0-9]/g, '');
     Linking.openURL(`https://wa.me/${clean}?text=مرحباً، بخصوص الطلب رقم #${order?.order_number}`);
+  };
+
+  const handleConfirmReturnHandover = async () => {
+    if (!order?.active_return) return;
+    const code = returnOtp.trim();
+    if (code.length < 4) {
+      setReturnOtpError('يرجى إدخال رمز تأكيد المرتجع (4 أرقام) الظاهر لدى الكابتن');
+      return;
+    }
+    setIsConfirmingReturn(true);
+    setReturnOtpError(null);
+    const res = await orderService.confirmReturnHandover(order.active_return.id, code);
+    setIsConfirmingReturn(false);
+    if (res.data) {
+      setReturnOtp('');
+      await fetchOrder();
+      if (Platform.OS === 'web') window.alert(res.data.message || 'تم تأكيد تسليم المرتجع للكابتن بنجاح');
+      else Alert.alert('تم التأكيد', res.data.message || 'تم تأكيد تسليم المرتجع للكابتن بنجاح');
+    } else {
+      setReturnOtpError(res.error || 'رمز التحقق غير صحيح');
+    }
   };
 
   const isDelivered = order?.status === 'DELIVERED';
@@ -329,6 +354,81 @@ export default function OrderLiveTrackingScreen() {
                         <Text style={[styles.otpSubtitle, { color: theme.textSecondary }]}>أعطه للكابتن فقط عند وصول الوجبة إليك</Text>
                       </View>
                       <ShieldCheck size={20} color={theme.primary} />
+                    </View>
+                  </View>
+                </>
+              )}
+
+              {/* Active Return & Customer Handover OTP */}
+              {order.active_return && (
+                <>
+                  <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
+                  <View style={styles.drawerSection}>
+                    <View style={{ backgroundColor: theme.surfaceSecondary, borderRadius: 12, padding: 12, gap: 8 }}>
+                      <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 13, fontWeight: '800', color: theme.text }}>
+                          طلب إرجاع / استرداد ({order.active_return.refund_amount} ج.م)
+                        </Text>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: theme.primary }}>
+                          {order.active_return.status_display}
+                        </Text>
+                      </View>
+                      {order.active_return.status === 'ASSIGNED' && (
+                        <View style={{ gap: 8, marginTop: 4 }}>
+                          <Text style={{ fontSize: 12, color: theme.textSecondary, textAlign: 'right' }}>
+                            عند وصول الكابتن ({order.active_return.driver_name || 'المندوب'}) لاستلام المرتجع، اطلب منه رمز التأكيد (4 أرقام) وأدخله هنا:
+                          </Text>
+                          <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
+                            <TextInput
+                              value={returnOtp}
+                              onChangeText={(t) => {
+                                setReturnOtp(t);
+                                setReturnOtpError(null);
+                              }}
+                              placeholder="----"
+                              placeholderTextColor={theme.textSecondary}
+                              keyboardType="number-pad"
+                              maxLength={4}
+                              style={{
+                                width: 105,
+                                height: 42,
+                                borderRadius: 10,
+                                borderWidth: 1,
+                                borderColor: returnOtpError ? '#EF4444' : theme.border,
+                                backgroundColor: theme.surface,
+                                color: theme.text,
+                                textAlign: 'center',
+                                fontSize: 18,
+                                fontWeight: '800',
+                                letterSpacing: 4,
+                              }}
+                            />
+                            <TouchableOpacity
+                              onPress={handleConfirmReturnHandover}
+                              disabled={isConfirmingReturn}
+                              style={{
+                                flex: 1,
+                                height: 42,
+                                borderRadius: 10,
+                                backgroundColor: theme.primary,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              {isConfirmingReturn ? (
+                                <ActivityIndicator color="#FFFFFF" />
+                              ) : (
+                                <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>
+                                  تأكيد تسليم المرتجع للكابتن
+                                </Text>
+                              )}
+                            </TouchableOpacity>
+                          </View>
+                          {returnOtpError ? (
+                            <Text style={{ color: '#EF4444', fontSize: 11, textAlign: 'right' }}>{returnOtpError}</Text>
+                          ) : null}
+                        </View>
+                      )}
                     </View>
                   </View>
                 </>

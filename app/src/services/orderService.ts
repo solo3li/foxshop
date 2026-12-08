@@ -88,6 +88,18 @@ export interface OrderResponse {
     longitude?: number | string;
   };
   delivery_info?: DeliveryInfo | null;
+  active_return?: {
+    id: string;
+    return_type: 'REFUND_ONLY' | 'PHYSICAL_RETURN';
+    return_type_display?: string;
+    status: string;
+    status_display: string;
+    refund_amount: string;
+    reason?: string;
+    driver_name?: string | null;
+    driver_phone?: string | null;
+    is_refund_executed?: boolean;
+  } | null;
   items?: OrderItemDetail[];
   status_history?: Array<{ id: string; status: string; note?: string; created_at: string }>;
   created_at: string;
@@ -176,6 +188,11 @@ export const orderService = {
   // Cancel order
   async cancelOrder(orderId: string): Promise<ApiResponse<{ message: string }>> {
     return api.post<{ message: string }>(`/api/v1/customer/orders/${orderId}/cancel/`, {});
+  },
+
+  // Confirm handing returned order to driver using driver's OTP
+  async confirmReturnHandover(returnId: string, otp: string): Promise<ApiResponse<{ message: string }>> {
+    return api.post<{ message: string }>(`/api/v1/customer/orders/returns/${returnId}/confirm-handover/`, { otp });
   },
 
   // Validate coupon code

@@ -83,14 +83,15 @@ class DeliveryTrip(models.Model):
     picked_up_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
-    # F17: Proof of Delivery photo for contactless completions
+    # F17: Proof of Pickup & Proof of Delivery photos
+    pickup_photo = models.ImageField(upload_to='deliveries/pickup_photos/', null=True, blank=True, verbose_name="صورة استلام الطلب من المطعم")
     pod_photo = models.ImageField(upload_to='deliveries/pod_photos/', null=True, blank=True, verbose_name="صورة إثبات التسليم")
 
     def save(self, *args, **kwargs):
         from core.image_utils import compress_model_images
         if not self.delivery_otp:
             self.delivery_otp = str(random.randint(1000, 9999))
-        compress_model_images(self, [('pod_photo', (1000, 1000), 75)])
+        compress_model_images(self, [('pickup_photo', (1000, 1000), 75), ('pod_photo', (1000, 1000), 75)])
         super().save(*args, **kwargs)
 
     def verify_otp_and_complete(self, entered_otp):
@@ -111,6 +112,26 @@ class DeliveryTrip(models.Model):
                 if self.order.payment_method == Order.PaymentMethod.COD:
                     profile.cash_in_hand += self.order.total_amount
                 profile.save()
+
+            # Credit driver_earnings to Driver Wallet (idempotent)
+            if self.driver and Decimal(str(self.driver_earnings or '0.00')) > Decimal('0.00'):
+                from apps.payments.models import Wallet, Transaction
+                ref_id = f"EARN-{str(self.id)[:8].upper()}"
+                if not Transaction.objects.filter(reference_id=ref_id).exists():
+                    wallet, _ = Wallet.objects.select_for_update().get_or_create(
+                        user=self.driver,
+                        defaults={'currency': getattr(self.order, 'currency', 'EGP') or 'EGP', 'balance': Decimal('0.00')},
+                    )
+                    earn_amt = Decimal(str(self.driver_earnings))
+                    wallet.balance = Decimal(str(wallet.balance)) + earn_amt
+                    wallet.save(update_fields=['balance', 'updated_at'])
+                    Transaction.objects.create(
+                        wallet=wallet,
+                        amount=earn_amt,
+                        transaction_type=Transaction.Types.TOPUP,
+                        reference_id=ref_id,
+                        description=f"أرباح توصيل الطلب #{self.order.order_number}",
+                    )
             return True
         return False
 

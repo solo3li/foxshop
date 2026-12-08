@@ -27,6 +27,8 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
     cash_to_collect = serializers.DecimalField(source='order.total_amount', max_digits=10, decimal_places=2, read_only=True)
     payment_method = serializers.CharField(source='order.payment_method', read_only=True)
     delivery_otp = serializers.CharField(read_only=True)
+    pickup_photo_url = serializers.SerializerMethodField()
+    pod_photo_url = serializers.SerializerMethodField()
     items = serializers.SerializerMethodField()
 
     class Meta:
@@ -35,9 +37,21 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             'id', 'order_number', 'status', 'status_display', 'distance_km', 'driver_earnings',
             'restaurant', 'customer', 'delivery_address',
             'customer_notes', 'total_amount', 'cash_to_collect', 'payment_method',
-            'delivery_otp', 'items',
+            'delivery_otp', 'pickup_photo_url', 'pod_photo_url', 'items',
             'offered_at', 'accepted_at', 'picked_up_at', 'completed_at'
         ]
+
+    def get_pickup_photo_url(self, obj):
+        if not obj.pickup_photo:
+            return None
+        from apps.support.services import build_support_attachment_url
+        return build_support_attachment_url(obj.pickup_photo, request=self.context.get('request'))
+
+    def get_pod_photo_url(self, obj):
+        if not obj.pod_photo:
+            return None
+        from apps.support.services import build_support_attachment_url
+        return build_support_attachment_url(obj.pod_photo, request=self.context.get('request'))
 
     def get_restaurant(self, obj):
         if not obj.order or not obj.order.restaurant:

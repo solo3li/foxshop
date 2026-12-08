@@ -222,6 +222,7 @@ class DriverRejectTripView(APIView):
 
 class DriverPickupOrderView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, id):
         try:
@@ -229,9 +230,18 @@ class DriverPickupOrderView(APIView):
         except DeliveryTrip.DoesNotExist:
             return Response({'error': 'رحلة التوصيل غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
 
+        pickup_photo = (
+            request.FILES.get('pickup_photo')
+            or request.FILES.get('photo')
+            or request.FILES.get('image')
+        )
+        if not pickup_photo:
+            return Response({'error': 'يجب تصوير الطلب عند الاستلام من المطعم أولاً'}, status=status.HTTP_400_BAD_REQUEST)
+
+        trip.pickup_photo = pickup_photo
         trip.status = DeliveryTrip.Status.PICKED_UP
         trip.picked_up_at = timezone.now()
-        trip.save(update_fields=['status', 'picked_up_at'])
+        trip.save(update_fields=['status', 'picked_up_at', 'pickup_photo'])
 
         trip.order.transition_to(Order.Status.ON_THE_WAY, note="استلم الكابتن الطلب وهو في الطريق للعميل")
 
@@ -242,11 +252,12 @@ class DriverPickupOrderView(APIView):
             data={'status': Order.Status.ON_THE_WAY, 'otp': trip.delivery_otp}
         )
 
-        return Response({'message': 'تم تأكيد الاستلام من المطعم وبدء التوصيل للعميل', 'trip': DeliveryTripDetailSerializer(trip).data})
+        return Response({'message': 'تم تأكيد الاستلام بالصورة وبدء التوصيل للعميل', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
 
 
 class DriverVerifyOTPAndCompleteView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, id):
         try:
@@ -254,22 +265,23 @@ class DriverVerifyOTPAndCompleteView(APIView):
         except DeliveryTrip.DoesNotExist:
             return Response({'error': 'رحلة التوصيل غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
 
+        pod_photo = (
+            request.FILES.get('pod_photo')
+            or request.FILES.get('proof_photo')
+            or request.FILES.get('delivery_photo')
+            or request.FILES.get('proof_of_delivery_photo')
+            or request.FILES.get('photo')
+            or request.data.get('pod_photo')
+            or request.data.get('proof_photo')
+            or request.data.get('delivery_photo')
+            or request.data.get('proof_of_delivery_photo')
+            or request.data.get('photo')
+            or request.data.get('photo_url')
+        )
+
         is_contactless = str(request.data.get('is_contactless', '')).lower() in ('true', '1') or request.data.get('is_contactless') is True
         if is_contactless:
             # F17: Enforce Proof of Delivery (POD) photo for contactless delivery
-            pod_photo = (
-                request.FILES.get('pod_photo')
-                or request.FILES.get('proof_photo')
-                or request.FILES.get('delivery_photo')
-                or request.FILES.get('proof_of_delivery_photo')
-                or request.FILES.get('photo')
-                or request.data.get('pod_photo')
-                or request.data.get('proof_photo')
-                or request.data.get('delivery_photo')
-                or request.data.get('proof_of_delivery_photo')
-                or request.data.get('photo')
-                or request.data.get('photo_url')
-            )
             if not pod_photo:
                 return Response({'error': 'يجب إرفاق صورة إثبات التسليم للطلبات بدون تواصل'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -299,20 +311,46 @@ class DriverVerifyOTPAndCompleteView(APIView):
                     profile.cash_in_hand += trip.order.total_amount
                 profile.save()
 
+            if Decimal(str(trip.driver_earnings or '0.00')) > Decimal('0.00'):
+                from apps.payments.models import Wallet, Transaction
+                ref_id = f"EARN-{str(trip.id)[:8].upper()}"
+                if not Transaction.objects.filter(reference_id=ref_id).exists():
+                    wallet, _ = Wallet.objects.select_for_update().get_or_create(
+                        user=request.user,
+                        defaults={'currency': getattr(trip.order, 'currency', 'EGP') or 'EGP', 'balance': Decimal('0.00')},
+                    )
+                    earn_amt = Decimal(str(trip.driver_earnings))
+                    wallet.balance = Decimal(str(wallet.balance)) + earn_amt
+                    wallet.save(update_fields=['balance', 'updated_at'])
+                    Transaction.objects.create(
+                        wallet=wallet,
+                        amount=earn_amt,
+                        transaction_type=Transaction.Types.TOPUP,
+                        reference_id=ref_id,
+                        description=f"أرباح توصيل الطلب #{trip.order.order_number}",
+                    )
+
             publish_centrifugo_event(
                 channel=f"orders:order_{trip.order.id}",
                 event_type="ORDER_DELIVERED",
                 data={'status': Order.Status.DELIVERED}
             )
-            return Response({'message': 'تم إثبات التسليم بالصورة وإكمال الطلب بنجاح 📸✅', 'trip': DeliveryTripDetailSerializer(trip).data})
+            return Response({'message': 'تم إثبات التسليم بالصورة وإكمال الطلب بنجاح 📸✅', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
+
+        if not pod_photo or not (hasattr(pod_photo, 'read') or hasattr(pod_photo, 'name')):
+            return Response({'error': 'يجب تصوير الطلب عند التسليم للعميل قبل تأكيد الإنهاء'}, status=status.HTTP_400_BAD_REQUEST)
 
         serializer = VerifyOTPInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         otp = serializer.validated_data['otp']
 
-        success = trip.verify_otp_and_complete(otp)
-        if not success:
-            return Response({'error': 'كود التحقق (OTP) غير صحيح! يرجى التأكد من العميل.'}, status=status.HTTP_400_BAD_REQUEST)
+        from django.db import transaction
+        with transaction.atomic():
+            success = trip.verify_otp_and_complete(otp)
+            if not success:
+                return Response({'error': 'كود التحقق (OTP) غير صحيح! يرجى التأكد من العميل.'}, status=status.HTTP_400_BAD_REQUEST)
+            trip.pod_photo = pod_photo
+            trip.save(update_fields=['pod_photo'])
 
         # Real-time event
         publish_centrifugo_event(
@@ -321,7 +359,7 @@ class DriverVerifyOTPAndCompleteView(APIView):
             data={'status': Order.Status.DELIVERED}
         )
 
-        return Response({'message': 'تم إثبات التسليم وإكمال الطلب بنجاح ', 'trip': DeliveryTripDetailSerializer(trip).data})
+        return Response({'message': 'تم إثبات التسليم بالصورة ورمز التحقق وإكمال الطلب بنجاح 📸✅', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
 
 
 class DriverShiftView(APIView):

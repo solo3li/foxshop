@@ -9,6 +9,33 @@ export interface PickedMedia {
   file?: File;
 }
 
+export async function capturePhotoCrossPlatform(): Promise<PickedMedia | null> {
+  if (Platform.OS === 'web') {
+    return pickImageCrossPlatform();
+  }
+
+  const perm = await ImagePicker.requestCameraPermissionsAsync();
+  if (!perm.granted) return null;
+
+  const res = await ImagePicker.launchCameraAsync({
+    mediaTypes: ['images'],
+    allowsEditing: false,
+    quality: 0.8,
+  });
+
+  if (res.canceled || !res.assets?.length) return null;
+  const asset = res.assets[0];
+  const fileName = asset.fileName || `photo_${Date.now()}.jpg`;
+  const mimeType = asset.mimeType || 'image/jpeg';
+
+  return {
+    uri: asset.uri,
+    name: fileName,
+    type: mimeType,
+    file: (asset as any).file,
+  };
+}
+
 export async function pickImageCrossPlatform(): Promise<PickedMedia | null> {
   if (Platform.OS !== 'web') {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();

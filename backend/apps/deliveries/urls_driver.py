@@ -44,3 +44,15 @@ urlpatterns = [
     path('trips/<uuid:id>/route/', DriverRouteView.as_view(), name='driver-trip-route'),
     path('analytics/', DriverAnalyticsView.as_view(), name='driver-analytics'),
 ]
+
+from apps.orders.views_returns import (
+    DriverReturnsListView,
+    DriverReturnPickupPhotoView,
+    DriverReturnCompleteStoreView,
+)
+
+urlpatterns += [
+    path('returns/', DriverReturnsListView.as_view(), name='driver-returns-list'),
+    path('returns/<uuid:return_id>/pickup-photo/', DriverReturnPickupPhotoView.as_view(), name='driver-return-pickup-photo'),
+    path('returns/<uuid:return_id>/complete-store/', DriverReturnCompleteStoreView.as_view(), name='driver-return-complete-store'),
+]

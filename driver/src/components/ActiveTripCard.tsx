@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Linking, TextInput, ScrollView, ActivityIndicator, Alert } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Linking, TextInput, ScrollView, ActivityIndicator, Alert, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import { DeliveryTrip, useTripStore } from '../store/tripStore';
+import { capturePhotoCrossPlatform, PickedMedia } from '../utils/mediaPicker';
 import { useSupportStore } from '../store/supportStore';
 import { useThemeStore } from '../store/themeStore';
 import { Fonts, Radius, Shadows, Spacing } from '../constants/theme';
@@ -119,8 +120,39 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
 
   const [otpInput, setOtpInput] = useState('');
   const [otpError, setOtpError] = useState<string | null>(null);
+  const [pickupPhoto, setPickupPhoto] = useState<PickedMedia | null>(null);
+  const [pickupPhotoError, setPickupPhotoError] = useState<string | null>(null);
+  const [deliveryPhoto, setDeliveryPhoto] = useState<PickedMedia | null>(null);
   const [checkedItems, setCheckedItems] = useState<Record<number, boolean>>({});
   const [isCollapsed, setIsCollapsed] = useState(false);
+
+  useEffect(() => {
+    setPickupPhoto(null);
+    setPickupPhotoError(null);
+    setDeliveryPhoto(null);
+    setOtpInput('');
+    setOtpError(null);
+  }, [trip.id]);
+
+  const handleCapturePickupPhoto = async () => {
+    const media = await capturePhotoCrossPlatform();
+    if (!media) {
+      Alert.alert('الكاميرا', 'يرجى السماح بصلاحية الكاميرا لتصوير الطلب قبل الاستلام');
+      return;
+    }
+    setPickupPhoto(media);
+    setPickupPhotoError(null);
+  };
+
+  const handleCaptureDeliveryPhoto = async () => {
+    const media = await capturePhotoCrossPlatform();
+    if (!media) {
+      Alert.alert('الكاميرا', 'يرجى السماح بصلاحية الكاميرا لتصوير الطلب عند التسليم');
+      return;
+    }
+    setDeliveryPhoto(media);
+    setOtpError(null);
+  };
 
   const toggleItemCheck = (index: number) => {
     setCheckedItems((prev) => ({ ...prev, [index]: !prev[index] }));
@@ -140,19 +172,30 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
   };
 
   const handlePickup = async () => {
-    const success = await pickupTrip(trip.id);
-    if (success) {
+    if (!pickupPhoto) {
+      setPickupPhotoError('يجب تصوير الطلب من المطعم قبل تأكيد الاستلام');
+      return;
+    }
+    setPickupPhotoError(null);
+    const result = await pickupTrip(trip.id, pickupPhoto);
+    if (result.success) {
       setLocalPhase('TO_CUST');
+    } else {
+      setPickupPhotoError(result.error || 'تعذر تأكيد استلام الطلب بالصورة');
     }
   };
 
   const handleCompleteOtp = async () => {
+    if (!deliveryPhoto) {
+      setOtpError('يجب تصوير الطلب عند التسليم للعميل أولاً');
+      return;
+    }
     if (otpInput.length < 4) {
       setOtpError('الرجاء إدخال رمز التحقق المكون من 4 أرقام');
       return;
     }
     setOtpError(null);
-    const result = await verifyOtpAndComplete(trip.id, otpInput);
+    const result = await verifyOtpAndComplete(trip.id, otpInput, deliveryPhoto);
     if (!result.success) {
       setOtpError(result.error || 'رمز التحقق غير صحيح، يرجى سؤال العميل مجدداً');
     }
@@ -485,13 +528,54 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
               <View style={styles.instructionBox}>
                 <PackageCheck size={18} color={colors.primary} />
                 <Text style={[styles.instructionText, { color: colors.text, fontFamily: Fonts.medium }]}>
-                  طابق الأصناف أعلاه ورقم الطلب #{trip.order_number} مع فاتورة المطعم قبل الاستلام
+                  طابق الأصناف أعلاه ورقم الطلب #{trip.order_number} مع فاتورة المطعم ثم صوّر الطلب قبل الاستلام
                 </Text>
               </View>
+
+              <TouchableOpacity
+                onPress={handleCapturePickupPhoto}
+                style={[
+                  styles.photoBox,
+                  {
+                    borderColor: pickupPhoto ? colors.success : pickupPhotoError ? colors.danger : colors.primary,
+                    backgroundColor: colors.surface,
+                  },
+                ]}
+                activeOpacity={0.8}
+              >
+                {pickupPhoto ? (
+                  <View style={styles.capturedPreviewWrap}>
+                    <Image source={{ uri: pickupPhoto.uri }} style={styles.capturedPreviewImg} />
+                    <Text style={[styles.photoBoxSub, { color: colors.success, fontFamily: Fonts.bold }]}>
+                      تم التقاط صورة الاستلام ✓ (اضغط لإعادة التصوير)
+                    </Text>
+                  </View>
+                ) : (
+                  <>
+                    <Camera size={26} color={colors.primary} />
+                    <Text style={[styles.photoBoxText, { color: colors.text, fontFamily: Fonts.bold }]}>
+                      تصوير الطلب عند الاستلام من المطعم
+                    </Text>
+                    <Text style={[styles.photoBoxSub, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                      صورة إلزامية لإثبات حالة الطلب والفاتورة
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              {pickupPhotoError && (
+                <Text style={[styles.errorText, { color: colors.danger, fontFamily: Fonts.medium, textAlign: 'center' }]}>
+                  {pickupPhotoError}
+                </Text>
+              )}
+
               <TouchableOpacity
                 onPress={handlePickup}
                 disabled={isActionLoading}
-                style={[styles.primaryActionBtn, { backgroundColor: colors.secondary }]}
+                style={[
+                  styles.primaryActionBtn,
+                  { backgroundColor: pickupPhoto ? colors.secondary : colors.textMuted },
+                ]}
               >
                 {isActionLoading ? (
                   <ActivityIndicator color="#FFFFFF" />
@@ -517,6 +601,37 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
 
           {localPhase === 'AT_CUST' && (
             <View style={styles.phaseContainer}>
+              <TouchableOpacity
+                onPress={handleCaptureDeliveryPhoto}
+                style={[
+                  styles.photoBox,
+                  {
+                    borderColor: deliveryPhoto ? colors.success : colors.primary,
+                    backgroundColor: colors.surface,
+                  },
+                ]}
+                activeOpacity={0.8}
+              >
+                {deliveryPhoto ? (
+                  <View style={styles.capturedPreviewWrap}>
+                    <Image source={{ uri: deliveryPhoto.uri }} style={styles.capturedPreviewImg} />
+                    <Text style={[styles.photoBoxSub, { color: colors.success, fontFamily: Fonts.bold }]}>
+                      تم التقاط صورة التسليم ✓ (اضغط لإعادة التصوير)
+                    </Text>
+                  </View>
+                ) : (
+                  <>
+                    <Camera size={26} color={colors.primary} />
+                    <Text style={[styles.photoBoxText, { color: colors.text, fontFamily: Fonts.bold }]}>
+                      تصوير الطلب عند التسليم للعميل
+                    </Text>
+                    <Text style={[styles.photoBoxSub, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                      صورة إلزامية مع رمز التأكيد (OTP) لإتمام التسليم
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
               <View style={styles.otpSection}>
                 <Text style={[styles.otpTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
                   رمز تسليم الطلب (OTP)
@@ -1053,6 +1168,17 @@ const styles = StyleSheet.create({
   photoBoxSub: {
     fontSize: 12,
     textAlign: 'center',
+  },
+  capturedPreviewWrap: {
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+  },
+  capturedPreviewImg: {
+    width: '100%',
+    height: 140,
+    borderRadius: Radius.md,
+    resizeMode: 'cover',
   },
   modalInputBlock: {
     gap: 6,

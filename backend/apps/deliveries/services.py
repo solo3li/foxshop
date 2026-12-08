@@ -274,9 +274,10 @@ def apply_general_cash_settlement(driver_user, profile, amount, reference_number
         for s in pending_shifts:
             s_amt = Decimal(str(s.total_goods_amount or '0.00'))
             if s_amt > Decimal('0.00') and remaining_for_shifts >= s_amt:
-                s.status = ShiftSettlement.Status.SETTLED
+                s.status = ShiftSettlement.Status.COMPLETED
                 s.settled_at = timezone.now()
                 s.save(update_fields=['status', 'settled_at'])
+                s.orders.update(is_settled_with_merchant=True)
                 remaining_for_shifts -= s_amt
             else:
                 break

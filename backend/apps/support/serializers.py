@@ -111,6 +111,8 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source='order.order_number', read_only=True, default=None)
     assigned_agent_name = serializers.SerializerMethodField()
     messages = serializers.SerializerMethodField()
+    order_evidence = serializers.SerializerMethodField()
+    return_requests = serializers.SerializerMethodField()
 
     class Meta:
         model = SupportTicket
@@ -118,7 +120,7 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
             'id', 'ticket_number', 'user', 'user_name', 'user_role',
             'order', 'order_number', 'category', 'category_display', 'priority', 'priority_display',
             'status', 'status_display', 'subject', 'assigned_agent',
-            'assigned_agent_name', 'messages', 'created_at', 'updated_at'
+            'assigned_agent_name', 'messages', 'order_evidence', 'return_requests', 'created_at', 'updated_at'
         ]
 
     def get_user_name(self, obj):
@@ -135,6 +137,30 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
         if not (user.is_staff or getattr(user, 'role', '') == 'ADMIN'):
             qs = qs.filter(is_internal_note=False)
         return TicketMessageSerializer(qs, many=True, context=self.context).data
+
+    def get_order_evidence(self, obj):
+        if not obj.order:
+            return None
+        order = obj.order
+        trip = getattr(order, 'delivery_trip', None)
+        from apps.support.services import build_support_attachment_url
+        req = self.context.get('request')
+        return {
+            'order_id': str(order.id),
+            'order_number': order.order_number,
+            'status': order.status,
+            'status_display': order.get_status_display(),
+            'total_amount': str(order.total_amount),
+            'payment_method': order.payment_method,
+            'pickup_photo_url': build_support_attachment_url(trip.pickup_photo, request=req) if (trip and trip.pickup_photo) else None,
+            'pod_photo_url': build_support_attachment_url(trip.pod_photo, request=req) if (trip and trip.pod_photo) else None,
+        }
+
+    def get_return_requests(self, obj):
+        if not obj.order:
+            return []
+        from apps.orders.serializers import OrderReturnSerializer
+        return OrderReturnSerializer(obj.order.returns.all(), many=True, context=self.context).data
 
 
 class SupportTicketCreateSerializer(serializers.ModelSerializer):

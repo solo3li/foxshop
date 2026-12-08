@@ -525,6 +525,29 @@ class SupervisorApiClient {
       body: JSON.stringify({ status: newStatus }),
     });
   }
+
+  async createTicketReturn(
+    ticketId: string,
+    payload: {
+      return_type: 'REFUND_ONLY' | 'PHYSICAL_RETURN';
+      liability: 'MERCHANT' | 'DRIVER' | 'PLATFORM';
+      refund_amount: number | string;
+      reason?: string;
+      driver_id?: string;
+    }
+  ) {
+    return this.request<any>(`/api/v1/support/tickets/${ticketId}/create-return/`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async assignReturnDriver(returnId: string, driverId: string) {
+    return this.request<any>(`/api/v1/supervisor/returns/${returnId}/assign-driver/`, {
+      method: 'POST',
+      body: JSON.stringify({ driver_id: driverId }),
+    });
+  }
 }
 
 export const api = new SupervisorApiClient();

@@ -55,6 +55,26 @@ interface SupportTicket {
   created_at: string;
   updated_at: string;
   messages?: TicketMessage[];
+  order_evidence?: {
+    order_id: string;
+    order_number: string;
+    status_display: string;
+    total_amount: string;
+    pickup_photo_url?: string | null;
+    pod_photo_url?: string | null;
+  } | null;
+  return_requests?: Array<{
+    id: string;
+    return_type: 'REFUND_ONLY' | 'PHYSICAL_RETURN';
+    return_type_display: string;
+    status: string;
+    status_display: string;
+    refund_amount: string;
+    liability_display: string;
+    driver_name?: string | null;
+    return_pickup_otp?: string | null;
+    return_store_otp?: string | null;
+  }>;
 }
 
 interface SupportDeskProps {
@@ -145,6 +165,14 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
 
   // Voice recording + pre-send preview
   const [isRecording, setIsRecording] = useState(false);
+  const [showReturnForm, setShowReturnForm] = useState(false);
+  const [returnType, setReturnType] = useState<'REFUND_ONLY' | 'PHYSICAL_RETURN'>('PHYSICAL_RETURN');
+  const [returnLiability, setReturnLiability] = useState<'MERCHANT' | 'DRIVER' | 'PLATFORM'>('MERCHANT');
+  const [returnAmount, setReturnAmount] = useState('');
+  const [returnDriverId, setReturnDriverId] = useState('');
+  const [returnReason, setReturnReason] = useState('');
+  const [driversList, setDriversList] = useState<Array<{ id: string; username: string; full_name?: string }>>([]);
+  const [isCreatingReturn, setIsCreatingReturn] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recordedAudioFile, setRecordedAudioFile] = useState<File | null>(null);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
@@ -555,6 +583,25 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
               </div>
 
               <div className="flex items-center gap-2">
+                {activeTicket.order && (
+                  <button
+                    onClick={() => {
+                      setReturnAmount(activeTicket.order_evidence?.total_amount || '');
+                      setShowReturnForm((prev) => !prev);
+                      if (driversList.length === 0) {
+                        api.getDriversRoster().then((res: any) => {
+                          const rows = res?.drivers || res || [];
+                          if (Array.isArray(rows)) {
+                            setDriversList(rows.map((d: any) => ({ id: String(d.user_id || d.id), username: d.username || d.name || '', full_name: d.name })));
+                          }
+                        }).catch(() => {});
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 text-xs font-bold"
+                  >
+                    إنشاء مرتجع / استرداد
+                  </button>
+                )}
                 {activeTicket.status !== 'IN_PROGRESS' && activeTicket.status !== 'CLOSED' && (
                   <button
                     onClick={() => handleStatusChange('IN_PROGRESS')}
@@ -583,6 +630,128 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
                 )}
               </div>
             </div>
+
+            {/* Order Proof Photos & Return Status */}
+            {activeTicket.order_evidence && (
+              <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/90 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-3">
+                  <span className="font-bold text-slate-800">
+                    طلب #{activeTicket.order_evidence.order_number} ({activeTicket.order_evidence.total_amount} ج.م)
+                  </span>
+                  {activeTicket.order_evidence.pickup_photo_url && (
+                    <a
+                      href={normalizeMediaUrl(activeTicket.order_evidence.pickup_photo_url) || '#'}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary font-bold underline"
+                    >
+                      صورة الاستلام من المطعم
+                    </a>
+                  )}
+                  {activeTicket.order_evidence.pod_photo_url && (
+                    <a
+                      href={normalizeMediaUrl(activeTicket.order_evidence.pod_photo_url) || '#'}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-emerald-700 font-bold underline"
+                    >
+                      صورة التسليم للعميل
+                    </a>
+                  )}
+                </div>
+                {(activeTicket.return_requests || []).map((ret) => (
+                  <div key={ret.id} className="flex items-center gap-2 bg-orange-50 border border-orange-200 px-2.5 py-1 rounded-lg">
+                    <span className="font-bold text-orange-800">{ret.return_type_display}: {ret.status_display}</span>
+                    <span className="text-slate-600">({ret.refund_amount} ج.م)</span>
+                    {ret.return_pickup_otp && (
+                      <span className="font-mono font-bold text-primary">OTP عميل: {ret.return_pickup_otp}</span>
+                    )}
+                    {ret.return_store_otp && (
+                      <span className="font-mono font-bold text-emerald-700">OTP متجر: {ret.return_store_otp}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Create Return Form */}
+            {showReturnForm && activeTicket.order && (
+              <div className="p-4 border-b border-orange-200 bg-orange-50/50 space-y-3 text-xs">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                  <select
+                    value={returnType}
+                    onChange={(e) => setReturnType(e.target.value as any)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white font-bold"
+                  >
+                    <option value="PHYSICAL_RETURN">إرجاع فعلي عبر كابتن</option>
+                    <option value="REFUND_ONLY">استرداد مالي فقط</option>
+                  </select>
+                  <select
+                    value={returnLiability}
+                    onChange={(e) => setReturnLiability(e.target.value as any)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white font-bold"
+                  >
+                    <option value="MERCHANT">على حساب المتجر</option>
+                    <option value="DRIVER">على حساب الكابتن</option>
+                    <option value="PLATFORM">على حساب المنصة</option>
+                  </select>
+                  <input
+                    type="number"
+                    value={returnAmount}
+                    onChange={(e) => setReturnAmount(e.target.value)}
+                    placeholder="مبلغ الاسترداد"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                  />
+                  {returnType === 'PHYSICAL_RETURN' && (
+                    <select
+                      value={returnDriverId}
+                      onChange={(e) => setReturnDriverId(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                    >
+                      <option value="">اختر كابتن المرتجع (اختياري)</option>
+                      {driversList.map((d) => (
+                        <option key={d.id} value={d.id}>{d.full_name || d.username}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={returnReason}
+                    onChange={(e) => setReturnReason(e.target.value)}
+                    placeholder="سبب المرتجع / ملاحظات الدعم..."
+                    className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                  />
+                  <button
+                    disabled={isCreatingReturn}
+                    onClick={async () => {
+                      setIsCreatingReturn(true);
+                      try {
+                        await api.createTicketReturn(activeTicket.id, {
+                          return_type: returnType,
+                          liability: returnLiability,
+                          refund_amount: returnAmount || activeTicket.order_evidence?.total_amount || 0,
+                          reason: returnReason,
+                          driver_id: returnDriverId || undefined,
+                        });
+                        setShowReturnForm(false);
+                        setReturnReason('');
+                        const refreshed = await api.getSupportTicketDetail(activeTicket.id);
+                        if (refreshed) setActiveTicket(refreshed);
+                      } catch (err: any) {
+                        alert(err?.message || 'تعذر إنشاء طلب الإرجاع');
+                      } finally {
+                        setIsCreatingReturn(false);
+                      }
+                    }}
+                    className="px-4 py-1.5 rounded-lg bg-primary text-white font-bold"
+                  >
+                    {isCreatingReturn ? 'جاري التنفيذ...' : 'تأكيد المرتجع'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Messages */}
             <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/40 max-h-[460px]">
