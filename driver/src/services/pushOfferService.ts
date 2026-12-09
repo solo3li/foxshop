@@ -1,0 +1,287 @@
+import { AppState, Platform } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import * as TaskManager from 'expo-task-manager';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
+import { api } from './api';
+import { centrifugo } from './centrifugo';
+
+export const OFFER_CHANNEL_ID = 'offers_urgent';
+export const OFFER_CATEGORY_ID = 'OFFER_ACTIONS';
+export const ACTION_ACCEPT_OFFER = 'ACCEPT_OFFER';
+export const ACTION_REJECT_OFFER = 'REJECT_OFFER';
+export const BACKGROUND_NOTIFICATION_TASK = 'BACKGROUND_DRIVER_OFFER_PUSH_TASK';
+
+const notifiedOfferIds = new Set<string>();
+let lastBgOfferPollAt = 0;
+
+// Ensure foreground notifications show banner + play sound
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+    }),
+  });
+}
+
+export async function handleOfferActionResponse(
+  actionIdentifier: string,
+  data: Record<string, any> | undefined,
+  notificationId?: string,
+  onCompleted?: () => void
+) {
+  const offerKind = String(data?.offer_kind || '').toLowerCase();
+  const offerId = String(data?.offer_id || data?.return_id || data?.trip_id || '');
+  if (!offerId) return;
+
+  try {
+    if (actionIdentifier === ACTION_ACCEPT_OFFER) {
+      if (offerKind === 'return') {
+        await api.post(`/api/v1/driver/returns/${offerId}/accept/`, {});
+      } else {
+        const res = await api.post(`/api/v1/driver/offers/${offerId}/accept/`, {});
+        if (!res.data) {
+          await api.post(`/api/v1/driver/trips/${offerId}/accept/`, {});
+        }
+      }
+      if (notificationId) {
+        await Notifications.dismissNotificationAsync(notificationId).catch(() => {});
+      }
+      onCompleted?.();
+    } else if (actionIdentifier === ACTION_REJECT_OFFER) {
+      if (offerKind === 'return') {
+        await api.post(`/api/v1/driver/returns/${offerId}/reject/`, {});
+      } else {
+        const res = await api.post(`/api/v1/driver/offers/${offerId}/reject/`, {});
+        if (!res.data) {
+          await api.post(`/api/v1/driver/trips/${offerId}/reject/`, {});
+        }
+      }
+      if (notificationId) {
+        await Notifications.dismissNotificationAsync(notificationId).catch(() => {});
+      }
+      onCompleted?.();
+    }
+    notifiedOfferIds.delete(offerId);
+  } catch (err) {
+    console.warn('[pushOfferService] Offer action error:', err);
+  }
+}
+
+// Register background notification task so action buttons & incoming data pushes work outside the app
+if (Platform.OS !== 'web' && typeof TaskManager.defineTask === 'function') {
+  TaskManager.defineTask(BACKGROUND_NOTIFICATION_TASK, async ({ data, error }: any) => {
+    if (error) {
+      console.warn('[pushOfferService] Background task error:', error);
+      return;
+    }
+    const actionId = data?.actionIdentifier;
+    const notifData = data?.notification?.request?.content?.data || data?.data;
+    const notifId = data?.notification?.request?.identifier;
+
+    if (actionId === ACTION_ACCEPT_OFFER || actionId === ACTION_REJECT_OFFER) {
+      await handleOfferActionResponse(actionId, notifData, notifId);
+    }
+  });
+}
+
+export async function setupOfferNotificationChannelAndCategory() {
+  if (Platform.OS === 'web') return;
+
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync(OFFER_CHANNEL_ID, {
+      name: 'طلبات التوصيل والمرتجعات العاجلة',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 500, 250, 500, 250, 500],
+      lightColor: '#D70F64',
+      sound: 'default',
+      bypassDnd: true,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: true,
+      showBadge: true,
+    });
+  }
+
+  await Notifications.setNotificationCategoryAsync(OFFER_CATEGORY_ID, [
+    {
+      identifier: ACTION_ACCEPT_OFFER,
+      buttonTitle: '✅ قبول',
+      options: {
+        opensAppToForeground: true,
+      },
+    },
+    {
+      identifier: ACTION_REJECT_OFFER,
+      buttonTitle: '❌ رفض',
+      options: {
+        isDestructive: true,
+        opensAppToForeground: false,
+      },
+    },
+  ]);
+
+  try {
+    await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
+  } catch {
+    // Task may already be registered
+  }
+}
+
+export async function scheduleLocalOfferNotification(
+  offerKind: 'delivery' | 'return',
+  payload: Record<string, any>
+) {
+  if (Platform.OS === 'web') return;
+  const offerId = String(payload?.id || payload?.trip_id || payload?.return_id || '');
+  if (!offerId || notifiedOfferIds.has(offerId)) return;
+  notifiedOfferIds.add(offerId);
+
+  try {
+    await setupOfferNotificationChannelAndCategory();
+    const orderNum = payload?.order_number || '';
+    const storeName = payload?.restaurant?.name || payload?.restaurant_name || 'المتجر';
+    const earnings = payload?.driver_earnings || payload?.earnings || '';
+    const isReturn = offerKind === 'return';
+
+    const title = isReturn
+      ? `مهمة إرجاع أوردر #${orderNum} 🔄`
+      : `طلب توصيل جديد #${orderNum} 🚀`;
+    const body = isReturn
+      ? `استلام من ${payload?.customer_name || 'العميل'} ← ${storeName}${earnings ? ` • أرباحك ${earnings} ج.م` : ''}`
+      : `${storeName}${earnings ? ` • أرباحك ${earnings} ج.م` : ''}`;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound: 'default',
+        sticky: true,
+        categoryIdentifier: OFFER_CATEGORY_ID,
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        vibrate: [0, 500, 250, 500, 250, 500],
+        data: {
+          event: isReturn ? 'RETURN_OFFER' : 'NEW_DELIVERY_OFFER',
+          offer_kind: offerKind,
+          offer_id: offerId,
+          trip_id: isReturn ? undefined : offerId,
+          return_id: isReturn ? offerId : undefined,
+          order_number: orderNum,
+        },
+      },
+      trigger:
+        Platform.OS === 'android'
+          ? { channelId: OFFER_CHANNEL_ID }
+          : null,
+    });
+  } catch (err) {
+    console.warn('[pushOfferService] Local offer notification failed:', err);
+  }
+}
+
+export function startOfferRealtimeListener(userId: string): () => void {
+  if (Platform.OS === 'web' || !userId) return () => {};
+
+  const unsubTrip = centrifugo.subscribe(`orders:driver_${userId}`, (data: any) => {
+    if (data?.event === 'NEW_DELIVERY_OFFER' && data?.trip) {
+      if (AppState.currentState !== 'active') {
+        scheduleLocalOfferNotification('delivery', data.trip);
+      }
+    }
+  });
+
+  const unsubReturn = centrifugo.subscribe(`driver_${userId}`, (data: any) => {
+    if (data?.event === 'RETURN_OFFER' || data?.is_return_offer) {
+      if (AppState.currentState !== 'active') {
+        scheduleLocalOfferNotification('return', data);
+      }
+    }
+  });
+
+  return () => {
+    unsubTrip();
+    unsubReturn();
+  };
+}
+
+export async function pollPendingOffersInBackground(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  if (AppState.currentState === 'active') return;
+
+  const now = Date.now();
+  if (now - lastBgOfferPollAt < 12000) return;
+  lastBgOfferPollAt = now;
+
+  try {
+    const [tripRes, retRes] = await Promise.all([
+      api.get<any>('/api/v1/driver/current-trip/'),
+      api.get<{ offered_returns?: any[] }>('/api/v1/driver/returns/'),
+    ]);
+
+    const offerTrip = tripRes.data?.offer || (tripRes.data?.status === 'OFFERED' ? tripRes.data : null);
+    if (offerTrip?.id) {
+      await scheduleLocalOfferNotification('delivery', offerTrip);
+    }
+
+    const offeredReturn = retRes.data?.offered_returns?.[0];
+    if (offeredReturn?.id) {
+      await scheduleLocalOfferNotification('return', offeredReturn);
+    }
+  } catch {
+    // Ignore transient background network errors
+  }
+}
+
+export async function registerDriverPushToken(): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+
+  try {
+    await setupOfferNotificationChannelAndCategory();
+
+    const { status: existingStatus } = await Notifications.getPermissionsAsync();
+    let finalStatus = existingStatus;
+    if (existingStatus !== 'granted') {
+      const { status } = await Notifications.requestPermissionsAsync({
+        ios: {
+          allowAlert: true,
+          allowBadge: true,
+          allowSound: true,
+        },
+      });
+      finalStatus = status;
+    }
+    if (finalStatus !== 'granted') {
+      return null;
+    }
+
+    let pushToken: string | null = null;
+    const projectId =
+      Constants?.expoConfig?.extra?.eas?.projectId ||
+      (Constants as any)?.easConfig?.projectId;
+
+    try {
+      const expoToken = await Notifications.getExpoPushTokenAsync(
+        projectId ? { projectId } : undefined
+      );
+      pushToken = expoToken.data;
+    } catch {
+      const devToken = await Notifications.getDevicePushTokenAsync();
+      pushToken = typeof devToken.data === 'string' ? devToken.data : null;
+    }
+
+    if (pushToken) {
+      await api.post('/api/v1/notifications/register-device/', {
+        token: pushToken,
+        platform: Platform.OS === 'ios' ? 'ios' : 'android',
+        device_name: Device.modelName || Device.deviceName || Platform.OS,
+      });
+    }
+    return pushToken;
+  } catch (err) {
+    console.warn('[pushOfferService] Token registration failed:', err);
+    return null;
+  }
+}

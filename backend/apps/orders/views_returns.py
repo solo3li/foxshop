@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from apps.accounts.models import User
 from apps.deliveries.models import DriverProfile
 from apps.deliveries.osrm_service import get_driving_route
-from apps.notifications.services import publish_centrifugo_event
+from apps.notifications.services import publish_centrifugo_event, send_fcm_push_notification
 from apps.orders.models import OrderReturn
 from apps.orders.serializers import OrderReturnSerializer
 from apps.support.models import SupportTicket
@@ -139,6 +139,21 @@ class SupportCreateReturnView(APIView):
                     'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
                 },
             )
+            send_fcm_push_notification(
+                user_id=driver_user.id,
+                title=f"مهمة إرجاع أوردر #{order.order_number} 🔄",
+                body=f"استلام من العميل ← {order.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
+                data={
+                    'event': 'RETURN_OFFER',
+                    'offer_kind': 'return',
+                    'offer_id': str(ret.id),
+                    'return_id': str(ret.id),
+                    'order_number': order.order_number,
+                },
+                category_id='OFFER_ACTIONS',
+                channel_id='offers_urgent',
+                priority='high',
+            )
 
         return Response(
             {
@@ -201,6 +216,21 @@ class SupervisorAssignReturnDriverView(APIView):
                 'is_return_offer': True,
                 'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
             },
+        )
+        send_fcm_push_notification(
+            user_id=driver_user.id,
+            title=f"مهمة إرجاع أوردر #{ret.order.order_number} 🔄",
+            body=f"استلام من العميل ← {ret.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
+            data={
+                'event': 'RETURN_OFFER',
+                'offer_kind': 'return',
+                'offer_id': str(ret.id),
+                'return_id': str(ret.id),
+                'order_number': ret.order.order_number,
+            },
+            category_id='OFFER_ACTIONS',
+            channel_id='offers_urgent',
+            priority='high',
         )
         return Response({'message': 'تم إرسال عرض الإرجاع للكابتن بنجاح', 'return': serialized})
 
@@ -712,6 +742,21 @@ class SupervisorOrderCreateReturnView(APIView):
                     'is_return_offer': True,
                     'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
                 },
+            )
+            send_fcm_push_notification(
+                user_id=driver_user.id,
+                title=f"مهمة إرجاع أوردر #{order.order_number} 🔄",
+                body=f"استلام من العميل ← {order.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
+                data={
+                    'event': 'RETURN_OFFER',
+                    'offer_kind': 'return',
+                    'offer_id': str(ret.id),
+                    'return_id': str(ret.id),
+                    'order_number': order.order_number,
+                },
+                category_id='OFFER_ACTIONS',
+                channel_id='offers_urgent',
+                priority='high',
             )
 
         return Response(

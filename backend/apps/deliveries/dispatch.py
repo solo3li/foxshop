@@ -128,6 +128,22 @@ def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1
         publish_centrifugo_event(f"orders:driver_{driver.id}", "NEW_DELIVERY_OFFER", {'trip': trip_data, **trip_data})
         # Publish to direct driver channel
         publish_centrifugo_event(f"driver_{driver.id}", "dispatch_offer", trip_data)
+        from apps.notifications.services import send_fcm_push_notification
+        send_fcm_push_notification(
+            user_id=driver.id,
+            title=f"طلب توصيل جديد #{order.order_number} 🚀",
+            body=f"{restaurant.name} • أرباحك {driver_earnings} ج.م ({dist} كم)",
+            data={
+                'event': 'NEW_DELIVERY_OFFER',
+                'offer_kind': 'delivery',
+                'offer_id': str(offer.id),
+                'trip_id': str(offer.id),
+                'order_number': order.order_number,
+            },
+            category_id='OFFER_ACTIONS',
+            channel_id='offers_urgent',
+            priority='high',
+        )
         logger.info(f"Broadcasted offer {offer.id} to driver {driver.username} (Batch {batch_number}, Dist: {dist}km, Manual: {is_manual})")
 
     return created_offers

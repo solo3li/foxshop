@@ -1,11 +1,20 @@
 import React, { useEffect } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { I18nManager, View, ActivityIndicator, StyleSheet } from 'react-native';
+import { Platform, I18nManager, View, ActivityIndicator, StyleSheet } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { useFonts, Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold, Tajawal_800ExtraBold } from '@expo-google-fonts/tajawal';
 import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 import { centrifugo } from '../services/centrifugo';
+import {
+  registerDriverPushToken,
+  handleOfferActionResponse,
+  startOfferRealtimeListener,
+  ACTION_ACCEPT_OFFER,
+  ACTION_REJECT_OFFER,
+} from '../services/pushOfferService';
+import { useTripStore } from '../store/tripStore';
 import ErrorBoundary from '../components/ErrorBoundary';
 
 // Configure RTL layout before RootLayout
@@ -53,10 +62,33 @@ export default function RootLayout() {
   useEffect(() => {
     if (isAuthenticated && user?.id) {
       centrifugo.connect(user.id);
+      registerDriverPushToken();
+      const stopRealtimeListener = startOfferRealtimeListener(user.id);
+      return () => {
+        stopRealtimeListener();
+      };
     } else {
       centrifugo.disconnect();
     }
   }, [isAuthenticated, user?.id]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !isAuthenticated) return;
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const actionId = response.actionIdentifier;
+      const data = response.notification.request.content.data as Record<string, any>;
+      const notifId = response.notification.request.identifier;
+      if (actionId === ACTION_ACCEPT_OFFER || actionId === ACTION_REJECT_OFFER) {
+        handleOfferActionResponse(actionId, data, notifId, () => {
+          useTripStore.getState().fetchCurrentTrip();
+        });
+      } else if (data?.offer_id || data?.return_id || data?.trip_id) {
+        useTripStore.getState().fetchCurrentTrip();
+        router.replace('/(tabs)' as any);
+      }
+    });
+    return () => sub.remove();
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (!fontsLoaded || !isInitialized) return;

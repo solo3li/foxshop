@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { api } from './api';
+import { pollPendingOffersInBackground } from './pushOfferService';
 
 export const LOCATION_TASK_NAME = 'BACKGROUND_DRIVER_LOCATION_TASK';
 
@@ -30,6 +31,7 @@ if (Platform.OS !== 'web' && typeof TaskManager.defineTask === 'function') {
         } catch (e) {
           // Ignore transient background network errors
         }
+        await pollPendingOffersInBackground();
       }
     }
   });
@@ -65,8 +67,9 @@ export async function startBackgroundLocationTracking(): Promise<boolean> {
       deferredUpdatesInterval: 2000,
       showsBackgroundLocationIndicator: true,
       foregroundService: {
-        notificationTitle: 'هاتلي - وضع الكابتن',
-        notificationBody: 'تتبع الموقع الجغرافي نشط لخدمة توصيل الطلبات',
+        notificationTitle: 'هاتلي كابتن — متصل وبانتظار الطلبات',
+        notificationBody: 'التطبيق يعمل في الخلفية لاستقبال الطلبات والمرتجعات وتحديث موقعك',
+        notificationColor: '#D70F64',
       },
     });
     return true;

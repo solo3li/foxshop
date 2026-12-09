@@ -119,6 +119,9 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           lastLatitude: finalLat,
           lastLongitude: finalLon,
         });
+        if (isOnline) {
+          startBackgroundLocationTracking();
+        }
       }
     } catch (e) {
       console.warn('Sync status error:', e);

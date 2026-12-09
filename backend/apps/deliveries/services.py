@@ -193,6 +193,22 @@ def create_and_dispatch_trip(order):
                 'distance_km': trip.distance_km
             }
         )
+        from apps.notifications.services import send_fcm_push_notification
+        send_fcm_push_notification(
+            user_id=driver.id,
+            title=f"طلب توصيل جديد #{order.order_number} 🚀",
+            body=f"{order.restaurant.name} • أرباحك {trip.driver_earnings} ج.م",
+            data={
+                'event': 'NEW_DELIVERY_OFFER',
+                'offer_kind': 'delivery',
+                'offer_id': str(trip.id),
+                'trip_id': str(trip.id),
+                'order_number': order.order_number,
+            },
+            category_id='OFFER_ACTIONS',
+            channel_id='offers_urgent',
+            priority='high',
+        )
     return trip
 
 

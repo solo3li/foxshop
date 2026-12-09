@@ -3,7 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from .services import generate_centrifugo_connection_token
-from .models import Notification
+from .models import Notification, DevicePushToken
 from .serializers import NotificationSerializer
 
 class CentrifugoTokenView(APIView):
@@ -48,3 +48,41 @@ class NotificationViewSet(viewsets.ModelViewSet):
     def clear_all(self, request):
         deleted_count, _ = self.get_queryset().delete()
         return Response({'status': 'cleared', 'deleted_count': deleted_count})
+
+
+class RegisterDevicePushTokenView(APIView):
+    """POST /api/v1/notifications/register-device/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        token = str(request.data.get('token', '') or '').strip()
+        platform = str(request.data.get('platform', 'android') or 'android').lower().strip()
+        device_name = str(request.data.get('device_name', '') or '').strip()[:120]
+        if not token:
+            return Response({'error': 'يرجى إرسال token صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        if platform not in ('android', 'ios', 'web'):
+            platform = 'android'
+
+        obj, _ = DevicePushToken.objects.update_or_create(
+            token=token,
+            defaults={
+                'user': request.user,
+                'platform': platform,
+                'device_name': device_name,
+                'is_active': True,
+            },
+        )
+        return Response({'status': 'registered', 'id': str(obj.id), 'platform': obj.platform})
+
+
+class UnregisterDevicePushTokenView(APIView):
+    """POST /api/v1/notifications/unregister-device/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        token = str(request.data.get('token', '') or '').strip()
+        if token:
+            DevicePushToken.objects.filter(user=request.user, token=token).update(is_active=False)
+        else:
+            DevicePushToken.objects.filter(user=request.user).update(is_active=False)
+        return Response({'status': 'unregistered'})
