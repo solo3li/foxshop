@@ -112,6 +112,11 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     [decodedRouteCoords, driverLocation?.latitude, driverLocation?.longitude]
   );
 
+  const isHeadingToStore = useMemo(() => {
+    const s = (orderStatus || '').toUpperCase();
+    return s === 'ACCEPTED' || s === 'ARRIVED_AT_STORE' || s === 'PREPARING' || s === 'READY' || s === 'PICKED_UP_FROM_CUSTOMER';
+  }, [orderStatus]);
+
   const headingDirectionLabel = useMemo(() => {
     const s = (orderStatus || '').toUpperCase();
     if (s === 'PICKED_UP' || s === 'ON_THE_WAY' || s === 'ARRIVED_AT_CUSTOMER') {
@@ -497,7 +502,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           }
           return L.divIcon({className:'foxshop-slim-pin',html:html,iconSize:kind==='driver'?[36,36]:[120,44],iconAnchor:kind==='driver'?[18,18]:[60,44]});
         }
-        window.__updateTracking = function(r, c, d, coveredPts, remPts) {
+        window.__updateTracking = function(r, c, d, coveredPts, remPts, isToStore) {
           var pts = [];
           if (r && r.lat && r.lng) {
             var rIcon = makeSlimIcon('#D70F64', r.name || 'المطعم', 'restaurant', 0);
@@ -527,7 +532,9 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
             coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
             pts = pts.concat(coveredPts);
           }
-          var targetPt = (c && c.lat && c.lng) ? [c.lat, c.lng] : ((r && r.lat && r.lng) ? [r.lat, r.lng] : null);
+          var targetPt = isToStore
+            ? ((r && r.lat && r.lng) ? [r.lat, r.lng] : null)
+            : ((c && c.lat && c.lng) ? [c.lat, c.lng] : ((r && r.lat && r.lng) ? [r.lat, r.lng] : null));
           if (remPts && remPts.length > 1) {
             if (d && d.lat && d.lng) {
               if (Math.abs(d.lat - remPts[0][0]) + Math.abs(d.lng - remPts[0][1]) > 0.00015) {
@@ -583,7 +590,8 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           ${cLat && cLng ? JSON.stringify({ lat: cLat, lng: cLng }) : 'null'},
           ${dLat && dLng ? JSON.stringify({ lat: dLat, lng: dLng, heading: dHead }) : 'null'},
           ${JSON.stringify(routeProgress.coveredCoords)},
-          ${JSON.stringify(routeProgress.remainingCoords)}
+          ${JSON.stringify(routeProgress.remainingCoords)},
+          ${isHeadingToStore ? 'true' : 'false'}
         );
       </script></body></html>`;
   }, []);
@@ -598,9 +606,9 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       rem: routeProgress.remainingCoords,
     };
     webViewRef.current.injectJavaScript(
-      `window.__updateTracking && window.__updateTracking(${JSON.stringify(payload.r)}, ${JSON.stringify(payload.c)}, ${JSON.stringify(payload.d)}, ${JSON.stringify(payload.covered)}, ${JSON.stringify(payload.rem)}); true;`
+      `window.__updateTracking && window.__updateTracking(${JSON.stringify(payload.r)}, ${JSON.stringify(payload.c)}, ${JSON.stringify(payload.d)}, ${JSON.stringify(payload.covered)}, ${JSON.stringify(payload.rem)}, ${isHeadingToStore ? 'true' : 'false'}); true;`
     );
-  }, [restaurantLocation, customerLocation, driverLocation, routeProgress]);
+  }, [restaurantLocation, customerLocation, driverLocation, routeProgress, isHeadingToStore]);
 
   if (Platform.OS !== 'web' && WebView) {
     return (

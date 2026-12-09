@@ -132,7 +132,7 @@ def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1
         send_fcm_push_notification(
             user_id=driver.id,
             title=f"طلب توصيل جديد #{order.order_number} 🚀",
-            body=f"{restaurant.name} • أرباحك {driver_earnings} ج.م ({dist} كم)",
+            body=f"{order.restaurant.name if order.restaurant else 'المتجر'} • أرباحك {driver_earnings} ج.م ({dist} كم)",
             data={
                 'event': 'NEW_DELIVERY_OFFER',
                 'offer_kind': 'delivery',

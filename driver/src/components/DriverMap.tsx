@@ -557,7 +557,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           }
           return L.divIcon({className:'foxshop-slim-pin',html:html,iconSize:kind==='driver'?[36,36]:[120,44],iconAnchor:kind==='driver'?[18,18]:[60,44]});
         }
-        window.__updateDriverMap = function(drv, rest, cust, restLbl, custLbl, coveredPts, remPts, active, stops) {
+        window.__updateDriverMap = function(drv, rest, cust, restLbl, custLbl, coveredPts, remPts, active, stops, destType) {
           var pts = [];
           if (drv && drv.lat && drv.lng) {
             var dIcon = makeSlimIcon('#0F172A', '', 'driver', drv.heading || 0, (drv.speed || 0) > 0.5);
@@ -604,7 +604,9 @@ export const DriverMap: React.FC<DriverMapProps> = ({
             });
           }
           if (active) {
-            var targetPt = (cust && cust.lat && cust.lng) ? [cust.lat, cust.lng] : ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null);
+            var targetPt = destType === 'RESTAURANT'
+              ? ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null)
+              : ((cust && cust.lat && cust.lng) ? [cust.lat, cust.lng] : ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null));
             if (coveredPts && coveredPts.length > 1) {
               coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
               pts = pts.concat(coveredPts);
@@ -687,7 +689,8 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           ${JSON.stringify(routeProgress.coveredCoords)},
           ${JSON.stringify(routeProgress.remainingCoords)},
           ${hasActiveTrip ? 'true' : 'false'},
-          ${JSON.stringify(settlementStops)}
+          ${JSON.stringify(settlementStops)},
+          ${JSON.stringify(destinationType || 'CUSTOMER')}
         );
       </script></body></html>`;
   }, []);
@@ -695,9 +698,9 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   useEffect(() => {
     if (Platform.OS === 'web' || !webViewRef.current) return;
     webViewRef.current.injectJavaScript(
-      `window.__updateDriverMap && window.__updateDriverMap(${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed })}, ${JSON.stringify(restCoords)}, ${JSON.stringify(custCoords)}, ${JSON.stringify(restLabel)}, ${JSON.stringify(custLabel)}, ${JSON.stringify(routeProgress.coveredCoords)}, ${JSON.stringify(routeProgress.remainingCoords)}, ${hasActiveTrip ? 'true' : 'false'}, ${JSON.stringify(settlementStops)}); true;`
+      `window.__updateDriverMap && window.__updateDriverMap(${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed })}, ${JSON.stringify(restCoords)}, ${JSON.stringify(custCoords)}, ${JSON.stringify(restLabel)}, ${JSON.stringify(custLabel)}, ${JSON.stringify(routeProgress.coveredCoords)}, ${JSON.stringify(routeProgress.remainingCoords)}, ${hasActiveTrip ? 'true' : 'false'}, ${JSON.stringify(settlementStops)}, ${JSON.stringify(destinationType || 'CUSTOMER')}); true;`
     );
-  }, [dLat, dLng, dHeading, restCoords, custCoords, restLabel, custLabel, settlementStops, routeProgress, hasActiveTrip]);
+  }, [dLat, dLng, dHeading, restCoords, custCoords, restLabel, custLabel, settlementStops, routeProgress, hasActiveTrip, destinationType]);
 
   const allTripPoints = useMemo(() => {
     const pts: [number, number][] = [[dLat, dLng]];
