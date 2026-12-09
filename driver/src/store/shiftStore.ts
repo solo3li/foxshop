@@ -2,6 +2,11 @@ import { create } from 'zustand';
 import { api } from '../services/api';
 import { storage } from '../services/storage';
 import { startBackgroundLocationTracking, stopBackgroundLocationTracking } from '../services/locationService';
+import {
+  startIndependentOfferService,
+  stopIndependentOfferService,
+  syncIndependentOfferService,
+} from '../services/offerBackgroundService';
 
 export type ShiftStatus = 'ONLINE' | 'BREAK' | 'OFFLINE';
 
@@ -46,8 +51,10 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           shiftError: null,
         });
         if (res.data.is_online) {
+          startIndependentOfferService();
           startBackgroundLocationTracking();
         } else {
+          stopIndependentOfferService();
           stopBackgroundLocationTracking();
         }
         return true;
@@ -119,6 +126,7 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           lastLatitude: finalLat,
           lastLongitude: finalLon,
         });
+        syncIndependentOfferService(isOnline);
         if (isOnline) {
           startBackgroundLocationTracking();
         }

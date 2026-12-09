@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
 import { storage } from '../services/storage';
+import { stopIndependentOfferService } from '../services/offerBackgroundService';
+import { stopBackgroundLocationTracking } from '../services/locationService';
 
 export interface DriverUser {
   id: string;
@@ -173,6 +175,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
   },
 
   logout: async () => {
+    await stopIndependentOfferService();
+    await stopBackgroundLocationTracking();
     await storage.removeItem('foxshop_driver_access_token');
     await storage.removeItem('foxshop_driver_refresh_token');
     await storage.removeItem('foxshop_driver_user');

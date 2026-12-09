@@ -1,8 +1,7 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { api } from './api';
-import { pollPendingOffersInBackground } from './pushOfferService';
 
 export const LOCATION_TASK_NAME = 'BACKGROUND_DRIVER_LOCATION_TASK';
 
@@ -31,7 +30,6 @@ if (Platform.OS !== 'web' && typeof TaskManager.defineTask === 'function') {
         } catch (e) {
           // Ignore transient background network errors
         }
-        await pollPendingOffersInBackground();
       }
     }
   });
@@ -53,11 +51,20 @@ export async function requestLocationPermissions(): Promise<boolean> {
 
 export async function startBackgroundLocationTracking(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
+  // Android 14+ throws ForegroundServiceStartNotAllowedException if FGS starts while not active
+  if (Platform.OS === 'android' && AppState.currentState !== 'active') {
+    return false;
+  }
   try {
     const hasPermission = await requestLocationPermissions();
     if (!hasPermission) {
       console.warn('[locationService] Background location permission denied');
       return false;
+    }
+
+    const alreadyStarted = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME).catch(() => false);
+    if (alreadyStarted) {
+      return true;
     }
 
     await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {

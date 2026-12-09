@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { storage } from './storage';
 
 // Default API Host - dynamically adapts for Android Emulator, iOS Simulator, and Web
@@ -99,6 +99,14 @@ class ApiService {
         await storage.setItem('foxshop_driver_access_token', json.access);
         if (json.refresh) {
           await storage.setItem('foxshop_driver_refresh_token', json.refresh);
+        }
+        if (Platform.OS === 'android' && NativeModules.HatlyOfferService?.updateCredentials) {
+          NativeModules.HatlyOfferService.updateCredentials(
+            this.baseUrl,
+            json.access,
+            json.refresh || refresh,
+            true
+          );
         }
         return json.access;
       }

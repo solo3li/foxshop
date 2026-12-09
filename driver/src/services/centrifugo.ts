@@ -21,8 +21,16 @@ class CentrifugoClient {
         return `wss://${apiHost}/connection/websocket`;
       }
     }
-    if (process.env.EXPO_PUBLIC_CENTRIFUGO_URL) {
-      return process.env.EXPO_PUBLIC_CENTRIFUGO_URL;
+    const apiUrl = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
+    const envWs = process.env.EXPO_PUBLIC_CENTRIFUGO_URL;
+    if (apiUrl && apiUrl.startsWith('https://')) {
+      if (envWs && envWs.startsWith('wss://')) {
+        return envWs;
+      }
+      return `${apiUrl.replace(/^https:\/\//, 'wss://')}/connection/websocket`;
+    }
+    if (envWs) {
+      return envWs;
     }
     const host = Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
     return `ws://${host}:8180/connection/websocket`;

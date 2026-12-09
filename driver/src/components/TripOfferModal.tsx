@@ -6,6 +6,7 @@ import {
   Modal,
   TouchableOpacity,
   ActivityIndicator,
+  AppState,
   Platform,
   Vibration,
   Animated,
@@ -97,15 +98,21 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
     if (!activeOfferId) return;
     setSecondsLeft(30);
 
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, { toValue: 1.18, duration: 650, useNativeDriver: true }),
-        Animated.timing(pulseAnim, { toValue: 1, duration: 650, useNativeDriver: true }),
-      ])
-    );
-    pulseLoop.start();
+    let pulseLoop: Animated.CompositeAnimation | null = null;
+    try {
+      pulseLoop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, { toValue: 1.18, duration: 650, useNativeDriver: true }),
+          Animated.timing(pulseAnim, { toValue: 1, duration: 650, useNativeDriver: true }),
+        ])
+      );
+      pulseLoop.start();
+    } catch {}
 
-    const stopAudio = orderSoundEnabled ? playDispatchRingtone() : () => {};
+    const stopAudio =
+      orderSoundEnabled && AppState.currentState === 'active'
+        ? playDispatchRingtone()
+        : () => {};
 
     const timer = setInterval(() => {
       setSecondsLeft((prev) => {
@@ -124,7 +131,9 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
     }, 1000);
 
     return () => {
-      pulseLoop.stop();
+      try {
+        pulseLoop?.stop();
+      } catch {}
       clearInterval(timer);
       stopAudio();
     };

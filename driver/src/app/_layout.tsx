@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Platform, I18nManager, View, ActivityIndicator, StyleSheet } from 'react-native';
+import { AppState, Platform, I18nManager, View, ActivityIndicator, StyleSheet } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useFonts, Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold, Tajawal_800ExtraBold } from '@expo-google-fonts/tajawal';
 import { useAuthStore } from '../store/authStore';
@@ -15,6 +15,7 @@ import {
   ACTION_REJECT_OFFER,
 } from '../services/pushOfferService';
 import { useTripStore } from '../store/tripStore';
+import { useShiftStore } from '../store/shiftStore';
 import ErrorBoundary from '../components/ErrorBoundary';
 
 // Configure RTL layout before RootLayout
@@ -64,8 +65,16 @@ export default function RootLayout() {
       centrifugo.connect(user.id);
       registerDriverPushToken();
       const stopRealtimeListener = startOfferRealtimeListener(user.id);
+      const appStateSub = AppState.addEventListener('change', (nextState) => {
+        if (nextState === 'active') {
+          centrifugo.connect(user.id);
+          useShiftStore.getState().syncStatus();
+          useTripStore.getState().fetchCurrentTrip();
+        }
+      });
       return () => {
         stopRealtimeListener();
+        appStateSub.remove();
       };
     } else {
       centrifugo.disconnect();
