@@ -424,14 +424,18 @@ export default function DriverHomeScreen() {
   }, [activeTrip?.id, lastLatitude, lastLongitude]);
 
   const decodedRouteCoords = useMemo(() => {
-    const poly = isSettlementMode ? settlementRoute?.polyline : currentRoute?.polyline;
+    const poly = isSettlementMode
+      ? settlementRoute?.polyline
+      : !activeTrip && activeReturn
+        ? returnRoute?.polyline
+        : currentRoute?.polyline;
     if (!poly || !poly.trim()) return [];
     try {
       return polyline.decode(poly) as [number, number][];
     } catch {
       return [];
     }
-  }, [isSettlementMode, settlementRoute?.polyline, currentRoute?.polyline]);
+  }, [isSettlementMode, settlementRoute?.polyline, activeTrip, activeReturn, returnRoute?.polyline, currentRoute?.polyline]);
 
   const settlementMapStops = useMemo(() => {
     if (!isSettlementMode || !settlementRoute) return [];
