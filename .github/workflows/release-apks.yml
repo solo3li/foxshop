@@ -102,7 +102,9 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
           HATLY_ANDROID_ABI: ${{ matrix.abi }}
-        run: eas build --platform android --profile preview --local --non-interactive --output ${{ matrix.app.name }}-${{ matrix.abi }}.apk
+        run: |
+          eas build --platform android --profile preview --local --non-interactive --output ${{ matrix.app.name }}-${{ matrix.abi }}.apk || \
+          (echo "Retrying EAS local build after transient failure..." && sleep 10 && eas build --platform android --profile preview --local --non-interactive --output ${{ matrix.app.name }}-${{ matrix.abi }}.apk)
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
