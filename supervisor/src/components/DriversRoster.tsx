@@ -119,6 +119,30 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
               <span className="w-2 h-2 rounded-full bg-blue-500"></span>
               <span>في مهمة توصيل</span>
             </button>
+
+            <button
+              onClick={() => onFilterChange('returning')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                statusFilter === 'returning'
+                  ? 'bg-purple-600 text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-purple-500"></span>
+              <span>إرجاع مرتجع</span>
+            </button>
+
+            <button
+              onClick={() => onFilterChange('settling')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                statusFilter === 'settling'
+                  ? 'bg-orange-600 text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-orange-500"></span>
+              <span>تصفية عهد</span>
+            </button>
           </div>
 
           {/* Search box */}
@@ -215,7 +239,15 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
                       {/* Shift status */}
                       <td className="py-4 px-4">
                         <div className="flex items-center gap-2">
-                          {driver.is_busy ? (
+                          {driver.work_mode === 'RETURNING_ORDER' ? (
+                            <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 text-[11px] font-bold">
+                              إرجاع مرتجع{driver.active_return_order_number ? ` #${driver.active_return_order_number}` : ''}
+                            </span>
+                          ) : driver.work_mode === 'SETTLING_CUSTODY' || driver.is_settling_custody ? (
+                            <span className="px-2 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 text-[11px] font-bold">
+                              تصفية عهد
+                            </span>
+                          ) : driver.is_busy ? (
                             <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold">
                               في مهمة توصيل
                             </span>

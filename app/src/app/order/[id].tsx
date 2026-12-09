@@ -9,6 +9,7 @@ import {
   Linking,
   Platform,
   Alert,
+  TextInput,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,7 +29,7 @@ import {
   BackArrowSvg,
   MapRadarSvg,
 } from '../../components/TrackingIcons';
-import { HelpCircle, RefreshCw, XCircle, AlertCircle, Bike, Store, Clock, MapPin, Receipt, CheckCircle2 } from 'lucide-react-native';
+import { HelpCircle, RefreshCw, XCircle, AlertCircle, Bike, Store, Clock, MapPin, Receipt, CheckCircle2, RotateCcw, ShieldCheck, Navigation } from 'lucide-react-native';
 
 export default function OrderTrackingScreen() {
   const router = useRouter();
@@ -39,6 +40,9 @@ export default function OrderTrackingScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [returnOtp, setReturnOtp] = useState('');
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
+  const [returnError, setReturnError] = useState<string | null>(null);
 
   // 1. Fetch Order Details
   const fetchOrder = useCallback(async () => {
@@ -173,6 +177,40 @@ export default function OrderTrackingScreen() {
 
   const isDelivered = order.status === 'DELIVERED';
   const isCancelled = order.status === 'CANCELLED';
+  const activeRet = order.active_return;
+  const isActiveReturnTracking = Boolean(
+    activeRet && (activeRet.status === 'ASSIGNED' || activeRet.status === 'PICKED_UP_FROM_CUSTOMER')
+  );
+  const returnStepIndex = activeRet
+    ? activeRet.status === 'COMPLETED' || activeRet.status === 'RETURNED_TO_STORE'
+      ? 3
+      : activeRet.status === 'PICKED_UP_FROM_CUSTOMER'
+      ? 2
+      : activeRet.status === 'ASSIGNED'
+      ? 1
+      : 0
+    : -1;
+
+  const handleConfirmReturnHandover = async () => {
+    if (!activeRet) return;
+    const code = returnOtp.trim();
+    if (!code) {
+      setReturnError('يرجى إدخال رمز تسليم المرتجع (4 أرقام) من الكابتن');
+      return;
+    }
+    setReturnSubmitting(true);
+    setReturnError(null);
+    const res = await orderService.confirmReturnHandover(activeRet.id, code);
+    setReturnSubmitting(false);
+    if (res.data) {
+      setReturnOtp('');
+      fetchOrder();
+      if (Platform.OS === 'web') window.alert('تم تأكيد تسليم المرتجع للكابتن بنجاح ✅');
+      else Alert.alert('تم بنجاح ✅', 'تم تأكيد تسليم المرتجع للكابتن');
+    } else {
+      setReturnError(res.error || 'رمز التحقق غير صحيح');
+    }
+  };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.card }]}>
@@ -195,7 +233,9 @@ export default function OrderTrackingScreen() {
           style={[
             styles.statusBadge,
             {
-              backgroundColor: isDelivered
+              backgroundColor: activeRet
+                ? (activeRet.status === 'COMPLETED' ? (theme.isDark ? '#064E3B' : '#DCFCE7') : '#FFF7ED')
+                : isDelivered
                 ? (theme.isDark ? '#064E3B' : '#DCFCE7')
                 : isCancelled
                 ? (theme.isDark ? '#7F1D1D' : '#FEE2E2')
@@ -207,7 +247,9 @@ export default function OrderTrackingScreen() {
             style={[
               styles.statusBadgeText,
               {
-                color: isDelivered
+                color: activeRet
+                  ? (activeRet.status === 'COMPLETED' ? '#10B981' : '#EA580C')
+                  : isDelivered
                   ? '#10B981'
                   : isCancelled
                   ? '#EF4444'
@@ -215,14 +257,130 @@ export default function OrderTrackingScreen() {
               },
             ]}
           >
-            {order.status_display || order.status}
+            {activeRet ? `مرتجع: ${activeRet.status_display}` : (order.status_display || order.status)}
           </Text>
         </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* ── 1. Progress Stepper ── */}
-        {!isCancelled && (
+        {/* ── 1. Progress Stepper (Return Stepper if active_return exists, else normal Order Stepper) ── */}
+        {activeRet ? (
+          <>
+            <View style={[styles.stepperCard, { backgroundColor: theme.card }]}>
+              <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+                <Text style={[styles.cardSectionTitle, { color: theme.text, marginBottom: 0 }]}>مسار إرجاع الطلب</Text>
+                <Text style={{ fontSize: 12, fontWeight: '800', color: '#EA580C' }}>
+                  استرداد {activeRet.refund_amount} ج.م
+                </Text>
+              </View>
+              <View style={styles.stepperRow}>
+                {[
+                  { label: 'معتمد', idx: 0, icon: RotateCcw },
+                  { label: 'كابتن بالطريق', idx: 1, icon: Bike },
+                  { label: 'تم الاستلام', idx: 2, icon: CheckCircle2 },
+                  { label: 'تم للمتجر', idx: 3, icon: Store },
+                ].map((s, i) => {
+                  const IconComp = s.icon;
+                  const reached = returnStepIndex >= s.idx;
+                  const activeColor = s.idx === 3 && reached ? '#10B981' : reached ? '#EA580C' : theme.textMuted;
+                  return (
+                    <React.Fragment key={s.label}>
+                      {i > 0 && (
+                        <View
+                          style={[
+                            styles.stepLine,
+                            { backgroundColor: reached ? '#EA580C' : theme.surfaceSecondary },
+                          ]}
+                        />
+                      )}
+                      <View style={styles.stepItem}>
+                        <View
+                          style={[
+                            styles.stepIconCircle,
+                            { backgroundColor: reached ? (s.idx === 3 ? '#DCFCE7' : '#FFF7ED') : theme.surfaceSecondary },
+                          ]}
+                        >
+                          <IconComp size={20} color={activeColor} />
+                        </View>
+                        <Text style={[styles.stepLabel, { color: reached ? theme.text : theme.textMuted }]}>
+                          {s.label}
+                        </Text>
+                      </View>
+                    </React.Fragment>
+                  );
+                })}
+              </View>
+
+              {activeRet.status === 'ASSIGNED' && (
+                <View style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.borderSubtle }}>
+                  <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                    <ShieldCheck size={16} color="#EA580C" />
+                    <Text style={{ fontSize: 13, fontWeight: '800', color: theme.text }}>
+                      تأكيد تسليم المرتجع للكابتن
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: 12, color: theme.textSecondary, textAlign: 'right', marginBottom: 8 }}>
+                    عند وصول الكابتن ({activeRet.driver_name || 'المندوب'}) لاستلام المرتجع، اطلب منه رمز التأكيد (4 أرقام) وأدخله هنا:
+                  </Text>
+                  <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
+                    <TextInput
+                      value={returnOtp}
+                      onChangeText={(t) => {
+                        setReturnOtp(t);
+                        setReturnError(null);
+                      }}
+                      placeholder="رمز من 4 أرقام"
+                      placeholderTextColor={theme.textMuted}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      style={{
+                        flex: 1,
+                        borderWidth: 1,
+                        borderColor: theme.borderSubtle,
+                        borderRadius: 12,
+                        paddingVertical: 10,
+                        paddingHorizontal: 12,
+                        fontSize: 16,
+                        fontWeight: '800',
+                        textAlign: 'center',
+                        color: theme.text,
+                        backgroundColor: theme.surface,
+                      }}
+                    />
+                    <TouchableOpacity
+                      onPress={handleConfirmReturnHandover}
+                      disabled={returnSubmitting}
+                      style={{ backgroundColor: '#EA580C', paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12 }}
+                    >
+                      {returnSubmitting ? (
+                        <ActivityIndicator color="#FFFFFF" size="small" />
+                      ) : (
+                        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>تأكيد التسليم</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                  {returnError ? (
+                    <Text style={{ color: '#EF4444', fontSize: 12, fontWeight: '700', textAlign: 'right', marginTop: 6 }}>
+                      {returnError}
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+
+              {activeRet.status === 'PICKED_UP_FROM_CUSTOMER' && (
+                <Text style={{ marginTop: 12, fontSize: 12, fontWeight: '700', color: '#0284C7', textAlign: 'right' }}>
+                  تم استلام المرتجع منك، والكابتن في طريقه لتسليمه للمتجر وسيتم رد المبلغ لمحفظتك فور التسليم.
+                </Text>
+              )}
+              {(activeRet.status === 'COMPLETED' || activeRet.status === 'RETURNED_TO_STORE') && (
+                <Text style={{ marginTop: 12, fontSize: 12, fontWeight: '800', color: '#10B981', textAlign: 'right' }}>
+                  تم تسليم المرتجع للمتجر ورد مبلغ {activeRet.refund_amount} ج.م إلى محفظتك بنجاح ✅
+                </Text>
+              )}
+            </View>
+            <View style={[styles.sectionDivider, { backgroundColor: theme.borderSubtle }]} />
+          </>
+        ) : !isCancelled && (
           <>
             <View style={[styles.stepperCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.cardSectionTitle, { color: theme.text }]}>حالة مسار الطلب</Text>
@@ -378,7 +536,9 @@ export default function OrderTrackingScreen() {
                   <Bike size={20} color={theme.primary} />
                 </View>
                 <View style={styles.contactInfoCol}>
-                  <Text style={[styles.contactRole, { color: theme.textSecondary }]}>كابتن التوصيل</Text>
+                  <Text style={[styles.contactRole, { color: theme.textSecondary }]}>
+                    {isActiveReturnTracking ? 'كابتن الإرجاع' : 'كابتن التوصيل'}
+                  </Text>
                   <Text style={[styles.contactName, { color: theme.text }]} numberOfLines={1}>
                     {order.delivery_info.driver_name}
                   </Text>
@@ -405,15 +565,17 @@ export default function OrderTrackingScreen() {
                 </TouchableOpacity>
               </View>
 
-              {/* Track Driver Button inside Driver Card (Hidden if Delivered or Cancelled) */}
-              {!isDelivered && !isCancelled && (
+              {/* Track Driver Button inside Driver Card */}
+              {((!isDelivered && !isCancelled) || isActiveReturnTracking) && (
                 <TouchableOpacity
-                  style={[styles.trackDriverBtn, { backgroundColor: theme.primary }]}
+                  style={[styles.trackDriverBtn, { backgroundColor: isActiveReturnTracking ? '#EA580C' : theme.primary }]}
                   onPress={() => router.push(`/tracking/${order.id}` as any)}
                   activeOpacity={0.85}
                 >
                   <MapRadarSvg size={20} color="#FFFFFF" />
-                  <Text style={styles.trackDriverBtnText}>تتبع حركة الكابتن على الخريطة</Text>
+                  <Text style={styles.trackDriverBtnText}>
+                    {isActiveReturnTracking ? 'تتبع كابتن الإرجاع على الخريطة' : 'تتبع حركة الكابتن على الخريطة'}
+                  </Text>
                 </TouchableOpacity>
               )}
             </View>

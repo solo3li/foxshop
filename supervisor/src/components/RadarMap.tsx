@@ -90,7 +90,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
   const [selectedDriver, setSelectedDriver] = useState<DriverRadarItem | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [filterMode, setFilterMode] = useState<'all' | 'online' | 'busy' | 'over_debt'>('all');
+  const [cameraMode, setCameraMode] = useState<'overview' | 'driving'>('overview');
+  const [filterMode, setFilterMode] = useState<'all' | 'online' | 'busy' | 'returning' | 'settling' | 'over_debt'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Google Maps disabled: Supervisor Radar runs purely on OpenStreetMap + Leaflet + Redis/Centrifugo
@@ -110,6 +111,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
   const filteredDrivers = drivers.filter((d) => {
     if (filterMode === 'online' && (!d.is_online || d.is_busy)) return false;
     if (filterMode === 'busy' && !d.is_busy) return false;
+    if (filterMode === 'returning' && !(d.active_return || d.work_mode === 'RETURNING_ORDER')) return false;
+    if (filterMode === 'settling' && !(d.is_settling_custody || d.work_mode === 'SETTLING_CUSTODY')) return false;
     if (filterMode === 'over_debt' && !d.is_over_limit) return false;
 
     if (searchQuery) {
@@ -277,6 +280,10 @@ export const RadarMap: React.FC<RadarMapProps> = ({
         bgColor = '#ea580c'; // orange settling custody
         statusText = 'في رحلة تصفية عهد';
         statusBadgeClass = 'bg-orange-50 text-orange-700 border-orange-200';
+      } else if (driver.active_return || driver.work_mode === 'RETURNING_ORDER') {
+        bgColor = '#9333ea'; // purple returning order
+        statusText = 'في رحلة إرجاع مرتجع';
+        statusBadgeClass = 'bg-purple-50 text-purple-700 border-purple-200';
       } else if (driver.is_busy || driver.active_trip) {
         bgColor = '#f59e0b'; // amber busy
         statusText = 'في رحلة توصيل طلب';
@@ -407,116 +414,182 @@ export const RadarMap: React.FC<RadarMapProps> = ({
         [custLat, custLng],
       ]);
 
-      // Restaurant Marker
-      const restIconHtml = `
-        <div style="position: relative; display: flex; align-items: center; justify-content: center;">
-          <div style="
-            width: 38px;
-            height: 38px;
-            border-radius: 12px;
-            background-color: #059669;
-            border: 2px solid #ffffff;
-            box-shadow: 0 4px 10px rgba(5,150,105,0.35);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: #ffffff;
-          ">
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/><path d="M22 7v3a2 2 0 0 1-2 2v0a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12v0a2 2 0 0 1-2-2V7"/></svg>
-          </div>
-          <div style="
-            position: absolute;
-            bottom: -18px;
-            background: #059669;
-            color: #ffffff;
-            font-size: 10px;
-            font-weight: bold;
-            padding: 1px 6px;
-            border-radius: 6px;
-            white-space: nowrap;
-          ">استلام: ${trip.restaurant_name}</div>
-        </div>
-      `;
+      const makeSlimPin = (color: string, label: string, kind: 'restaurant' | 'customer') => {
+        const svgIcon =
+          kind === 'restaurant'
+            ? `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/></svg>`
+            : `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>`;
+        return L.divIcon({
+          className: 'custom-stop-marker',
+          html: `<div style="width:120px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;pointer-events:none;">
+            <div style="font-size:10px;line-height:14px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.95);color:#0F172A;border:1px solid ${color};white-space:nowrap;font-weight:700;margin-bottom:2px;box-shadow:0 1px 3px rgba(0,0,0,0.14);font-family:Cairo,sans-serif;">${label}</div>
+            <div style="width:18px;height:18px;border-radius:9px;background:${color};border:1.5px solid #FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.26);">${svgIcon}</div>
+            <div style="width:1.5px;height:9px;background:${color};border-radius:1px;"></div>
+          </div>`,
+          iconSize: [120, 44],
+          iconAnchor: [60, 44],
+        });
+      };
+
       const restMarker = L.marker([restLat, restLng], {
-        icon: L.divIcon({
-          className: 'custom-rest-pin',
-          html: restIconHtml,
-          iconSize: [38, 38],
-          iconAnchor: [19, 19],
-        }),
+        icon: makeSlimPin('#D70F64', trip.restaurant_name || 'المطعم', 'restaurant'),
       });
       restMarker.bindPopup(`
         <div style="font-family: 'Cairo'; direction: rtl; text-align: right; color: #0f172a;">
-          <strong style="font-size: 12px; color: #059669;">نقطة الاستلام: ${trip.restaurant_name}</strong>
+          <strong style="font-size: 12px; color: #D70F64;">نقطة الاستلام: ${trip.restaurant_name}</strong>
           <div style="font-size: 11px; color: #64748b; margin-top: 2px;">${trip.restaurant_address || 'عنوان المتجر'}</div>
         </div>
       `);
       tripMarkersLayer.addLayer(restMarker);
 
-      // Customer Marker
-      const custIconHtml = `
-        <div style="position: relative; display: flex; align-items: center; justify-content: center;">
-          <div style="
-            width: 38px;
-            height: 38px;
-            border-radius: 12px;
-            background-color: #6366f1;
-            border: 2px solid #ffffff;
-            box-shadow: 0 4px 10px rgba(99,102,241,0.35);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: #ffffff;
-          ">
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-          </div>
-          <div style="
-            position: absolute;
-            bottom: -18px;
-            background: #4f46e5;
-            color: #ffffff;
-            font-size: 10px;
-            font-weight: bold;
-            padding: 1px 6px;
-            border-radius: 6px;
-            white-space: nowrap;
-          ">وجهة: ${trip.customer_name || 'العميل'}</div>
-        </div>
-      `;
       const custMarker = L.marker([custLat, custLng], {
-        icon: L.divIcon({
-          className: 'custom-cust-pin',
-          html: custIconHtml,
-          iconSize: [38, 38],
-          iconAnchor: [19, 19],
-        }),
+        icon: makeSlimPin('#10B981', trip.customer_name || 'العميل', 'customer'),
       });
       custMarker.bindPopup(`
         <div style="font-family: 'Cairo'; direction: rtl; text-align: right; color: #0f172a;">
-          <strong style="font-size: 12px; color: #4f46e5;">وجهة التسليم: ${trip.customer_name || 'العميل'}</strong>
+          <strong style="font-size: 12px; color: #10B981;">وجهة التسليم: ${trip.customer_name || 'العميل'}</strong>
           <div style="font-size: 11px; color: #64748b; margin-top: 2px;">${trip.customer_address || 'عنوان العميل'}</div>
         </div>
       `);
       tripMarkersLayer.addLayer(custMarker);
 
-      // Route Path Line: Driver -> Restaurant -> Customer
-      const routePoints: [number, number][] = [
-        [driverLat, driverLng],
-        [restLat, restLng],
-        [custLat, custLng],
-      ];
-
-      const polyline = L.polyline(routePoints, {
-        color: '#D70F64',
-        weight: 4,
-        opacity: 0.85,
-        dashArray: '8, 8',
-      }).addTo(map);
-
-      leafletRouteRef.current = polyline;
+      // Route Path Line: OSRM polyline with walking blue dotted connectors if available, else direct fallback
+      const rawPoly = (trip as any).route_polyline;
+      const polyCoords: [number, number][] = rawPoly ? decodePolyline(rawPoly) : [];
+      if (polyCoords.length > 1) {
+        const startGap = Math.abs(driverLat - polyCoords[0][0]) + Math.abs(driverLng - polyCoords[0][1]);
+        if (startGap > 0.00015) {
+          tripMarkersLayer.addLayer(
+            L.polyline([[driverLat, driverLng], polyCoords[0]], {
+              color: '#38BDF8',
+              weight: 3.5,
+              opacity: 0.65,
+              dashArray: '4, 8',
+            })
+          );
+        }
+        const targetPt: [number, number] =
+          trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE'
+            ? [restLat, restLng]
+            : [custLat, custLng];
+        const endPt = polyCoords[polyCoords.length - 1];
+        const endGap = Math.abs(endPt[0] - targetPt[0]) + Math.abs(endPt[1] - targetPt[1]);
+        if (endGap > 0.00015) {
+          tripMarkersLayer.addLayer(
+            L.polyline([endPt, targetPt], {
+              color: '#38BDF8',
+              weight: 3.5,
+              opacity: 0.65,
+              dashArray: '4, 8',
+            })
+          );
+        }
+        const polyline = L.polyline(polyCoords, {
+          color: '#D70F64',
+          weight: 4,
+          opacity: 0.9,
+        }).addTo(map);
+        leafletRouteRef.current = polyline;
+      } else {
+        const routePoints: [number, number][] = [
+          [driverLat, driverLng],
+          [restLat, restLng],
+          [custLat, custLng],
+        ];
+        const polyline = L.polyline(routePoints, {
+          color: '#D70F64',
+          weight: 4,
+          opacity: 0.85,
+          dashArray: '8, 8',
+        }).addTo(map);
+        leafletRouteRef.current = polyline;
+      }
 
       // Fit trip bounds smoothly
       map.fitBounds(tripBounds, { padding: [80, 80], maxZoom: 15 });
+    } else if (selectedDriver && !selectedDriver.active_trip && selectedDriver.active_return && tripMarkersLayer) {
+      const ret = selectedDriver.active_return;
+      const driverLat = selectedDriver.latitude || 30.0444;
+      const driverLng = selectedDriver.longitude || 31.2357;
+      const cLat = ret.customer_latitude || driverLat;
+      const cLng = ret.customer_longitude || driverLng;
+      const rLat = ret.restaurant_latitude || driverLat;
+      const rLng = ret.restaurant_longitude || driverLng;
+
+      const rBounds = L.latLngBounds([
+        [driverLat, driverLng],
+        [cLat, cLng],
+        [rLat, rLng],
+      ]);
+
+      const makeReturnSlimPin = (color: string, label: string, kind: 'restaurant' | 'customer') => {
+        const svgIcon =
+          kind === 'restaurant'
+            ? `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/></svg>`
+            : `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>`;
+        return L.divIcon({
+          className: 'custom-stop-marker',
+          html: `<div style="width:120px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;pointer-events:none;">
+            <div style="font-size:10px;line-height:14px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.95);color:#0F172A;border:1px solid ${color};white-space:nowrap;font-weight:700;margin-bottom:2px;box-shadow:0 1px 3px rgba(0,0,0,0.14);font-family:Cairo,sans-serif;">${label}</div>
+            <div style="width:18px;height:18px;border-radius:9px;background:${color};border:1.5px solid #FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.26);">${svgIcon}</div>
+            <div style="width:1.5px;height:9px;background:${color};border-radius:1px;"></div>
+          </div>`,
+          iconSize: [120, 44],
+          iconAnchor: [60, 44],
+        });
+      };
+
+      const custMarker = L.marker([cLat, cLng], {
+        icon: makeReturnSlimPin('#10B981', ret.customer_name || 'العميل', 'customer'),
+      });
+      tripMarkersLayer.addLayer(custMarker);
+
+      const restMarker = L.marker([rLat, rLng], {
+        icon: makeReturnSlimPin('#D70F64', ret.restaurant_name || 'المتجر', 'restaurant'),
+      });
+      tripMarkersLayer.addLayer(restMarker);
+
+      const rawPoly = ret.route_polyline;
+      const polyCoords: [number, number][] = rawPoly ? decodePolyline(rawPoly) : [];
+      if (polyCoords.length > 1) {
+        const startGap = Math.abs(driverLat - polyCoords[0][0]) + Math.abs(driverLng - polyCoords[0][1]);
+        if (startGap > 0.00015) {
+          tripMarkersLayer.addLayer(
+            L.polyline([[driverLat, driverLng], polyCoords[0]], {
+              color: '#38BDF8',
+              weight: 3.5,
+              opacity: 0.65,
+              dashArray: '4, 8',
+            })
+          );
+        }
+        const targetPt: [number, number] = ret.status === 'ASSIGNED' ? [cLat, cLng] : [rLat, rLng];
+        const endPt = polyCoords[polyCoords.length - 1];
+        if (Math.abs(endPt[0] - targetPt[0]) + Math.abs(endPt[1] - targetPt[1]) > 0.00015) {
+          tripMarkersLayer.addLayer(
+            L.polyline([endPt, targetPt], {
+              color: '#38BDF8',
+              weight: 3.5,
+              opacity: 0.65,
+              dashArray: '4, 8',
+            })
+          );
+        }
+        leafletRouteRef.current = L.polyline(polyCoords, { color: '#9333ea', weight: 4.5, opacity: 0.9 }).addTo(map);
+        polyCoords.forEach((pt) => rBounds.extend(pt));
+      } else {
+        const targetPt: [number, number] = ret.status === 'ASSIGNED' ? [cLat, cLng] : [rLat, rLng];
+        tripMarkersLayer.addLayer(
+          L.polyline([[driverLat, driverLng], targetPt], {
+            color: '#38BDF8',
+            weight: 3.5,
+            opacity: 0.65,
+            dashArray: '4, 8',
+          })
+        );
+      }
+
+      map.fitBounds(rBounds, { padding: [80, 80], maxZoom: 16 });
     } else if (selectedDriver && !selectedDriver.active_trip && selectedDriver.settlement_route?.stops?.length && tripMarkersLayer) {
       const sRoute = selectedDriver.settlement_route;
       const driverLat = selectedDriver.latitude || 30.0444;
@@ -582,6 +655,23 @@ export const RadarMap: React.FC<RadarMapProps> = ({
             dashArray: '4, 8',
           });
           tripMarkersLayer.addLayer(lead);
+        }
+
+        // Faint sky-blue dotted connector from end of drawn route to final stop
+        const lastStop = sRoute.stops[sRoute.stops.length - 1];
+        if (lastStop?.latitude && lastStop?.longitude) {
+          const endPt = polyCoords[polyCoords.length - 1];
+          const tLat = Number(lastStop.latitude);
+          const tLng = Number(lastStop.longitude);
+          if (Math.abs(endPt[0] - tLat) + Math.abs(endPt[1] - tLng) > 0.00015) {
+            const tail = L.polyline([endPt, [tLat, tLng]], {
+              color: '#38BDF8',
+              weight: 3.5,
+              opacity: 0.65,
+              dashArray: '4, 8',
+            });
+            tripMarkersLayer.addLayer(tail);
+          }
         }
 
         const poly = L.polyline(polyCoords, { color: '#EA580C', weight: 4.5, opacity: 0.92 }).addTo(map);
@@ -781,13 +871,31 @@ export const RadarMap: React.FC<RadarMapProps> = ({
   };
 
   const handleFitEntireRoute = () => {
-    if (!selectedDriver?.active_trip) return;
-    const trip = selectedDriver.active_trip;
-    const pts = [
+    if (!selectedDriver) return;
+    const pts: [number, number][] = [
       [selectedDriver.latitude || 30.0444, selectedDriver.longitude || 31.2357],
-      [trip.restaurant_latitude || 30.0444, trip.restaurant_longitude || 31.2357],
-      [trip.customer_latitude || 24.715, trip.customer_longitude || 46.678],
     ];
+    if (selectedDriver.active_trip) {
+      const trip = selectedDriver.active_trip;
+      if (trip.restaurant_latitude && trip.restaurant_longitude) {
+        pts.push([trip.restaurant_latitude, trip.restaurant_longitude]);
+      }
+      if (trip.customer_latitude && trip.customer_longitude) {
+        pts.push([trip.customer_latitude, trip.customer_longitude]);
+      }
+    } else if (selectedDriver.active_return) {
+      const ret = selectedDriver.active_return;
+      if (ret.customer_latitude && ret.customer_longitude) {
+        pts.push([ret.customer_latitude, ret.customer_longitude]);
+      }
+      if (ret.restaurant_latitude && ret.restaurant_longitude) {
+        pts.push([ret.restaurant_latitude, ret.restaurant_longitude]);
+      }
+    } else if (selectedDriver.settlement_route?.stops?.length) {
+      selectedDriver.settlement_route.stops.forEach((st) => {
+        if (st.latitude && st.longitude) pts.push([Number(st.latitude), Number(st.longitude)]);
+      });
+    }
 
     if (mapEngine === 'google' && googleMapRef.current) {
       const google = (window as any).google;
@@ -795,8 +903,26 @@ export const RadarMap: React.FC<RadarMapProps> = ({
       pts.forEach(([lat, lng]) => b.extend({ lat, lng }));
       googleMapRef.current.fitBounds(b, { top: 70, right: 70, bottom: 70, left: 70 });
     } else if (leafletMapRef.current) {
-      const b = L.latLngBounds(pts as any);
-      leafletMapRef.current.fitBounds(b, { padding: [70, 70] });
+      if (pts.length > 1) {
+        const b = L.latLngBounds(pts as any);
+        leafletMapRef.current.fitBounds(b, { padding: [70, 70], animate: true });
+      } else {
+        leafletMapRef.current.setView(pts[0], 15, { animate: true });
+      }
+    }
+  };
+
+  const handleToggleCameraMode = () => {
+    if (!selectedDriver) return;
+    const nextMode: 'overview' | 'driving' =
+      cameraMode === 'overview' && selectedDriver.latitude && selectedDriver.longitude
+        ? 'driving'
+        : 'overview';
+    setCameraMode(nextMode);
+    if (nextMode === 'driving' && selectedDriver.latitude && selectedDriver.longitude) {
+      handleCenterOn(selectedDriver.latitude, selectedDriver.longitude, 17);
+    } else {
+      handleFitEntireRoute();
     }
   };
 
@@ -841,6 +967,28 @@ export const RadarMap: React.FC<RadarMapProps> = ({
             >
               <span className="w-2 h-2 rounded-full bg-amber-400"></span>
               في رحلة ({drivers.filter((d) => d.is_busy).length})
+            </button>
+            <button
+              onClick={() => setFilterMode('returning')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                filterMode === 'returning'
+                  ? 'bg-purple-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-purple-400"></span>
+              إرجاع مرتجع ({drivers.filter((d) => d.active_return || d.work_mode === 'RETURNING_ORDER').length})
+            </button>
+            <button
+              onClick={() => setFilterMode('settling')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                filterMode === 'settling'
+                  ? 'bg-orange-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-orange-400"></span>
+              تصفية عهد ({drivers.filter((d) => d.is_settling_custody || d.work_mode === 'SETTLING_CUSTODY').length})
             </button>
             <button
               onClick={() => setFilterMode('over_debt')}
@@ -917,6 +1065,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                   <div className="text-[10px] font-bold text-slate-500">
                     {selectedDriver.is_settling_custody
                       ? 'في رحلة تصفية عهد'
+                      : selectedDriver.active_return
+                      ? `إرجاع مرتجع #${selectedDriver.active_return.order_number}`
                       : selectedDriver.active_trip
                       ? `توصيل طلب #${selectedDriver.active_trip.order_number}`
                       : selectedDriver.is_online
@@ -967,6 +1117,34 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                   </button>
                 )}
               </div>
+
+              {/* Active Return Task Card */}
+              {!selectedDriver.active_trip && selectedDriver.active_return && (
+                <div className="bg-purple-50/70 rounded-xl p-3 border border-purple-200 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-purple-900">
+                      رحلة إرجاع #{selectedDriver.active_return.order_number}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold text-[10px]">
+                      {selectedDriver.active_return.status_display}
+                    </span>
+                  </div>
+                  <div className="text-slate-700 space-y-1">
+                    <div>
+                      <span className="text-slate-500">1. الاستلام من العميل: </span>
+                      <strong>{selectedDriver.active_return.customer_name}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">2. الإرجاع إلى المتجر: </span>
+                      <strong>{selectedDriver.active_return.restaurant_name}</strong>
+                    </div>
+                    <div className="flex items-center justify-between pt-1 border-t border-purple-200/70">
+                      <span>الاسترداد: <strong>{selectedDriver.active_return.refund_amount} ج.م</strong></span>
+                      <span>أرباح الكابتن: <strong>{selectedDriver.active_return.driver_earnings} ج.م</strong></span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Settlement Route Stops */}
               {!selectedDriver.active_trip && selectedDriver.settlement_route && (
@@ -1084,6 +1262,18 @@ export const RadarMap: React.FC<RadarMapProps> = ({
           </div>
         )}
 
+        {/* Camera Mode Toggle (Driving Mode <-> Full Route Overview) */}
+        {selectedDriver && (
+          <button
+            onClick={handleToggleCameraMode}
+            className="absolute bottom-16 left-4 z-[400] bg-white/95 hover:bg-white backdrop-blur-md px-3.5 py-2 rounded-xl border border-slate-200 shadow-md text-xs font-extrabold text-primary flex items-center gap-1.5 transition"
+            title="التبديل بين وضع القيادة والمسار الكامل"
+          >
+            <Navigation className="w-3.5 h-3.5" />
+            <span>{cameraMode === 'driving' ? 'المسار الكامل' : 'وضع القيادة'}</span>
+          </button>
+        )}
+
         {/* Map Legend */}
         <div className="absolute bottom-4 left-4 z-[400] bg-white/95 backdrop-blur-md px-3 py-2 rounded-xl border border-slate-200 shadow-md text-[11px] text-slate-700 flex items-center gap-3">
           <div className="flex items-center gap-1.5">
@@ -1166,6 +1356,10 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                         {driver.is_settling_custody ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold">
                             تصفية عهد
+                          </span>
+                        ) : driver.active_return || driver.work_mode === 'RETURNING_ORDER' ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold">
+                            إرجاع مرتجع
                           </span>
                         ) : driver.settlement_route && driver.settlement_route.stops_count > 0 && !driver.active_trip ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-50 text-orange-700 font-bold border border-orange-200">

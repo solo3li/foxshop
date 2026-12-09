@@ -1,4 +1,7 @@
+import json
 from decimal import Decimal, InvalidOperation
+from datetime import timedelta
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import permissions, status, parsers
@@ -6,10 +9,28 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 
 from apps.accounts.models import User
+from apps.deliveries.models import DriverProfile
+from apps.deliveries.osrm_service import get_driving_route
 from apps.notifications.services import publish_centrifugo_event
 from apps.orders.models import OrderReturn
 from apps.orders.serializers import OrderReturnSerializer
 from apps.support.models import SupportTicket
+
+
+def _compute_return_earnings(order, raw_fee=None):
+    if raw_fee not in (None, ''):
+        try:
+            val = Decimal(str(raw_fee))
+            if val > Decimal('0.00'):
+                return val
+        except (InvalidOperation, ValueError, TypeError):
+            pass
+    trip = getattr(order, 'delivery_trip', None)
+    if trip and getattr(trip, 'driver_earnings', None) and Decimal(str(trip.driver_earnings)) > Decimal('0.00'):
+        return Decimal(str(trip.driver_earnings))
+    if getattr(order, 'delivery_fee', None) and Decimal(str(order.delivery_fee)) > Decimal('0.00'):
+        return Decimal(str(order.delivery_fee))
+    return Decimal('15.00')
 
 
 def _is_support_or_supervisor(user):
@@ -82,6 +103,12 @@ class SupportCreateReturnView(APIView):
                 return_type=return_type,
                 liability=liability,
                 refund_amount=refund_amount,
+                driver_earnings=(
+                    _compute_return_earnings(order, request.data.get('driver_earnings'))
+                    if return_type == OrderReturn.ReturnType.PHYSICAL_RETURN
+                    else Decimal('0.00')
+                ),
+                offered_at=(timezone.now() if (driver_user and return_type == OrderReturn.ReturnType.PHYSICAL_RETURN) else None),
                 reason=reason or f"مرتجع من تذكرة الدعم #{ticket.ticket_number}",
                 created_by=request.user,
                 approved_by=request.user,
@@ -89,23 +116,28 @@ class SupportCreateReturnView(APIView):
                 status=(
                     OrderReturn.Status.COMPLETED
                     if return_type == OrderReturn.ReturnType.REFUND_ONLY
-                    else (OrderReturn.Status.ASSIGNED if driver_user else OrderReturn.Status.APPROVED)
+                    else (OrderReturn.Status.OFFERED if driver_user else OrderReturn.Status.APPROVED)
                 ),
             )
             if return_type == OrderReturn.ReturnType.REFUND_ONLY:
                 ret.execute_refund()
 
+        serialized = json.loads(json.dumps(OrderReturnSerializer(ret, context={'request': request}).data, cls=DjangoJSONEncoder))
         if order.customer_id:
             publish_centrifugo_event(
                 f"orders:order_{order.id}",
                 "RETURN_UPDATED",
                 {'order_id': str(order.id), 'return_id': str(ret.id), 'status': ret.status},
             )
-        if driver_user:
+        if driver_user and return_type == OrderReturn.ReturnType.PHYSICAL_RETURN:
             publish_centrifugo_event(
                 f"driver_{driver_user.id}",
-                "RETURN_ASSIGNED",
-                {'return_id': str(ret.id), 'order_number': order.order_number},
+                "RETURN_OFFER",
+                {
+                    **serialized,
+                    'is_return_offer': True,
+                    'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
+                },
             )
 
         return Response(
@@ -149,9 +181,13 @@ class SupervisorAssignReturnDriverView(APIView):
             return Response({'error': 'هذا الطلب استرداد مالي فقط ولا يحتاج كابتن'}, status=status.HTTP_400_BAD_REQUEST)
 
         ret.driver = driver_user
-        ret.status = OrderReturn.Status.ASSIGNED
-        ret.save(update_fields=['driver', 'status', 'updated_at'])
+        ret.status = OrderReturn.Status.OFFERED
+        ret.offered_at = timezone.now()
+        if not ret.driver_earnings or Decimal(str(ret.driver_earnings)) <= Decimal('0.00'):
+            ret.driver_earnings = _compute_return_earnings(ret.order, request.data.get('driver_earnings'))
+        ret.save(update_fields=['driver', 'status', 'offered_at', 'driver_earnings', 'updated_at'])
 
+        serialized = json.loads(json.dumps(OrderReturnSerializer(ret, context={'request': request}).data, cls=DjangoJSONEncoder))
         publish_centrifugo_event(
             f"orders:order_{ret.order_id}",
             "RETURN_UPDATED",
@@ -159,10 +195,14 @@ class SupervisorAssignReturnDriverView(APIView):
         )
         publish_centrifugo_event(
             f"driver_{driver_user.id}",
-            "RETURN_ASSIGNED",
-            {'return_id': str(ret.id), 'order_number': ret.order.order_number},
+            "RETURN_OFFER",
+            {
+                **serialized,
+                'is_return_offer': True,
+                'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
+            },
         )
-        return Response({'message': 'تم تعيين الكابتن للمرتجع بنجاح', 'return': OrderReturnSerializer(ret, context={'request': request}).data})
+        return Response({'message': 'تم إرسال عرض الإرجاع للكابتن بنجاح', 'return': serialized})
 
 
 class CustomerConfirmReturnHandoverView(APIView):
@@ -216,11 +256,144 @@ class DriverReturnsListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        qs = OrderReturn.objects.filter(
-            driver=request.user,
-            status__in=[OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER],
-        ).select_related('order', 'customer', 'restaurant')
-        return Response({'returns': OrderReturnSerializer(qs, many=True, context={'request': request}).data})
+        base_qs = OrderReturn.objects.filter(driver=request.user).select_related(
+            'order', 'order__delivery_address', 'customer', 'restaurant', 'restaurant__owner'
+        ).prefetch_related('order__items__menu_item')
+        active_qs = base_qs.filter(
+            status__in=[OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER]
+        )
+        offered_qs = base_qs.filter(status=OrderReturn.Status.OFFERED)
+        return Response({
+            'returns': OrderReturnSerializer(active_qs, many=True, context={'request': request}).data,
+            'offered_returns': OrderReturnSerializer(offered_qs, many=True, context={'request': request}).data,
+        })
+
+
+class DriverReturnAcceptView(APIView):
+    """POST /api/v1/driver/returns/<uuid:return_id>/accept/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, return_id):
+        with transaction.atomic():
+            ret = OrderReturn.objects.select_for_update(of=('self',)).select_related(
+                'order', 'customer', 'restaurant'
+            ).filter(
+                id=return_id,
+                driver=request.user,
+            ).first()
+            if not ret:
+                return Response({'error': 'طلب الإرجاع غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+            if ret.status != OrderReturn.Status.OFFERED:
+                return Response({'error': f'لا يمكن قبول المهمة في حالتها الحالية ({ret.get_status_display()})'}, status=status.HTTP_400_BAD_REQUEST)
+
+            ret.status = OrderReturn.Status.ASSIGNED
+            ret.save(update_fields=['status', 'updated_at'])
+
+            DriverProfile.objects.filter(user=request.user).update(is_busy=True, is_online=True)
+
+        publish_centrifugo_event(
+            f"orders:order_{ret.order_id}",
+            "RETURN_UPDATED",
+            {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
+        )
+        return Response({
+            'message': 'تم قبول رحلة الإرجاع بنجاح ✅',
+            'return': OrderReturnSerializer(ret, context={'request': request}).data,
+        })
+
+
+class DriverReturnRejectView(APIView):
+    """POST /api/v1/driver/returns/<uuid:return_id>/reject/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, return_id):
+        with transaction.atomic():
+            ret = OrderReturn.objects.select_for_update(of=('self',)).filter(
+                id=return_id,
+                driver=request.user,
+            ).first()
+            if not ret:
+                return Response({'error': 'طلب الإرجاع غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+            if ret.status != OrderReturn.Status.OFFERED:
+                return Response({'error': 'لا يمكن رفض المهمة بعد قبولها'}, status=status.HTTP_400_BAD_REQUEST)
+
+            ret.driver = None
+            ret.status = OrderReturn.Status.APPROVED
+            ret.offered_at = None
+            ret.save(update_fields=['driver', 'status', 'offered_at', 'updated_at'])
+
+        publish_centrifugo_event(
+            f"orders:order_{ret.order_id}",
+            "RETURN_UPDATED",
+            {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
+        )
+        return Response({'message': 'تم رفض عرض الإرجاع وإعادته للمشرف'})
+
+
+class DriverReturnRouteView(APIView):
+    """POST /api/v1/driver/returns/<uuid:return_id>/route/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, return_id):
+        ret = OrderReturn.objects.select_related(
+            'order', 'order__delivery_address', 'customer', 'restaurant'
+        ).filter(id=return_id, driver=request.user).first()
+        if not ret:
+            return Response({'error': 'مهمة الإرجاع غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+
+        driver_profile = getattr(request.user, 'driver_profile', None)
+        origin_lat = request.data.get('origin_lat') or (driver_profile.current_latitude if driver_profile else None)
+        origin_lon = request.data.get('origin_lon') or (driver_profile.current_longitude if driver_profile else None)
+
+        to_customer = ret.status in [OrderReturn.Status.OFFERED, OrderReturn.Status.ASSIGNED]
+        if to_customer:
+            snap = dict(getattr(ret.order, 'delivery_address_snapshot', None) or {})
+            dest_lat = snap.get('latitude')
+            dest_lon = snap.get('longitude')
+            if (dest_lat is None or dest_lon is None) and ret.order and ret.order.delivery_address:
+                dest_lat = ret.order.delivery_address.latitude
+                dest_lon = ret.order.delivery_address.longitude
+            dest_name = (ret.customer.get_full_name() or ret.customer.username) if ret.customer else 'العميل'
+            dest_type = 'CUSTOMER'
+        else:
+            dest_lat = ret.restaurant.latitude if ret.restaurant else None
+            dest_lon = ret.restaurant.longitude if ret.restaurant else None
+            dest_name = ret.restaurant.name if ret.restaurant else 'المتجر'
+            dest_type = 'RESTAURANT'
+
+        if dest_lat is None or dest_lon is None:
+            return Response({'error': 'إحداثيات الوجهة غير متوفرة'}, status=status.HTTP_400_BAD_REQUEST)
+
+        dest_lat = float(dest_lat)
+        dest_lon = float(dest_lon)
+
+        if not origin_lat or not origin_lon:
+            if to_customer and ret.restaurant and ret.restaurant.latitude and ret.restaurant.longitude:
+                origin_lat = float(ret.restaurant.latitude)
+                origin_lon = float(ret.restaurant.longitude)
+            else:
+                origin_lat = dest_lat - 0.012
+                origin_lon = dest_lon - 0.010
+
+        origin_lat = float(origin_lat)
+        origin_lon = float(origin_lon)
+
+        route = get_driving_route(origin_lat, origin_lon, dest_lat, dest_lon, overview=True)
+        return Response({
+            'return_id': str(ret.id),
+            'status': ret.status,
+            'origin': {'latitude': origin_lat, 'longitude': origin_lon},
+            'destination': {
+                'latitude': dest_lat,
+                'longitude': dest_lon,
+                'name': dest_name,
+                'type': dest_type,
+            },
+            'distance_km': route.get('distance_km', 0.0),
+            'duration_mins': route.get('duration_mins', 10),
+            'polyline': route.get('polyline', ''),
+            'steps': route.get('steps', []),
+        })
 
 
 class DriverReturnPickupPhotoView(APIView):
@@ -274,6 +447,27 @@ class DriverReturnCompleteStoreView(APIView):
             ret.save(update_fields=['store_dropoff_photo', 'status', 'updated_at'])
             ret.execute_refund()
 
+            if Decimal(str(ret.driver_earnings or '0.00')) > Decimal('0.00'):
+                from apps.payments.models import Wallet, Transaction
+                ref_id = f"RETEARN-{str(ret.id)[:8].upper()}"
+                if not Transaction.objects.filter(reference_id=ref_id).exists():
+                    wallet, _ = Wallet.objects.select_for_update().get_or_create(
+                        user=request.user,
+                        defaults={'currency': getattr(ret.order, 'currency', 'EGP') or 'EGP', 'balance': Decimal('0.00')},
+                    )
+                    earn_amt = Decimal(str(ret.driver_earnings))
+                    wallet.balance = Decimal(str(wallet.balance)) + earn_amt
+                    wallet.save(update_fields=['balance', 'updated_at'])
+                    Transaction.objects.create(
+                        wallet=wallet,
+                        amount=earn_amt,
+                        transaction_type=Transaction.Types.PAYOUT,
+                        reference_id=ref_id,
+                        description=f"أرباح رحلة إرجاع للطلب #{ret.order.order_number}",
+                    )
+
+            DriverProfile.objects.filter(user=request.user).update(is_busy=False)
+
         publish_centrifugo_event(
             f"orders:order_{ret.order_id}",
             "RETURN_UPDATED",
@@ -283,3 +477,247 @@ class DriverReturnCompleteStoreView(APIView):
             'message': 'تم تسليم المرتجع للمتجر ورد المبلغ لمحفظة العميل بنجاح ✅',
             'return': OrderReturnSerializer(ret, context={'request': request}).data,
         })
+
+
+class SupervisorOrdersListView(APIView):
+    """
+    GET /api/v1/supervisor/orders/
+    Query params: q, status, payment_method, has_return, date_from, date_to
+    Supports searching by order_number, customer username, customer email, phone, or restaurant name.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        if not _is_support_or_supervisor(request.user):
+            return Response({'error': 'غير مصرح'}, status=status.HTTP_403_FORBIDDEN)
+
+        from django.db.models import Q
+        from apps.orders.models import Order
+
+        qs = Order.objects.select_related(
+            'customer', 'restaurant', 'delivery_trip', 'delivery_trip__driver'
+        ).prefetch_related('items', 'returns', 'returns__driver').order_by('-created_at')
+
+        q = str(request.query_params.get('q', '') or '').strip()
+        if q:
+            qs = qs.filter(
+                Q(order_number__icontains=q)
+                | Q(customer__username__icontains=q)
+                | Q(customer__email__icontains=q)
+                | Q(customer__phone_number__icontains=q)
+                | Q(customer__first_name__icontains=q)
+                | Q(customer__last_name__icontains=q)
+                | Q(restaurant__name__icontains=q)
+            )
+
+        status_filter = str(request.query_params.get('status', '') or '').strip().upper()
+        if status_filter and status_filter != 'ALL':
+            qs = qs.filter(status=status_filter)
+
+        payment_method = str(request.query_params.get('payment_method', '') or '').strip().upper()
+        if payment_method and payment_method != 'ALL':
+            qs = qs.filter(payment_method=payment_method)
+
+        has_return = str(request.query_params.get('has_return', '') or '').strip().lower()
+        if has_return in ('1', 'true', 'yes'):
+            qs = qs.filter(returns__isnull=False).distinct()
+        elif has_return in ('0', 'false', 'no'):
+            qs = qs.filter(returns__isnull=True)
+
+        date_from = str(request.query_params.get('date_from', '') or '').strip()
+        if date_from:
+            qs = qs.filter(created_at__date__gte=date_from)
+
+        date_to = str(request.query_params.get('date_to', '') or '').strip()
+        if date_to:
+            qs = qs.filter(created_at__date__lte=date_to)
+
+        orders = list(qs[:100])
+        results = []
+        for o in orders:
+            cust = o.customer
+            trip = getattr(o, 'delivery_trip', None)
+            trip_driver = getattr(trip, 'driver', None) if trip else None
+            latest_ret = o.returns.all()[0] if o.returns.all() else None
+            results.append({
+                'id': str(o.id),
+                'order_number': o.order_number,
+                'status': o.status,
+                'status_display': o.get_status_display(),
+                'payment_method': o.payment_method,
+                'payment_status': o.payment_status,
+                'subtotal': str(o.subtotal),
+                'delivery_fee': str(o.delivery_fee),
+                'total_amount': str(o.total_amount),
+                'items_count': sum(it.quantity for it in o.items.all()),
+                'created_at': o.created_at.isoformat() if o.created_at else None,
+                'customer': {
+                    'id': str(cust.id),
+                    'username': cust.username,
+                    'email': cust.email or '',
+                    'name': cust.get_full_name() or cust.username,
+                    'phone': getattr(cust, 'phone_number', '') or '',
+                } if cust else None,
+                'restaurant': {
+                    'id': str(o.restaurant.id),
+                    'name': o.restaurant.name,
+                } if o.restaurant else None,
+                'driver': {
+                    'id': str(trip_driver.id),
+                    'name': trip_driver.get_full_name() or trip_driver.username,
+                    'phone': getattr(trip_driver, 'phone_number', '') or '',
+                } if trip_driver else None,
+                'active_return': {
+                    'id': str(latest_ret.id),
+                    'status': latest_ret.status,
+                    'status_display': latest_ret.get_status_display(),
+                    'refund_amount': str(latest_ret.refund_amount),
+                    'driver_id': str(latest_ret.driver_id) if latest_ret.driver_id else None,
+                    'driver_name': (latest_ret.driver.get_full_name() or latest_ret.driver.username) if latest_ret.driver else None,
+                } if latest_ret else None,
+            })
+
+        return Response({'count': len(results), 'orders': results})
+
+
+class SupervisorOrderDetailView(APIView):
+    """GET /api/v1/supervisor/orders/<uuid:order_id>/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, order_id):
+        if not _is_support_or_supervisor(request.user):
+            return Response({'error': 'غير مصرح'}, status=status.HTTP_403_FORBIDDEN)
+
+        from apps.orders.models import Order
+        from apps.orders.serializers import OrderDetailSerializer
+
+        order = Order.objects.select_related(
+            'customer', 'restaurant', 'restaurant__owner', 'delivery_address',
+            'delivery_trip', 'delivery_trip__driver', 'delivery_trip__driver__driver_profile',
+        ).prefetch_related('items__menu_item', 'status_history', 'returns', 'returns__driver').filter(id=order_id).first()
+
+        if not order:
+            return Response({'error': 'الطلب غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+
+        data = OrderDetailSerializer(order, context={'request': request}).data
+        data['customer_username'] = order.customer.username if order.customer else ''
+        data['customer_email'] = order.customer.email if order.customer else ''
+        data['returns'] = OrderReturnSerializer(order.returns.all(), many=True, context={'request': request}).data
+        return Response({'order': data})
+
+
+class SupervisorOrderCreateReturnView(APIView):
+    """
+    POST /api/v1/supervisor/orders/<uuid:order_id>/create-return/
+    Supervisor creates a return (usually PHYSICAL_RETURN) directly on an order
+    and optionally offers it to a selected driver.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, order_id):
+        if not _is_support_or_supervisor(request.user):
+            return Response({'error': 'غير مصرح'}, status=status.HTTP_403_FORBIDDEN)
+
+        from apps.orders.models import Order
+
+        order = Order.objects.select_related('customer', 'restaurant').filter(id=order_id).first()
+        if not order:
+            return Response({'error': 'الطلب غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+
+        existing_open = OrderReturn.objects.filter(
+            order=order,
+            status__in=[
+                OrderReturn.Status.PENDING_APPROVAL,
+                OrderReturn.Status.APPROVED,
+                OrderReturn.Status.OFFERED,
+                OrderReturn.Status.ASSIGNED,
+                OrderReturn.Status.PICKED_UP_FROM_CUSTOMER,
+            ],
+        ).first()
+        if existing_open:
+            return Response(
+                {'error': f'يوجد طلب إرجاع مفتوح بالفعل لهذا الطلب ({existing_open.get_status_display()})'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return_type = str(request.data.get('return_type', OrderReturn.ReturnType.PHYSICAL_RETURN)).upper().strip()
+        liability = str(request.data.get('liability', OrderReturn.Liability.PLATFORM)).upper().strip()
+        reason = str(request.data.get('reason', '') or '').strip()
+        driver_id = request.data.get('driver_id')
+
+        if return_type not in OrderReturn.ReturnType.values:
+            return Response({'error': 'نوع الإرجاع غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
+        if liability not in OrderReturn.Liability.values:
+            return Response({'error': 'جهة التحمل غير صالحة'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_amount = request.data.get('refund_amount', order.total_amount)
+        try:
+            refund_amount = Decimal(str(raw_amount))
+        except (InvalidOperation, ValueError, TypeError):
+            return Response({'error': 'قيمة مبلغ الاسترداد غير صالحة'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if refund_amount <= Decimal('0.00') or refund_amount > Decimal(str(order.total_amount)):
+            return Response(
+                {'error': f'مبلغ الاسترداد يجب أن يكون أكبر من 0 ولا يتجاوز إجمالي الطلب ({order.total_amount})'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        driver_user = None
+        if driver_id:
+            driver_user = User.objects.filter(id=driver_id, role=User.Roles.DRIVER).first()
+            if not driver_user:
+                return Response({'error': 'الكابتن المحدد غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            ret = OrderReturn.objects.create(
+                order=order,
+                customer=order.customer,
+                restaurant=order.restaurant,
+                driver=driver_user if return_type == OrderReturn.ReturnType.PHYSICAL_RETURN else None,
+                return_type=return_type,
+                liability=liability,
+                refund_amount=refund_amount,
+                driver_earnings=(
+                    _compute_return_earnings(order, request.data.get('driver_earnings'))
+                    if return_type == OrderReturn.ReturnType.PHYSICAL_RETURN
+                    else Decimal('0.00')
+                ),
+                offered_at=(timezone.now() if (driver_user and return_type == OrderReturn.ReturnType.PHYSICAL_RETURN) else None),
+                reason=reason or f"مرتجع من لوحة المشرف للطلب #{order.order_number}",
+                created_by=request.user,
+                approved_by=request.user,
+                approved_at=timezone.now(),
+                status=(
+                    OrderReturn.Status.COMPLETED
+                    if return_type == OrderReturn.ReturnType.REFUND_ONLY
+                    else (OrderReturn.Status.OFFERED if driver_user else OrderReturn.Status.APPROVED)
+                ),
+            )
+            if return_type == OrderReturn.ReturnType.REFUND_ONLY:
+                ret.execute_refund()
+
+        serialized = json.loads(json.dumps(OrderReturnSerializer(ret, context={'request': request}).data, cls=DjangoJSONEncoder))
+        if order.customer_id:
+            publish_centrifugo_event(
+                f"orders:order_{order.id}",
+                "RETURN_UPDATED",
+                {'order_id': str(order.id), 'return_id': str(ret.id), 'status': ret.status},
+            )
+        if driver_user and return_type == OrderReturn.ReturnType.PHYSICAL_RETURN:
+            publish_centrifugo_event(
+                f"driver_{driver_user.id}",
+                "RETURN_OFFER",
+                {
+                    **serialized,
+                    'is_return_offer': True,
+                    'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
+                },
+            )
+
+        return Response(
+            {
+                'message': 'تم إنشاء رحلة الإرجاع وإرسال العرض للكابتن بنجاح ✅' if driver_user else 'تم إنشاء طلب الإرجاع بنجاح ✅',
+                'return': serialized,
+            },
+            status=status.HTTP_201_CREATED,
+        )

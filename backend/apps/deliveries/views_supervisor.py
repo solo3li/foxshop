@@ -207,8 +207,57 @@ class SupervisorDriverRadarView(APIView):
             is_over_limit = cash >= cod_ceiling
             limit_percent = round((cash / cod_ceiling) * 100, 1) if cod_ceiling > 0 else 0
 
+            # Find active physical return task if any
+            active_return = None
+            from apps.orders.models import OrderReturn
+            ret = OrderReturn.objects.filter(
+                driver=user,
+                status__in=[OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER],
+            ).select_related('order', 'order__delivery_address', 'customer', 'restaurant').first()
+            if ret and ret.order:
+                r_rest = ret.restaurant
+                r_cust = ret.customer
+                r_snap = ret.order.delivery_address_snapshot or {}
+                c_lat = r_snap.get('latitude') or (float(ret.order.delivery_address.latitude) if ret.order.delivery_address else None)
+                c_lng = r_snap.get('longitude') or (float(ret.order.delivery_address.longitude) if ret.order.delivery_address else None)
+                c_addr = r_snap.get('address_text') or r_snap.get('street') or (getattr(ret.order.delivery_address, 'street_address', '') if ret.order.delivery_address else '') or 'عنوان العميل'
+                r_lat = float(r_rest.latitude) if r_rest and r_rest.latitude else None
+                r_lng = float(r_rest.longitude) if r_rest and r_rest.longitude else None
+
+                ret_polyline = ''
+                try:
+                    from .osrm_service import get_driving_route
+                    if ret.status == OrderReturn.Status.ASSIGNED and c_lat and c_lng:
+                        osrm_res = get_driving_route(lat, lng, float(c_lat), float(c_lng), overview=True)
+                        ret_polyline = osrm_res.get('polyline', '') if osrm_res else ''
+                    elif ret.status == OrderReturn.Status.PICKED_UP_FROM_CUSTOMER and r_lat and r_lng:
+                        osrm_res = get_driving_route(lat, lng, r_lat, r_lng, overview=True)
+                        ret_polyline = osrm_res.get('polyline', '') if osrm_res else ''
+                except Exception:
+                    pass
+
+                active_return = {
+                    'id': str(ret.id),
+                    'order_id': str(ret.order_id),
+                    'order_number': ret.order.order_number,
+                    'status': ret.status,
+                    'status_display': ret.get_status_display(),
+                    'refund_amount': float(ret.refund_amount or 0),
+                    'driver_earnings': float(ret.driver_earnings or 0),
+                    'customer_name': (r_cust.get_full_name() or r_cust.username) if r_cust else 'العميل',
+                    'customer_phone': getattr(r_cust, 'phone_number', '') if r_cust else '',
+                    'customer_address': c_addr,
+                    'customer_latitude': float(c_lat) if c_lat is not None else None,
+                    'customer_longitude': float(c_lng) if c_lng is not None else None,
+                    'restaurant_name': r_rest.name if r_rest else 'المتجر',
+                    'restaurant_address': r_rest.address_text if r_rest else '',
+                    'restaurant_latitude': r_lat,
+                    'restaurant_longitude': r_lng,
+                    'route_polyline': ret_polyline,
+                }
+
             settlement_route = None
-            if p.is_settling_custody or (not active_trip and cash > 0):
+            if p.is_settling_custody or (not active_trip and not active_return and cash > 0):
                 from .services import build_driver_settlement_route
                 s_route = build_driver_settlement_route(
                     user,
@@ -223,7 +272,7 @@ class SupervisorDriverRadarView(APIView):
             work_mode = (
                 'DELIVERING_ORDER'
                 if active_trip
-                else ('SETTLING_CUSTODY' if p.is_settling_custody else ('AVAILABLE' if p.is_online else 'OFFLINE'))
+                else ('RETURNING_ORDER' if active_return else ('SETTLING_CUSTODY' if p.is_settling_custody else ('AVAILABLE' if p.is_online else 'OFFLINE')))
             )
 
             results.append({
@@ -251,6 +300,7 @@ class SupervisorDriverRadarView(APIView):
                 'rating': float(p.rating),
                 'total_delivered_orders': p.total_delivered_orders,
                 'active_trip': active_trip,
+                'active_return': active_return,
                 'settlement_route': settlement_route,
             })
 
@@ -995,6 +1045,8 @@ class SupervisorDriversRosterView(APIView):
             qs = qs.filter(is_online=True, user__is_active=True)
         elif status_filter == 'busy':
             qs = qs.filter(is_busy=True, user__is_active=True)
+        elif status_filter == 'settling':
+            qs = qs.filter(is_settling_custody=True, user__is_active=True)
         elif status_filter == 'offline':
             qs = qs.filter(is_online=False, user__is_active=True)
         elif status_filter == 'pending':
@@ -1005,9 +1057,47 @@ class SupervisorDriversRosterView(APIView):
         settings = PlatformSetting.get_settings()
         cod_ceiling = float(settings.cod_max_ceiling)
 
+        from apps.orders.models import OrderReturn
+        active_returns_by_driver = {}
+        for r in OrderReturn.objects.filter(
+            driver__isnull=False,
+            status__in=[OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER],
+        ).select_related('order'):
+            if r.driver_id not in active_returns_by_driver:
+                active_returns_by_driver[r.driver_id] = r
+
+        active_trips_driver_ids = set(
+            DeliveryTrip.objects.filter(
+                driver__isnull=False,
+                status__in=[
+                    DeliveryTrip.Status.ACCEPTED,
+                    DeliveryTrip.Status.ARRIVED_AT_STORE,
+                    DeliveryTrip.Status.PICKED_UP,
+                    DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+                ],
+            ).values_list('driver_id', flat=True)
+        )
+
         results = []
         for p in qs:
             cash = float(p.cash_in_hand or 0.0)
+            ret = active_returns_by_driver.get(p.user_id)
+            has_trip = p.user_id in active_trips_driver_ids
+
+            if ret:
+                work_mode = 'RETURNING_ORDER'
+            elif p.is_settling_custody:
+                work_mode = 'SETTLING_CUSTODY'
+            elif has_trip or p.is_busy:
+                work_mode = 'DELIVERING_ORDER'
+            elif p.is_online:
+                work_mode = 'AVAILABLE'
+            else:
+                work_mode = 'OFFLINE'
+
+            if status_filter == 'returning' and work_mode != 'RETURNING_ORDER':
+                continue
+
             results.append({
                 'id': str(p.user.id),
                 'profile_id': p.id,
@@ -1017,6 +1107,9 @@ class SupervisorDriversRosterView(APIView):
                 'is_active': p.user.is_active,
                 'is_online': p.is_online,
                 'is_busy': p.is_busy,
+                'is_settling_custody': bool(p.is_settling_custody),
+                'work_mode': work_mode,
+                'active_return_order_number': ret.order.order_number if (ret and ret.order) else None,
                 'vehicle_type': p.vehicle_type,
                 'vehicle_type_display': p.get_vehicle_type_display(),
                 'license_plate': p.license_plate,

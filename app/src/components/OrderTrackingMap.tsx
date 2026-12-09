@@ -87,6 +87,8 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
   const custMarkerRef = useRef<any>(null);
   const driverMarkerRef = useRef<any>(null);
   const coveredPolylineRef = useRef<any>(null);
+  const leadPolylineRef = useRef<any>(null);
+  const tailPolylineRef = useRef<any>(null);
   const glowPolylineRef = useRef<any>(null);
   const routePolylineRef = useRef<any>(null);
   const arrowMarkersRef = useRef<any[]>([]);
@@ -94,6 +96,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
   const hasFittedRouteRef = useRef<boolean>(false);
 
   const [leafletReady, setLeafletReady] = useState(false);
+  const [cameraMode, setCameraMode] = useState<'overview' | 'driving'>('overview');
 
   const decodedRouteCoords = useMemo(() => {
     if (!routePolyline || !routePolyline.trim()) return [];
@@ -283,6 +286,14 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       coveredPolylineRef.current.remove();
       coveredPolylineRef.current = null;
     }
+    if (leadPolylineRef.current) {
+      leadPolylineRef.current.remove();
+      leadPolylineRef.current = null;
+    }
+    if (tailPolylineRef.current) {
+      tailPolylineRef.current.remove();
+      tailPolylineRef.current = null;
+    }
     if (glowPolylineRef.current) {
       glowPolylineRef.current.remove();
       glowPolylineRef.current = null;
@@ -296,6 +307,12 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       arrowMarkersRef.current = [];
     }
 
+    const sNorm = (orderStatus || '').toUpperCase();
+    const isHeadingToStore = sNorm === 'ACCEPTED' || sNorm === 'ARRIVED_AT_STORE' || sNorm === 'PREPARING' || sNorm === 'READY' || sNorm === 'PICKED_UP_FROM_CUSTOMER';
+    const activeTarget: [number, number] | null = isHeadingToStore
+      ? (restaurantLocation?.latitude && restaurantLocation?.longitude ? [restaurantLocation.latitude, restaurantLocation.longitude] : null)
+      : (customerLocation?.latitude && customerLocation?.longitude ? [customerLocation.latitude, customerLocation.longitude] : null);
+
     if (decodedRouteCoords.length > 1) {
       decodedRouteCoords.forEach((pt) => points.push(pt));
       if (routeProgress.coveredCoords.length > 1) {
@@ -307,6 +324,24 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         }).addTo(map);
       }
       if (routeProgress.remainingCoords.length > 1) {
+        const remStart = routeProgress.remainingCoords[0];
+        const remEnd = routeProgress.remainingCoords[routeProgress.remainingCoords.length - 1];
+        if (driverLocation?.latitude && driverLocation?.longitude && haversineKm([driverLocation.latitude, driverLocation.longitude], remStart) > 0.015) {
+          leadPolylineRef.current = L.polyline([[driverLocation.latitude, driverLocation.longitude], remStart], {
+            color: '#38BDF8',
+            weight: 3.5,
+            opacity: 0.65,
+            dashArray: '4, 8',
+          }).addTo(map);
+        }
+        if (activeTarget && haversineKm(remEnd, activeTarget) > 0.015) {
+          tailPolylineRef.current = L.polyline([remEnd, activeTarget], {
+            color: '#38BDF8',
+            weight: 3.5,
+            opacity: 0.65,
+            dashArray: '4, 8',
+          }).addTo(map);
+        }
         glowPolylineRef.current = L.polyline(routeProgress.remainingCoords, {
           color: '#EA580C',
           weight: 8,
@@ -342,6 +377,13 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           );
         }
       }
+    } else if (driverLocation?.latitude && driverLocation?.longitude && activeTarget && haversineKm([driverLocation.latitude, driverLocation.longitude], activeTarget) > 0.008) {
+      tailPolylineRef.current = L.polyline([[driverLocation.latitude, driverLocation.longitude], activeTarget], {
+        color: '#38BDF8',
+        weight: 3.5,
+        opacity: 0.65,
+        dashArray: '4, 8',
+      }).addTo(map);
     }
 
     const hasRouteNow = decodedRouteCoords.length > 1;
@@ -356,9 +398,11 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
   }, [restaurantLocation, customerLocation, driverLocation, decodedRouteCoords, routeProgress, leafletReady]);
 
   const handleRecenter = useCallback(() => {
-    const map = mapInstanceRef.current;
-    const L = typeof window !== 'undefined' ? (window as any).L : null;
-    if (!map || !L) return;
+    const nextMode: 'overview' | 'driving' =
+      cameraMode === 'overview' && driverLocation?.latitude && driverLocation?.longitude
+        ? 'driving'
+        : 'overview';
+    setCameraMode(nextMode);
 
     const pts: [number, number][] = [];
     if (restaurantLocation?.latitude && restaurantLocation?.longitude) {
@@ -370,12 +414,29 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     if (driverLocation?.latitude && driverLocation?.longitude) {
       pts.push([driverLocation.latitude, driverLocation.longitude]);
     }
-    if (pts.length > 1) {
-      map.fitBounds(L.latLngBounds(pts), { padding: [55, 55] });
-    } else if (pts.length === 1) {
-      map.setView(pts[0], 15);
+    if (decodedRouteCoords.length > 0) {
+      decodedRouteCoords.forEach((p) => pts.push(p));
     }
-  }, [restaurantLocation, customerLocation, driverLocation]);
+
+    if (Platform.OS !== 'web') {
+      webViewRef.current?.injectJavaScript(
+        `window.__setTrackingCamera && window.__setTrackingCamera('${nextMode}', ${driverLocation?.latitude || 0}, ${driverLocation?.longitude || 0}, ${JSON.stringify(pts)}); true;`
+      );
+      return;
+    }
+
+    const map = mapInstanceRef.current;
+    const L = typeof window !== 'undefined' ? (window as any).L : null;
+    if (!map || !L) return;
+
+    if (nextMode === 'driving' && driverLocation?.latitude && driverLocation?.longitude) {
+      map.setView([driverLocation.latitude, driverLocation.longitude], 17, { animate: true });
+    } else if (pts.length > 1) {
+      map.fitBounds(L.latLngBounds(pts), { padding: [55, 55], animate: true });
+    } else if (pts.length === 1) {
+      map.setView(pts[0], 15, { animate: true });
+    }
+  }, [cameraMode, restaurantLocation, customerLocation, driverLocation, decodedRouteCoords]);
 
   const nativeHtml = useMemo(() => {
     if (Platform.OS === 'web') return '';
@@ -393,7 +454,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${rLat},${rLng}],14);
         L.tileLayer('${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
-        var restMarker = null, custMarker = null, drvMarker = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [];
+        var restMarker = null, custMarker = null, drvMarker = null, leadLine = null, tailLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [];
         var hasFitted = false;
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
         function makeSlimIcon(color, label, kind, headingDeg, isMoving) {
@@ -456,6 +517,8 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
             else { drvMarker.setLatLng([d.lat,d.lng]); drvMarker.setIcon(dIcon); }
             pts.push([d.lat,d.lng]);
           }
+          if (leadLine) { map.removeLayer(leadLine); leadLine = null; }
+          if (tailLine) { map.removeLayer(tailLine); tailLine = null; }
           if (coveredLine) { map.removeLayer(coveredLine); coveredLine = null; }
           if (glowLine) { map.removeLayer(glowLine); glowLine = null; }
           if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
@@ -464,7 +527,19 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
             coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
             pts = pts.concat(coveredPts);
           }
+          var targetPt = (c && c.lat && c.lng) ? [c.lat, c.lng] : ((r && r.lat && r.lng) ? [r.lat, r.lng] : null);
           if (remPts && remPts.length > 1) {
+            if (d && d.lat && d.lng) {
+              if (Math.abs(d.lat - remPts[0][0]) + Math.abs(d.lng - remPts[0][1]) > 0.00015) {
+                leadLine = L.polyline([[d.lat, d.lng], remPts[0]], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
+              }
+            }
+            if (targetPt) {
+              var rEnd = remPts[remPts.length - 1];
+              if (Math.abs(rEnd[0] - targetPt[0]) + Math.abs(rEnd[1] - targetPt[1]) > 0.00015) {
+                tailLine = L.polyline([rEnd, targetPt], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
+              }
+            }
             glowLine = L.polyline(remPts, {color:'#EA580C',weight:8,opacity:0.2}).addTo(map);
             routeLine = L.polyline(remPts, {color:'#D70F64',weight:4,opacity:0.95}).addTo(map);
             var cnt = remPts.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((remPts.length - 1) / 3)));
@@ -484,10 +559,23 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
               arrowMarkers.push(L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], {icon: aIcon, interactive: false, zIndexOffset: 200}).addTo(map));
             }
             pts = pts.concat(remPts);
+          } else if (d && d.lat && d.lng && targetPt) {
+            if (Math.abs(d.lat - targetPt[0]) + Math.abs(d.lng - targetPt[1]) > 0.00008) {
+              tailLine = L.polyline([[d.lat, d.lng], targetPt], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
+            }
           }
           if (!hasFitted) {
             if (pts.length > 1) { map.fitBounds(pts,{padding:[42,42]}); hasFitted = true; }
             else if (pts.length === 1) { map.setView(pts[0],15); hasFitted = true; }
+          }
+        };
+        window.__setTrackingCamera = function(mode, lat, lng, allPts) {
+          if (mode === 'driving' && lat && lng) {
+            map.setView([lat, lng], 17, { animate: true });
+          } else if (allPts && allPts.length > 1) {
+            map.fitBounds(L.latLngBounds(allPts), { padding: [55, 55], animate: true });
+          } else if (allPts && allPts.length === 1) {
+            map.setView(allPts[0], 15, { animate: true });
           }
         };
         window.__updateTracking(
@@ -527,6 +615,10 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           mixedContentMode="compatibility"
           userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
         />
+        <TouchableOpacity onPress={handleRecenter} style={styles.recenterBtn} activeOpacity={0.85}>
+          <Navigation size={18} color="#D70F64" />
+          <Text style={styles.recenterText}>{cameraMode === 'driving' ? 'المسار الكامل' : 'وضع القيادة'}</Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -550,7 +642,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       {leafletReady && (
         <TouchableOpacity onPress={handleRecenter} style={styles.recenterBtn} activeOpacity={0.85}>
           <Navigation size={18} color="#D70F64" />
-          <Text style={styles.recenterText}>توسيط</Text>
+          <Text style={styles.recenterText}>{cameraMode === 'driving' ? 'المسار الكامل' : 'وضع القيادة'}</Text>
         </TouchableOpacity>
       )}
     </View>

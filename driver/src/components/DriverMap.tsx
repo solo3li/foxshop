@@ -161,7 +161,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   const webViewRef = useRef<any>(null);
   const webMapContainerRef = useRef<HTMLDivElement | null>(null);
   const webMapRef = useRef<any>(null);
-  const webLayersRef = useRef<{ drv?: any; rest?: any; cust?: any; lead?: any; covered?: any; glow?: any; route?: any; arrows?: any[]; stops?: any[]; fitted?: boolean; fittedRoute?: boolean; lastPoly?: string }>({});
+  const webLayersRef = useRef<{ drv?: any; rest?: any; cust?: any; lead?: any; tail?: any; covered?: any; glow?: any; route?: any; arrows?: any[]; stops?: any[]; fitted?: boolean; fittedRoute?: boolean; fittedMulti?: boolean; lastPoly?: string }>({});
   const followDriverRef = useRef<boolean>(false);
   const [isLeafletReady, setIsLeafletReady] = useState(false);
   const [cameraMode, setCameraMode] = useState<'driving' | 'overview' | 'free'>('overview');
@@ -370,6 +370,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
     }
 
     if (layers.lead) { map.removeLayer(layers.lead); layers.lead = null; }
+    if (layers.tail) { map.removeLayer(layers.tail); layers.tail = null; }
     if (layers.covered) { map.removeLayer(layers.covered); layers.covered = null; }
     if (layers.glow) { map.removeLayer(layers.glow); layers.glow = null; }
     if (layers.route) { map.removeLayer(layers.route); layers.route = null; }
@@ -405,6 +406,17 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       });
     }
 
+    const activeTarget: [number, number] | null =
+      destinationLocation?.latitude && destinationLocation?.longitude
+        ? [destinationLocation.latitude, destinationLocation.longitude]
+        : destinationType === 'RESTAURANT' && restCoords
+          ? [restCoords.lat, restCoords.lng]
+          : custCoords
+            ? [custCoords.lat, custCoords.lng]
+            : restCoords
+              ? [restCoords.lat, restCoords.lng]
+              : null;
+
     if (hasActiveTrip && decodedRouteCoords.length > 1) {
       if (routeProgress.coveredCoords.length > 1) {
         layers.covered = L.polyline(routeProgress.coveredCoords, {
@@ -416,8 +428,17 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       }
       if (routeProgress.remainingCoords.length > 1) {
         const remStart = routeProgress.remainingCoords[0];
+        const remEnd = routeProgress.remainingCoords[routeProgress.remainingCoords.length - 1];
         if (haversineKm([dLat, dLng], remStart) > 0.015) {
           layers.lead = L.polyline([[dLat, dLng], remStart], {
+            color: '#38BDF8',
+            weight: 3.5,
+            opacity: 0.65,
+            dashArray: '4, 8',
+          }).addTo(map);
+        }
+        if (activeTarget && haversineKm(remEnd, activeTarget) > 0.015) {
+          layers.tail = L.polyline([remEnd, activeTarget], {
             color: '#38BDF8',
             weight: 3.5,
             opacity: 0.65,
@@ -452,18 +473,27 @@ export const DriverMap: React.FC<DriverMapProps> = ({
         }
       }
       pts.push(...decodedRouteCoords);
+    } else if (hasActiveTrip && activeTarget && haversineKm([dLat, dLng], activeTarget) > 0.008) {
+      layers.tail = L.polyline([[dLat, dLng], activeTarget], {
+        color: '#38BDF8',
+        weight: 3.5,
+        opacity: 0.65,
+        dashArray: '4, 8',
+      }).addTo(map);
     }
 
     if (!hasActiveTrip) {
       layers.fittedRoute = false;
+      layers.fittedMulti = false;
       layers.lastPoly = '';
     }
 
     const hasRouteNow = hasActiveTrip && decodedRouteCoords.length > 1;
     const polyChanged = Boolean(settlementStops && settlementStops.length > 0 && routePolyline && layers.lastPoly !== routePolyline);
-    if (pts.length > 1 && (!layers.fitted || (hasRouteNow && !layers.fittedRoute) || polyChanged)) {
+    if (pts.length > 1 && (!layers.fitted || (hasActiveTrip && !layers.fittedMulti) || (hasRouteNow && !layers.fittedRoute) || polyChanged)) {
       map.fitBounds(L.latLngBounds(pts), { padding: [55, 55] });
       layers.fitted = true;
+      if (hasActiveTrip) layers.fittedMulti = true;
       if (hasRouteNow) layers.fittedRoute = true;
       if (routePolyline) layers.lastPoly = routePolyline;
     } else if (pts.length === 1 && !layers.fitted) {
@@ -482,7 +512,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${dLat},${dLng}],15);
         L.tileLayer('${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
-        var drvMarker = null, restMarker = null, custMarker = null, leadLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [], stopMarkers = [];
+        var drvMarker = null, restMarker = null, custMarker = null, leadLine = null, tailLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [], stopMarkers = [];
         var hasFitted = false, hasFittedRoute = false, lastRemKey = '';
         var followDriver = false;
         map.on('dragstart', function(){ followDriver = false; if (window.ReactNativeWebView) { window.ReactNativeWebView.postMessage('free'); } });
@@ -549,6 +579,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
             pts.push([cust.lat, cust.lng]);
           } else if (custMarker) { map.removeLayer(custMarker); custMarker = null; }
           if (leadLine) { map.removeLayer(leadLine); leadLine = null; }
+          if (tailLine) { map.removeLayer(tailLine); tailLine = null; }
           if (coveredLine) { map.removeLayer(coveredLine); coveredLine = null; }
           if (glowLine) { map.removeLayer(glowLine); glowLine = null; }
           if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
@@ -573,6 +604,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
             });
           }
           if (active) {
+            var targetPt = (cust && cust.lat && cust.lng) ? [cust.lat, cust.lng] : ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null);
             if (coveredPts && coveredPts.length > 1) {
               coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
               pts = pts.concat(coveredPts);
@@ -582,6 +614,13 @@ export const DriverMap: React.FC<DriverMapProps> = ({
                 var dLatDiff = Math.abs(drv.lat - remPts[0][0]) + Math.abs(drv.lng - remPts[0][1]);
                 if (dLatDiff > 0.00015) {
                   leadLine = L.polyline([[drv.lat, drv.lng], remPts[0]], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
+                }
+              }
+              if (targetPt) {
+                var rEnd = remPts[remPts.length - 1];
+                var tDiff = Math.abs(rEnd[0] - targetPt[0]) + Math.abs(rEnd[1] - targetPt[1]);
+                if (tDiff > 0.00015) {
+                  tailLine = L.polyline([rEnd, targetPt], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
                 }
               }
               glowLine = L.polyline(remPts, {color:'#EA580C',weight:8,opacity:0.2}).addTo(map);
@@ -603,6 +642,11 @@ export const DriverMap: React.FC<DriverMapProps> = ({
                 arrowMarkers.push(L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], {icon: aIcon, interactive: false, zIndexOffset: 200}).addTo(map));
               }
               pts = pts.concat(remPts);
+            } else if (drv && drv.lat && drv.lng && targetPt) {
+              var wDiff = Math.abs(drv.lat - targetPt[0]) + Math.abs(drv.lng - targetPt[1]);
+              if (wDiff > 0.00008) {
+                tailLine = L.polyline([[drv.lat, drv.lng], targetPt], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
+              }
             }
           }
           if (!active) { hasFittedRoute = false; lastRemKey = ''; }

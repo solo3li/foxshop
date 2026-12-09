@@ -159,13 +159,19 @@ export default function OrderLiveTrackingScreen() {
 
   const statusLabel = useMemo(() => {
     if (!order) return '';
+    if (order.active_return) {
+      if (order.active_return.status === 'ASSIGNED') return 'كابتن الإرجاع في الطريق لاستلام المرتجع منك';
+      if (order.active_return.status === 'PICKED_UP_FROM_CUSTOMER') return 'تم استلام المرتجع وجارٍ إرجاعه للمتجر';
+      if (order.active_return.status === 'COMPLETED' || order.active_return.status === 'RETURNED_TO_STORE') return 'تم إرجاع الطلب للمتجر ورد المبلغ لمحفظتك';
+      return `مرتجع: ${order.active_return.status_display}`;
+    }
     if (isDelivered) return 'تم تسليم الطلب بنجاح';
     if (isCancelled) return 'تم إلغاء هذا الطلب';
     if (order.status === 'ON_THE_WAY') return 'الكابتن في الطريق لتسليم طلبك';
     if (order.status === 'READY_FOR_PICKUP') return 'الكابتن في طريقه للمطعم لاستلام الطلب';
     if (order.status === 'PREPARING') return 'المطعم يقوم بتجهيز وجبتك';
     return order.status_display || 'جارٍ متابعة مسار الطلب';
-  }, [order?.status, isDelivered, isCancelled, order?.status_display]);
+  }, [order?.status, order?.active_return?.status, order?.active_return?.status_display, isDelivered, isCancelled, order?.status_display]);
 
   const decodedRouteCoords = useMemo(() => {
     const raw = order?.delivery_info?.route_polyline;

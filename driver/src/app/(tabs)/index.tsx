@@ -11,13 +11,13 @@ import polyline from '@mapbox/polyline';
 import { DriverMap, computeRouteProgress } from '../../components/DriverMap';
 import { TripOfferModal } from '../../components/TripOfferModal';
 import { ActiveTripCard } from '../../components/ActiveTripCard';
-import { ActiveReturnBanner } from '../../components/ActiveReturnBanner';
+import { ActiveReturnCard, DriverReturnTask } from '../../components/ActiveReturnCard';
 import { SettlementRouteCard, SettlementRouteData, SettlementStop } from '../../components/SettlementRouteCard';
 import { api } from '../../services/api';
 import { DriverBellSvg } from '../../components/DriverNavIcons';
 import { driverNotificationService } from '../../services/notificationService';
 import { centrifugo } from '../../services/centrifugo';
-import { ShieldAlert, Clock, Settings, Package, Store, MapPin, Route, RefreshCw } from 'lucide-react-native';
+import { ShieldAlert, Clock, Settings, Package, Store, MapPin, Route, RefreshCw, RotateCcw } from 'lucide-react-native';
 import * as Location from 'expo-location';
 
 export default function DriverHomeScreen() {
@@ -44,6 +44,58 @@ export default function DriverHomeScreen() {
   const [settledStopsHistory, setSettledStopsHistory] = useState<SettlementStop[]>([]);
   const [isSettlementMode, setIsSettlementMode] = useState(false);
   const [isSettlementCardOpen, setIsSettlementCardOpen] = useState(false);
+  const [activeReturn, setActiveReturn] = useState<DriverReturnTask | null>(null);
+  const [offeredReturn, setOfferedReturn] = useState<DriverReturnTask | null>(null);
+  const [isReturnCardOpen, setIsReturnCardOpen] = useState(false);
+  const [returnRoute, setReturnRoute] = useState<{
+    polyline?: string;
+    distance_km?: number;
+    duration_mins?: number;
+    steps?: any[];
+    destination?: { latitude: number; longitude: number; name: string; type: 'CUSTOMER' | 'RESTAURANT' };
+  } | null>(null);
+
+  const fetchReturnRoute = useCallback(async (returnId: string) => {
+    const res = await api.post<any>(`/api/v1/driver/returns/${returnId}/route/`, {
+      origin_lat: lastLatitude ?? undefined,
+      origin_lon: lastLongitude ?? undefined,
+    });
+    if (res.data) {
+      setReturnRoute(res.data);
+    }
+  }, [lastLatitude, lastLongitude]);
+
+  const fetchReturns = useCallback(async () => {
+    if (!isAuthenticated) return;
+    const res = await api.get<{ returns: DriverReturnTask[]; offered_returns?: DriverReturnTask[] }>('/api/v1/driver/returns/');
+    if (res.data) {
+      const nextActive = res.data.returns?.[0] || null;
+      const nextOffered = res.data.offered_returns?.[0] || null;
+      setActiveReturn(nextActive);
+      setOfferedReturn(nextOffered);
+      if (nextActive) {
+        fetchReturnRoute(nextActive.id);
+      } else {
+        setReturnRoute(null);
+        setIsReturnCardOpen(false);
+      }
+    }
+  }, [isAuthenticated, fetchReturnRoute]);
+
+  const acceptReturn = useCallback(async (returnId: string) => {
+    const res = await api.post<{ return: DriverReturnTask }>(`/api/v1/driver/returns/${returnId}/accept/`, {});
+    if (res.data?.return) {
+      setOfferedReturn(null);
+      setActiveReturn(res.data.return);
+      setIsReturnCardOpen(true);
+      await Promise.all([fetchReturnRoute(res.data.return.id), syncStatus()]);
+    }
+  }, [fetchReturnRoute, syncStatus]);
+
+  const rejectReturn = useCallback(async (returnId: string) => {
+    await api.post(`/api/v1/driver/returns/${returnId}/reject/`, {});
+    setOfferedReturn(null);
+  }, []);
 
   const loadSettlementRoute = useCallback(async (startMode = false, originOverride?: { lat: number; lng: number }) => {
     const lat = originOverride?.lat ?? lastLatitude ?? undefined;
@@ -89,9 +141,10 @@ export default function DriverHomeScreen() {
     fetchCurrentTrip();
     fetchAnalytics();
     loadSettlementRoute(false);
+    fetchReturns();
   }, [isAuthenticated]);
 
-  // Subscribe to Centrifugo for realtime order pushes
+  // Subscribe to Centrifugo for realtime order & return pushes
   useEffect(() => {
     if (!user?.id) return;
 
@@ -104,10 +157,19 @@ export default function DriverHomeScreen() {
       }
     });
 
+    const unsubDriver = centrifugo.subscribe(`driver_${user.id}`, (data: any) => {
+      if (data?.event === 'RETURN_OFFER' || data?.is_return_offer) {
+        setOfferedReturn(data as DriverReturnTask);
+      } else if (data?.return_id || data?.event === 'RETURN_HANDOVER_CONFIRMED' || data?.event === 'RETURN_UPDATED') {
+        fetchReturns();
+      }
+    });
+
     return () => {
       unsubscribe();
+      unsubDriver();
     };
-  }, [user?.id]);
+  }, [user?.id, fetchReturns]);
 
   // Periodic check when online (fallback if websocket disconnects)
   useEffect(() => {
@@ -117,10 +179,13 @@ export default function DriverHomeScreen() {
       if (!activeTrip && !incomingOffer) {
         fetchCurrentTrip();
       }
+      if (!activeTrip) {
+        fetchReturns();
+      }
     }, 10000);
 
     return () => clearInterval(interval);
-  }, [isOnline, activeTrip, incomingOffer]);
+  }, [isOnline, activeTrip, incomingOffer, fetchReturns]);
 
   // Periodic GPS tracker
   useEffect(() => {
@@ -601,33 +666,86 @@ export default function DriverHomeScreen() {
           destinationLocation={
             isSettlementMode && settlementRoute?.stops[0]?.latitude && settlementRoute?.stops[0]?.longitude
               ? { latitude: settlementRoute.stops[0].latitude, longitude: settlementRoute.stops[0].longitude }
-              : destinationLocationProp
+              : !activeTrip && activeReturn && returnRoute?.destination
+                ? { latitude: returnRoute.destination.latitude, longitude: returnRoute.destination.longitude }
+                : !activeTrip && activeReturn && activeReturn.status === 'ASSIGNED' && activeReturn.customer_latitude != null && activeReturn.customer_longitude != null
+                  ? { latitude: activeReturn.customer_latitude, longitude: activeReturn.customer_longitude }
+                  : !activeTrip && activeReturn && activeReturn.status === 'PICKED_UP_FROM_CUSTOMER' && activeReturn.restaurant_latitude != null && activeReturn.restaurant_longitude != null
+                    ? { latitude: activeReturn.restaurant_latitude, longitude: activeReturn.restaurant_longitude }
+                    : destinationLocationProp
           }
           destinationName={
             isSettlementMode && settlementRoute?.stops[0]?.restaurant_name
               ? settlementRoute.stops[0].restaurant_name
-              : dest?.name
+              : !activeTrip && activeReturn && returnRoute?.destination
+                ? returnRoute.destination.name
+                : !activeTrip && activeReturn
+                  ? (activeReturn.status === 'ASSIGNED' ? activeReturn.customer_name : activeReturn.restaurant_name)
+                  : dest?.name
           }
-          destinationType={isSettlementMode ? 'RESTAURANT' : dest?.type}
-          restaurantLocation={restaurantLocationProp}
-          restaurantName={activeTrip?.restaurant?.name || (activeTrip as any)?.restaurant_name}
-          customerLocation={customerLocationProp}
+          destinationType={
+            isSettlementMode
+              ? 'RESTAURANT'
+              : !activeTrip && activeReturn && returnRoute?.destination
+                ? returnRoute.destination.type
+                : !activeTrip && activeReturn
+                  ? (activeReturn.status === 'ASSIGNED' ? 'CUSTOMER' : 'RESTAURANT')
+                  : dest?.type
+          }
+          restaurantLocation={
+            !activeTrip && activeReturn && activeReturn.restaurant_latitude != null && activeReturn.restaurant_longitude != null
+              ? { latitude: activeReturn.restaurant_latitude, longitude: activeReturn.restaurant_longitude }
+              : restaurantLocationProp
+          }
+          restaurantName={
+            !activeTrip && activeReturn
+              ? activeReturn.restaurant_name
+              : (activeTrip?.restaurant?.name || (activeTrip as any)?.restaurant_name)
+          }
+          customerLocation={
+            !activeTrip && activeReturn && activeReturn.customer_latitude != null && activeReturn.customer_longitude != null
+              ? { latitude: activeReturn.customer_latitude, longitude: activeReturn.customer_longitude }
+              : customerLocationProp
+          }
           customerName={
-            activeTrip?.customer
-              ? `${activeTrip.customer.first_name || ''} ${activeTrip.customer.last_name || ''}`.trim()
-              : (activeTrip as any)?.customer_name
+            !activeTrip && activeReturn
+              ? activeReturn.customer_name
+              : (activeTrip?.customer
+                ? `${activeTrip.customer.first_name || ''} ${activeTrip.customer.last_name || ''}`.trim()
+                : (activeTrip as any)?.customer_name)
           }
           settlementStops={settlementMapStops}
-          routePolyline={isSettlementMode ? settlementRoute?.polyline : currentRoute?.polyline}
+          routePolyline={
+            isSettlementMode
+              ? settlementRoute?.polyline
+              : !activeTrip && activeReturn
+                ? returnRoute?.polyline
+                : currentRoute?.polyline
+          }
           routeProgress={routeProgress}
-          distanceKm={isSettlementMode ? settlementRoute?.total_distance_km : currentRoute?.distance_km}
-          durationMins={isSettlementMode ? settlementRoute?.duration_mins : currentRoute?.duration_minutes}
-          steps={currentRoute?.steps}
+          distanceKm={
+            isSettlementMode
+              ? settlementRoute?.total_distance_km
+              : !activeTrip && activeReturn
+                ? returnRoute?.distance_km
+                : currentRoute?.distance_km
+          }
+          durationMins={
+            isSettlementMode
+              ? settlementRoute?.duration_mins
+              : !activeTrip && activeReturn
+                ? returnRoute?.duration_mins
+                : currentRoute?.duration_minutes
+          }
+          steps={!activeTrip && activeReturn ? returnRoute?.steps : currentRoute?.steps}
           onRouteCalculated={handleRouteCalculated}
           onRerouteNeeded={handleRerouteNeeded}
-          hasActiveTrip={!!activeTrip || (isSettlementMode && !!settlementRoute?.polyline)}
-          isTripCardOpen={isTripCardOpen}
-          onToggleTripCard={() => setIsTripCardOpen((prev) => !prev)}
+          hasActiveTrip={!!activeTrip || (isSettlementMode && !!settlementRoute?.polyline) || !!activeReturn}
+          isTripCardOpen={isTripCardOpen || isReturnCardOpen}
+          onToggleTripCard={() => {
+            if (activeTrip) setIsTripCardOpen((prev) => !prev);
+            else if (activeReturn) setIsReturnCardOpen((prev) => !prev);
+          }}
         />
 
         {!activeTrip && !isSettlementMode && parseFloat(String(analytics?.cash_in_hand || '0')) > 0 && (
@@ -680,16 +798,26 @@ export default function DriverHomeScreen() {
           </TouchableOpacity>
         )}
 
-        <ActiveReturnBanner />
+        {!activeTrip && !isSettlementMode && activeReturn && !isReturnCardOpen && (
+          <TouchableOpacity
+            onPress={() => setIsReturnCardOpen(true)}
+            activeOpacity={0.85}
+            style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: '#EA580C' }]}
+            accessibilityLabel="فتح تفاصيل رحلة الإرجاع"
+          >
+            <RotateCcw size={22} color="#FFFFFF" />
+          </TouchableOpacity>
+        )}
       </View>
 
-      {/* Side Drawer Modal for Active Trip OR Settlement Route */}
+      {/* Side Drawer Modal for Active Trip OR Return Trip OR Settlement Route */}
       <Modal
-        visible={(!!activeTrip && isTripCardOpen) || (isSettlementMode && !!settlementRoute && isSettlementCardOpen && !activeTrip)}
+        visible={(!!activeTrip && isTripCardOpen) || (!activeTrip && !isSettlementMode && !!activeReturn && isReturnCardOpen) || (isSettlementMode && !!settlementRoute && isSettlementCardOpen && !activeTrip)}
         transparent
         animationType="fade"
         onRequestClose={() => {
           setIsTripCardOpen(false);
+          setIsReturnCardOpen(false);
           setIsSettlementCardOpen(false);
         }}
       >
@@ -698,6 +826,7 @@ export default function DriverHomeScreen() {
             style={styles.drawerBackdrop}
             onPress={() => {
               setIsTripCardOpen(false);
+              setIsReturnCardOpen(false);
               setIsSettlementCardOpen(false);
             }}
           />
@@ -706,6 +835,16 @@ export default function DriverHomeScreen() {
               <ActiveTripCard
                 trip={activeTrip}
                 onClose={() => setIsTripCardOpen(false)}
+              />
+            ) : !isSettlementMode && activeReturn ? (
+              <ActiveReturnCard
+                task={activeReturn}
+                onRefresh={fetchReturns}
+                onCompleted={async () => {
+                  setIsReturnCardOpen(false);
+                  await Promise.all([fetchReturns(), syncStatus(), fetchAnalytics()]);
+                }}
+                onClose={() => setIsReturnCardOpen(false)}
               />
             ) : isSettlementMode && settlementRoute ? (
               <SettlementRouteCard
@@ -742,7 +881,7 @@ export default function DriverHomeScreen() {
         </View>
       </Modal>
 
-      {/* Incoming Offer Modal */}
+      {/* Incoming Offer Modal (Normal Trip or Return Trip) */}
       <TripOfferModal
         offer={incomingOffer}
         onAccept={async (tripId) => {
@@ -751,6 +890,9 @@ export default function DriverHomeScreen() {
         onReject={async (tripId) => {
           await rejectTrip(tripId);
         }}
+        returnOffer={offeredReturn}
+        onAcceptReturn={acceptReturn}
+        onRejectReturn={rejectReturn}
       />
     </SafeAreaView>
   );

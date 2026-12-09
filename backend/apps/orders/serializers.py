@@ -45,8 +45,15 @@ class OrderReturnSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source='order.order_number', read_only=True)
     restaurant_name = serializers.CharField(source='restaurant.name', read_only=True)
     restaurant_address = serializers.CharField(source='restaurant.address_text', read_only=True, default='')
+    restaurant_phone = serializers.CharField(source='restaurant.owner.phone_number', read_only=True, default='')
+    restaurant_latitude = serializers.SerializerMethodField()
+    restaurant_longitude = serializers.SerializerMethodField()
     customer_name = serializers.SerializerMethodField()
     customer_phone = serializers.CharField(source='customer.phone_number', read_only=True, default='')
+    customer_address = serializers.SerializerMethodField()
+    customer_latitude = serializers.SerializerMethodField()
+    customer_longitude = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
     driver_name = serializers.SerializerMethodField()
     driver_phone = serializers.CharField(source='driver.phone_number', read_only=True, default='')
     status_display = serializers.CharField(source='get_status_display', read_only=True)
@@ -61,13 +68,16 @@ class OrderReturnSerializer(serializers.ModelSerializer):
         model = OrderReturn
         fields = [
             'id', 'order', 'order_number', 'ticket',
-            'restaurant', 'restaurant_name', 'restaurant_address',
-            'customer', 'customer_name', 'customer_phone',
+            'restaurant', 'restaurant_name', 'restaurant_address', 'restaurant_phone',
+            'restaurant_latitude', 'restaurant_longitude',
+            'customer', 'customer_name', 'customer_phone', 'customer_address',
+            'customer_latitude', 'customer_longitude',
             'driver', 'driver_name', 'driver_phone',
             'return_type', 'return_type_display',
             'liability', 'liability_display',
             'status', 'status_display',
-            'refund_amount', 'reason',
+            'refund_amount', 'driver_earnings', 'offered_at', 'reason',
+            'items',
             'return_pickup_otp', 'return_store_otp',
             'pickup_photo_url', 'store_dropoff_photo_url',
             'is_refund_executed', 'approved_at', 'picked_up_at', 'completed_at', 'created_at',
@@ -110,6 +120,50 @@ class OrderReturnSerializer(serializers.ModelSerializer):
             return None
         from apps.support.services import build_support_attachment_url
         return build_support_attachment_url(obj.store_dropoff_photo, request=self.context.get('request'))
+
+    def get_restaurant_latitude(self, obj):
+        return float(obj.restaurant.latitude) if obj.restaurant and obj.restaurant.latitude is not None else None
+
+    def get_restaurant_longitude(self, obj):
+        return float(obj.restaurant.longitude) if obj.restaurant and obj.restaurant.longitude is not None else None
+
+    def _get_customer_addr(self, obj):
+        snap = dict(getattr(obj.order, 'delivery_address_snapshot', None) or {})
+        lat = snap.get('latitude')
+        lng = snap.get('longitude')
+        text = snap.get('address_text') or snap.get('street_address') or snap.get('label') or ''
+        if (lat is None or lng is None) and obj.order and obj.order.delivery_address:
+            lat = obj.order.delivery_address.latitude
+            lng = obj.order.delivery_address.longitude
+            text = text or getattr(obj.order.delivery_address, 'street_address', '') or getattr(obj.order.delivery_address, 'label', '')
+        return lat, lng, text
+
+    def get_customer_latitude(self, obj):
+        lat, _, _ = self._get_customer_addr(obj)
+        return float(lat) if lat is not None else None
+
+    def get_customer_longitude(self, obj):
+        _, lng, _ = self._get_customer_addr(obj)
+        return float(lng) if lng is not None else None
+
+    def get_customer_address(self, obj):
+        _, _, text = self._get_customer_addr(obj)
+        return text
+
+    def get_items(self, obj):
+        if not obj.order:
+            return []
+        return [
+            {
+                'id': str(it.id),
+                'name': it.menu_item.name if it.menu_item else (getattr(it, 'item_name', '') or 'صنف'),
+                'quantity': it.quantity,
+                'unit_price': str(it.unit_price),
+                'total_price': str(getattr(it, 'total_price', it.unit_price * it.quantity)),
+                'special_instructions': getattr(it, 'special_instructions', None) or getattr(it, 'notes', '') or '',
+            }
+            for it in obj.order.items.select_related('menu_item').all()
+        ]
 
 
 class OrderDetailSerializer(serializers.ModelSerializer):
@@ -167,39 +221,101 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         )
         return ret
 
+    def _resolve_driver_geo(self, driver):
+        import json
+        from apps.deliveries.services import get_redis_client
+        driver_name = None
+        driver_phone = None
+        driver_lat = None
+        driver_lng = None
+        driver_heading = 0.0
+        driver_speed = 0.0
+
+        if driver:
+            driver_name = f"{driver.first_name or ''} {driver.last_name or ''}".strip() or driver.username
+            driver_phone = getattr(driver, 'phone_number', None)
+            try:
+                r = get_redis_client()
+                if r:
+                    pos_raw = r.get(f"driver:{driver.id}:pos")
+                    if pos_raw:
+                        pos = json.loads(pos_raw)
+                        driver_lat = pos.get('latitude')
+                        driver_lng = pos.get('longitude')
+                        driver_heading = pos.get('heading', 0.0)
+                        driver_speed = pos.get('speed', 0.0)
+            except Exception:
+                pass
+
+            if driver_lat is None and hasattr(driver, 'driver_profile'):
+                profile = driver.driver_profile
+                driver_lat = profile.current_latitude
+                driver_lng = profile.current_longitude
+
+        return driver_name, driver_phone, driver_lat, driver_lng, driver_heading, driver_speed
+
     def get_delivery_info(self, obj):
+        active_ret = obj.returns.filter(
+            status__in=['OFFERED', 'ASSIGNED', 'PICKED_UP_FROM_CUSTOMER'],
+            driver__isnull=False,
+        ).select_related('driver', 'driver__driver_profile').first()
+
+        if active_ret and active_ret.driver:
+            driver = active_ret.driver
+            driver_name, driver_phone, driver_lat, driver_lng, driver_heading, driver_speed = self._resolve_driver_geo(driver)
+            route_polyline = ''
+            try:
+                from django.core.cache import cache as dj_cache
+                from apps.deliveries.osrm_service import get_driving_route
+
+                route_cache_key = f"return_order_route:{active_ret.id}:{active_ret.status}"
+                route_polyline = dj_cache.get(route_cache_key) or ''
+                if not route_polyline:
+                    rest_lat = getattr(obj.restaurant, 'latitude', None)
+                    rest_lng = getattr(obj.restaurant, 'longitude', None)
+                    addr = getattr(obj, 'delivery_address_snapshot', None) or {}
+                    cust_lat = addr.get('latitude') if isinstance(addr, dict) else None
+                    cust_lng = addr.get('longitude') if isinstance(addr, dict) else None
+                    if (cust_lat is None or cust_lng is None) and obj.delivery_address:
+                        cust_lat = obj.delivery_address.latitude
+                        cust_lng = obj.delivery_address.longitude
+
+                    orig_lat, orig_lng, dst_lat, dst_lng = None, None, None, None
+                    if active_ret.status in ('OFFERED', 'ASSIGNED') and driver_lat and driver_lng and cust_lat and cust_lng:
+                        orig_lat, orig_lng, dst_lat, dst_lng = float(driver_lat), float(driver_lng), float(cust_lat), float(cust_lng)
+                    elif active_ret.status == 'PICKED_UP_FROM_CUSTOMER' and driver_lat and driver_lng and rest_lat and rest_lng:
+                        orig_lat, orig_lng, dst_lat, dst_lng = float(driver_lat), float(driver_lng), float(rest_lat), float(rest_lng)
+
+                    if orig_lat is not None and dst_lat is not None:
+                        osrm_res = get_driving_route(orig_lat, orig_lng, dst_lat, dst_lng, overview=True)
+                        if osrm_res and osrm_res.get('polyline'):
+                            route_polyline = osrm_res['polyline']
+                            dj_cache.set(route_cache_key, route_polyline, timeout=60)
+            except Exception:
+                pass
+
+            return {
+                'id': str(active_ret.id),
+                'status': active_ret.status,
+                'status_display': active_ret.get_status_display(),
+                'driver_id': str(driver.id),
+                'driver_name': driver_name,
+                'driver_phone': driver_phone,
+                'driver_latitude': driver_lat,
+                'driver_longitude': driver_lng,
+                'driver_heading': driver_heading,
+                'driver_speed': driver_speed,
+                'route_polyline': route_polyline,
+                'delivery_otp': None,
+                'picked_up_at': active_ret.picked_up_at.isoformat() if active_ret.picked_up_at else None,
+                'completed_at': active_ret.completed_at.isoformat() if active_ret.completed_at else None,
+                'is_return': True,
+            }
+
         if hasattr(obj, 'delivery_trip') and obj.delivery_trip:
-            import json
-            from apps.deliveries.services import get_redis_client
             trip = obj.delivery_trip
             driver = trip.driver
-            driver_name = None
-            driver_phone = None
-            driver_lat = None
-            driver_lng = None
-            driver_heading = 0.0
-            driver_speed = 0.0
-
-            if driver:
-                driver_name = f"{driver.first_name or ''} {driver.last_name or ''}".strip() or driver.username
-                driver_phone = getattr(driver, 'phone_number', None)
-                try:
-                    r = get_redis_client()
-                    if r:
-                        pos_raw = r.get(f"driver:{driver.id}:pos")
-                        if pos_raw:
-                            pos = json.loads(pos_raw)
-                            driver_lat = pos.get('latitude')
-                            driver_lng = pos.get('longitude')
-                            driver_heading = pos.get('heading', 0.0)
-                            driver_speed = pos.get('speed', 0.0)
-                except Exception:
-                    pass
-
-                if driver_lat is None and hasattr(driver, 'driver_profile'):
-                    profile = driver.driver_profile
-                    driver_lat = profile.current_latitude
-                    driver_lng = profile.current_longitude
+            driver_name, driver_phone, driver_lat, driver_lng, driver_heading, driver_speed = self._resolve_driver_geo(driver)
 
             route_polyline = ''
             try:

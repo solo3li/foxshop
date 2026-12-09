@@ -64,7 +64,29 @@ export interface DriverRadarItem {
   is_online: boolean;
   is_busy: boolean;
   is_settling_custody?: boolean;
-  work_mode?: 'DELIVERING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  active_return_order_number?: string | null;
+  is_settling_custody?: boolean;
+  work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  active_return?: {
+    id: string;
+    order_id: string;
+    order_number: string;
+    status: string;
+    status_display: string;
+    refund_amount: number;
+    driver_earnings: number;
+    customer_name: string;
+    customer_phone: string;
+    customer_address: string;
+    customer_latitude: number | null;
+    customer_longitude: number | null;
+    restaurant_name: string;
+    restaurant_address: string;
+    restaurant_latitude: number | null;
+    restaurant_longitude: number | null;
+    route_polyline?: string;
+  } | null;
   settlement_route?: {
     stops: Array<{
       stop_order: number;
@@ -275,7 +297,29 @@ export interface DriverRosterItem {
   is_online: boolean;
   is_busy: boolean;
   is_settling_custody?: boolean;
-  work_mode?: 'DELIVERING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  active_return_order_number?: string | null;
+  is_settling_custody?: boolean;
+  work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  active_return?: {
+    id: string;
+    order_id: string;
+    order_number: string;
+    status: string;
+    status_display: string;
+    refund_amount: number;
+    driver_earnings: number;
+    customer_name: string;
+    customer_phone: string;
+    customer_address: string;
+    customer_latitude: number | null;
+    customer_longitude: number | null;
+    restaurant_name: string;
+    restaurant_address: string;
+    restaurant_latitude: number | null;
+    restaurant_longitude: number | null;
+    route_polyline?: string;
+  } | null;
   settlement_route?: {
     stops: Array<{
       stop_order: number;

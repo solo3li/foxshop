@@ -558,6 +558,48 @@ class SupervisorApiClient {
       body: JSON.stringify({ driver_id: driverId }),
     });
   }
+
+  async getOrders(params?: {
+    q?: string;
+    status?: string;
+    payment_method?: string;
+    has_return?: string;
+    date_from?: string;
+    date_to?: string;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.status && params.status !== 'ALL') qs.set('status', params.status);
+    if (params?.payment_method && params.payment_method !== 'ALL') qs.set('payment_method', params.payment_method);
+    if (params?.has_return && params.has_return !== 'ALL') qs.set('has_return', params.has_return);
+    if (params?.date_from) qs.set('date_from', params.date_from);
+    if (params?.date_to) qs.set('date_to', params.date_to);
+    const query = qs.toString();
+    return this.request<{ count: number; orders: any[] }>(
+      `/api/v1/supervisor/orders/${query ? `?${query}` : ''}`
+    );
+  }
+
+  async getOrderDetail(orderId: string) {
+    return this.request<{ order: any }>(`/api/v1/supervisor/orders/${orderId}/`);
+  }
+
+  async createOrderReturn(
+    orderId: string,
+    payload: {
+      return_type?: 'REFUND_ONLY' | 'PHYSICAL_RETURN';
+      liability: 'MERCHANT' | 'DRIVER' | 'PLATFORM';
+      refund_amount: number | string;
+      driver_earnings?: number | string;
+      reason?: string;
+      driver_id?: string;
+    }
+  ) {
+    return this.request<any>(`/api/v1/supervisor/orders/${orderId}/create-return/`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
 }
 
 export const api = new SupervisorApiClient();

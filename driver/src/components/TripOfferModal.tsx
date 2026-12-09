@@ -4,12 +4,16 @@ import { DeliveryTrip, useTripStore } from '../store/tripStore';
 import { useThemeStore } from '../store/themeStore';
 import { useSoundStore } from '../store/soundStore';
 import { Fonts, Radius, Spacing } from '../constants/theme';
-import { BellRing, Store, MapPin, DollarSign, Clock, X, Check, Volume2 } from 'lucide-react-native';
+import { BellRing, Store, MapPin, DollarSign, Clock, X, Check, Volume2, RotateCcw, User } from 'lucide-react-native';
+import { DriverReturnTask } from './ActiveReturnCard';
 
 interface TripOfferModalProps {
   offer: DeliveryTrip | null;
   onAccept: (tripId: string) => Promise<void>;
   onReject: (tripId: string) => Promise<void>;
+  returnOffer?: DriverReturnTask | null;
+  onAcceptReturn?: (returnId: string) => Promise<void>;
+  onRejectReturn?: (returnId: string) => Promise<void>;
 }
 
 function playDispatchRingtone() {
@@ -59,14 +63,21 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
   offer,
   onAccept,
   onReject,
+  returnOffer,
+  onAcceptReturn,
+  onRejectReturn,
 }) => {
   const { colors } = useThemeStore();
   const { orderSoundEnabled } = useSoundStore();
   const { isActionLoading } = useTripStore();
   const [secondsLeft, setSecondsLeft] = useState(30);
+  const [isReturnSubmitting, setIsReturnSubmitting] = useState(false);
+
+  const activeOfferId = offer?.id || returnOffer?.id || null;
+  const isReturn = !offer && !!returnOffer;
 
   useEffect(() => {
-    if (!offer) return;
+    if (!activeOfferId) return;
     setSecondsLeft(30);
 
     const stopAudio = orderSoundEnabled ? playDispatchRingtone() : () => {};
@@ -76,7 +87,11 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
         if (prev <= 1) {
           clearInterval(timer);
           stopAudio();
-          onReject(offer.id);
+          if (offer) {
+            onReject(offer.id);
+          } else if (returnOffer && onRejectReturn) {
+            onRejectReturn(returnOffer.id);
+          }
           return 0;
         }
         return prev - 1;
@@ -87,15 +102,42 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
       clearInterval(timer);
       stopAudio();
     };
-  }, [offer?.id]);
+  }, [activeOfferId]);
 
-  if (!offer) return null;
+  if (!offer && !returnOffer) return null;
 
   const isUrgent = secondsLeft <= 10;
   const progressPercent = Math.max(0, Math.min(100, (secondsLeft / 30) * 100));
+  const loading = isActionLoading || isReturnSubmitting;
+
+  const handleRejectPress = async () => {
+    if (offer) {
+      await onReject(offer.id);
+    } else if (returnOffer && onRejectReturn) {
+      setIsReturnSubmitting(true);
+      try {
+        await onRejectReturn(returnOffer.id);
+      } finally {
+        setIsReturnSubmitting(false);
+      }
+    }
+  };
+
+  const handleAcceptPress = async () => {
+    if (offer) {
+      await onAccept(offer.id);
+    } else if (returnOffer && onAcceptReturn) {
+      setIsReturnSubmitting(true);
+      try {
+        await onAcceptReturn(returnOffer.id);
+      } finally {
+        setIsReturnSubmitting(false);
+      }
+    }
+  };
 
   return (
-    <Modal visible={!!offer} transparent animationType="slide">
+    <Modal visible={!!activeOfferId} transparent animationType="slide">
       <View style={[styles.backdrop, { backgroundColor: colors.overlay }]}>
         <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
           
@@ -133,15 +175,19 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
 
             <View style={styles.titleRow}>
               <Text style={[styles.title, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-                طلب توصيل جديد!
+                {isReturn ? 'مهمة إرجاع أوردر جديد!' : 'طلب توصيل جديد!'}
               </Text>
               <View
                 style={[
                   styles.iconPulse,
-                  { backgroundColor: isUrgent ? colors.dangerLight : colors.primaryLight },
+                  { backgroundColor: isUrgent ? colors.dangerLight : (isReturn ? '#FFF7ED' : colors.primaryLight) },
                 ]}
               >
-                <BellRing size={20} color={isUrgent ? colors.danger : colors.primary} />
+                {isReturn ? (
+                  <RotateCcw size={20} color={isUrgent ? colors.danger : '#EA580C'} />
+                ) : (
+                  <BellRing size={20} color={isUrgent ? colors.danger : colors.primary} />
+                )}
               </View>
             </View>
           </View>
@@ -149,67 +195,113 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
           {/* Big Earnings Callout */}
           <View style={[styles.earningsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.earningsLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-              أرباحك المتوقعة من هذا الطلب
+              {isReturn ? `أرباح رحلة الإرجاع (#${returnOffer?.order_number})` : 'أرباحك المتوقعة من هذا الطلب'}
             </Text>
             <View style={styles.earningsAmountRow}>
-              <Text style={[styles.currency, { color: colors.primary, fontFamily: Fonts.bold }]}>ج.م</Text>
-              <Text style={[styles.earningsAmount, { color: colors.primary, fontFamily: Fonts.extraBold }]}>
-                {offer.driver_earnings}
+              <Text style={[styles.currency, { color: isReturn ? '#EA580C' : colors.primary, fontFamily: Fonts.bold }]}>ج.م</Text>
+              <Text style={[styles.earningsAmount, { color: isReturn ? '#EA580C' : colors.primary, fontFamily: Fonts.extraBold }]}>
+                {isReturn ? (returnOffer?.driver_earnings || '15.00') : offer?.driver_earnings}
               </Text>
             </View>
             <Text style={[styles.distanceText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-              المسافة المقدرة: {offer.distance_km} كم
+              {isReturn
+                ? `قيمة المرتجع: ${returnOffer?.refund_amount} ج.م${returnOffer?.items?.length ? ` • ${returnOffer.items.length} أصناف` : ''}`
+                : `المسافة المقدرة: ${offer?.distance_km} كم`}
             </Text>
           </View>
 
           {/* Locations */}
           <View style={styles.routeDetails}>
-            {/* Store */}
-            <View style={styles.routeItem}>
-              <View style={[styles.routeIcon, { backgroundColor: colors.primaryLight }]}>
-                <Store size={18} color={colors.primary} />
-              </View>
-              <View style={styles.routeTextContainer}>
-                <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                  استلام من المطعم
-                </Text>
-                <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]}>
-                  {offer.restaurant?.name || (offer as any).restaurant_name || 'المطعم'}
-                </Text>
-                <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                  {offer.restaurant?.address_text || (offer as any).restaurant_address || 'العنوان محدد على الخريطة'}
-                </Text>
-              </View>
-            </View>
+            {isReturn ? (
+              <>
+                {/* Return Step 1: Customer */}
+                <View style={styles.routeItem}>
+                  <View style={[styles.routeIcon, { backgroundColor: '#EFF6FF' }]}>
+                    <User size={18} color="#2563EB" />
+                  </View>
+                  <View style={styles.routeTextContainer}>
+                    <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                      1. استلام المرتجع من العميل
+                    </Text>
+                    <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]}>
+                      {returnOffer?.customer_name || 'العميل'}
+                    </Text>
+                    <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                      {returnOffer?.customer_address || 'موقع العميل محدد على الخريطة'}
+                    </Text>
+                  </View>
+                </View>
 
-            <View style={[styles.dividerVertical, { borderColor: colors.border }]} />
+                <View style={[styles.dividerVertical, { borderColor: colors.border }]} />
 
-            {/* Customer */}
-            <View style={styles.routeItem}>
-              <View style={[styles.routeIcon, { backgroundColor: colors.secondaryLight }]}>
-                <MapPin size={18} color={colors.secondary} />
-              </View>
-              <View style={styles.routeTextContainer}>
-                <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                  توصيل إلى العميل
-                </Text>
-                <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]}>
-                  {offer.customer
-                    ? `${offer.customer.first_name || ''} ${offer.customer.last_name || ''}`.trim()
-                    : ((offer as any).customer_name || 'العميل')}
-                </Text>
-                <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                  {offer.delivery_address?.street || 'العنوان محدد على الخريطة'}
-                </Text>
-              </View>
-            </View>
+                {/* Return Step 2: Store */}
+                <View style={styles.routeItem}>
+                  <View style={[styles.routeIcon, { backgroundColor: '#FFF7ED' }]}>
+                    <Store size={18} color="#EA580C" />
+                  </View>
+                  <View style={styles.routeTextContainer}>
+                    <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                      2. إرجاع الطلب إلى المتجر
+                    </Text>
+                    <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]}>
+                      {returnOffer?.restaurant_name || 'المتجر'}
+                    </Text>
+                    <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                      {returnOffer?.restaurant_address || 'موقع المتجر محدد على الخريطة'}
+                    </Text>
+                  </View>
+                </View>
+              </>
+            ) : (
+              <>
+                {/* Store */}
+                <View style={styles.routeItem}>
+                  <View style={[styles.routeIcon, { backgroundColor: colors.primaryLight }]}>
+                    <Store size={18} color={colors.primary} />
+                  </View>
+                  <View style={styles.routeTextContainer}>
+                    <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                      استلام من المطعم
+                    </Text>
+                    <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]}>
+                      {offer?.restaurant?.name || (offer as any)?.restaurant_name || 'المطعم'}
+                    </Text>
+                    <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                      {offer?.restaurant?.address_text || (offer as any)?.restaurant_address || 'العنوان محدد على الخريطة'}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={[styles.dividerVertical, { borderColor: colors.border }]} />
+
+                {/* Customer */}
+                <View style={styles.routeItem}>
+                  <View style={[styles.routeIcon, { backgroundColor: colors.secondaryLight }]}>
+                    <MapPin size={18} color={colors.secondary} />
+                  </View>
+                  <View style={styles.routeTextContainer}>
+                    <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                      توصيل إلى العميل
+                    </Text>
+                    <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]}>
+                      {offer?.customer
+                        ? `${offer.customer.first_name || ''} ${offer.customer.last_name || ''}`.trim()
+                        : ((offer as any)?.customer_name || 'العميل')}
+                    </Text>
+                    <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                      {offer?.delivery_address?.street || 'العنوان محدد على الخريطة'}
+                    </Text>
+                  </View>
+                </View>
+              </>
+            )}
           </View>
 
           {/* Action Buttons */}
           <View style={styles.actionsRow}>
             <TouchableOpacity
-              onPress={() => onReject(offer.id)}
-              disabled={isActionLoading}
+              onPress={handleRejectPress}
+              disabled={loading}
               activeOpacity={0.8}
               style={[styles.rejectButton, { borderColor: colors.border, backgroundColor: colors.surface }]}
             >
@@ -220,18 +312,18 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={() => onAccept(offer.id)}
-              disabled={isActionLoading}
+              onPress={handleAcceptPress}
+              disabled={loading}
               activeOpacity={0.8}
-              style={[styles.acceptButton, { backgroundColor: colors.primary }]}
+              style={[styles.acceptButton, { backgroundColor: isReturn ? '#EA580C' : colors.primary }]}
             >
-              {isActionLoading ? (
+              {loading ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <>
                   <Check size={20} color="#FFFFFF" strokeWidth={2.5} />
                   <Text style={[styles.acceptButtonText, { fontFamily: Fonts.bold }]}>
-                    قبول الطلب
+                    {isReturn ? 'قبول رحلة الإرجاع' : 'قبول الطلب'}
                   </Text>
                 </>
               )}

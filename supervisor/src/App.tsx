@@ -24,6 +24,7 @@ import {
   Shield,
   Headphones,
   Route,
+  Package,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -47,9 +48,10 @@ import { PendingApprovals } from './components/PendingApprovals';
 import { OpsAnalytics } from './components/OpsAnalytics';
 import { SupportDesk } from './components/SupportDesk';
 import { SettlementRoutesPanel } from './components/SettlementRoutesPanel';
+import { OrdersManagement } from './components/OrdersManagement';
 import { centrifugo } from './api/centrifugo';
 
-type TabId = 'radar' | 'dispatch' | 'cash' | 'settlements' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 export function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(api.getCurrentUser());
@@ -184,7 +186,17 @@ export function App() {
       }
     });
 
+    const radarRefreshInterval = setInterval(() => {
+      api.getRadar().then((res) => {
+        if (res.data) {
+          setRadarDrivers(res.data.drivers || []);
+          if (res.data.cod_max_ceiling) setCodCeiling(res.data.cod_max_ceiling);
+        }
+      });
+    }, 120000);
+
     return () => {
+      clearInterval(radarRefreshInterval);
       unsubscribeOps();
       unsubscribeRadar();
       unsubscribeSupport();
@@ -253,6 +265,11 @@ export function App() {
       label: 'رادار العمليات',
       icon: Radio,
       badge: radarDrivers.length > 0 ? radarDrivers.length : undefined,
+    },
+    {
+      id: 'orders',
+      label: 'الطلبات والمرتجعات',
+      icon: Package,
     },
     {
       id: 'dispatch',
@@ -536,6 +553,7 @@ export function App() {
               </h2>
               <p className="text-xs text-slate-500 hidden sm:block">
                 {activeTab === 'radar' && 'متابعة الأسطول والمسارات الحية على الخريطة'}
+                {activeTab === 'orders' && 'البحث في جميع الطلبات وتفاصيلها وتعيين رحلات الإرجاع'}
                 {activeTab === 'dispatch' && 'تعيين وتوزيع الطلبات على الكباتن يدوياً وآلياً'}
                 {activeTab === 'cash' && 'مراقبة ومعالجة الكاش والتسويات المباشرة'}
                 {activeTab === 'settlements' && 'تتبع رحلات تصفية العهد للمتاجر لحظياً'}
@@ -577,6 +595,7 @@ export function App() {
               onSelectDriverForDispatch={() => setActiveTab('dispatch')}
             />
           )}
+          {activeTab === 'orders' && <OrdersManagement />}
           {activeTab === 'settlements' && (
             <SettlementRoutesPanel
               refreshTrigger={settlementRefreshTrigger}

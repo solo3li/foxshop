@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import models
 from django.conf import settings
 from apps.restaurants.models import Restaurant
@@ -181,6 +182,7 @@ class OrderReturn(models.Model):
     class Status(models.TextChoices):
         PENDING_APPROVAL = 'PENDING_APPROVAL', 'بانتظار اعتماد المشرف'
         APPROVED = 'APPROVED', 'معتمد - بانتظار تعيين كابتن'
+        OFFERED = 'OFFERED', 'عرض متاح للكابتن'
         ASSIGNED = 'ASSIGNED', 'تم تعيين كابتن للاستلام'
         PICKED_UP_FROM_CUSTOMER = 'PICKED_UP_FROM_CUSTOMER', 'تم تسليم المرتجع للكابتن'
         RETURNED_TO_STORE = 'RETURNED_TO_STORE', 'تم تسليم المرتجع للمتجر'
@@ -229,6 +231,8 @@ class OrderReturn(models.Model):
         default=Status.PENDING_APPROVAL,
     )
     refund_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    driver_earnings = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('0.00'))
+    offered_at = models.DateTimeField(null=True, blank=True)
     reason = models.TextField(blank=True)
 
     # OTP shown to the Driver; Customer enters it in Customer App to confirm handover

@@ -262,10 +262,37 @@ export default function OrdersScreen() {
                     <Text style={[styles.orderNumber, { color: theme.textSecondary }]}>#{order.order_number}</Text>
                   </View>
 
-                  <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
-                    <View style={[styles.statusDot, { backgroundColor: badge.color }]} />
-                    <Text style={[styles.statusBadgeText, { color: badge.color }]}>
-                      {badge.label}
+                  <View
+                    style={[
+                      styles.statusBadge,
+                      {
+                        backgroundColor: order.active_return
+                          ? (order.active_return.status === 'COMPLETED' ? '#DCFCE7' : '#FFF7ED')
+                          : badge.bg,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.statusDot,
+                        {
+                          backgroundColor: order.active_return
+                            ? (order.active_return.status === 'COMPLETED' ? '#10B981' : '#EA580C')
+                            : badge.color,
+                        },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.statusBadgeText,
+                        {
+                          color: order.active_return
+                            ? (order.active_return.status === 'COMPLETED' ? '#10B981' : '#EA580C')
+                            : badge.color,
+                        },
+                      ]}
+                    >
+                      {order.active_return ? `مرتجع: ${order.active_return.status_display}` : badge.label}
                     </Text>
                   </View>
                 </View>
@@ -305,7 +332,16 @@ export default function OrdersScreen() {
                   </View>
 
                   <View style={styles.actionsRow}>
-                    {active ? (
+                    {order.active_return && order.active_return.status !== 'COMPLETED' && order.active_return.status !== 'REJECTED' ? (
+                      <TouchableOpacity
+                        onPress={() => router.push(`/order/${order.id}` as any)}
+                        activeOpacity={0.8}
+                        style={[styles.trackBtn, { backgroundColor: '#EA580C' }]}
+                      >
+                        <Navigation size={14} color="#FFFFFF" />
+                        <Text style={styles.trackBtnText}>متابعة الإرجاع وتسليم الكود</Text>
+                      </TouchableOpacity>
+                    ) : active ? (
                       <TouchableOpacity
                         onPress={() => router.push(`/order/${order.id}` as any)}
                         activeOpacity={0.8}

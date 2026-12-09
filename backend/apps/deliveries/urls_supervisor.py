@@ -55,9 +55,15 @@ urlpatterns = [
 from apps.orders.views_returns import (
     SupervisorReturnsListView,
     SupervisorAssignReturnDriverView,
+    SupervisorOrdersListView,
+    SupervisorOrderDetailView,
+    SupervisorOrderCreateReturnView,
 )
 
 urlpatterns += [
+    path('orders/', SupervisorOrdersListView.as_view(), name='supervisor-orders-list'),
+    path('orders/<uuid:order_id>/', SupervisorOrderDetailView.as_view(), name='supervisor-order-detail'),
+    path('orders/<uuid:order_id>/create-return/', SupervisorOrderCreateReturnView.as_view(), name='supervisor-order-create-return'),
     path('returns/', SupervisorReturnsListView.as_view(), name='supervisor-returns-list'),
     path('returns/<uuid:return_id>/assign-driver/', SupervisorAssignReturnDriverView.as_view(), name='supervisor-return-assign-driver'),
     path('settlement-routes/', SupervisorSettlementRoutesView.as_view(), name='supervisor-settlement-routes'),
