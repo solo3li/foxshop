@@ -38,13 +38,13 @@ jobs:
       run:
         working-directory: ${{ matrix.app.dir }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Free disk space on runner
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk/25.* /usr/local/lib/android/sdk/ndk/26.* || true
           df -h
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
       - name: Setup Node.js 20.20.2
         uses: actions/setup-node@v4
