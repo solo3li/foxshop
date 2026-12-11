@@ -5,10 +5,7 @@ import { DEFAULT_COORDINATES } from '../constants/config';
 import { API_BASE_URL } from '../services/api';
 import { loadLeaflet } from '../utils/leafletLoader';
 
-let OrderTrackingMapNative: any = null;
-if (Platform.OS !== 'web') {
-  OrderTrackingMapNative = require('./OrderTrackingMapNative').OrderTrackingMapNative;
-}
+import { OrderTrackingMapNative } from './mapNativeLoader';
 import {
   getScooterMarkerSvg,
   getRestaurantMarkerSvg,

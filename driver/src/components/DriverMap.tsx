@@ -35,10 +35,7 @@ import {
   Maximize2,
 } from 'lucide-react-native';
 
-let DriverMapNative: any = null;
-if (Platform.OS !== 'web') {
-  DriverMapNative = require('./DriverMapNative').DriverMapNative;
-}
+import { DriverMapNative } from './mapNativeLoader';
 
 export interface RouteProgressInfo {
   coveredCoords: [number, number][];
