@@ -60,10 +60,10 @@ module.exports = function withApkSplits(config) {
     }`;
 
     let contents = modConfig.modResults.contents;
-    if (!contents.includes('resourceConfigurations')) {
+    if (!contents.includes('resConfigs')) {
       contents = contents.replace(
         /defaultConfig\s*\{/,
-        `defaultConfig {\n        resourceConfigurations += listOf("ar", "en")`
+        `defaultConfig {\n        resConfigs "ar", "en"`
       );
     }
     if (!contents.includes('splits {')) {
