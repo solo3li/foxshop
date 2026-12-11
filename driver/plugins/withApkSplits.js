@@ -1,4 +1,6 @@
-const { withAppBuildGradle, withGradleProperties } = require('@expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+const { withAppBuildGradle, withGradleProperties, withDangerousMod } = require('@expo/config-plugins');
 
 /**
  * Configures Android ABI splits so each APK only bundles the target ARM architecture
@@ -20,6 +22,27 @@ module.exports = function withApkSplits(config) {
       return modConfig;
     });
   }
+
+  config = withDangerousMod(config, [
+    'android',
+    async (modConfig) => {
+      const rnGradleSettings = path.join(
+        modConfig.modRequest.projectRoot,
+        'node_modules/@react-native/gradle-plugin/settings.gradle.kts'
+      );
+      if (fs.existsSync(rnGradleSettings)) {
+        const raw = fs.readFileSync(rnGradleSettings, 'utf8');
+        const patched = raw.replace(
+          /plugins\s*\{\s*id\("org\.gradle\.toolchains\.foojay-resolver-convention"\)\.version\("[^"]+"\)\s*\}/g,
+          '// foojay-resolver-convention disabled (JDK 17 provided by runner)'
+        );
+        if (patched !== raw) {
+          fs.writeFileSync(rnGradleSettings, patched);
+        }
+      }
+      return modConfig;
+    },
+  ]);
 
   return withAppBuildGradle(config, (modConfig) => {
     const includeLine = targetAbi
