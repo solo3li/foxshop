@@ -35,7 +35,10 @@ import {
   Maximize2,
 } from 'lucide-react-native';
 
-import { DriverMapNative } from './mapNativeLoader';
+let NativeWebView: any = null;
+if (Platform.OS !== 'web') {
+  NativeWebView = require('react-native-webview').WebView;
+}
 
 export interface RouteProgressInfo {
   coveredCoords: [number, number][];
@@ -152,7 +155,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   routeProgress: routeProgressProp,
   hasActiveTrip = false,
 }) => {
-  const { colors, mode } = useThemeStore();
+  const { colors } = useThemeStore();
   const { isOnline } = useShiftStore();
 
   const webViewRef = useRef<any>(null);
@@ -162,7 +165,6 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   const followDriverRef = useRef<boolean>(false);
   const [isLeafletReady, setIsLeafletReady] = useState(false);
   const [cameraMode, setCameraMode] = useState<'driving' | 'overview' | 'free'>('overview');
-  const [cameraToggleSeq, setCameraToggleSeq] = useState(0);
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -715,7 +717,6 @@ export const DriverMap: React.FC<DriverMapProps> = ({
     const nextMode: 'driving' | 'overview' =
       !hasActiveTrip ? 'driving' : cameraMode === 'driving' ? 'overview' : 'driving';
     setCameraMode(nextMode);
-    setCameraToggleSeq((s) => s + 1);
     followDriverRef.current = nextMode === 'driving';
 
     if (Platform.OS === 'web') {
@@ -740,24 +741,19 @@ export const DriverMap: React.FC<DriverMapProps> = ({
     <View style={styles.mapRoot}>
       {Platform.OS === 'web' ? (
         <div ref={webMapContainerRef as any} style={{ width: '100%', height: '100%', position: 'relative', zIndex: 1 }} />
-      ) : DriverMapNative ? (
-        <DriverMapNative
-          isDark={mode === 'dark'}
-          cameraMode={cameraMode}
-          cameraToggleSeq={cameraToggleSeq}
-          hasActiveTrip={hasActiveTrip}
-          onUserPan={() => setCameraMode('free')}
-          driverLocation={driverLocation}
-          restaurantLocation={restaurantLocation}
-          restaurantName={restaurantName}
-          customerLocation={customerLocation}
-          customerName={customerName}
-          destinationLocation={destinationLocation}
-          destinationName={destinationName}
-          destinationType={destinationType}
-          settlementStops={settlementStops}
-          coveredCoords={routeProgress.coveredCoords}
-          remainingCoords={routeProgress.remainingCoords}
+      ) : NativeWebView ? (
+        <NativeWebView
+          ref={webViewRef}
+          originWhitelist={['*']}
+          source={{ html: nativeHtml, baseUrl: 'https://hatly.app' }}
+          style={{ flex: 1 }}
+          javaScriptEnabled
+          domStorageEnabled
+          mixedContentMode="compatibility"
+          userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
+          onMessage={(e: any) => {
+            if (e?.nativeEvent?.data === 'free') setCameraMode('free');
+          }}
         />
       ) : null}
 

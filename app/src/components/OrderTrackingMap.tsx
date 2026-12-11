@@ -5,7 +5,10 @@ import { DEFAULT_COORDINATES } from '../constants/config';
 import { API_BASE_URL } from '../services/api';
 import { loadLeaflet } from '../utils/leafletLoader';
 
-import { OrderTrackingMapNative } from './mapNativeLoader';
+let WebView: any = null;
+if (Platform.OS !== 'web') {
+  WebView = require('react-native-webview').WebView;
+}
 import {
   getScooterMarkerSvg,
   getRestaurantMarkerSvg,
@@ -94,7 +97,6 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
 
   const [leafletReady, setLeafletReady] = useState(false);
   const [cameraMode, setCameraMode] = useState<'overview' | 'driving'>('overview');
-  const [cameraToggleSeq, setCameraToggleSeq] = useState(0);
 
   const decodedRouteCoords = useMemo(() => {
     if (!routePolyline || !routePolyline.trim()) return [];
@@ -406,7 +408,6 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         ? 'driving'
         : 'overview';
     setCameraMode(nextMode);
-    setCameraToggleSeq((s) => s + 1);
 
     const pts: [number, number][] = [];
     if (restaurantLocation?.latitude && restaurantLocation?.longitude) {
@@ -609,20 +610,18 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     );
   }, [restaurantLocation, customerLocation, driverLocation, routeProgress, isHeadingToStore]);
 
-  if (Platform.OS !== 'web' && OrderTrackingMapNative) {
+  if (Platform.OS !== 'web' && WebView) {
     return (
       <View style={styles.container}>
-        <OrderTrackingMapNative
-          isDark={isDark}
-          cameraMode={cameraMode}
-          cameraToggleSeq={cameraToggleSeq}
-          isHeadingToStore={isHeadingToStore}
-          onUserPan={() => setCameraMode('overview')}
-          restaurantLocation={restaurantLocation}
-          customerLocation={customerLocation}
-          driverLocation={driverLocation}
-          coveredCoords={routeProgress.coveredCoords}
-          remainingCoords={routeProgress.remainingCoords}
+        <WebView
+          ref={webViewRef}
+          originWhitelist={['*']}
+          source={{ html: nativeHtml, baseUrl: 'https://hatly.app' }}
+          style={{ flex: 1, minHeight: 300 }}
+          javaScriptEnabled
+          domStorageEnabled
+          mixedContentMode="compatibility"
+          userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
         />
         <TouchableOpacity onPress={handleRecenter} style={styles.recenterBtn} activeOpacity={0.85}>
           <Navigation size={18} color="#D70F64" />
