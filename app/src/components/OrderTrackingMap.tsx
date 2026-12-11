@@ -94,6 +94,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
 
   const [leafletReady, setLeafletReady] = useState(false);
   const [cameraMode, setCameraMode] = useState<'overview' | 'driving'>('overview');
+  const [cameraToggleSeq, setCameraToggleSeq] = useState(0);
 
   const decodedRouteCoords = useMemo(() => {
     if (!routePolyline || !routePolyline.trim()) return [];
@@ -405,6 +406,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         ? 'driving'
         : 'overview';
     setCameraMode(nextMode);
+    setCameraToggleSeq((s) => s + 1);
 
     const pts: [number, number][] = [];
     if (restaurantLocation?.latitude && restaurantLocation?.longitude) {
@@ -608,31 +610,19 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
   }, [restaurantLocation, customerLocation, driverLocation, routeProgress, isHeadingToStore]);
 
   if (Platform.OS !== 'web' && OrderTrackingMapNative) {
-    const activeTarget = isHeadingToStore
-      ? restaurantLocation
-      : customerLocation;
-    const tailCoords: [number, number][] =
-      driverLocation?.latitude &&
-      driverLocation?.longitude &&
-      activeTarget?.latitude &&
-      activeTarget?.longitude
-        ? [
-            [driverLocation.latitude, driverLocation.longitude],
-            [activeTarget.latitude, activeTarget.longitude],
-          ]
-        : [];
     return (
       <View style={styles.container}>
         <OrderTrackingMapNative
           isDark={isDark}
           cameraMode={cameraMode}
+          cameraToggleSeq={cameraToggleSeq}
+          isHeadingToStore={isHeadingToStore}
           onUserPan={() => setCameraMode('overview')}
           restaurantLocation={restaurantLocation}
           customerLocation={customerLocation}
           driverLocation={driverLocation}
           coveredCoords={routeProgress.coveredCoords}
           remainingCoords={routeProgress.remainingCoords}
-          tailCoords={tailCoords}
         />
         <TouchableOpacity onPress={handleRecenter} style={styles.recenterBtn} activeOpacity={0.85}>
           <Navigation size={18} color="#D70F64" />

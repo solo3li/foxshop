@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import {
   Map,
   Camera,
@@ -8,22 +8,29 @@ import {
   ViewAnnotation,
   type CameraRef,
 } from '@maplibre/maplibre-react-native';
-import { Store, Home, Navigation } from 'lucide-react-native';
 import { API_BASE_URL } from '../services/api';
+import {
+  ScooterPinSvg,
+  SlimPin,
+  RouteArrowPin,
+  computeRouteArrows,
+  computeLeadAndTailLines,
+} from './MapLibreMarkers';
 
 interface OrderTrackingMapNativeProps {
   isDark?: boolean;
-  cameraMode: 'overview' | 'driving' | 'free';
+  cameraMode: 'overview' | 'driving';
+  cameraToggleSeq: number;
+  isHeadingToStore?: boolean;
   onUserPan?: () => void;
   restaurantLocation?: { latitude: number; longitude: number; name?: string } | null;
   customerLocation?: { latitude: number; longitude: number; address?: string } | null;
-  driverLocation?: { latitude: number; longitude: number; heading?: number } | null;
+  driverLocation?: { latitude: number; longitude: number; heading?: number; speed?: number } | null;
   coveredCoords: [number, number][];
   remainingCoords: [number, number][];
-  tailCoords?: [number, number][];
 }
 
-function buildOsmStyle(_isDark: boolean) {
+function buildOsmStyle() {
   const tileUrl = `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
   return {
     version: 8 as const,
@@ -65,22 +72,62 @@ function toLineStringGeoJson(coords: [number, number][]) {
   };
 }
 
+function getBoundsFromLatLngs(pts: [number, number][]): [number, number, number, number] {
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const [lat, lng] of pts) {
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  return [minLng, minLat, maxLng, maxLat];
+}
+
 export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
-  isDark = false,
   cameraMode,
+  cameraToggleSeq,
+  isHeadingToStore = false,
   onUserPan,
   restaurantLocation,
   customerLocation,
   driverLocation,
   coveredCoords,
   remainingCoords,
-  tailCoords = [],
 }) => {
   const cameraRef = useRef<CameraRef>(null);
-  const mapStyle = useMemo(() => buildOsmStyle(isDark), [isDark]);
+  const mapStyle = useMemo(() => buildOsmStyle(), []);
+
+  const hasFittedRef = useRef(false);
+  const lastToggleSeqRef = useRef(0);
+
+  const targetPt = useMemo<[number, number] | null>(() => {
+    if (isHeadingToStore) {
+      return restaurantLocation?.latitude && restaurantLocation?.longitude
+        ? [restaurantLocation.latitude, restaurantLocation.longitude]
+        : null;
+    }
+    if (customerLocation?.latitude && customerLocation?.longitude) {
+      return [customerLocation.latitude, customerLocation.longitude];
+    }
+    if (restaurantLocation?.latitude && restaurantLocation?.longitude) {
+      return [restaurantLocation.latitude, restaurantLocation.longitude];
+    }
+    return null;
+  }, [isHeadingToStore, restaurantLocation, customerLocation]);
+
+  const { leadCoords, tailCoords } = useMemo(
+    () => computeLeadAndTailLines(driverLocation, remainingCoords, targetPt),
+    [driverLocation, remainingCoords, targetPt]
+  );
+
+  const routeArrows = useMemo(() => computeRouteArrows(remainingCoords), [remainingCoords]);
 
   const coveredGeoJson = useMemo(() => toLineStringGeoJson(coveredCoords), [coveredCoords]);
   const remainingGeoJson = useMemo(() => toLineStringGeoJson(remainingCoords), [remainingCoords]);
+  const leadGeoJson = useMemo(() => toLineStringGeoJson(leadCoords), [leadCoords]);
   const tailGeoJson = useMemo(() => toLineStringGeoJson(tailCoords), [tailCoords]);
 
   const driverLngLat = useMemo<[number, number] | null>(() => {
@@ -88,192 +135,211 @@ export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
     return [driverLocation.longitude, driverLocation.latitude];
   }, [driverLocation?.latitude, driverLocation?.longitude]);
 
-  const allPointsLngLat = useMemo<[number, number][]>(() => {
+  const allPtsLatLng = useMemo<[number, number][]>(() => {
     const pts: [number, number][] = [];
-    if (driverLngLat) pts.push(driverLngLat);
     if (restaurantLocation?.latitude && restaurantLocation?.longitude) {
-      pts.push([restaurantLocation.longitude, restaurantLocation.latitude]);
+      pts.push([restaurantLocation.latitude, restaurantLocation.longitude]);
     }
     if (customerLocation?.latitude && customerLocation?.longitude) {
-      pts.push([customerLocation.longitude, customerLocation.latitude]);
+      pts.push([customerLocation.latitude, customerLocation.longitude]);
     }
-    for (const [lat, lng] of remainingCoords) {
-      pts.push([lng, lat]);
+    if (driverLocation?.latitude && driverLocation?.longitude) {
+      pts.push([driverLocation.latitude, driverLocation.longitude]);
     }
+    if (coveredCoords.length > 1) pts.push(...coveredCoords);
+    if (remainingCoords.length > 1) pts.push(...remainingCoords);
     return pts;
-  }, [driverLngLat, restaurantLocation, customerLocation, remainingCoords]);
+  }, [restaurantLocation, customerLocation, driverLocation, coveredCoords, remainingCoords]);
 
+  // Initial fitBounds once (mirrors Leaflet __updateTracking)
   useEffect(() => {
+    if (!cameraRef.current || hasFittedRef.current) return;
+    if (allPtsLatLng.length > 1) {
+      cameraRef.current.fitBounds(getBoundsFromLatLngs(allPtsLatLng), {
+        padding: { top: 42, bottom: 42, left: 42, right: 42 },
+        duration: 500,
+      });
+      hasFittedRef.current = true;
+    } else if (allPtsLatLng.length === 1) {
+      cameraRef.current.easeTo({
+        center: [allPtsLatLng[0][1], allPtsLatLng[0][0]],
+        zoom: 15,
+        duration: 450,
+      });
+      hasFittedRef.current = true;
+    }
+  }, [allPtsLatLng]);
+
+  // Explicit camera toggle button (Driving <-> Full Route)
+  useEffect(() => {
+    if (cameraToggleSeq === lastToggleSeqRef.current) return;
+    lastToggleSeqRef.current = cameraToggleSeq;
     if (!cameraRef.current) return;
 
     if (cameraMode === 'driving' && driverLngLat) {
       cameraRef.current.easeTo({
         center: driverLngLat,
         zoom: 17,
-        pitch: 35,
-        bearing: driverLocation?.heading || 0,
         duration: 500,
       });
-    } else if (cameraMode === 'overview') {
-      if (allPointsLngLat.length >= 2) {
-        let minLng = Infinity;
-        let maxLng = -Infinity;
-        let minLat = Infinity;
-        let maxLat = -Infinity;
-        for (const [lng, lat] of allPointsLngLat) {
-          if (lng < minLng) minLng = lng;
-          if (lng > maxLng) maxLng = lng;
-          if (lat < minLat) minLat = lat;
-          if (lat > maxLat) maxLat = lat;
-        }
-        cameraRef.current.fitBounds(
-          [minLng, minLat, maxLng, maxLat],
-          { padding: { top: 90, bottom: 90, left: 50, right: 50 }, duration: 550 }
-        );
-      } else if (driverLngLat) {
-        cameraRef.current.easeTo({
-          center: driverLngLat,
-          zoom: 15,
-          pitch: 0,
-          bearing: 0,
-          duration: 500,
-        });
-      }
+    } else if (allPtsLatLng.length > 1) {
+      cameraRef.current.fitBounds(getBoundsFromLatLngs(allPtsLatLng), {
+        padding: { top: 55, bottom: 55, left: 55, right: 55 },
+        duration: 550,
+      });
+    } else if (allPtsLatLng.length === 1) {
+      cameraRef.current.easeTo({
+        center: [allPtsLatLng[0][1], allPtsLatLng[0][0]],
+        zoom: 15,
+        duration: 450,
+      });
     }
-  }, [cameraMode, driverLngLat, driverLocation?.heading, allPointsLngLat]);
+  }, [cameraToggleSeq, cameraMode, driverLngLat, allPtsLatLng]);
 
   const initialCenter: [number, number] =
     driverLngLat ||
     (customerLocation?.latitude && customerLocation?.longitude
       ? [customerLocation.longitude, customerLocation.latitude]
       : [31.2357, 30.0444]);
+  const isMoving = (driverLocation?.speed || 0) > 0.5;
 
   return (
-    <Map
-      style={styles.map}
-      mapStyle={mapStyle}
-      attribution={false}
-      logo={false}
-      onRegionWillChange={(e: any) => {
-        if (e?.userInteraction) onUserPan?.();
-      }}
-    >
-      <Camera
-        ref={cameraRef}
-        initialViewState={{
-          center: initialCenter,
-          zoom: 15,
+    <View style={styles.container}>
+      <Map
+        style={styles.map}
+        mapStyle={mapStyle}
+        attribution={false}
+        logo={false}
+        onRegionWillChange={(e: any) => {
+          if (e?.userInteraction) onUserPan?.();
         }}
-      />
-
-      <GeoJSONSource id="cust-covered-src" data={coveredGeoJson}>
-        <Layer
-          id="cust-covered-layer"
-          type="line"
-          paint={{ 'line-color': '#10B981', 'line-width': 5, 'line-opacity': 0.9 }}
-          layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-        />
-      </GeoJSONSource>
-
-      <GeoJSONSource id="cust-remaining-src" data={remainingGeoJson}>
-        <Layer
-          id="cust-remaining-layer"
-          type="line"
-          paint={{ 'line-color': '#D70F64', 'line-width': 5, 'line-opacity': 0.92 }}
-          layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-        />
-      </GeoJSONSource>
-
-      <GeoJSONSource id="cust-tail-src" data={tailGeoJson}>
-        <Layer
-          id="cust-tail-layer"
-          type="line"
-          paint={{
-            'line-color': '#38BDF8',
-            'line-width': 3.5,
-            'line-dasharray': [2, 2],
-            'line-opacity': 0.95,
+      >
+        <Camera
+          ref={cameraRef}
+          initialViewState={{
+            center: initialCenter,
+            zoom: 15,
           }}
-          layout={{ 'line-cap': 'round', 'line-join': 'round' }}
         />
-      </GeoJSONSource>
 
-      {restaurantLocation?.latitude && restaurantLocation?.longitude ? (
-        <ViewAnnotation
-          id="cust-map-restaurant"
-          lngLat={[restaurantLocation.longitude, restaurantLocation.latitude]}
-        >
-          <View style={styles.pinWrap}>
-            <View style={[styles.pinLabel, { backgroundColor: '#D70F64' }]}>
-              <Text style={styles.pinLabelText}>{restaurantLocation.name || 'المطعم'}</Text>
-            </View>
-            <View style={[styles.pinCircle, { backgroundColor: '#D70F64' }]}>
-              <Store size={15} color="#FFFFFF" />
-            </View>
-          </View>
-        </ViewAnnotation>
-      ) : null}
+        <GeoJSONSource id="cust-covered-src" data={coveredGeoJson}>
+          <Layer
+            id="cust-covered-layer"
+            type="line"
+            paint={{
+              'line-color': '#10B981',
+              'line-width': 3.5,
+              'line-opacity': 0.9,
+              'line-dasharray': [5, 5],
+            }}
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          />
+        </GeoJSONSource>
 
-      {customerLocation?.latitude && customerLocation?.longitude ? (
-        <ViewAnnotation
-          id="cust-map-customer"
-          lngLat={[customerLocation.longitude, customerLocation.latitude]}
-        >
-          <View style={styles.pinWrap}>
-            <View style={[styles.pinLabel, { backgroundColor: '#10B981' }]}>
-              <Text style={styles.pinLabelText}>موقعك</Text>
-            </View>
-            <View style={[styles.pinCircle, { backgroundColor: '#10B981' }]}>
-              <Home size={15} color="#FFFFFF" />
-            </View>
-          </View>
-        </ViewAnnotation>
-      ) : null}
+        <GeoJSONSource id="cust-lead-src" data={leadGeoJson}>
+          <Layer
+            id="cust-lead-layer"
+            type="line"
+            paint={{
+              'line-color': '#38BDF8',
+              'line-width': 3.5,
+              'line-opacity': 0.65,
+              'line-dasharray': [4, 8],
+            }}
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          />
+        </GeoJSONSource>
 
-      {driverLngLat ? (
-        <ViewAnnotation id="cust-map-driver" lngLat={driverLngLat}>
-          <View
-            style={[
-              styles.driverBadge,
-              { transform: [{ rotate: `${driverLocation?.heading || 0}deg` }] },
-            ]}
+        <GeoJSONSource id="cust-tail-src" data={tailGeoJson}>
+          <Layer
+            id="cust-tail-layer"
+            type="line"
+            paint={{
+              'line-color': '#38BDF8',
+              'line-width': 3.5,
+              'line-opacity': 0.65,
+              'line-dasharray': [4, 8],
+            }}
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          />
+        </GeoJSONSource>
+
+        <GeoJSONSource id="cust-glow-src" data={remainingGeoJson}>
+          <Layer
+            id="cust-glow-layer"
+            type="line"
+            paint={{
+              'line-color': '#EA580C',
+              'line-width': 8,
+              'line-opacity': 0.2,
+            }}
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          />
+        </GeoJSONSource>
+
+        <GeoJSONSource id="cust-route-src" data={remainingGeoJson}>
+          <Layer
+            id="cust-route-layer"
+            type="line"
+            paint={{
+              'line-color': '#D70F64',
+              'line-width': 4,
+              'line-opacity': 0.95,
+            }}
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          />
+        </GeoJSONSource>
+
+        {routeArrows.map((a) => (
+          <ViewAnnotation
+            key={a.id}
+            id={a.id}
+            lngLat={[a.lng, a.lat]}
+            anchor="center"
           >
-            <Navigation size={16} color="#FFFFFF" />
-          </View>
-        </ViewAnnotation>
-      ) : null}
-    </Map>
+            <RouteArrowPin deg={a.deg} />
+          </ViewAnnotation>
+        ))}
+
+        {restaurantLocation?.latitude && restaurantLocation?.longitude ? (
+          <ViewAnnotation
+            id="cust-pin-restaurant"
+            lngLat={[restaurantLocation.longitude, restaurantLocation.latitude]}
+            anchor="bottom"
+          >
+            <SlimPin
+              color="#D70F64"
+              label={restaurantLocation.name || 'المطعم'}
+              kind="restaurant"
+            />
+          </ViewAnnotation>
+        ) : null}
+
+        {customerLocation?.latitude && customerLocation?.longitude ? (
+          <ViewAnnotation
+            id="cust-pin-customer"
+            lngLat={[customerLocation.longitude, customerLocation.latitude]}
+            anchor="bottom"
+          >
+            <SlimPin color="#10B981" label="موقعك" kind="customer" />
+          </ViewAnnotation>
+        ) : null}
+
+        {driverLngLat ? (
+          <ViewAnnotation
+            id="cust-pin-scooter"
+            lngLat={driverLngLat}
+            anchor="center"
+          >
+            <ScooterPinSvg headingDeg={driverLocation?.heading || 0} isMoving={isMoving} />
+          </ViewAnnotation>
+        ) : null}
+      </Map>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  container: { flex: 1, width: '100%', height: '100%' },
   map: { flex: 1, width: '100%', height: '100%' },
-  pinWrap: { alignItems: 'center', gap: 3 },
-  pinLabel: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-  },
-  pinLabelText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
-  pinCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  driverBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#0F172A',
-    borderWidth: 2.5,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 });

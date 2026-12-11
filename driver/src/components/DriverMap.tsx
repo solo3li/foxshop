@@ -162,6 +162,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   const followDriverRef = useRef<boolean>(false);
   const [isLeafletReady, setIsLeafletReady] = useState(false);
   const [cameraMode, setCameraMode] = useState<'driving' | 'overview' | 'free'>('overview');
+  const [cameraToggleSeq, setCameraToggleSeq] = useState(0);
 
   const pulseAnim = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -714,6 +715,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
     const nextMode: 'driving' | 'overview' =
       !hasActiveTrip ? 'driving' : cameraMode === 'driving' ? 'overview' : 'driving';
     setCameraMode(nextMode);
+    setCameraToggleSeq((s) => s + 1);
     followDriverRef.current = nextMode === 'driving';
 
     if (Platform.OS === 'web') {
@@ -742,6 +744,8 @@ export const DriverMap: React.FC<DriverMapProps> = ({
         <DriverMapNative
           isDark={mode === 'dark'}
           cameraMode={cameraMode}
+          cameraToggleSeq={cameraToggleSeq}
+          hasActiveTrip={hasActiveTrip}
           onUserPan={() => setCameraMode('free')}
           driverLocation={driverLocation}
           restaurantLocation={restaurantLocation}
@@ -752,19 +756,8 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           destinationName={destinationName}
           destinationType={destinationType}
           settlementStops={settlementStops}
-          coveredCoords={routeProgressProp?.coveredCoords || []}
-          remainingCoords={routeProgressProp?.remainingCoords || (routePolyline ? polyline.decode(routePolyline) : [])}
-          tailCoords={
-            driverLocation?.latitude != null &&
-            driverLocation?.longitude != null &&
-            destinationLocation?.latitude != null &&
-            destinationLocation?.longitude != null
-              ? [
-                  [driverLocation.latitude, driverLocation.longitude],
-                  [destinationLocation.latitude, destinationLocation.longitude],
-                ]
-              : []
-          }
+          coveredCoords={routeProgress.coveredCoords}
+          remainingCoords={routeProgress.remainingCoords}
         />
       ) : null}
 
