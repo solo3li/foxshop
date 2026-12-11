@@ -755,11 +755,15 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           coveredCoords={routeProgressProp?.coveredCoords || []}
           remainingCoords={routeProgressProp?.remainingCoords || (routePolyline ? polyline.decode(routePolyline) : [])}
           tailCoords={
-            driverLocation?.latitude &&
-            driverLocation?.longitude &&
-            (destinationLocation?.latitude && destinationLocation?.longitude
-              ? [[driverLocation.latitude, driverLocation.longitude], [destinationLocation.latitude, destinationLocation.longitude]]
-              : [])
+            driverLocation?.latitude != null &&
+            driverLocation?.longitude != null &&
+            destinationLocation?.latitude != null &&
+            destinationLocation?.longitude != null
+              ? [
+                  [driverLocation.latitude, driverLocation.longitude],
+                  [destinationLocation.latitude, destinationLocation.longitude],
+                ]
+              : []
           }
         />
       ) : null}

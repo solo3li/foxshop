@@ -9,6 +9,7 @@ import {
   type CameraRef,
 } from '@maplibre/maplibre-react-native';
 import { Store, Home, Navigation } from 'lucide-react-native';
+import { API_BASE_URL } from '../services/api';
 
 interface OrderTrackingMapNativeProps {
   isDark?: boolean;
@@ -22,10 +23,8 @@ interface OrderTrackingMapNativeProps {
   tailCoords?: [number, number][];
 }
 
-function buildOsmStyle(isDark: boolean) {
-  const tileUrl = isDark
-    ? 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
-    : 'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
+function buildOsmStyle(_isDark: boolean) {
+  const tileUrl = `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
   return {
     version: 8 as const,
     sources: {
