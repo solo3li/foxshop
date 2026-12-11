@@ -35,7 +35,7 @@ import {
   Maximize2,
 } from 'lucide-react-native';
 
-import { DriverMapNative } from './mapNativeLoader';
+import { DriverMapNative, NativeWebView } from './mapNativeLoader';
 
 export interface RouteProgressInfo {
   coveredCoords: [number, number][];
@@ -152,7 +152,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   routeProgress: routeProgressProp,
   hasActiveTrip = false,
 }) => {
-  const { colors, mode } = useThemeStore();
+  const { colors, mode, mapEngine } = useThemeStore();
   const { isOnline } = useShiftStore();
 
   const webViewRef = useRef<any>(null);
@@ -694,7 +694,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   }, []);
 
   useEffect(() => {
-    if (Platform.OS === 'web' || !webViewRef.current) return;
+    if (Platform.OS === 'web' || mapEngine !== 'leaflet' || !webViewRef.current) return;
     webViewRef.current.injectJavaScript(
       `window.__updateDriverMap && window.__updateDriverMap(${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed })}, ${JSON.stringify(restCoords)}, ${JSON.stringify(custCoords)}, ${JSON.stringify(restLabel)}, ${JSON.stringify(custLabel)}, ${JSON.stringify(routeProgress.coveredCoords)}, ${JSON.stringify(routeProgress.remainingCoords)}, ${hasActiveTrip ? 'true' : 'false'}, ${JSON.stringify(settlementStops)}, ${JSON.stringify(destinationType || 'CUSTOMER')}); true;`
     );
@@ -740,7 +740,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
     <View style={styles.mapRoot}>
       {Platform.OS === 'web' ? (
         <div ref={webMapContainerRef as any} style={{ width: '100%', height: '100%', position: 'relative', zIndex: 1 }} />
-      ) : DriverMapNative ? (
+      ) : mapEngine === 'maplibre' && DriverMapNative ? (
         <DriverMapNative
           isDark={mode === 'dark'}
           cameraMode={cameraMode}
@@ -758,6 +758,20 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           settlementStops={settlementStops}
           coveredCoords={routeProgress.coveredCoords}
           remainingCoords={routeProgress.remainingCoords}
+        />
+      ) : NativeWebView ? (
+        <NativeWebView
+          ref={webViewRef}
+          originWhitelist={['*']}
+          source={{ html: nativeHtml, baseUrl: 'https://hatly.app' }}
+          style={{ flex: 1 }}
+          javaScriptEnabled
+          domStorageEnabled
+          mixedContentMode="compatibility"
+          userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
+          onMessage={(e: any) => {
+            if (e?.nativeEvent?.data === 'free') setCameraMode('free');
+          }}
         />
       ) : null}
 

@@ -60,13 +60,19 @@ module.exports = function withApkSplits(config) {
     }`;
 
     let contents = modConfig.modResults.contents;
+    if (!contents.includes('resourceConfigurations')) {
+      contents = contents.replace(
+        /defaultConfig\s*\{/,
+        `defaultConfig {\n        resourceConfigurations += listOf("ar", "en")`
+      );
+    }
     if (!contents.includes('splits {')) {
       contents = contents.replace(
         /android\s*\{/,
         `android {${splitsBlock}`
       );
-      modConfig.modResults.contents = contents;
     }
+    modConfig.modResults.contents = contents;
     return modConfig;
   });
 };

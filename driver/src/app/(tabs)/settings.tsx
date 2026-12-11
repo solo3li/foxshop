@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, Platform } from 'react-native';
 import { api } from '../../services/api';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,13 +9,13 @@ import { useTripStore } from '../../store/tripStore';
 import { useThemeStore } from '../../store/themeStore';
 import { useSoundStore } from '../../store/soundStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
-import { User, Moon, Sun, Volume2, Radio, LogOut, ChevronLeft, Bike, Shield, Camera, Edit3, Headphones, ArrowRight, ClipboardList, Wallet, Store, Route } from 'lucide-react-native';
+import { User, Moon, Sun, Volume2, Radio, LogOut, ChevronLeft, Bike, Shield, Camera, Edit3, Headphones, ArrowRight, ClipboardList, Wallet, Store, Route, Map } from 'lucide-react-native';
 import { ShiftSlider } from '../../components/ShiftSlider';
 import { normalizeMediaUrl } from '../../utils/media';
 
 export default function DriverSettingsScreen() {
   const router = useRouter();
-  const { mode, toggleTheme, colors } = useThemeStore();
+  const { mode, toggleTheme, colors, mapEngine, setMapEngine } = useThemeStore();
   const { radarSoundEnabled, orderSoundEnabled, setRadarSoundEnabled, setOrderSoundEnabled } = useSoundStore();
   const { user, logout } = useAuthStore();
   const { analytics } = useTripStore();
@@ -192,6 +192,62 @@ export default function DriverSettingsScreen() {
                 </View>
               </View>
             </View>
+
+            {Platform.OS !== 'web' && (
+              <>
+                <View style={[styles.divider, { backgroundColor: colors.surface }]} />
+                <View style={styles.settingItem}>
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    <TouchableOpacity
+                      onPress={() => setMapEngine('leaflet')}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: Radius.full,
+                        backgroundColor: mapEngine === 'leaflet' ? colors.primary : colors.surface,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontFamily: Fonts.bold,
+                          color: mapEngine === 'leaflet' ? '#FFFFFF' : colors.textSecondary,
+                        }}
+                      >
+                        Leaflet
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => setMapEngine('maplibre')}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: Radius.full,
+                        backgroundColor: mapEngine === 'maplibre' ? colors.primary : colors.surface,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontFamily: Fonts.bold,
+                          color: mapEngine === 'maplibre' ? '#FFFFFF' : colors.textSecondary,
+                        }}
+                      >
+                        MapLibre
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.settingItemRight}>
+                    <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.medium }]}>
+                      محرك الخرائط
+                    </Text>
+                    <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
+                      <Map size={18} color={colors.primary} />
+                    </View>
+                  </View>
+                </View>
+              </>
+            )}
 
             <View style={[styles.divider, { backgroundColor: colors.surface }]} />
 
