@@ -3,11 +3,11 @@ import {
   View,
   Text,
   TouchableOpacity,
-  FlatList,
   StyleSheet,
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { ArrowRight, CheckCheck, Trash2, ShoppingBag, Tag, Bell, ChevronLeft, Copy, Check } from 'lucide-react-native';
@@ -247,9 +247,9 @@ export default function NotificationsScreen() {
           <ActivityIndicator size="large" color={theme.primary} />
         </View>
       ) : (
-        <FlatList
+        <FlashList
           data={filteredList}
-          keyExtractor={(item) => item.id}
+          keyExtractor={(item: any) => item.id}
           contentContainerStyle={[
             styles.listContent,
             filteredList.length === 0 && { flex: 1, justifyContent: 'center' },

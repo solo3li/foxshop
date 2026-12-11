@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, RefreshControl } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useTripStore, DeliveryTrip } from '../../store/tripStore';
@@ -160,10 +161,10 @@ export default function DriverTripsScreen() {
         })}
       </View>
 
-      {/* Trips FlatList */}
-      <FlatList
+      {/* Trips FlashList */}
+      <FlashList
         data={tripsHistory}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(item: DeliveryTrip) => item.id}
         renderItem={renderTripCard}
         contentContainerStyle={styles.listContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}

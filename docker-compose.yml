@@ -292,6 +292,32 @@ services:
       - foxshop-network
     restart: unless-stopped
 
+  # 14. GlitchTip Self-Hosted Error & Crash Tracking (Sentry-compatible)
+  glitchtip:
+    image: glitchtip/glitchtip:latest
+    container_name: foxshop_glitchtip
+    environment:
+      - DATABASE_URL=postgres://${POSTGRES_USER:-foxshop_user}:${POSTGRES_PASSWORD:-foxshop_password}@db:5432/glitchtip
+      - REDIS_URL=redis://redis:6379/2
+      - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-foxshop-glitchtip-secret-key-2026-change-me}
+      - GLITCHTIP_DOMAIN=https://errors-foxshop.169.58.32.179.nip.io
+      - PORT=8080
+      - ENABLE_OPEN_USER_REGISTRATION=true
+      - EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend
+      - DEFAULT_FROM_EMAIL=noreply@hatly.local
+    ports:
+      - "8290:8080"
+    volumes:
+      - glitchtip_uploads:/code/uploads
+    networks:
+      - foxshop-network
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
 networks:
   foxshop-network:
     name: foxshop-network
@@ -302,3 +328,4 @@ volumes:
   redis_data:
   minio_data:
   meili_data:
+  glitchtip_uploads:

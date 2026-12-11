@@ -1,11 +1,30 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
-// Universal persistent cross-platform storage adapter for Web and Native Expo
+let kvStore: any = null;
+if (Platform.OS !== 'web') {
+  try {
+    kvStore = require('expo-sqlite/kv-store').default;
+  } catch {
+    kvStore = null;
+  }
+}
+
+// High-speed synchronous SQLite KV-Store on Native + localStorage on Web (with AsyncStorage migration fallback)
 export const storage = {
   async getItem(key: string): Promise<string | null> {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
         return window.localStorage.getItem(key);
+      }
+      if (kvStore?.getItemSync) {
+        const val = kvStore.getItemSync(key);
+        if (val !== null && val !== undefined) return val;
+        const legacy = await AsyncStorage.getItem(key);
+        if (legacy !== null) {
+          kvStore.setItemSync(key, legacy);
+        }
+        return legacy;
       }
       return await AsyncStorage.getItem(key);
     } catch (e) {
@@ -16,8 +35,12 @@ export const storage = {
 
   async setItem(key: string, value: string): Promise<void> {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(key, value);
+        return;
+      }
+      if (kvStore?.setItemSync) {
+        kvStore.setItemSync(key, value);
       }
       await AsyncStorage.setItem(key, value);
     } catch (e) {
@@ -27,8 +50,12 @@ export const storage = {
 
   async removeItem(key: string): Promise<void> {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.removeItem(key);
+        return;
+      }
+      if (kvStore?.removeItemSync) {
+        kvStore.removeItemSync(key);
       }
       await AsyncStorage.removeItem(key);
     } catch (e) {

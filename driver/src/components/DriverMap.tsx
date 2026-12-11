@@ -35,9 +35,9 @@ import {
   Maximize2,
 } from 'lucide-react-native';
 
-let NativeWebView: any = null;
+let DriverMapNative: any = null;
 if (Platform.OS !== 'web') {
-  NativeWebView = require('react-native-webview').WebView;
+  DriverMapNative = require('./DriverMapNative').DriverMapNative;
 }
 
 export interface RouteProgressInfo {
@@ -155,7 +155,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   routeProgress: routeProgressProp,
   hasActiveTrip = false,
 }) => {
-  const { colors } = useThemeStore();
+  const { colors, mode } = useThemeStore();
   const { isOnline } = useShiftStore();
 
   const webViewRef = useRef<any>(null);
@@ -741,19 +741,29 @@ export const DriverMap: React.FC<DriverMapProps> = ({
     <View style={styles.mapRoot}>
       {Platform.OS === 'web' ? (
         <div ref={webMapContainerRef as any} style={{ width: '100%', height: '100%', position: 'relative', zIndex: 1 }} />
-      ) : NativeWebView ? (
-        <NativeWebView
-          ref={webViewRef}
-          originWhitelist={['*']}
-          source={{ html: nativeHtml, baseUrl: 'https://hatly.app' }}
-          style={{ flex: 1 }}
-          javaScriptEnabled
-          domStorageEnabled
-          mixedContentMode="compatibility"
-          userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
-          onMessage={(e: any) => {
-            if (e?.nativeEvent?.data === 'free') setCameraMode('free');
-          }}
+      ) : DriverMapNative ? (
+        <DriverMapNative
+          isDark={mode === 'dark'}
+          cameraMode={cameraMode}
+          onUserPan={() => setCameraMode('free')}
+          driverLocation={driverLocation}
+          restaurantLocation={restaurantLocation}
+          restaurantName={restaurantName}
+          customerLocation={customerLocation}
+          customerName={customerName}
+          destinationLocation={destinationLocation}
+          destinationName={destinationName}
+          destinationType={destinationType}
+          settlementStops={settlementStops}
+          coveredCoords={routeProgressProp?.coveredCoords || []}
+          remainingCoords={routeProgressProp?.remainingCoords || (routePolyline ? polyline.decode(routePolyline) : [])}
+          tailCoords={
+            driverLocation?.latitude &&
+            driverLocation?.longitude &&
+            (destinationLocation?.latitude && destinationLocation?.longitude
+              ? [[driverLocation.latitude, driverLocation.longitude], [destinationLocation.latitude, destinationLocation.longitude]]
+              : [])
+          }
         />
       ) : null}
 

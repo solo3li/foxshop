@@ -41,6 +41,11 @@ if (typeof window !== 'undefined') {
 }
 
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { initMonitoring, queryClient } from '../services/monitoring';
+import { OfflineBanner } from '../components/OfflineBanner';
+
+initMonitoring();
 
 export default function RootLayout() {
   const router = useRouter();
@@ -123,9 +128,19 @@ export default function RootLayout() {
 
   return (
     <ErrorBoundary>
-      <SafeAreaProvider>
-        <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+      <QueryClientProvider client={queryClient}>
+        <SafeAreaProvider>
+          <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
+          <OfflineBanner
+            onReconnect={() => {
+              if (isAuthenticated && user?.id) {
+                centrifugo.connect(user.id);
+                useShiftStore.getState().syncStatus();
+                useTripStore.getState().fetchCurrentTrip();
+              }
+            }}
+          />
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="auth/login" />
           <Stack.Screen name="auth/register" />
@@ -143,8 +158,9 @@ export default function RootLayout() {
               headerTitleStyle: { fontFamily: 'Tajawal_700Bold' },
             }}
           />
-        </Stack>
-      </SafeAreaProvider>
+          </Stack>
+        </SafeAreaProvider>
+      </QueryClientProvider>
     </ErrorBoundary>
   );
 }

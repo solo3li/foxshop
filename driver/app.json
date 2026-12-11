@@ -105,7 +105,9 @@
       ],
       "./plugins/withApkSplits",
       "./plugins/withOfferForegroundService",
-      "expo-asset"
+      "expo-asset",
+      "@maplibre/maplibre-react-native",
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true,

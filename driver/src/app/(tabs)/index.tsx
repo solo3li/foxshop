@@ -19,6 +19,7 @@ import { driverNotificationService } from '../../services/notificationService';
 import { centrifugo } from '../../services/centrifugo';
 import { ShieldAlert, Clock, Settings, Package, Store, MapPin, Route, RefreshCw, RotateCcw } from 'lucide-react-native';
 import * as Location from 'expo-location';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 
 export default function DriverHomeScreen() {
   const router = useRouter();
@@ -115,6 +116,20 @@ export default function DriverHomeScreen() {
   }, [lastLatitude, lastLongitude, syncStatus]);
 
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+
+  // Keep screen awake during active delivery, return, or settlement navigation
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const shouldKeepAwake = !!(activeTrip || activeReturn || isSettlementMode);
+    if (shouldKeepAwake) {
+      activateKeepAwakeAsync('hatly_active_route').catch(() => {});
+    } else {
+      deactivateKeepAwake('hatly_active_route').catch(() => {});
+    }
+    return () => {
+      deactivateKeepAwake('hatly_active_route').catch(() => {});
+    };
+  }, [activeTrip, activeReturn, isSettlementMode]);
 
   // Fetch initial unread notification count
   useEffect(() => {

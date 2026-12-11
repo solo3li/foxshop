@@ -54,7 +54,13 @@ if (typeof window !== 'undefined') {
 }
 
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { QueryClientProvider } from '@tanstack/react-query';
 import ErrorBoundary from '../components/ErrorBoundary';
+import { initMonitoring, queryClient } from '../services/monitoring';
+import { OfflineBanner } from '../components/OfflineBanner';
+import { centrifugo } from '../services/centrifugo';
+
+initMonitoring();
 
 // Keep the splash screen visible while we fetch resources
 SplashScreen.preventAutoHideAsync();
@@ -86,8 +92,15 @@ export default function RootLayout() {
 
   return (
     <ErrorBoundary>
-      <SafeAreaProvider>
-        <StatusBar style="dark" />
+      <QueryClientProvider client={queryClient}>
+        <SafeAreaProvider>
+          <StatusBar style="dark" />
+          <OfflineBanner
+            onReconnect={() => {
+              const uid = useAuthStore.getState().user?.id;
+              if (uid) centrifugo.connect(uid);
+            }}
+          />
         <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="search" options={{ presentation: 'card', animation: 'fade' }} />
@@ -108,6 +121,7 @@ export default function RootLayout() {
           <Stack.Screen name="auth/register" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         </Stack>
       </SafeAreaProvider>
+      </QueryClientProvider>
     </ErrorBoundary>
   );
 }

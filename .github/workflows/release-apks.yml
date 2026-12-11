@@ -27,10 +27,14 @@ jobs:
             name: hatly-customer
             label: Hatly Customer
             lockfile: app/package-lock.json
+            sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_APP
+            default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-foxshop.169.58.32.179.nip.io/1
           - dir: driver
             name: hatly-captain
             label: Hatly Captain
             lockfile: driver/package-lock.json
+            sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_DRIVER
+            default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-foxshop.169.58.32.179.nip.io/2
         abi:
           - arm64-v8a
           - armeabi-v7a
@@ -101,6 +105,7 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
           HATLY_ANDROID_ABI: ${{ matrix.abi }}
         run: |
           eas build --platform android --profile preview --local --non-interactive --output ${{ matrix.app.name }}-${{ matrix.abi }}.apk || \

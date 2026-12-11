@@ -5,9 +5,9 @@ import { DEFAULT_COORDINATES } from '../constants/config';
 import { API_BASE_URL } from '../services/api';
 import { loadLeaflet } from '../utils/leafletLoader';
 
-let WebView: any = null;
+let OrderTrackingMapNative: any = null;
 if (Platform.OS !== 'web') {
-  WebView = require('react-native-webview').WebView;
+  OrderTrackingMapNative = require('./OrderTrackingMapNative').OrderTrackingMapNative;
 }
 import {
   getScooterMarkerSvg,
@@ -610,18 +610,32 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     );
   }, [restaurantLocation, customerLocation, driverLocation, routeProgress, isHeadingToStore]);
 
-  if (Platform.OS !== 'web' && WebView) {
+  if (Platform.OS !== 'web' && OrderTrackingMapNative) {
+    const activeTarget = isHeadingToStore
+      ? restaurantLocation
+      : customerLocation;
+    const tailCoords: [number, number][] =
+      driverLocation?.latitude &&
+      driverLocation?.longitude &&
+      activeTarget?.latitude &&
+      activeTarget?.longitude
+        ? [
+            [driverLocation.latitude, driverLocation.longitude],
+            [activeTarget.latitude, activeTarget.longitude],
+          ]
+        : [];
     return (
       <View style={styles.container}>
-        <WebView
-          ref={webViewRef}
-          originWhitelist={['*']}
-          source={{ html: nativeHtml, baseUrl: 'https://hatly.app' }}
-          style={{ flex: 1, minHeight: 300 }}
-          javaScriptEnabled
-          domStorageEnabled
-          mixedContentMode="compatibility"
-          userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
+        <OrderTrackingMapNative
+          isDark={isDark}
+          cameraMode={cameraMode}
+          onUserPan={() => setCameraMode('overview')}
+          restaurantLocation={restaurantLocation}
+          customerLocation={customerLocation}
+          driverLocation={driverLocation}
+          coveredCoords={routeProgress.coveredCoords}
+          remainingCoords={routeProgress.remainingCoords}
+          tailCoords={tailCoords}
         />
         <TouchableOpacity onPress={handleRecenter} style={styles.recenterBtn} activeOpacity={0.85}>
           <Navigation size={18} color="#D70F64" />
