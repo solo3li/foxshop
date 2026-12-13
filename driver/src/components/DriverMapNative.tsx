@@ -123,6 +123,12 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
   const custPin = customerLocation || (destinationType === 'CUSTOMER' ? destinationLocation : null);
 
   const targetPt = useMemo<[number, number] | null>(() => {
+    if (settlementStops && settlementStops.length > 0) {
+      const lastStop = [...settlementStops].reverse().find((s) => !s.settled && s.latitude && s.longitude);
+      if (lastStop && lastStop.latitude && lastStop.longitude) {
+        return [Number(lastStop.latitude), Number(lastStop.longitude)];
+      }
+    }
     if (destinationType === 'RESTAURANT') {
       return restPin?.latitude && restPin?.longitude ? [restPin.latitude, restPin.longitude] : null;
     }
@@ -133,7 +139,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
       return [restPin.latitude, restPin.longitude];
     }
     return null;
-  }, [destinationType, restPin, custPin]);
+  }, [settlementStops, destinationType, restPin, custPin]);
 
   const { leadCoords, tailCoords } = useMemo(
     () =>

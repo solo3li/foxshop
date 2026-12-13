@@ -5,7 +5,8 @@ from .views import (
     DriverVerifyOTPAndCompleteView, DriverShiftView, DriverTripsListView,
     DriverTripDetailView, DriverRouteView, DriverAnalyticsView,
     DriverOffersListView, DriverAcceptOfferView, DriverRejectOfferView,
-    DriverWalletPayoutRequestView, DriverWalletCashDepositView, DriverWalletTransactionsView
+    DriverWalletPayoutRequestView, DriverWalletCashDepositView, DriverWalletTransactionsView,
+    DriverRequestAssistanceView, DriverAssistantStatusUpdateView,
 )
 from .views_settlement import (
     DriverPendingSettlementsView,
@@ -44,6 +45,8 @@ urlpatterns = [
     path('trips/<uuid:id>/pickup/', DriverPickupOrderView.as_view(), name='driver-pickup-trip'),
     path('trips/<uuid:id>/verify-otp/', DriverVerifyOTPAndCompleteView.as_view(), name='driver-verify-otp'),
     path('trips/<uuid:id>/route/', DriverRouteView.as_view(), name='driver-trip-route'),
+    path('trips/<uuid:id>/request-assistance/', DriverRequestAssistanceView.as_view(), name='driver-request-assistance'),
+    path('assistant-trips/<uuid:id>/status/', DriverAssistantStatusUpdateView.as_view(), name='driver-assistant-status'),
     path('analytics/', DriverAnalyticsView.as_view(), name='driver-analytics'),
 ]
 

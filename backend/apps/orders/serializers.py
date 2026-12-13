@@ -345,10 +345,28 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             except Exception:
                 pass
 
+            assistants_data = []
+            from apps.deliveries.models import DeliveryTripAssistant
+            for asst in trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).select_related('driver'):
+                a_name, a_phone, a_lat, a_lng, a_heading, a_speed = self._resolve_driver_geo(asst.driver)
+                assistants_data.append({
+                    'id': str(asst.id),
+                    'driver_id': str(asst.driver_id),
+                    'driver_name': a_name,
+                    'driver_phone': a_phone,
+                    'status': asst.status,
+                    'status_display': asst.get_status_display(),
+                    'driver_latitude': a_lat,
+                    'driver_longitude': a_lng,
+                    'driver_heading': a_heading,
+                    'driver_speed': a_speed,
+                })
+
             return {
                 'id': str(trip.id),
                 'status': trip.status,
                 'status_display': trip.get_status_display(),
+                'is_large_order': bool(obj.is_large_order),
                 'driver_id': str(driver.id) if driver else None,
                 'driver_name': driver_name,
                 'driver_phone': driver_phone,
@@ -356,6 +374,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
                 'driver_longitude': driver_lng,
                 'driver_heading': driver_heading,
                 'driver_speed': driver_speed,
+                'assistants': assistants_data,
                 'route_polyline': route_polyline,
                 'delivery_otp': trip.delivery_otp,
                 'picked_up_at': trip.picked_up_at.isoformat() if trip.picked_up_at else None,

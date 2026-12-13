@@ -10,6 +10,8 @@ from .views_supervisor import (
     SupervisorDriversRosterView,
     SupervisorDriverActionView,
     SupervisorSettlementRoutesView,
+    SupervisorToggleLargeOrderView,
+    SupervisorAssignTeamView,
 )
 from .views_ops import (
     SupervisorTeamView,
@@ -63,6 +65,8 @@ from apps.orders.views_returns import (
 urlpatterns += [
     path('orders/', SupervisorOrdersListView.as_view(), name='supervisor-orders-list'),
     path('orders/<uuid:order_id>/', SupervisorOrderDetailView.as_view(), name='supervisor-order-detail'),
+    path('orders/<uuid:order_id>/toggle-large/', SupervisorToggleLargeOrderView.as_view(), name='supervisor-order-toggle-large'),
+    path('trips/<uuid:trip_id>/assign-team/', SupervisorAssignTeamView.as_view(), name='supervisor-trip-assign-team'),
     path('orders/<uuid:order_id>/create-return/', SupervisorOrderCreateReturnView.as_view(), name='supervisor-order-create-return'),
     path('returns/', SupervisorReturnsListView.as_view(), name='supervisor-returns-list'),
     path('returns/<uuid:return_id>/assign-driver/', SupervisorAssignReturnDriverView.as_view(), name='supervisor-return-assign-driver'),

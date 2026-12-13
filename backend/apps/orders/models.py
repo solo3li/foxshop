@@ -82,6 +82,8 @@ class Order(models.Model):
     )
     
     prep_time_minutes = models.PositiveIntegerField(default=25)
+    is_large_order = models.BooleanField(default=False, verbose_name="أوردر كبير (يحتاج فريق توصيل)")
+    required_assistants = models.PositiveSmallIntegerField(default=0, verbose_name="عدد المساعدين المطلوب")
     customer_notes = models.TextField(blank=True, verbose_name="ملاحظات العميل للمتجر")
     cancellation_reason = models.CharField(max_length=255, blank=True)
     
@@ -98,7 +100,27 @@ class Order(models.Model):
             self.order_number = f"HAT-{uuid.uuid4().hex[:14].upper()}"
         super().save(*args, **kwargs)
 
+    def evaluate_large_order(self, weight_threshold_kg=Decimal('15.0'), items_threshold=10):
+        """Auto-classifies order as large if total weight >= 15kg or total item quantity >= 10."""
+        total_weight = Decimal('0.0')
+        total_qty = 0
+        for item in self.items.all():
+            qty = int(item.quantity or 1)
+            total_qty += qty
+            w = item.actual_weight if item.actual_weight is not None else item.requested_weight
+            if w is not None:
+                total_weight += Decimal(str(w)) * qty
+        if total_weight >= weight_threshold_kg or total_qty >= items_threshold:
+            suggested = 2 if (total_weight >= Decimal('30.0') or total_qty >= 20) else 1
+            if not self.is_large_order or self.required_assistants < suggested:
+                self.is_large_order = True
+                self.required_assistants = max(self.required_assistants or 0, suggested)
+                self.save(update_fields=['is_large_order', 'required_assistants', 'updated_at'])
+        return self.is_large_order
+
     def transition_to(self, new_status, note=""):
+        if new_status == self.Status.READY_FOR_PICKUP:
+            self.evaluate_large_order()
         old_status = self.status
         self.status = new_status
         self.save(update_fields=['status', 'updated_at'])

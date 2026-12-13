@@ -17,6 +17,12 @@ export interface OrderTrackingMapProps {
   restaurantLocation?: { latitude: number; longitude: number; name?: string } | null;
   customerLocation?: { latitude: number; longitude: number; address?: string } | null;
   driverLocation?: { latitude: number; longitude: number; heading?: number } | null;
+  assistants?: Array<{
+    id: string;
+    driver_name: string;
+    driver_latitude?: number | null;
+    driver_longitude?: number | null;
+  }>;
   routePolyline?: string;
   orderStatus?: string;
   isDark?: boolean;
@@ -73,6 +79,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
   restaurantLocation,
   customerLocation,
   driverLocation,
+  assistants = [],
   routePolyline,
   orderStatus,
   isDark = false,
@@ -83,6 +90,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
   const restMarkerRef = useRef<any>(null);
   const custMarkerRef = useRef<any>(null);
   const driverMarkerRef = useRef<any>(null);
+  const assistantMarkersRef = useRef<any[]>([]);
   const coveredPolylineRef = useRef<any>(null);
   const leadPolylineRef = useRef<any>(null);
   const tailPolylineRef = useRef<any>(null);
@@ -284,6 +292,22 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       }
     }
 
+    assistantMarkersRef.current.forEach((m) => m.remove());
+    assistantMarkersRef.current = [];
+    if (assistants && assistants.length > 0) {
+      assistants.forEach((a) => {
+        if (!a.driver_latitude || !a.driver_longitude) return;
+        const aIcon = L.divIcon({
+          className: 'foxshop-slim-pin',
+          html: `<div style="padding:2px 7px;border-radius:10px;background:#2563EB;color:#FFF;font-size:10px;font-weight:800;white-space:nowrap;border:1.5px solid #FFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);font-family:sans-serif;">🤝 ${a.driver_name || 'مساعد'}</div>`,
+          iconSize: [96, 24],
+          iconAnchor: [48, 12],
+        });
+        const am = L.marker([Number(a.driver_latitude), Number(a.driver_longitude)], { icon: aIcon, zIndexOffset: 900 }).addTo(map);
+        assistantMarkersRef.current.push(am);
+      });
+    }
+
     // Draw Dual-Tone OSRM Polyline (Covered vs Remaining)
     if (coveredPolylineRef.current) {
       coveredPolylineRef.current.remove();
@@ -458,7 +482,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${rLat},${rLng}],14);
         L.tileLayer('${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
-        var restMarker = null, custMarker = null, drvMarker = null, leadLine = null, tailLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [];
+        var restMarker = null, custMarker = null, drvMarker = null, asstMarkers = [], leadLine = null, tailLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [];
         var hasFitted = false;
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
         function makeSlimIcon(color, label, kind, headingDeg, isMoving) {
@@ -501,7 +525,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           }
           return L.divIcon({className:'foxshop-slim-pin',html:html,iconSize:kind==='driver'?[36,36]:[120,44],iconAnchor:kind==='driver'?[18,18]:[60,44]});
         }
-        window.__updateTracking = function(r, c, d, coveredPts, remPts, isToStore) {
+        window.__updateTracking = function(r, c, d, coveredPts, remPts, isToStore, assts) {
           var pts = [];
           if (r && r.lat && r.lng) {
             var rIcon = makeSlimIcon('#D70F64', r.name || 'المطعم', 'restaurant', 0);
@@ -520,6 +544,21 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
             if (!drvMarker) drvMarker = L.marker([d.lat,d.lng],{icon:dIcon,zIndexOffset:300}).addTo(map);
             else { drvMarker.setLatLng([d.lat,d.lng]); drvMarker.setIcon(dIcon); }
             pts.push([d.lat,d.lng]);
+          }
+          asstMarkers.forEach(function(m){ map.removeLayer(m); });
+          asstMarkers = [];
+          if (assts && assts.length) {
+            assts.forEach(function(a) {
+              if (!a.driver_latitude || !a.driver_longitude) return;
+              var aIcon = L.divIcon({
+                className: 'foxshop-slim-pin',
+                html: '<div style="padding:2px 7px;border-radius:10px;background:#2563EB;color:#FFF;font-size:10px;font-weight:800;white-space:nowrap;border:1.5px solid #FFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);font-family:sans-serif;">🤝 '+esc(a.driver_name || 'مساعد')+'</div>',
+                iconSize: [96, 24],
+                iconAnchor: [48, 12]
+              });
+              asstMarkers.push(L.marker([Number(a.driver_latitude), Number(a.driver_longitude)], {icon:aIcon, zIndexOffset:290}).addTo(map));
+              pts.push([Number(a.driver_latitude), Number(a.driver_longitude)]);
+            });
           }
           if (leadLine) { map.removeLayer(leadLine); leadLine = null; }
           if (tailLine) { map.removeLayer(tailLine); tailLine = null; }
@@ -590,7 +629,8 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           ${dLat && dLng ? JSON.stringify({ lat: dLat, lng: dLng, heading: dHead }) : 'null'},
           ${JSON.stringify(routeProgress.coveredCoords)},
           ${JSON.stringify(routeProgress.remainingCoords)},
-          ${isHeadingToStore ? 'true' : 'false'}
+          ${isHeadingToStore ? 'true' : 'false'},
+          ${JSON.stringify(assistants)}
         );
       </script></body></html>`;
   }, []);
@@ -605,9 +645,9 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       rem: routeProgress.remainingCoords,
     };
     webViewRef.current.injectJavaScript(
-      `window.__updateTracking && window.__updateTracking(${JSON.stringify(payload.r)}, ${JSON.stringify(payload.c)}, ${JSON.stringify(payload.d)}, ${JSON.stringify(payload.covered)}, ${JSON.stringify(payload.rem)}, ${isHeadingToStore ? 'true' : 'false'}); true;`
+      `window.__updateTracking && window.__updateTracking(${JSON.stringify(payload.r)}, ${JSON.stringify(payload.c)}, ${JSON.stringify(payload.d)}, ${JSON.stringify(payload.covered)}, ${JSON.stringify(payload.rem)}, ${isHeadingToStore ? 'true' : 'false'}, ${JSON.stringify(assistants)}); true;`
     );
-  }, [restaurantLocation, customerLocation, driverLocation, routeProgress, isHeadingToStore]);
+  }, [restaurantLocation, customerLocation, driverLocation, assistants, routeProgress, isHeadingToStore]);
 
   if (Platform.OS !== 'web' && OrderTrackingMapNative) {
     return (

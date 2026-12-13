@@ -16,11 +16,16 @@ from apps.deliveries.models import (
     DriverCashSettlement,
     DriverPayoutRequest,
     DeliveryZone,
-    SupervisorActionLog
+    SupervisorActionLog,
+    DeliveryTripAssistant,
 )
 from apps.payments.models import Wallet, Transaction
 from apps.support.services import build_support_attachment_url
-from apps.deliveries.dispatch import send_manual_offer_to_drivers
+from apps.deliveries.dispatch import (
+    send_manual_offer_to_drivers,
+    broadcast_team_updated,
+    DEFAULT_ASSISTANT_FEE,
+)
 from apps.notifications.services import publish_centrifugo_event, notify_driver_approved
 from apps.restaurants.models import haversine_distance_km
 from apps.deliveries.views_ops import log_supervisor_action, IsOpsManagerOrAdmin, IsSupervisorOrAbove
@@ -269,9 +274,40 @@ class SupervisorDriverRadarView(APIView):
                 if s_route['stops_count'] > 0:
                     settlement_route = s_route
 
+            active_role = 'LEADER' if active_trip else None
+            assistant_trip_info = None
+            if not active_trip:
+                asst = DeliveryTripAssistant.objects.filter(
+                    driver=user,
+                    status__in=[
+                        DeliveryTripAssistant.Status.ACCEPTED,
+                        DeliveryTripAssistant.Status.ARRIVED_AT_STORE,
+                        DeliveryTripAssistant.Status.PICKED_UP,
+                    ],
+                    trip__status__in=[
+                        DeliveryTrip.Status.ACCEPTED,
+                        DeliveryTrip.Status.ARRIVED_AT_STORE,
+                        DeliveryTrip.Status.PICKED_UP,
+                        DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+                    ],
+                ).select_related('trip', 'trip__order', 'trip__order__restaurant', 'trip__driver').first()
+                if asst and asst.trip:
+                    active_role = 'ASSISTANT'
+                    t = asst.trip
+                    o = t.order
+                    assistant_trip_info = {
+                        'assistant_id': str(asst.id),
+                        'trip_id': str(t.id),
+                        'order_number': o.order_number if o else '',
+                        'status': asst.status,
+                        'status_display': asst.get_status_display(),
+                        'leader_name': (t.driver.get_full_name() or t.driver.username) if t.driver else '',
+                        'restaurant_name': o.restaurant.name if o and o.restaurant else '',
+                    }
+
             work_mode = (
                 'DELIVERING_ORDER'
-                if active_trip
+                if (active_trip or assistant_trip_info)
                 else ('RETURNING_ORDER' if active_return else ('SETTLING_CUSTODY' if p.is_settling_custody else ('AVAILABLE' if p.is_online else 'OFFLINE')))
             )
 
@@ -286,6 +322,8 @@ class SupervisorDriverRadarView(APIView):
                 'is_busy': p.is_busy,
                 'is_settling_custody': bool(p.is_settling_custody),
                 'work_mode': work_mode,
+                'active_role': active_role,
+                'assistant_trip': assistant_trip_info,
                 'vehicle_type': p.vehicle_type,
                 'vehicle_type_display': p.get_vehicle_type_display(),
                 'license_plate': p.license_plate,
@@ -441,6 +479,20 @@ class SupervisorLiveOrdersDispatchView(APIView):
                     'longitude': float(deliv_lng or 46.6780),
                 },
                 'items_count': order.items.count(),
+                'is_large_order': bool(order.is_large_order),
+                'required_assistants': int(order.required_assistants or 0),
+                'needs_manual_assistant_dispatch': bool(trip.needs_manual_assistant_dispatch) if trip else False,
+                'assistants': [
+                    {
+                        'id': str(a.id),
+                        'driver_id': str(a.driver_id),
+                        'name': a.driver.get_full_name() or a.driver.username,
+                        'phone_number': a.driver.phone_number or '',
+                        'status': a.status,
+                        'status_display': a.get_status_display(),
+                    }
+                    for a in (trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).select_related('driver') if trip else [])
+                ],
                 'has_assigned_driver': has_assigned_driver,
                 'needs_driver': needs_driver,
                 'assigned_driver': assigned_driver,
@@ -1270,3 +1322,105 @@ class SupervisorSettlementRoutesView(APIView):
             'active_routes': active_routes,
             'recent_settlements': recent_list,
         })
+
+
+class SupervisorToggleLargeOrderView(APIView):
+    """Supervisor marks/unmarks an order as large and sets required_assistants."""
+    permission_classes = [IsSupervisorOrAdmin]
+
+    def post(self, request, order_id):
+        try:
+            order = Order.objects.get(id=order_id)
+        except Order.DoesNotExist:
+            return Response({'error': 'الطلب غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+
+        is_large = bool(request.data.get('is_large_order', not order.is_large_order))
+        req_assistants = int(request.data.get('required_assistants', 1 if is_large else 0) or 0)
+        order.is_large_order = is_large
+        order.required_assistants = max(0, req_assistants) if is_large else 0
+        order.save(update_fields=['is_large_order', 'required_assistants', 'updated_at'])
+
+        trip = getattr(order, 'delivery_trip', None)
+        if trip:
+            broadcast_team_updated(trip)
+        return Response({
+            'order_id': str(order.id),
+            'is_large_order': order.is_large_order,
+            'required_assistants': order.required_assistants,
+        })
+
+
+class SupervisorAssignTeamView(APIView):
+    """Supervisor assigns/updates Leader and Assistants for a trip."""
+    permission_classes = [IsSupervisorOrAdmin]
+
+    def post(self, request, trip_id):
+        try:
+            trip = DeliveryTrip.objects.select_related('order', 'driver').get(id=trip_id)
+        except DeliveryTrip.DoesNotExist:
+            return Response({'error': 'الرحلة غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+
+        leader_id = request.data.get('leader_id')
+        add_assistant_ids = request.data.get('assistant_ids') or []
+        remove_assistant_id = request.data.get('remove_assistant_id')
+
+        with transaction.atomic():
+            if leader_id and str(leader_id) != str(trip.driver_id or ''):
+                try:
+                    new_leader = User.objects.get(id=leader_id, role=User.Roles.DRIVER)
+                except User.DoesNotExist:
+                    return Response({'error': 'القائد المحدد غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+                if trip.driver and hasattr(trip.driver, 'driver_profile'):
+                    old_prof = trip.driver.driver_profile
+                    old_prof.is_busy = False
+                    old_prof.save(update_fields=['is_busy'])
+                trip.driver = new_leader
+                trip.save(update_fields=['driver'])
+                if hasattr(new_leader, 'driver_profile'):
+                    np = new_leader.driver_profile
+                    np.is_busy = True
+                    np.save(update_fields=['is_busy'])
+
+            if remove_assistant_id:
+                asst = DeliveryTripAssistant.objects.filter(trip=trip, driver_id=remove_assistant_id).first()
+                if asst:
+                    asst.status = DeliveryTripAssistant.Status.CANCELLED
+                    asst.save(update_fields=['status'])
+                    if hasattr(asst.driver, 'driver_profile'):
+                        ap = asst.driver.driver_profile
+                        ap.is_busy = False
+                        ap.save(update_fields=['is_busy'])
+
+            for a_id in add_assistant_ids:
+                if str(a_id) == str(trip.driver_id or ''):
+                    continue
+                try:
+                    a_user = User.objects.get(id=a_id, role=User.Roles.DRIVER)
+                except User.DoesNotExist:
+                    continue
+                asst, created = DeliveryTripAssistant.objects.get_or_create(
+                    trip=trip,
+                    driver=a_user,
+                    defaults={'status': DeliveryTripAssistant.Status.ACCEPTED, 'assistant_fee': DEFAULT_ASSISTANT_FEE},
+                )
+                if not created and asst.status == DeliveryTripAssistant.Status.CANCELLED:
+                    asst.status = DeliveryTripAssistant.Status.ACCEPTED
+                    asst.save(update_fields=['status'])
+                if hasattr(a_user, 'driver_profile'):
+                    ap = a_user.driver_profile
+                    ap.is_busy = True
+                    ap.save(update_fields=['is_busy'])
+
+            if add_assistant_ids:
+                trip.order.is_large_order = True
+                trip.order.required_assistants = max(
+                    int(trip.order.required_assistants or 0),
+                    trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).count(),
+                )
+                trip.order.save(update_fields=['is_large_order', 'required_assistants', 'updated_at'])
+                if trip.needs_manual_assistant_dispatch:
+                    trip.needs_manual_assistant_dispatch = False
+                    trip.save(update_fields=['needs_manual_assistant_dispatch'])
+
+        broadcast_team_updated(trip)
+        return Response({'message': 'تم تحديث فريق التوصيل بنجاح ✅'})

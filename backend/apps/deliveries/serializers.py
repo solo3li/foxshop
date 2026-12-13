@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import DriverProfile, DeliveryTrip, DeliveryOffer, ShiftSettlement
+from .models import DriverProfile, DeliveryTrip, DeliveryOffer, ShiftSettlement, DeliveryTripAssistant
 
 class DriverProfileSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True)
@@ -31,6 +31,12 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
     pod_photo_url = serializers.SerializerMethodField()
     pending_store_custody = serializers.SerializerMethodField()
     items = serializers.SerializerMethodField()
+    is_large_order = serializers.BooleanField(source='order.is_large_order', read_only=True)
+    required_assistants = serializers.IntegerField(source='order.required_assistants', read_only=True)
+    team_role = serializers.SerializerMethodField()
+    leader = serializers.SerializerMethodField()
+    assistants = serializers.SerializerMethodField()
+    assistant_assignment = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryTrip
@@ -39,6 +45,8 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             'restaurant', 'customer', 'delivery_address',
             'customer_notes', 'total_amount', 'cash_to_collect', 'payment_method',
             'delivery_otp', 'pickup_photo_url', 'pod_photo_url', 'pending_store_custody', 'items',
+            'is_large_order', 'required_assistants', 'needs_manual_assistant_dispatch',
+            'team_role', 'leader', 'assistants', 'assistant_assignment',
             'offered_at', 'accepted_at', 'picked_up_at', 'completed_at'
         ]
 
@@ -118,6 +126,56 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             for item in obj.order.items.prefetch_related('modifiers').all()
         ]
 
+    def get_team_role(self, obj):
+        if self.context.get('assistant_assignment'):
+            return 'ASSISTANT'
+        return 'LEADER'
+
+    def get_leader(self, obj):
+        if not obj.driver:
+            return None
+        d = obj.driver
+        prof = getattr(d, 'driver_profile', None)
+        return {
+            'id': str(d.id),
+            'name': d.get_full_name() or d.username,
+            'phone_number': getattr(d, 'phone_number', '') or '',
+            'latitude': float(prof.current_latitude) if prof and prof.current_latitude is not None else None,
+            'longitude': float(prof.current_longitude) if prof and prof.current_longitude is not None else None,
+        }
+
+    def get_assistants(self, obj):
+        res = []
+        for asst in obj.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).select_related('driver', 'driver__driver_profile'):
+            prof = getattr(asst.driver, 'driver_profile', None)
+            res.append({
+                'id': str(asst.id),
+                'driver_id': str(asst.driver_id),
+                'name': asst.driver.get_full_name() or asst.driver.username,
+                'phone_number': getattr(asst.driver, 'phone_number', '') or '',
+                'vehicle_type': prof.vehicle_type if prof else 'MOTORCYCLE',
+                'status': asst.status,
+                'status_display': asst.get_status_display(),
+                'assistant_fee': str(asst.assistant_fee),
+                'latitude': float(prof.current_latitude) if prof and prof.current_latitude is not None else None,
+                'longitude': float(prof.current_longitude) if prof and prof.current_longitude is not None else None,
+            })
+        return res
+
+    def get_assistant_assignment(self, obj):
+        asst = self.context.get('assistant_assignment')
+        if not asst:
+            return None
+        return {
+            'id': str(asst.id),
+            'status': asst.status,
+            'status_display': asst.get_status_display(),
+            'assistant_fee': str(asst.assistant_fee),
+            'accepted_at': asst.accepted_at.isoformat() if asst.accepted_at else None,
+            'picked_up_at': asst.picked_up_at.isoformat() if asst.picked_up_at else None,
+            'delivered_at': asst.delivered_at.isoformat() if asst.delivered_at else None,
+        }
+
 
 class UpdateGPSInputSerializer(serializers.Serializer):
     latitude = serializers.FloatField(min_value=-90.0, max_value=90.0)
@@ -147,11 +205,14 @@ class DeliveryOfferDetailSerializer(serializers.ModelSerializer):
     customer = serializers.SerializerMethodField()
     delivery_address = serializers.SerializerMethodField()
     items_count = serializers.SerializerMethodField()
+    is_large_order = serializers.BooleanField(source='order.is_large_order', read_only=True)
+    leader_name = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryOffer
         fields = [
-            'id', 'order_id', 'order_number', 'batch_number', 'status', 'status_display',
+            'id', 'order_id', 'order_number', 'trip_id', 'offer_role', 'is_large_order', 'leader_name',
+            'batch_number', 'status', 'status_display',
             'driver_earnings', 'estimated_distance_km', 'is_manual',
             'restaurant', 'customer', 'delivery_address', 'customer_notes',
             'total_amount', 'payment_method', 'items_count',
@@ -185,6 +246,11 @@ class DeliveryOfferDetailSerializer(serializers.ModelSerializer):
 
     def get_items_count(self, obj):
         return obj.order.items.count()
+
+    def get_leader_name(self, obj):
+        if obj.trip and obj.trip.driver:
+            return obj.trip.driver.get_full_name() or obj.trip.driver.username
+        return None
 
 
 class ShiftSettlementSerializer(serializers.ModelSerializer):

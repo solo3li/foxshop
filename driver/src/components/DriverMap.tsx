@@ -66,6 +66,7 @@ export interface DriverMapProps {
   customerLocation?: { latitude: number; longitude: number } | null;
   customerName?: string;
   settlementStops?: SettlementMapStop[];
+  teamMembers?: Array<{ id: string; name: string; role: 'LEADER' | 'ASSISTANT'; latitude: number; longitude: number }>;
   routePolyline?: string;
   distanceKm?: number;
   durationMins?: number;
@@ -148,6 +149,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   customerLocation,
   customerName,
   settlementStops = [],
+  teamMembers = [],
   routePolyline,
   routeProgress: routeProgressProp,
   hasActiveTrip = false,
@@ -404,16 +406,44 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       });
     }
 
+    if (teamMembers && teamMembers.length > 0) {
+      teamMembers.forEach((tm) => {
+        if (!tm.latitude || !tm.longitude) return;
+        const isLeader = tm.role === 'LEADER';
+        const bg = isLeader ? '#D97706' : '#2563EB';
+        const badge = isLeader ? '👑' : '🤝';
+        const tmIcon = L.divIcon({
+          className: 'foxshop-slim-pin',
+          html: `<div style="display:flex;flex-direction:column;align-items:center;">
+            <div style="padding:2px 6px;border-radius:10px;background:${bg};color:#FFF;font-size:10px;font-weight:800;white-space:nowrap;border:1.5px solid #FFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);font-family:sans-serif;">${badge} ${escapeHtml(tm.name)}</div>
+          </div>`,
+          iconSize: [90, 24],
+          iconAnchor: [45, 12],
+        });
+        const p: [number, number] = [Number(tm.latitude), Number(tm.longitude)];
+        const marker = L.marker(p, { icon: tmIcon, zIndexOffset: 350 }).addTo(map);
+        layers.stops!.push(marker);
+        pts.push(p);
+      });
+    }
+
+    const lastSettlementStop =
+      settlementStops && settlementStops.length > 0
+        ? [...settlementStops].reverse().find((s) => !s.settled && s.latitude && s.longitude)
+        : null;
+
     const activeTarget: [number, number] | null =
-      destinationLocation?.latitude && destinationLocation?.longitude
-        ? [destinationLocation.latitude, destinationLocation.longitude]
-        : destinationType === 'RESTAURANT' && restCoords
-          ? [restCoords.lat, restCoords.lng]
-          : custCoords
-            ? [custCoords.lat, custCoords.lng]
-            : restCoords
-              ? [restCoords.lat, restCoords.lng]
-              : null;
+      lastSettlementStop && lastSettlementStop.latitude && lastSettlementStop.longitude
+        ? [Number(lastSettlementStop.latitude), Number(lastSettlementStop.longitude)]
+        : destinationLocation?.latitude && destinationLocation?.longitude
+          ? [destinationLocation.latitude, destinationLocation.longitude]
+          : destinationType === 'RESTAURANT' && restCoords
+            ? [restCoords.lat, restCoords.lng]
+            : custCoords
+              ? [custCoords.lat, custCoords.lng]
+              : restCoords
+                ? [restCoords.lat, restCoords.lng]
+                : null;
 
     if (hasActiveTrip && decodedRouteCoords.length > 1) {
       if (routeProgress.coveredCoords.length > 1) {
@@ -498,7 +528,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
       map.setView(pts[0], 15);
       layers.fitted = true;
     }
-  }, [isLeafletReady, driverLocation, dHeading, restCoords, custCoords, restLabel, custLabel, settlementStops, hasActiveTrip, decodedRouteCoords, routeProgress]);
+  }, [isLeafletReady, driverLocation, dHeading, restCoords, custCoords, restLabel, custLabel, settlementStops, teamMembers, hasActiveTrip, decodedRouteCoords, routeProgress]);
 
   // Native WebView HTML (Leaflet 2D)
   const nativeHtml = useMemo(() => {
@@ -555,7 +585,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           }
           return L.divIcon({className:'foxshop-slim-pin',html:html,iconSize:kind==='driver'?[36,36]:[120,44],iconAnchor:kind==='driver'?[18,18]:[60,44]});
         }
-        window.__updateDriverMap = function(drv, rest, cust, restLbl, custLbl, coveredPts, remPts, active, stops, destType) {
+        window.__updateDriverMap = function(drv, rest, cust, restLbl, custLbl, coveredPts, remPts, active, stops, destType, team) {
           var pts = [];
           if (drv && drv.lat && drv.lng) {
             var dIcon = makeSlimIcon('#0F172A', '', 'driver', drv.heading || 0, (drv.speed || 0) > 0.5);
@@ -601,10 +631,38 @@ export const DriverMap: React.FC<DriverMapProps> = ({
               pts.push([Number(st.latitude), Number(st.longitude)]);
             });
           }
+          if (team && team.length) {
+            team.forEach(function(tm) {
+              if (!tm.latitude || !tm.longitude) return;
+              var isL = tm.role === 'LEADER';
+              var tBg = isL ? '#D97706' : '#2563EB';
+              var tBadge = isL ? '👑' : '🤝';
+              var tIcon = L.divIcon({
+                className: 'foxshop-slim-pin',
+                html: '<div style="display:flex;flex-direction:column;align-items:center;"><div style="padding:2px 6px;border-radius:10px;background:'+tBg+';color:#FFF;font-size:10px;font-weight:800;white-space:nowrap;border:1.5px solid #FFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);font-family:sans-serif;">'+tBadge+' '+esc(tm.name)+'</div></div>',
+                iconSize: [90, 24],
+                iconAnchor: [45, 12]
+              });
+              var tMk = L.marker([Number(tm.latitude), Number(tm.longitude)], {icon: tIcon, zIndexOffset: 350}).addTo(map);
+              stopMarkers.push(tMk);
+              pts.push([Number(tm.latitude), Number(tm.longitude)]);
+            });
+          }
           if (active) {
-            var targetPt = destType === 'RESTAURANT'
-              ? ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null)
-              : ((cust && cust.lat && cust.lng) ? [cust.lat, cust.lng] : ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null));
+            var lastStopPt = null;
+            if (stops && stops.length) {
+              for (var si = stops.length - 1; si >= 0; si--) {
+                if (!stops[si].settled && stops[si].latitude && stops[si].longitude) {
+                  lastStopPt = [Number(stops[si].latitude), Number(stops[si].longitude)];
+                  break;
+                }
+              }
+            }
+            var targetPt = lastStopPt
+              ? lastStopPt
+              : (destType === 'RESTAURANT'
+                ? ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null)
+                : ((cust && cust.lat && cust.lng) ? [cust.lat, cust.lng] : ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null)));
             if (coveredPts && coveredPts.length > 1) {
               coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
               pts = pts.concat(coveredPts);
@@ -688,7 +746,8 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           ${JSON.stringify(routeProgress.remainingCoords)},
           ${hasActiveTrip ? 'true' : 'false'},
           ${JSON.stringify(settlementStops)},
-          ${JSON.stringify(destinationType || 'CUSTOMER')}
+          ${JSON.stringify(destinationType || 'CUSTOMER')},
+          ${JSON.stringify(teamMembers)}
         );
       </script></body></html>`;
   }, []);
@@ -696,9 +755,9 @@ export const DriverMap: React.FC<DriverMapProps> = ({
   useEffect(() => {
     if (Platform.OS === 'web' || mapEngine !== 'leaflet' || !webViewRef.current) return;
     webViewRef.current.injectJavaScript(
-      `window.__updateDriverMap && window.__updateDriverMap(${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed })}, ${JSON.stringify(restCoords)}, ${JSON.stringify(custCoords)}, ${JSON.stringify(restLabel)}, ${JSON.stringify(custLabel)}, ${JSON.stringify(routeProgress.coveredCoords)}, ${JSON.stringify(routeProgress.remainingCoords)}, ${hasActiveTrip ? 'true' : 'false'}, ${JSON.stringify(settlementStops)}, ${JSON.stringify(destinationType || 'CUSTOMER')}); true;`
+      `window.__updateDriverMap && window.__updateDriverMap(${JSON.stringify({ lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed })}, ${JSON.stringify(restCoords)}, ${JSON.stringify(custCoords)}, ${JSON.stringify(restLabel)}, ${JSON.stringify(custLabel)}, ${JSON.stringify(routeProgress.coveredCoords)}, ${JSON.stringify(routeProgress.remainingCoords)}, ${hasActiveTrip ? 'true' : 'false'}, ${JSON.stringify(settlementStops)}, ${JSON.stringify(destinationType || 'CUSTOMER')}, ${JSON.stringify(teamMembers)}); true;`
     );
-  }, [dLat, dLng, dHeading, restCoords, custCoords, restLabel, custLabel, settlementStops, routeProgress, hasActiveTrip, destinationType]);
+  }, [dLat, dLng, dHeading, restCoords, custCoords, restLabel, custLabel, settlementStops, teamMembers, routeProgress, hasActiveTrip, destinationType]);
 
   const allTripPoints = useMemo(() => {
     const pts: [number, number][] = [[dLat, dLng]];

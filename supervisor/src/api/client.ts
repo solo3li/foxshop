@@ -584,6 +584,26 @@ class SupervisorApiClient {
     return this.request<{ order: any }>(`/api/v1/supervisor/orders/${orderId}/`);
   }
 
+  async toggleLargeOrder(orderId: string, isLargeOrder: boolean, requiredAssistants = 1) {
+    return this.request<{ order_id: string; is_large_order: boolean; required_assistants: number }>(
+      `/api/v1/supervisor/orders/${orderId}/toggle-large/`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ is_large_order: isLargeOrder, required_assistants: requiredAssistants }),
+      }
+    );
+  }
+
+  async assignTripTeam(
+    tripId: string,
+    payload: { leader_id?: string; assistant_ids?: string[]; remove_assistant_id?: string }
+  ) {
+    return this.request<{ message: string }>(`/api/v1/supervisor/trips/${tripId}/assign-team/`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
   async createOrderReturn(
     orderId: string,
     payload: {

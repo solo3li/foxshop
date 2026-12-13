@@ -65,6 +65,16 @@ export interface DriverRadarItem {
   is_busy: boolean;
   is_settling_custody?: boolean;
   work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  active_role?: 'LEADER' | 'ASSISTANT' | null;
+  assistant_trip?: {
+    assistant_id: string;
+    trip_id: string;
+    order_number: string;
+    status: string;
+    status_display: string;
+    leader_name: string;
+    restaurant_name: string;
+  } | null;
   active_return_order_number?: string | null;
   is_settling_custody?: boolean;
   work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
@@ -185,6 +195,17 @@ export interface LiveOrderItem {
     longitude: number;
   };
   items_count: number;
+  is_large_order?: boolean;
+  required_assistants?: number;
+  needs_manual_assistant_dispatch?: boolean;
+  assistants?: Array<{
+    id: string;
+    driver_id: string;
+    name: string;
+    phone_number: string;
+    status: string;
+    status_display: string;
+  }>;
   has_assigned_driver: boolean;
   needs_driver: boolean;
   assigned_driver?: {
@@ -298,6 +319,16 @@ export interface DriverRosterItem {
   is_busy: boolean;
   is_settling_custody?: boolean;
   work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
+  active_role?: 'LEADER' | 'ASSISTANT' | null;
+  assistant_trip?: {
+    assistant_id: string;
+    trip_id: string;
+    order_number: string;
+    status: string;
+    status_display: string;
+    leader_name: string;
+    restaurant_name: string;
+  } | null;
   active_return_order_number?: string | null;
   is_settling_custody?: boolean;
   work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;

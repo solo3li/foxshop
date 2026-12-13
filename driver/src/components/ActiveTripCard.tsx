@@ -39,7 +39,7 @@ interface ActiveTripCardProps {
 export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose }) => {
   const router = useRouter();
   const { colors } = useThemeStore();
-  const { pickupTrip, verifyOtpAndComplete, completeContactless, fetchCurrentTrip, fetchAnalytics, isActionLoading, currentRoute } = useTripStore();
+  const { pickupTrip, verifyOtpAndComplete, completeContactless, fetchCurrentTrip, fetchAnalytics, requestAssistance, updateAssistantStatus, isActionLoading, currentRoute } = useTripStore();
   const { tickets, createTicket } = useSupportStore();
   const [isOpeningSupport, setIsOpeningSupport] = useState(false);
 
@@ -515,7 +515,131 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
 
           <View style={[styles.hairlineDivider, { backgroundColor: colors.border }]} />
 
-          {/* 5. Current Phase Action */}
+          {/* 4.5 Team & Assistance Section */}
+          {trip.team_role === 'ASSISTANT' && trip.assistant_assignment ? (
+            <View style={[styles.sectionBlock, { backgroundColor: '#EFF6FF', borderRadius: 12, padding: 12, marginVertical: 8, borderWidth: 1, borderColor: '#BFDBFE' }]}>
+              <Text style={{ color: '#1E40AF', fontFamily: Fonts.extraBold, fontSize: 13, textAlign: 'right', marginBottom: 4 }}>
+                🤝 أنت مساعد في هذه الرحلة (أوردر كبير)
+              </Text>
+              <Text style={{ color: '#1E3A8A', fontFamily: Fonts.medium, fontSize: 12, textAlign: 'right', marginBottom: 8 }}>
+                قائد الرحلة: {trip.leader?.name || 'القائد'} · أجرك: {trip.assistant_assignment.assistant_fee} ج.م
+                {'\n'}القائد فقط مسؤول عن استلام الكاش وإدخال كود التسليم (OTP).
+              </Text>
+              <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
+                {trip.leader?.phone_number ? (
+                  <TouchableOpacity
+                    onPress={() => handleCall(trip.leader?.phone_number)}
+                    style={[styles.circleButton, { borderWidth: 1, borderColor: '#93C5FD', backgroundColor: '#FFFFFF' }]}
+                  >
+                    <Phone size={16} color="#2563EB" />
+                  </TouchableOpacity>
+                ) : null}
+                {trip.assistant_assignment.status === 'ACCEPTED' && (
+                  <TouchableOpacity
+                    disabled={isActionLoading}
+                    onPress={() => updateAssistantStatus(trip.assistant_assignment!.id, 'ARRIVED_AT_STORE')}
+                    style={[styles.primaryActionBtn, { flex: 1, backgroundColor: '#2563EB' }]}
+                  >
+                    <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>وصلت إلى المتجر</Text>
+                  </TouchableOpacity>
+                )}
+                {trip.assistant_assignment.status === 'ARRIVED_AT_STORE' && (
+                  <TouchableOpacity
+                    disabled={isActionLoading}
+                    onPress={() => updateAssistantStatus(trip.assistant_assignment!.id, 'PICKED_UP')}
+                    style={[styles.primaryActionBtn, { flex: 1, backgroundColor: '#2563EB' }]}
+                  >
+                    <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>استلمت جزئي وفي الطريق للعميل</Text>
+                  </TouchableOpacity>
+                )}
+                {trip.assistant_assignment.status === 'PICKED_UP' && (
+                  <TouchableOpacity
+                    disabled={isActionLoading}
+                    onPress={async () => {
+                      const res = await updateAssistantStatus(trip.assistant_assignment!.id, 'DELIVERED');
+                      if (res.success) {
+                        Alert.alert('تم التسليم', 'تم تأكيد تسليم جزئك بنجاح وإضافة أجرك لمحفظتك.');
+                      } else if (res.error) {
+                        Alert.alert('تنبيه', res.error);
+                      }
+                    }}
+                    style={[styles.primaryActionBtn, { flex: 1, backgroundColor: colors.success }]}
+                  >
+                    <Text style={[styles.primaryActionBtnText, { fontFamily: Fonts.bold }]}>تم تسليم جزئي للعميل</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          ) : (
+            <>
+              {(trip.is_large_order || (trip.assistants && trip.assistants.length > 0) || trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE') && (
+                <View style={[styles.sectionBlock, { gap: 8, paddingVertical: 8 }]}>
+                  <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ color: colors.text, fontFamily: Fonts.bold, fontSize: 13 }}>
+                      {trip.is_large_order ? '👑 أنت قائد فريق الأوردر الكبير' : 'فريق التوصيل والمساعدة'}
+                    </Text>
+                    {(trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE') && (
+                      <TouchableOpacity
+                        disabled={isActionLoading}
+                        onPress={async () => {
+                          const res = await requestAssistance(trip.id, 1);
+                          Alert.alert(res.success ? 'طلب مساعدة' : 'تنبيه', res.message || res.error || '');
+                        }}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 6,
+                          borderRadius: 10,
+                          backgroundColor: '#EFF6FF',
+                          borderWidth: 1,
+                          borderColor: '#93C5FD',
+                        }}
+                      >
+                        <Text style={{ color: '#1D4ED8', fontFamily: Fonts.bold, fontSize: 12 }}>
+                          🤝 طلب مساعدة طيار
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                  {trip.assistants && trip.assistants.length > 0 ? (
+                    <View style={{ gap: 6 }}>
+                      {trip.assistants.map((a) => (
+                        <View
+                          key={a.id}
+                          style={{
+                            flexDirection: 'row-reverse',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            backgroundColor: colors.surface,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            borderRadius: 10,
+                          }}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ color: colors.text, fontFamily: Fonts.bold, fontSize: 12, textAlign: 'right' }}>
+                              مساعد: {a.name}
+                            </Text>
+                            <Text style={{ color: colors.textSecondary, fontFamily: Fonts.regular, fontSize: 11, textAlign: 'right' }}>
+                              {a.status_display}
+                            </Text>
+                          </View>
+                          {a.phone_number ? (
+                            <TouchableOpacity onPress={() => handleCall(a.phone_number)} style={[styles.circleButton, { borderWidth: 1, borderColor: colors.border }]}>
+                              <Phone size={14} color={colors.primary} />
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
+                      ))}
+                    </View>
+                  ) : trip.needs_manual_assistant_dispatch ? (
+                    <Text style={{ color: '#B45309', fontFamily: Fonts.medium, fontSize: 11, textAlign: 'right' }}>
+                      ⏳ بانتظار تعيين مساعد من غرفة العمليات...
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+
+              {/* 5. Current Phase Action (Leader only) */}
           {localPhase === 'TO_STORE' && (
             <TouchableOpacity
               onPress={() => setLocalPhase('AT_STORE')}
@@ -784,6 +908,8 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
                 </Text>
               </TouchableOpacity>
             </View>
+          )}
+            </>
           )}
         </ScrollView>
       )}

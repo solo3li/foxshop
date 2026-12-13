@@ -101,8 +101,11 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     zone_name?: string | null;
   }>>([]);
   const [showSearchResults, setShowSearchResults] = useState(false);
+  const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
   const mapPolygonsRef = useRef<any[]>([]);
   const zoneDetectReqRef = useRef<number>(0);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchReqIdRef = useRef<number>(0);
 
   const { createAddress, updateAddress } = useAddressStore();
 
@@ -518,38 +521,78 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }
   };
 
-  const handleSearchAddress = async () => {
-    if (!searchQuery.trim()) return;
-    setIsGeocoding(true);
+  const handleSearchAddress = async (queryOverride?: string, silent: boolean = false) => {
+    const qText = (queryOverride !== undefined ? queryOverride : searchQuery).trim();
+    if (qText.length < 2) {
+      setSearchResults([]);
+      setShowSearchResults(false);
+      return;
+    }
+    const reqId = ++searchReqIdRef.current;
+    setIsSearchingPlaces(true);
     try {
       const res = await api.get(
-        `/api/v1/auth/geocode-search/?q=${encodeURIComponent(searchQuery.trim())}&lat=${selectedCoords.lat}&lng=${selectedCoords.lng}`
+        `/api/v1/auth/geocode-search/?q=${encodeURIComponent(qText)}&lat=${selectedCoords.lat}&lng=${selectedCoords.lng}`
       );
+      if (reqId !== searchReqIdRef.current) return;
       const results = res.data?.results || [];
       if (Array.isArray(results) && results.length > 0) {
         setSearchResults(results);
         setShowSearchResults(true);
         const firstValid = results.find((r: any) => r.is_in_zone !== false);
-        if (firstValid && results.length === 1) {
+        if (!silent && firstValid && results.length === 1) {
           const targetPos = { lat: Number(firstValid.lat), lng: Number(firstValid.lng) };
           lastGeocodedRef.current = targetPos;
           panMapTo(targetPos.lat, targetPos.lng, 16);
           setSelectedCoords(targetPos);
-          setStreetAddress(firstValid.display_name || searchQuery);
+          setStreetAddress(firstValid.display_name || qText);
           checkZoneForCoords(targetPos.lat, targetPos.lng);
           setShowSearchResults(false);
         }
       } else {
         setSearchResults([]);
         setShowSearchResults(false);
-        alert('لم يتم العثور على المكان، يرجى كتابة اسم مدينة أو حي معروف.');
+        if (!silent) {
+          alert('لم يتم العثور على المكان، يرجى كتابة اسم مدينة أو حي معروف.');
+        }
       }
     } catch {
-      alert('تعذر البحث عن العنوان حالياً.');
+      if (!silent && reqId === searchReqIdRef.current) {
+        alert('تعذر البحث عن العنوان حالياً.');
+      }
     } finally {
-      setIsGeocoding(false);
+      if (reqId === searchReqIdRef.current) {
+        setIsSearchingPlaces(false);
+      }
     }
   };
+
+  // Real-time debounced autocomplete search as the user types each letter
+  useEffect(() => {
+    if (!visible || step !== 'map') return;
+    const trimmed = searchQuery.trim();
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+    if (trimmed.length < 2) {
+      searchReqIdRef.current++;
+      setSearchResults([]);
+      setShowSearchResults(false);
+      setIsSearchingPlaces(false);
+      return;
+    }
+    searchDebounceRef.current = setTimeout(() => {
+      handleSearchAddress(trimmed, true);
+    }, 220);
+
+    return () => {
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+        searchDebounceRef.current = null;
+      }
+    };
+  }, [visible, step, searchQuery]);
 
   const handleSelectSearchSuggestion = (item: {
     display_name: string;
@@ -677,8 +720,12 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             {/* Unified Sleek Search Input + Prioritized Zone Results */}
             <View style={styles.searchBarRow}>
               <View style={styles.searchBox}>
-                <TouchableOpacity onPress={handleSearchAddress} style={styles.searchIconInner}>
-                  <Search size={18} color="#6B7280" />
+                <TouchableOpacity onPress={() => handleSearchAddress()} style={styles.searchIconInner}>
+                  {isSearchingPlaces ? (
+                    <ActivityIndicator size="small" color="#D70F64" />
+                  ) : (
+                    <Search size={18} color="#6B7280" />
+                  )}
                 </TouchableOpacity>
                 <TextInput
                   placeholder="ابحث عن حي، شارع، أو معلم..."
@@ -688,7 +735,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                     setSearchQuery(txt);
                     if (!txt.trim()) setShowSearchResults(false);
                   }}
-                  onSubmitEditing={handleSearchAddress}
+                  onSubmitEditing={() => handleSearchAddress()}
                   style={[styles.searchInput, { outlineStyle: 'none' } as any]}
                 />
               </View>

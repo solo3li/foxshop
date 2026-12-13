@@ -78,6 +78,7 @@ class DeliveryTrip(models.Model):
     
     dispatch_attempts = models.PositiveIntegerField(default=0, verbose_name="عدد محاولات التعيين")
     last_offered_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='offered_trips', verbose_name="آخر كابتن عُرض عليه الطلب")
+    needs_manual_assistant_dispatch = models.BooleanField(default=False, verbose_name="مطلوب تعيين مساعد يدوياً")
 
     offered_at = models.DateTimeField(auto_now_add=True)
     accepted_at = models.DateTimeField(null=True, blank=True)
@@ -133,6 +134,11 @@ class DeliveryTrip(models.Model):
                         reference_id=ref_id,
                         description=f"أرباح توصيل الطلب #{self.order.order_number}",
                     )
+            # Complete any remaining active assistants so none stay stuck busy
+            for assistant in self.assistants.exclude(
+                status__in=[DeliveryTripAssistant.Status.DELIVERED, DeliveryTripAssistant.Status.CANCELLED]
+            ).select_related('driver__driver_profile'):
+                assistant.mark_delivered()
             return True
         return False
 
@@ -141,6 +147,10 @@ class DeliveryTrip(models.Model):
 
 
 class DeliveryOffer(models.Model):
+    class OfferRole(models.TextChoices):
+        PRIMARY = 'PRIMARY', 'قائد الرحلة'
+        ASSISTANT = 'ASSISTANT', 'مساعد رحلة'
+
     class Status(models.TextChoices):
         PENDING = 'PENDING', 'بانتظار استجابة الكابتن ⏳'
         ACCEPTED = 'ACCEPTED', 'تم القبول من الكابتن ✅'
@@ -151,7 +161,9 @@ class DeliveryOffer(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='delivery_offers', verbose_name="الطلب")
+    trip = models.ForeignKey(DeliveryTrip, on_delete=models.CASCADE, null=True, blank=True, related_name='assistant_offers', verbose_name="الرحلة (لعروض المساعدة)")
     driver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='received_offers', verbose_name="الكابتن")
+    offer_role = models.CharField(max_length=20, choices=OfferRole.choices, default=OfferRole.PRIMARY, verbose_name="دور العرض")
     
     batch_number = models.PositiveIntegerField(default=1, verbose_name="رقم الدفعة")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, verbose_name="حالة العرض")
@@ -356,4 +368,63 @@ class ShiftSettlement(models.Model):
 
     def __str__(self):
         return f"تسوية #{str(self.id)[:8]} - كابتن {self.driver.username} مع متجر {self.restaurant.name} ({self.total_goods_amount} ج.م)"
+
+
+class DeliveryTripAssistant(models.Model):
+    class Status(models.TextChoices):
+        ACCEPTED = 'ACCEPTED', 'قبل المساعدة ومتجه للمتجر'
+        ARRIVED_AT_STORE = 'ARRIVED_AT_STORE', 'وصل إلى المتجر'
+        PICKED_UP = 'PICKED_UP', 'استلم جزئه وفي الطريق للعميل'
+        DELIVERED = 'DELIVERED', 'تم تسليم جزئه للعميل'
+        CANCELLED = 'CANCELLED', 'ملغي'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey(DeliveryTrip, on_delete=models.CASCADE, related_name='assistants', verbose_name="الرحلة")
+    driver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='assistant_assignments', verbose_name="الكابتن المساعد")
+    status = models.CharField(max_length=30, choices=Status.choices, default=Status.ACCEPTED, verbose_name="حالة المساعد")
+    assistant_fee = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('15.00'), verbose_name="أجر المساعد")
+    accepted_at = models.DateTimeField(auto_now_add=True)
+    picked_up_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        unique_together = ('trip', 'driver')
+        ordering = ['accepted_at']
+        verbose_name = "مساعد رحلة"
+        verbose_name_plural = "مساعدو الرحلات"
+
+    def mark_delivered(self):
+        if self.status == self.Status.DELIVERED:
+            return
+        self.status = self.Status.DELIVERED
+        self.delivered_at = timezone.now()
+        self.save(update_fields=['status', 'delivered_at'])
+
+        if self.driver and hasattr(self.driver, 'driver_profile'):
+            profile = self.driver.driver_profile
+            profile.is_busy = False
+            profile.total_delivered_orders += 1
+            profile.save(update_fields=['is_busy', 'total_delivered_orders'])
+
+        if self.driver and Decimal(str(self.assistant_fee or '0.00')) > Decimal('0.00'):
+            from apps.payments.models import Wallet, Transaction
+            ref_id = f"ASST-{str(self.id)[:8].upper()}"
+            if not Transaction.objects.filter(reference_id=ref_id).exists():
+                wallet, _ = Wallet.objects.select_for_update().get_or_create(
+                    user=self.driver,
+                    defaults={'currency': getattr(self.trip.order, 'currency', 'EGP') or 'EGP', 'balance': Decimal('0.00')},
+                )
+                fee_amt = Decimal(str(self.assistant_fee))
+                wallet.balance = Decimal(str(wallet.balance)) + fee_amt
+                wallet.save(update_fields=['balance', 'updated_at'])
+                Transaction.objects.create(
+                    wallet=wallet,
+                    amount=fee_amt,
+                    transaction_type=Transaction.Types.TOPUP,
+                    reference_id=ref_id,
+                    description=f"أجر مساعدة في توصيل الطلب #{self.trip.order.order_number}",
+                )
+
+    def __str__(self):
+        return f"مساعد {self.driver.username} على {self.trip.order.order_number} ({self.get_status_display()})"
 

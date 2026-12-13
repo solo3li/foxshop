@@ -210,15 +210,32 @@ class GeocodeSearchView(APIView):
             except (ValueError, TypeError):
                 customer_coords = None
 
+        from .meili_places import search_places_meilisearch
+        from .place_search import ensure_places_seeded, search_places_redis, index_places_batch
+
         coord_suffix = f"{round(customer_coords[0], 2)}:{round(customer_coords[1], 2)}" if customer_coords else "eg"
         cache_key = f"geocode_search:eg_v2:{coord_suffix}:{hashlib.md5(q.lower().encode('utf-8')).hexdigest()}"
-        raw_results = cache.get(cache_key)
-        is_cached = raw_results is not None
 
-        if raw_results is None:
-            raw_results = []
-            # Use Photon (fast OSM autocomplete with lat/lon bias) then Nominatim restricted to Egypt
-            if not raw_results:
+        meili_results = search_places_meilisearch(
+            q,
+            lat=customer_coords[0] if customer_coords else None,
+            lng=customer_coords[1] if customer_coords else None,
+            limit=8,
+        )
+        if meili_results:
+            raw_results = meili_results
+            is_cached = True
+        else:
+            ensure_places_seeded()
+            redis_results = search_places_redis(q, limit=8)
+            raw_results = list(redis_results)
+            is_cached = len(redis_results) >= 4
+
+        if not meili_results and len(raw_results) < 4:
+            ext_results = cache.get(cache_key)
+            if ext_results is None:
+                ext_results = []
+                # Use Photon (fast OSM autocomplete with lat/lon bias) then Nominatim restricted to Egypt
                 try:
                     photon_params = {'q': q, 'limit': 10}
                     if customer_coords:
@@ -241,47 +258,58 @@ class GeocodeSearchView(APIView):
                                 continue
                             parts = [p for p in [props.get('name'), props.get('street'), props.get('district'), props.get('city'), props.get('state')] if p]
                             label = '، '.join(dict.fromkeys(parts)) or q
-                            raw_results.append({
+                            ext_results.append({
                                 'display_name': label,
                                 'lat': float(coords[1]),
                                 'lng': float(coords[0]),
                                 'source': 'photon',
                             })
-                            if len(raw_results) >= 8:
+                            if len(ext_results) >= 8:
                                 break
                 except Exception:
                     pass
 
-            if not raw_results:
-                try:
-                    nom_params = {
-                        'format': 'json',
-                        'q': q,
-                        'countrycodes': 'eg',
-                        'accept-language': 'ar',
-                        'limit': 8,
-                    }
-                    if customer_coords:
-                        c_lat, c_lng = customer_coords
-                        nom_params['viewbox'] = f"{c_lng - 0.35},{c_lat + 0.35},{c_lng + 0.35},{c_lat - 0.35}"
-                    resp = requests.get(
-                        'https://nominatim.openstreetmap.org/search',
-                        params=nom_params,
-                        headers={'User-Agent': 'HatlyApp/1.0'},
-                        timeout=5,
-                    )
-                    for item in resp.json()[:8]:
-                        raw_results.append({
-                            'display_name': item.get('display_name', q),
-                            'lat': float(item['lat']),
-                            'lng': float(item['lon']),
-                            'source': 'osm',
-                        })
-                except Exception:
-                    pass
+                if not ext_results:
+                    try:
+                        nom_params = {
+                            'format': 'json',
+                            'q': q,
+                            'countrycodes': 'eg',
+                            'accept-language': 'ar',
+                            'limit': 8,
+                        }
+                        if customer_coords:
+                            c_lat, c_lng = customer_coords
+                            nom_params['viewbox'] = f"{c_lng - 0.35},{c_lat + 0.35},{c_lng + 0.35},{c_lat - 0.35}"
+                        resp = requests.get(
+                            'https://nominatim.openstreetmap.org/search',
+                            params=nom_params,
+                            headers={'User-Agent': 'HatlyApp/1.0'},
+                            timeout=5,
+                        )
+                        for item in resp.json()[:8]:
+                            ext_results.append({
+                                'display_name': item.get('display_name', q),
+                                'lat': float(item['lat']),
+                                'lng': float(item['lon']),
+                                'source': 'osm',
+                            })
+                    except Exception:
+                        pass
 
-            if raw_results:
-                cache.set(cache_key, raw_results, timeout=86400)
+                if ext_results:
+                    cache.set(cache_key, ext_results, timeout=86400)
+                    index_places_batch(ext_results, default_score=15.0)
+            else:
+                is_cached = True
+
+            seen_labels = {r['display_name'] for r in raw_results}
+            for item in (ext_results or []):
+                if item.get('display_name') not in seen_labels:
+                    raw_results.append(item)
+                    seen_labels.add(item.get('display_name'))
+                    if len(raw_results) >= 8:
+                        break
 
         # Evaluate against active DeliveryZone polygons and prioritize customer's current polygon
         from apps.restaurants.models import DeliveryZone

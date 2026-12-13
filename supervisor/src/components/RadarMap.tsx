@@ -1365,9 +1365,13 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-50 text-orange-700 font-bold border border-orange-200">
                             عليه عهدة
                           </span>
+                        ) : driver.active_role === 'ASSISTANT' ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold">
+                            🤝 مساعد{driver.assistant_trip?.order_number ? ` #${driver.assistant_trip.order_number}` : ''}
+                          </span>
                         ) : driver.is_busy || driver.active_trip ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
-                            توصيل طلب
+                            {driver.active_role === 'LEADER' ? '👑 قائد طلب' : 'توصيل طلب'}
                           </span>
                         ) : driver.is_online ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">

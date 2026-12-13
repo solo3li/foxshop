@@ -3,6 +3,37 @@ import { api } from '../services/api';
 import { appendMediaToFormData, PickedMedia } from '../utils/mediaPicker';
 import { useShiftStore } from './shiftStore';
 
+export interface TripTeamLeader {
+  id: string;
+  name: string;
+  phone_number?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface TripAssistantMember {
+  id: string;
+  driver_id: string;
+  name: string;
+  phone_number?: string;
+  vehicle_type?: string;
+  status: 'ACCEPTED' | 'ARRIVED_AT_STORE' | 'PICKED_UP' | 'DELIVERED' | 'CANCELLED';
+  status_display: string;
+  assistant_fee: string;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface AssistantAssignment {
+  id: string;
+  status: 'ACCEPTED' | 'ARRIVED_AT_STORE' | 'PICKED_UP' | 'DELIVERED' | 'CANCELLED';
+  status_display: string;
+  assistant_fee: string;
+  accepted_at?: string | null;
+  picked_up_at?: string | null;
+  delivered_at?: string | null;
+}
+
 export interface TripItem {
   id?: string;
   name: string;
@@ -64,6 +95,15 @@ export interface DeliveryTrip {
     pending_settlement_id?: string | null;
     has_otp?: boolean;
   } | null;
+  is_large_order?: boolean;
+  required_assistants?: number;
+  needs_manual_assistant_dispatch?: boolean;
+  team_role?: 'LEADER' | 'ASSISTANT';
+  leader?: TripTeamLeader | null;
+  assistants?: TripAssistantMember[];
+  assistant_assignment?: AssistantAssignment | null;
+  offer_role?: 'PRIMARY' | 'ASSISTANT';
+  leader_name?: string | null;
 }
 
 export interface NavigationStep {
@@ -123,6 +163,8 @@ interface TripState {
   pickupTrip: (tripId: string, photo: PickedMedia) => Promise<{ success: boolean; error?: string }>;
   verifyOtpAndComplete: (tripId: string, otp: string, photo: PickedMedia) => Promise<{ success: boolean; error?: string }>;
   completeContactless: (tripId: string, note?: string) => Promise<{ success: boolean; error?: string }>;
+  requestAssistance: (tripId: string, count?: number) => Promise<{ success: boolean; message?: string; error?: string }>;
+  updateAssistantStatus: (assistantId: string, status: 'ARRIVED_AT_STORE' | 'PICKED_UP' | 'DELIVERED') => Promise<{ success: boolean; error?: string }>;
 }
 
 export const useTripStore = create<TripState>((set, get) => ({
@@ -212,7 +254,7 @@ export const useTripStore = create<TripState>((set, get) => ({
         incomingOffer: null,
         isActionLoading: false,
       });
-      get().fetchRoute(tripId);
+      get().fetchRoute(res.data.trip.id || tripId);
       return true;
     }
     set({ isActionLoading: false });
@@ -281,5 +323,32 @@ export const useTripStore = create<TripState>((set, get) => ({
     }
     set({ isActionLoading: false });
     return { success: false, error: res.error || 'تعذر إتمام التسليم بدون تواصل' };
+  },
+
+  requestAssistance: async (tripId: string, count = 1) => {
+    set({ isActionLoading: true });
+    const res = await api.post(`/api/v1/driver/trips/${tripId}/request-assistance/`, { count });
+    set({ isActionLoading: false });
+    if (res.error) {
+      return { success: false, error: res.error };
+    }
+    await get().fetchCurrentTrip();
+    return { success: true, message: res.data?.message || 'تم إرسال طلب المساعدة' };
+  },
+
+  updateAssistantStatus: async (assistantId: string, status: 'ARRIVED_AT_STORE' | 'PICKED_UP' | 'DELIVERED') => {
+    set({ isActionLoading: true });
+    const res = await api.post(`/api/v1/driver/assistant-trips/${assistantId}/status/`, { status });
+    if (res.data?.trip) {
+      if (status === 'DELIVERED') {
+        set({ activeTrip: null, currentRoute: null, isActionLoading: false });
+        get().fetchAnalytics();
+      } else {
+        set({ activeTrip: res.data.trip, isActionLoading: false });
+      }
+      return { success: true };
+    }
+    set({ isActionLoading: false });
+    return { success: false, error: res.error || 'تعذر تحديث حالة المساعد' };
   },
 }));

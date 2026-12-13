@@ -53,6 +53,19 @@ export interface DeliveryInfo {
   delivery_otp?: string;
   picked_up_at?: string | null;
   completed_at?: string | null;
+  is_large_order?: boolean;
+  assistants?: Array<{
+    id: string;
+    driver_id: string;
+    driver_name: string;
+    driver_phone?: string;
+    status: string;
+    status_display: string;
+    driver_latitude?: number | null;
+    driver_longitude?: number | null;
+    driver_heading?: number;
+    driver_speed?: number;
+  }>;
 }
 
 export interface OrderResponse {

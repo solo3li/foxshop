@@ -3,7 +3,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
 from django.core.cache import cache
-from .models import DriverProfile, DeliveryTrip, DeliveryOffer
+from .models import DriverProfile, DeliveryTrip, DeliveryOffer, DeliveryTripAssistant
 from .serializers import (
     DriverProfileSerializer, DeliveryTripDetailSerializer,
     DeliveryOfferDetailSerializer, UpdateGPSInputSerializer, VerifyOTPInputSerializer
@@ -72,17 +72,41 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
             serializer = self.get_serializer(trip)
             return Response(serializer.data)
 
+        # Check if user is an active ASSISTANT on a large-order trip
+        asst = DeliveryTripAssistant.objects.filter(
+            driver=request.user,
+            status__in=[
+                DeliveryTripAssistant.Status.ACCEPTED,
+                DeliveryTripAssistant.Status.ARRIVED_AT_STORE,
+                DeliveryTripAssistant.Status.PICKED_UP,
+            ],
+            trip__status__in=[
+                DeliveryTrip.Status.ACCEPTED,
+                DeliveryTrip.Status.ARRIVED_AT_STORE,
+                DeliveryTrip.Status.PICKED_UP,
+                DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+            ],
+        ).select_related('trip', 'trip__order', 'trip__order__restaurant', 'trip__order__customer', 'trip__driver').first()
+        if asst:
+            serializer = DeliveryTripDetailSerializer(asst.trip, context={'request': request, 'assistant_assignment': asst})
+            return Response(serializer.data)
+
         # Fallback: check if driver has an active pending DeliveryOffer
         now = timezone.now()
         offer = DeliveryOffer.objects.filter(
             driver=request.user,
             status=DeliveryOffer.Status.PENDING,
             expires_at__gt=now
-        ).select_related('order', 'order__restaurant', 'order__customer').first()
+        ).select_related('order', 'order__restaurant', 'order__customer', 'trip', 'trip__driver').first()
 
         if offer:
+            leader_name = (offer.trip.driver.get_full_name() or offer.trip.driver.username) if offer.trip and offer.trip.driver else None
             offer_data = {
                 'id': str(offer.id),
+                'trip_id': str(offer.trip_id) if offer.trip_id else None,
+                'offer_role': offer.offer_role,
+                'is_large_order': bool(offer.order.is_large_order or offer.offer_role == DeliveryOffer.OfferRole.ASSISTANT),
+                'leader_name': leader_name,
                 'order': {
                     'id': str(offer.order.id),
                     'order_number': offer.order.order_number,
@@ -131,7 +155,7 @@ class DriverOffersListView(generics.ListAPIView):
 
 
 class DriverAcceptOfferView(APIView):
-    """Driver accepts an offer atomically. Creates DeliveryTrip on success."""
+    """Driver accepts an offer atomically. Creates DeliveryTrip or DeliveryTripAssistant on success."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, id):
@@ -139,9 +163,14 @@ class DriverAcceptOfferView(APIView):
         success, result = accept_delivery_offer(offer_id=id, driver_user=request.user)
         if not success:
             return Response({'error': result}, status=status.HTTP_409_CONFLICT)
+        if isinstance(result, DeliveryTripAssistant):
+            return Response({
+                'message': 'تم قبول طلب المساعدة والانضمام لفريق التوصيل 🤝',
+                'trip': DeliveryTripDetailSerializer(result.trip, context={'request': request, 'assistant_assignment': result}).data
+            })
         return Response({
             'message': 'تم قبول العرض بنجاح وبدء مهمة التوصيل 🚀',
-            'trip': DeliveryTripDetailSerializer(result).data
+            'trip': DeliveryTripDetailSerializer(result, context={'request': request}).data
         })
 
 
@@ -815,4 +844,73 @@ class DriverWalletTransactionsView(APIView):
             'currency': wallet.currency,
             'transactions': tx_data,
             'settlements': settlement_list,
+        }, status=status.HTTP_200_OK)
+
+
+class DriverRequestAssistanceView(APIView):
+    """Leader requests an assistant driver for a large order before pickup."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, id):
+        from .dispatch import request_trip_assistance
+        try:
+            trip = DeliveryTrip.objects.select_related('order', 'order__restaurant', 'driver').get(id=id, driver=request.user)
+        except DeliveryTrip.DoesNotExist:
+            return Response({'error': 'الرحلة غير موجودة أو لا تنتمي لك كقائد'}, status=status.HTTP_404_NOT_FOUND)
+
+        if trip.status not in (DeliveryTrip.Status.ACCEPTED, DeliveryTrip.Status.ARRIVED_AT_STORE):
+            return Response({'error': 'يمكن طلب المساعدة فقط قبل استلام الطلب من المتجر'}, status=status.HTTP_400_BAD_REQUEST)
+
+        count = int(request.data.get('count') or 1)
+        count = max(1, min(3, count))
+
+        order = trip.order
+        order.is_large_order = True
+        order.required_assistants = max(int(order.required_assistants or 0), trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).count() + count)
+        order.save(update_fields=['is_large_order', 'required_assistants', 'updated_at'])
+
+        offers = request_trip_assistance(trip, count=count)
+        return Response({
+            'message': f'تم إرسال طلب المساعدة إلى {len(offers)} كباتن قريبين' if offers else 'لا يوجد كباتن متاحون حالياً، تم تنبيه المشرف للتعيين اليدوي',
+            'offers_sent': len(offers),
+            'needs_manual_assistant_dispatch': trip.needs_manual_assistant_dispatch,
+        }, status=status.HTTP_200_OK)
+
+
+class DriverAssistantStatusUpdateView(APIView):
+    """Assistant driver updates their own status (ARRIVED_AT_STORE -> PICKED_UP -> DELIVERED)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, id):
+        from .dispatch import broadcast_team_updated
+        try:
+            asst = DeliveryTripAssistant.objects.select_related('trip', 'trip__order', 'driver', 'driver__driver_profile').get(
+                id=id, driver=request.user
+            )
+        except DeliveryTripAssistant.DoesNotExist:
+            return Response({'error': 'مهمة المساعدة غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+
+        new_status = request.data.get('status')
+        allowed = {
+            DeliveryTripAssistant.Status.ARRIVED_AT_STORE,
+            DeliveryTripAssistant.Status.PICKED_UP,
+            DeliveryTripAssistant.Status.DELIVERED,
+        }
+        if new_status not in allowed:
+            return Response({'error': 'حالة غير صالحة للمساعد'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if new_status == DeliveryTripAssistant.Status.DELIVERED:
+            asst.mark_delivered()
+        else:
+            asst.status = new_status
+            if new_status == DeliveryTripAssistant.Status.PICKED_UP and not asst.picked_up_at:
+                asst.picked_up_at = timezone.now()
+                asst.save(update_fields=['status', 'picked_up_at'])
+            else:
+                asst.save(update_fields=['status'])
+
+        broadcast_team_updated(asst.trip)
+        return Response({
+            'message': 'تم تحديث حالة المساعد بنجاح',
+            'trip': DeliveryTripDetailSerializer(asst.trip, context={'request': request, 'assistant_assignment': asst}).data,
         }, status=status.HTTP_200_OK)

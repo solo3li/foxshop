@@ -167,7 +167,7 @@ export default function DriverHomeScreen() {
     const unsubscribe = centrifugo.subscribe(channelName, (data) => {
       if (data?.event === 'NEW_DELIVERY_OFFER' && data?.trip) {
         setIncomingOffer(data.trip);
-      } else if (data?.event === 'TRIP_CANCELLED') {
+      } else if (data?.event === 'TRIP_CANCELLED' || data?.event === 'TEAM_UPDATED' || data?.event === 'TRIP_UPDATED') {
         fetchCurrentTrip();
       }
     });
@@ -734,6 +734,32 @@ export default function DriverHomeScreen() {
                 : (activeTrip as any)?.customer_name)
           }
           settlementStops={settlementMapStops}
+          teamMembers={(() => {
+            if (!activeTrip) return [];
+            const members: Array<{ id: string; name: string; role: 'LEADER' | 'ASSISTANT'; latitude: number; longitude: number }> = [];
+            if (activeTrip.team_role === 'ASSISTANT' && activeTrip.leader?.latitude && activeTrip.leader?.longitude) {
+              members.push({
+                id: activeTrip.leader.id,
+                name: activeTrip.leader.name,
+                role: 'LEADER',
+                latitude: activeTrip.leader.latitude,
+                longitude: activeTrip.leader.longitude,
+              });
+            }
+            (activeTrip.assistants || []).forEach((a) => {
+              if (String(a.driver_id) === String(user?.id || '')) return;
+              if (a.latitude && a.longitude) {
+                members.push({
+                  id: a.driver_id,
+                  name: a.name,
+                  role: 'ASSISTANT',
+                  latitude: a.latitude,
+                  longitude: a.longitude,
+                });
+              }
+            });
+            return members;
+          })()}
           routePolyline={
             isSettlementMode
               ? settlementRoute?.polyline

@@ -144,7 +144,9 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
   const isUrgent = secondsLeft <= 10;
   const progressPercent = Math.max(0, Math.min(100, (secondsLeft / 30) * 100));
   const loading = isActionLoading || isReturnSubmitting;
-  const accentColor = isReturn ? '#EA580C' : colors.primary;
+  const isAssistantOffer = !isReturn && offer?.offer_role === 'ASSISTANT';
+  const isLargeOrder = !isReturn && Boolean(offer?.is_large_order);
+  const accentColor = isReturn ? '#EA580C' : (isAssistantOffer ? '#2563EB' : colors.primary);
   const orderNumber = isReturn
     ? returnOffer?.order_number
     : (offer?.order_number || (offer as any)?.order?.order_number);
@@ -246,10 +248,22 @@ export const TripOfferModal: React.FC<TripOfferModalProps> = ({
           </Animated.View>
 
           <Text style={[styles.callTitle, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-            {isReturn ? 'مهمة إرجاع واردة' : 'طلب توصيل وارد'}
+            {isReturn
+              ? 'مهمة إرجاع واردة'
+              : isAssistantOffer
+                ? 'طلب مساعدة كابتن'
+                : isLargeOrder
+                  ? 'أوردر كبير وارد'
+                  : 'طلب توصيل وارد'}
           </Text>
           <Text style={[styles.callSubtitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-            {isReturn ? 'استلام المرتجع من العميل وإرجاعه للمتجر' : 'استلام الطلب من المتجر وتوصيله للعميل'}
+            {isReturn
+              ? 'استلام المرتجع من العميل وإرجاعه للمتجر'
+              : isAssistantOffer
+                ? `مساعدة القائد ${offer?.leader_name || 'الكابتن'} في توصيل أوردر كبير`
+                : isLargeOrder
+                  ? 'أنت قائد الرحلة — سيتم إسناد مساعدين لك عند القبول'
+                  : 'استلام الطلب من المتجر وتوصيله للعميل'}
           </Text>
         </View>
 

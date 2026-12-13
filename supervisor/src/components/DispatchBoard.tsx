@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { SECTOR_OPTIONS } from '../types';
 import type { LiveOrderItem, DriverRadarItem } from '../types';
+import { api } from '../api/client';
 
 interface DispatchBoardProps {
   orders: LiveOrderItem[];
@@ -359,28 +360,104 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
                     )}
                   </div>
 
+                  {/* Large Order & Team Controls */}
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.toggleLargeOrder(order.id, !order.is_large_order, 1);
+                        onRefresh();
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                        order.is_large_order
+                          ? 'bg-blue-50 text-blue-800 border-blue-300'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {order.is_large_order ? `📦 أوردر كبير (${order.required_assistants || 1} مساعد)` : '📦 تصنيف كأوردر كبير'}
+                    </button>
+                    {order.needs_manual_assistant_dispatch && (
+                      <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">
+                        ⚠️ يحتاج تعيين مساعد
+                      </span>
+                    )}
+                  </div>
+
                   {/* Assigned Driver / Pending Offers Badge */}
                   <div className="mb-4">
                     {order.assigned_driver ? (
-                      <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-xl">
-                        <div className="flex items-center gap-2">
-                          <UserCheck className="w-4 h-4 text-emerald-600" />
-                          <div>
-                            <div className="text-xs font-bold text-emerald-900">
-                              الكابتن: {order.assigned_driver.name}
-                            </div>
-                            <div className="text-[10px] text-emerald-700">
-                              {order.assigned_driver.vehicle_type_display} • {order.assigned_driver.phone_number}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-xl">
+                          <div className="flex items-center gap-2">
+                            <UserCheck className="w-4 h-4 text-emerald-600" />
+                            <div>
+                              <div className="text-xs font-bold text-emerald-900">
+                                {order.is_large_order ? '👑 القائد: ' : 'الكابتن: '}
+                                {order.assigned_driver.name}
+                              </div>
+                              <div className="text-[10px] text-emerald-700">
+                                {order.assigned_driver.vehicle_type_display} • {order.assigned_driver.phone_number}
+                              </div>
                             </div>
                           </div>
+                          {order.assigned_driver.phone_number && (
+                            <a
+                              href={`tel:${order.assigned_driver.phone_number}`}
+                              className="p-1.5 rounded-lg bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                            </a>
+                          )}
                         </div>
-                        {order.assigned_driver.phone_number && (
-                          <a
-                            href={`tel:${order.assigned_driver.phone_number}`}
-                            className="p-1.5 rounded-lg bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                        {order.assistants && order.assistants.length > 0 && (
+                          <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-2 space-y-1">
+                            <div className="text-[11px] font-bold text-blue-900">🤝 المساعدون ({order.assistants.length}):</div>
+                            {order.assistants.map((a) => (
+                              <div key={a.id} className="flex items-center justify-between text-[11px] text-blue-800 bg-white/80 px-2 py-1 rounded-lg">
+                                <span>{a.name} · <span className="text-blue-600">{a.status_display}</span></span>
+                                {order.trip?.id && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.assignTripTeam(order.trip!.id, { remove_assistant_id: a.driver_id });
+                                      onRefresh();
+                                    }}
+                                    className="text-rose-600 hover:text-rose-800 font-bold"
+                                  >
+                                    إزالة
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {order.trip?.id && (
+                          <select
+                            defaultValue=""
+                            onChange={async (e) => {
+                              const val = e.target.value;
+                              if (!val) return;
+                              e.target.value = '';
+                              await api.assignTripTeam(order.trip!.id, { assistant_ids: [val] });
+                              onRefresh();
+                            }}
+                            className="w-full text-[11px] font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
                           >
-                            <Phone className="w-3.5 h-3.5" />
-                          </a>
+                            <option value="">+ إضافة كابتن مساعد للرحلة...</option>
+                            {drivers
+                              .filter(
+                                (d) =>
+                                  d.is_online &&
+                                  !d.is_busy &&
+                                  d.id !== order.assigned_driver?.id &&
+                                  !(order.assistants || []).some((a) => a.driver_id === d.id)
+                              )
+                              .map((d) => (
+                                <option key={d.id} value={d.id}>
+                                  {d.name} ({d.vehicle_type_display})
+                                </option>
+                              ))}
+                          </select>
                         )}
                       </div>
                     ) : order.pending_offers_count > 0 ? (
