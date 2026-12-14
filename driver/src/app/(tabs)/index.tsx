@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, Platform, TouchableOpacity, Modal, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -383,12 +383,42 @@ export default function DriverHomeScreen() {
     return { latitude: lat, longitude: lon };
   }, [activeTrip?.id, activeTrip?.delivery_address?.latitude, activeTrip?.delivery_address?.longitude]);
 
+  const gpsRouteSyncedKeyRef = useRef<string>('');
+
   // Whenever active trip id or status changes, ensure up-to-date route is fetched
   useEffect(() => {
     if (activeTrip?.id) {
+      gpsRouteSyncedKeyRef.current = '';
       useTripStore.getState().fetchRoute(activeTrip.id, lastLatitude ?? undefined, lastLongitude ?? undefined);
     }
   }, [activeTrip?.id, activeTrip?.status]);
+
+  // Re-fetch route once when real GPS arrives if initial route used stale/fallback origin (>150m away)
+  useEffect(() => {
+    if (!activeTrip?.id || lastLatitude == null || lastLongitude == null) return;
+    if (!currentRoute?.origin?.latitude || !currentRoute?.origin?.longitude) return;
+    const syncKey = `${activeTrip.id}:${activeTrip.status}`;
+    if (gpsRouteSyncedKeyRef.current === syncKey) return;
+
+    const dLat = (lastLatitude - Number(currentRoute.origin.latitude)) * 111.32;
+    const dLng =
+      (lastLongitude - Number(currentRoute.origin.longitude)) *
+      111.32 *
+      Math.cos((lastLatitude * Math.PI) / 180);
+    const distKm = Math.sqrt(dLat * dLat + dLng * dLng);
+
+    if (distKm > 0.15) {
+      gpsRouteSyncedKeyRef.current = syncKey;
+      useTripStore.getState().fetchRoute(activeTrip.id, lastLatitude, lastLongitude, true);
+    }
+  }, [
+    activeTrip?.id,
+    activeTrip?.status,
+    lastLatitude,
+    lastLongitude,
+    currentRoute?.origin?.latitude,
+    currentRoute?.origin?.longitude,
+  ]);
 
   // Robust driver location resolution memoized ensuring marker is always visible and object reference is stable
   const resolvedDriverLoc = useMemo(() => {
