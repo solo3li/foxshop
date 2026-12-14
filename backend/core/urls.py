@@ -1,7 +1,12 @@
 from django.contrib import admin
 from django.urls import path, include
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
-from apps.restaurants.views import CustomerSearchView, CustomerSectorListView, CustomerZoneDetectView
+from apps.restaurants.views import (
+    CustomerHomeFeedView,
+    CustomerSearchView,
+    CustomerSectorListView,
+    CustomerZoneDetectView,
+)
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -20,6 +25,7 @@ urlpatterns = [
 
     # Role-Based APIs
     path('api/v1/customer/', include([
+        path('home/', CustomerHomeFeedView.as_view(), name='customer-home-feed'),
         path('search/', CustomerSearchView.as_view(), name='customer-unified-search'),
         path('sectors/', CustomerSectorListView.as_view(), name='customer-sectors'),
         path('zones/', CustomerZoneDetectView.as_view(), name='customer-zones'),

@@ -21,6 +21,8 @@ interface AddressState {
 
 const STORAGE_KEY_SELECTED_ADDRESS_ID = 'foxshop_selected_address_id';
 const STORAGE_KEY_GUEST_ADDRESS = 'foxshop_guest_address';
+const STORAGE_KEY_CACHED_ADDRESSES = 'foxshop_cached_addresses_v1';
+const STORAGE_KEY_CACHED_SELECTED = 'foxshop_cached_selected_address_v1';
 
 export const useAddressStore = create<AddressState>((set, get) => ({
   addresses: [],
@@ -68,8 +70,29 @@ export const useAddressStore = create<AddressState>((set, get) => ({
       return [];
     }
 
-    // Authenticated user: fetch from API
-    set({ isLoading: true, error: null });
+    // Authenticated user: hydrate cached address immediately (Stale-While-Revalidate, 0ms startup)
+    if (!get().isInitialized) {
+      try {
+        const [cachedListRaw, cachedSelRaw] = await Promise.all([
+          storage.getItem(STORAGE_KEY_CACHED_ADDRESSES),
+          storage.getItem(STORAGE_KEY_CACHED_SELECTED),
+        ]);
+        const cachedList = cachedListRaw ? (JSON.parse(cachedListRaw) as Address[]) : [];
+        const cachedSel = cachedSelRaw ? (JSON.parse(cachedSelRaw) as Address) : null;
+        if (cachedSel && cachedSel.latitude !== undefined && cachedSel.longitude !== undefined) {
+          set({
+            addresses: cachedList.length > 0 ? cachedList : [cachedSel],
+            selectedAddress: cachedSel,
+            isInitialized: true,
+          });
+        }
+      } catch {
+        // ignore corrupt cache
+      }
+    }
+
+    // Authenticated user: fetch fresh list from API in background
+    set({ isLoading: !get().selectedAddress, error: null });
     try {
       const res = await orderService.getAddresses();
       if (res.data) {
@@ -116,6 +139,14 @@ export const useAddressStore = create<AddressState>((set, get) => ({
         }
 
         set({ addresses: addrs, selectedAddress: selected, isLoading: false, isInitialized: true });
+        try {
+          await storage.setItem(STORAGE_KEY_CACHED_ADDRESSES, JSON.stringify(addrs));
+          if (selected) {
+            await storage.setItem(STORAGE_KEY_CACHED_SELECTED, JSON.stringify(selected));
+          }
+        } catch {
+          // ignore storage quota
+        }
         return addrs;
       }
       set({ isLoading: false, isInitialized: true });
@@ -130,6 +161,7 @@ export const useAddressStore = create<AddressState>((set, get) => ({
     set({ selectedAddress: address });
     try {
       await storage.setItem(STORAGE_KEY_SELECTED_ADDRESS_ID, address.id);
+      await storage.setItem(STORAGE_KEY_CACHED_SELECTED, JSON.stringify(address));
     } catch (e) {
       // ignore
     }

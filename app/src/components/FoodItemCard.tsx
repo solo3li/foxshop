@@ -26,7 +26,7 @@ interface FoodItemCardProps {
   showRestaurantLink?: boolean;
 }
 
-export const FoodItemCard: React.FC<FoodItemCardProps> = ({
+export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
   item,
   containerStyle,
   showRestaurantLink = true,
@@ -34,6 +34,7 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = ({
   const theme = useTheme();
   const router = useRouter();
   const [imageError, setImageError] = useState(false);
+  const [storeLogoError, setStoreLogoError] = useState(false);
 
   const addItem = useCartStore((state) => state.addItem);
   const removeItem = useCartStore((state) => state.removeItem);
@@ -47,6 +48,10 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = ({
   useEffect(() => {
     setImageError(false);
   }, [item.image]);
+
+  useEffect(() => {
+    setStoreLogoError(false);
+  }, [item.restaurantLogo]);
 
   const matchingCartItems = cartItems.filter((i) => i.id === item.id);
   const quantity = matchingCartItems.reduce((sum, i) => sum + i.quantity, 0);
@@ -164,7 +169,17 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = ({
               router.push(`/restaurant/${item.restaurantId}` as any);
             }}
           >
-            <Store size={11} color={theme.textSecondary} strokeWidth={1.8} />
+            {item.restaurantLogo && !storeLogoError ? (
+              <Image
+                source={{ uri: normalizeMediaUrl(item.restaurantLogo) }}
+                style={styles.storePillLogo}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                onError={() => setStoreLogoError(true)}
+              />
+            ) : (
+              <Store size={11} color={theme.textSecondary} strokeWidth={1.8} />
+            )}
             <Text style={[styles.storePillText, { color: theme.textSecondary }]} numberOfLines={1}>
               {item.restaurantName}
             </Text>
@@ -332,7 +347,7 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = ({
       </View>
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {
@@ -384,6 +399,11 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     marginBottom: 6,
     maxWidth: '100%',
+  },
+  storePillLogo: {
+    width: 16,
+    height: 16,
+    borderRadius: 4,
   },
   storePillText: {
     fontSize: 11,

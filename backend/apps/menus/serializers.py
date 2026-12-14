@@ -36,6 +36,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
     modifier_groups = ModifierGroupSerializer(many=True, read_only=True)
     restaurant_id = serializers.UUIDField(source='category.restaurant.id', read_only=True)
     restaurant_name = serializers.CharField(source='category.restaurant.name', read_only=True)
+    restaurant_logo = serializers.SerializerMethodField()
     store_type = serializers.CharField(source='category.restaurant.store_type', read_only=True)
     currency = serializers.CharField(source='category.restaurant.currency_id', read_only=True)
     category_name = serializers.CharField(source='category.name', read_only=True)
@@ -43,11 +44,24 @@ class MenuItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = MenuItem
         fields = [
-            'id', 'category', 'category_name', 'restaurant_id', 'restaurant_name',
+            'id', 'category', 'category_name', 'restaurant_id', 'restaurant_name', 'restaurant_logo',
             'store_type', 'currency', 'name', 'description', 'base_price', 'image',
             'pricing_unit', 'barcode', 'sku', 'stock_quantity', 'is_stock_tracked',
             'is_available', 'is_popular', 'modifier_groups'
         ]
+
+    def get_restaurant_logo(self, obj):
+        rest = getattr(getattr(obj, 'category', None), 'restaurant', None)
+        if not rest:
+            return None
+        img = rest.logo or rest.cover_image
+        if not img:
+            return None
+        request = self.context.get('request')
+        url = img.url
+        if request:
+            url = request.build_absolute_uri(url)
+        return build_imgproxy_url(url, request=request, width=160, height=160, quality=75)
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)

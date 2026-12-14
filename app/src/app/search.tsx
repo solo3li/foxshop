@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image as ExpoImage } from 'expo-image';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
 import {
   Search,
   Clock,
@@ -47,9 +48,11 @@ import { FoodItem } from '../types/models';
 import {
   restaurantService,
   BackendRestaurant,
+  HomeFeedResponse,
   mapBackendMenuItemToFoodItem,
   sanitizeImageUrl,
 } from '../services/restaurantService';
+import { storage } from '../services/storage';
 import { useAddressStore } from '../store/addressStore';
 import { MandatoryAddressGate } from '../components/MandatoryAddressGate';
 import { useSearchHistoryStore } from '../store/searchHistoryStore';
@@ -239,22 +242,106 @@ export default function SearchScreen() {
   const [resultTab, setResultTab] = useState<ResultTab>('ALL');
   const [sortBy, setSortBy] = useState<SortOption>('default');
 
-  // Real area-scoped discovery state (zero dummy data)
-  const [dynamicSectors, setDynamicSectors] = useState<{ code: string; shortTitle: string; searchPlaceholder?: string; iconSvg?: string }[]>([]);
-  const [areaStores, setAreaStores] = useState<BackendRestaurant[]>([]);
-  const [areaProducts, setAreaProducts] = useState<FoodItem[]>([]);
-  const [loadingAreaData, setLoadingAreaData] = useState(false);
-  const [areaError, setAreaError] = useState<string | null>(null);
+  // Hydrate persisted Home cache fallback for deep-link / hard-refresh opens (0ms)
+  const [persistedFeed, setPersistedFeed] = useState<HomeFeedResponse | undefined>(undefined);
 
   const inputRef = useRef<TextInput>(null);
   const hasExecutedSearchRef = useRef(false);
   const activeRequestIdRef = useRef(0);
-  const areaRequestIdRef = useRef(0);
   const pendingUrlQueryRef = useRef<string | null>(initialQuery.trim() || null);
   const lastSyncedUrlRef = useRef<{ q: string; sector: SectorKey }>({
     q: initialQuery.trim(),
     sector: initialSector,
   });
+
+  const hasCoords =
+    selectedAddress !== null &&
+    selectedAddress.latitude !== undefined &&
+    selectedAddress.longitude !== undefined;
+
+  const geoGrid = hasCoords
+    ? `${Number(selectedAddress!.latitude).toFixed(2)}:${Number(selectedAddress!.longitude).toFixed(2)}`
+    : 'nogeo';
+
+  useEffect(() => {
+    if (!hasCoords) return;
+    let active = true;
+    storage
+      .getItem(`foxshop_home_feed_v1:${geoGrid}`)
+      .then((raw) => {
+        if (!active || !raw) return;
+        const parsed = JSON.parse(raw) as HomeFeedResponse;
+        if (parsed && Array.isArray(parsed.stores)) {
+          setPersistedFeed(parsed);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [hasCoords, geoGrid]);
+
+  // Share the EXACT same React Query cache populated by Home (0ms open, 0 network requests!)
+  const {
+    data: homeFeed,
+    isLoading: feedLoading,
+    error: feedErrorObj,
+    refetch: refetchHomeFeed,
+  } = useQuery<HomeFeedResponse>({
+    queryKey: ['customer-home-feed', geoGrid],
+    enabled: hasCoords,
+    staleTime: 2 * 60_000,
+    gcTime: 30 * 60_000,
+    placeholderData: persistedFeed,
+    queryFn: async () => {
+      const res = await restaurantService.getHomeFeed({
+        lat: selectedAddress!.latitude,
+        lng: selectedAddress!.longitude,
+      });
+      if (!res.data) {
+        throw new Error(res.error || 'تعذر تحميل متاجر المنطقة.');
+      }
+      storage
+        .setItem(`foxshop_home_feed_v1:${geoGrid}`, JSON.stringify(res.data))
+        .catch(() => {});
+      return res.data;
+    },
+  });
+
+  const activeHomeFeed = homeFeed || persistedFeed;
+  const loadingAreaData = !activeHomeFeed && feedLoading;
+  const areaError = !activeHomeFeed && feedErrorObj ? (feedErrorObj as Error).message : null;
+
+  const dynamicSectors = useMemo(
+    () =>
+      (activeHomeFeed?.sectors || []).map((s) => ({
+        code: s.code,
+        shortTitle: s.short_title || s.name,
+        searchPlaceholder: s.search_placeholder,
+        iconSvg: s.icon_svg,
+      })),
+    [activeHomeFeed?.sectors]
+  );
+
+  // Instant 0ms in-memory sector filtering for Zero State + local autocomplete
+  const areaStores = useMemo<BackendRestaurant[]>(() => {
+    const all = activeHomeFeed?.stores || [];
+    if (selectedSector === 'ALL') return all;
+    return all.filter((s) => (s.store_type || 'RESTAURANT') === selectedSector);
+  }, [activeHomeFeed?.stores, selectedSector]);
+
+  const areaProducts = useMemo<FoodItem[]>(() => {
+    const raw = activeHomeFeed?.quick_products || [];
+    const mapped = raw
+      .filter((p) => p.id && p.restaurant_id && p.is_available !== false)
+      .map((p) => mapBackendMenuItemToFoodItem(p, p.restaurant_id, p.restaurant_name));
+    if (selectedSector === 'ALL') return mapped;
+    return mapped.filter((p) => (p.storeType || 'RESTAURANT') === selectedSector);
+  }, [activeHomeFeed?.quick_products, selectedSector]);
+
+  const fetchAreaDiscovery = useCallback(() => {
+    refetchHomeFeed();
+  }, [refetchHomeFeed]);
 
   const matchedDynamicSector = dynamicSectors.find((s) => s.code === selectedSector);
   const baseSectorDef = SECTORS[selectedSector] || SECTORS.ALL;
@@ -273,28 +360,13 @@ export default function SearchScreen() {
     }
   }, [addressInitialized, fetchAddresses]);
 
-  // Focus input automatically (if no initial query) and load history & dynamic sectors on mount
+  // Focus input smoothly after mount and load search history
   useEffect(() => {
     loadHistory();
-    restaurantService
-      .getSectors()
-      .then((res) => {
-        if (res.data?.sectors) {
-          setDynamicSectors(
-            res.data.sectors.map((s) => ({
-              code: s.code,
-              shortTitle: s.short_title || s.name,
-              searchPlaceholder: s.search_placeholder,
-              iconSvg: s.icon_svg,
-            }))
-          );
-        }
-      })
-      .catch(() => {});
     if (!initialQuery.trim()) {
       const timer = setTimeout(() => {
         inputRef.current?.focus();
-      }, 150);
+      }, 180);
       return () => clearTimeout(timer);
     }
   }, [loadHistory, initialQuery]);
@@ -429,58 +501,6 @@ export default function SearchScreen() {
     },
     [history, areaStores, areaProducts]
   );
-
-  // Fetch real deliverable stores & products for the active delivery area
-  const fetchAreaDiscovery = useCallback(async () => {
-    if (selectedAddress?.latitude === undefined || selectedAddress?.longitude === undefined) {
-      setAreaStores([]);
-      setAreaProducts([]);
-      return;
-    }
-
-    const reqId = ++areaRequestIdRef.current;
-    setLoadingAreaData(true);
-    setAreaError(null);
-
-    try {
-      const storeTypeParam = selectedSector !== 'ALL' ? selectedSector : undefined;
-      const res = await restaurantService.searchUniversal('', {
-        store_type: storeTypeParam,
-        lat: selectedAddress.latitude,
-        lng: selectedAddress.longitude,
-      });
-
-      if (reqId !== areaRequestIdRef.current) return;
-
-      if (res.data) {
-        const stores = res.data.stores || [];
-        const rawProducts = res.data.products || res.data.items || [];
-        const products = rawProducts.map((p) =>
-          mapBackendMenuItemToFoodItem(p, p.restaurant_id)
-        );
-        setAreaStores(stores);
-        setAreaProducts(products);
-        setAreaError(null);
-      } else {
-        setAreaStores([]);
-        setAreaProducts([]);
-        setAreaError(res.error || 'تعذر تحميل متاجر المنطقة.');
-      }
-    } catch (err: any) {
-      if (reqId !== areaRequestIdRef.current) return;
-      setAreaStores([]);
-      setAreaProducts([]);
-      setAreaError(err?.message || 'تعذر الاتصال بالخادم.');
-    } finally {
-      if (reqId === areaRequestIdRef.current) {
-        setLoadingAreaData(false);
-      }
-    }
-  }, [selectedAddress, selectedSector]);
-
-  useEffect(() => {
-    fetchAreaDiscovery();
-  }, [fetchAreaDiscovery]);
 
   // Handle typing: resets full results so suggestions appear
   const handleQueryChange = (text: string) => {
@@ -806,10 +826,7 @@ export default function SearchScreen() {
     const deliveryFeeNum = roundDeliveryFee(restaurant.delivery_fee);
 
     return (
-      <Animated.View
-        key={restaurant.id || idx}
-        entering={FadeInUp.delay(Math.min(idx, 8) * 30)}
-      >
+      <View key={restaurant.id || idx}>
         <TouchableOpacity
           style={[
             styles.restaurantCard,
@@ -919,7 +936,7 @@ export default function SearchScreen() {
             </View>
           </View>
         </TouchableOpacity>
-      </Animated.View>
+      </View>
     );
   };
 
@@ -1415,16 +1432,12 @@ export default function SearchScreen() {
 
                   <View style={styles.productsList}>
                     {matchingProducts.map((product, idx) => (
-                      <Animated.View
+                      <FoodItemCard
                         key={product.id || idx}
-                        entering={FadeInUp.delay(Math.min(idx, 8) * 30)}
-                      >
-                        <FoodItemCard
-                          item={product}
-                          containerStyle={styles.productCardNoMargin}
-                          showRestaurantLink={true}
-                        />
-                      </Animated.View>
+                        item={product}
+                        containerStyle={styles.productCardNoMargin}
+                        showRestaurantLink={true}
+                      />
                     ))}
                   </View>
                 </View>
@@ -1476,7 +1489,7 @@ export default function SearchScreen() {
 
           {/* ── 3. ZERO STATE: RECENT SEARCHES HISTORY ── */}
           {isZeroState && history.length > 0 && (
-            <Animated.View entering={FadeInUp.delay(40)} style={styles.section}>
+            <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <View style={styles.sectionTitleRow}>
                   <Clock size={16} color={theme.textSecondary} strokeWidth={1.9} />
@@ -1525,10 +1538,10 @@ export default function SearchScreen() {
                   </View>
                 ))}
               </View>
-            </Animated.View>
+            </View>
           )}
 
-          {/* ── 4. REAL AREA-SCOPED STORES & PRODUCTS (Zero State, Zero Dummy Data) ── */}
+          {/* ── 4. LIGHTWEIGHT TALABAT-STYLE ZERO STATE (0ms from Home Cache) ── */}
           {isZeroState && (
             <View>
               {history.length > 0 && (
@@ -1601,53 +1614,92 @@ export default function SearchScreen() {
               )}
 
               {!loadingAreaData && !areaError && areaStores.length > 0 && (
-                <Animated.View entering={FadeInUp.delay(60)} style={styles.resultsSection}>
+                <View style={styles.resultsSection}>
                   <View style={styles.sectionHeader}>
-                    <View style={styles.sectionTitleRow}>
-                      <Store size={17} color={theme.primary} strokeWidth={1.9} />
-                      <Text style={[styles.sectionTitle, { color: theme.text }]}>
-                        متاجر تخدم {activeAreaLabel} ({areaStores.length})
-                      </Text>
-                    </View>
+                    <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                      متاجر قريبة منك
+                    </Text>
+                    <Text style={[styles.sectionCountText, { color: theme.textMuted }]}>
+                      {areaStores.length} متجر
+                    </Text>
                   </View>
 
-                  <View style={styles.resultsList}>
-                    {areaStores.map((restaurant, idx) =>
-                      renderStoreRow(restaurant, idx, areaStores.length)
-                    )}
-                  </View>
-                </Animated.View>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.quickStoresStrip}
+                  >
+                    {areaStores.slice(0, 6).map((restaurant) => {
+                      const img =
+                        sanitizeImageUrl(restaurant.logo) ||
+                        sanitizeImageUrl(restaurant.cover_image) ||
+                        getStoreFallbackImage(restaurant.store_type);
+                      return (
+                        <TouchableOpacity
+                          key={restaurant.id}
+                          style={[
+                            styles.quickStoreCard,
+                            {
+                              backgroundColor: theme.card,
+                              borderColor: theme.borderSubtle,
+                            },
+                          ]}
+                          activeOpacity={0.8}
+                          onPress={() => router.push(`/restaurant/${restaurant.id}` as any)}
+                        >
+                          <ExpoImage
+                            source={{ uri: img }}
+                            style={[
+                              styles.quickStoreImg,
+                              { backgroundColor: theme.surfaceSecondary },
+                            ]}
+                            contentFit="cover"
+                            cachePolicy="memory-disk"
+                            transition={100}
+                          />
+                          <Text
+                            style={[styles.quickStoreName, { color: theme.text }]}
+                            numberOfLines={1}
+                          >
+                            {restaurant.name}
+                          </Text>
+                          <View style={styles.quickStoreMeta}>
+                            <Star size={11} color="#F59E0B" fill="#F59E0B" />
+                            <Text style={[styles.quickStoreMetaText, { color: theme.textSecondary }]}>
+                              {Number(restaurant.rating || 4.8).toFixed(1)}
+                            </Text>
+                            <Text style={[styles.quickStoreMetaText, { color: theme.textMuted }]}>
+                              · {restaurant.estimated_prep_time_minutes || 25} د
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
               )}
 
               {!loadingAreaData && !areaError && areaProducts.length > 0 && (
-                <Animated.View
-                  entering={FadeInUp.delay(100)}
-                  style={[styles.resultsSection, { marginTop: areaStores.length > 0 ? 12 : 0 }]}
+                <View
+                  style={[styles.resultsSection, { marginTop: areaStores.length > 0 ? 18 : 0 }]}
                 >
                   <View style={styles.sectionHeader}>
-                    <View style={styles.sectionTitleRow}>
-                      <ShoppingBag size={17} color={theme.primary} strokeWidth={1.9} />
-                      <Text style={[styles.sectionTitle, { color: theme.text }]}>
-                        أصناف متوفرة في منطقتك ({areaProducts.length})
-                      </Text>
-                    </View>
+                    <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                      منتجات مقترحة لك
+                    </Text>
                   </View>
 
                   <View style={styles.productsList}>
-                    {areaProducts.slice(0, 12).map((product, idx) => (
-                      <Animated.View
+                    {areaProducts.slice(0, 4).map((product, idx) => (
+                      <FoodItemCard
                         key={product.id || idx}
-                        entering={FadeInUp.delay(Math.min(idx, 6) * 25)}
-                      >
-                        <FoodItemCard
-                          item={product}
-                          containerStyle={styles.productCardNoMargin}
-                          showRestaurantLink={true}
-                        />
-                      </Animated.View>
+                        item={product}
+                        containerStyle={styles.productCardNoMargin}
+                        showRestaurantLink={true}
+                      />
                     ))}
                   </View>
-                </Animated.View>
+                </View>
               )}
             </View>
           )}
@@ -2277,5 +2329,39 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
     fontFamily: 'Tajawal_700Bold',
+  },
+  sectionCountText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_500Medium',
+  },
+  quickStoresStrip: {
+    gap: 10,
+    paddingVertical: 2,
+  },
+  quickStoreCard: {
+    width: 132,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 8,
+    gap: 6,
+  },
+  quickStoreImg: {
+    width: '100%',
+    height: 76,
+    borderRadius: 8,
+  },
+  quickStoreName: {
+    fontSize: 13,
+    fontFamily: 'Tajawal_700Bold',
+    textAlign: 'right',
+  },
+  quickStoreMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  quickStoreMetaText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_500Medium',
   },
 });

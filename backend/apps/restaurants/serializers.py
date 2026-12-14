@@ -174,6 +174,7 @@ class SearchProductSerializer(serializers.ModelSerializer):
     store_type = serializers.CharField(source='category.restaurant.store_type', read_only=True)
     category_id = serializers.UUIDField(source='category.id', read_only=True)
     category_name = serializers.CharField(source='category.name', read_only=True)
+    restaurant_logo = serializers.SerializerMethodField()
     has_required_modifiers = serializers.SerializerMethodField()
 
     class Meta:
@@ -182,9 +183,22 @@ class SearchProductSerializer(serializers.ModelSerializer):
             'id', 'name', 'description', 'base_price', 'price',
             'image', 'pricing_unit', 'barcode', 'sku',
             'stock_quantity', 'is_stock_tracked', 'is_available', 'is_popular',
-            'restaurant_id', 'restaurant_name', 'store_type',
+            'restaurant_id', 'restaurant_name', 'restaurant_logo', 'store_type',
             'category_id', 'category_name', 'has_required_modifiers'
         ]
+
+    def get_restaurant_logo(self, obj):
+        rest = getattr(getattr(obj, 'category', None), 'restaurant', None)
+        if not rest:
+            return None
+        img = rest.logo or rest.cover_image
+        if not img:
+            return None
+        request = self.context.get('request')
+        url = img.url
+        if request:
+            url = request.build_absolute_uri(url)
+        return build_imgproxy_url(url, request=request, width=160, height=160, quality=75)
 
     def get_has_required_modifiers(self, obj):
         return any(g.is_required or g.min_selections > 0 for g in obj.modifier_groups.all())

@@ -9,6 +9,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Image as ExpoImage } from 'expo-image';
 import { OrdersListSkeleton } from '../../components/Skeleton';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { orderService, OrderResponse, isOrderActive } from '../../services/orderService';
@@ -17,12 +18,14 @@ import { centrifugo } from '../../services/centrifugo';
 import { useCartStore } from '../../store/cartStore';
 import { useTheme } from '../../hooks/use-theme';
 import { CURRENCY, formatCurrency } from '../../constants/config';
+import { normalizeMediaUrl } from '../../utils/media';
 import {
   LogIn,
   RotateCcw,
   Navigation,
   UtensilsCrossed,
   ShoppingBag,
+  Store,
 } from 'lucide-react-native';
 
 type OrderFilterType = 'ALL' | 'ACTIVE' | 'HISTORY';
@@ -251,13 +254,36 @@ export default function OrdersScreen() {
                   active && { backgroundColor: theme.isDark ? theme.surfaceSecondary : '#FFFFFF' },
                 ]}
               >
-                {/* Top Row: Restaurant Name & Status Badge */}
+                {/* Top Row: Restaurant Logo, Name & Status Badge */}
                 <View style={styles.cardHeaderRow}>
-                  <View style={styles.restaurantMeta}>
-                    <Text style={[styles.restaurantName, { color: theme.text }]} numberOfLines={1}>
-                      {order.restaurant_name || 'مطعم هاتلي'}
-                    </Text>
-                    <Text style={[styles.orderNumber, { color: theme.textSecondary }]}>#{order.order_number}</Text>
+                  <View style={styles.restaurantHeaderSide}>
+                    <View
+                      style={[
+                        styles.restaurantLogoWrap,
+                        {
+                          backgroundColor: theme.surfaceSecondary,
+                          borderColor: theme.borderSubtle,
+                        },
+                      ]}
+                    >
+                      {order.restaurant_logo ? (
+                        <ExpoImage
+                          source={{ uri: normalizeMediaUrl(order.restaurant_logo) }}
+                          style={styles.restaurantLogoImg}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={120}
+                        />
+                      ) : (
+                        <Store size={18} color={theme.textSecondary} />
+                      )}
+                    </View>
+                    <View style={styles.restaurantMeta}>
+                      <Text style={[styles.restaurantName, { color: theme.text }]} numberOfLines={1}>
+                        {order.restaurant_name || 'مطعم هاتلي'}
+                      </Text>
+                      <Text style={[styles.orderNumber, { color: theme.textSecondary }]}>#{order.order_number}</Text>
+                    </View>
                   </View>
 
                   <View
@@ -497,12 +523,31 @@ const styles = StyleSheet.create({
   cardHeaderRow: {
     flexDirection: 'row-reverse',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    gap: 10,
+  },
+  restaurantHeaderSide: {
+    flex: 1,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 10,
+  },
+  restaurantLogoWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restaurantLogoImg: {
+    width: '100%',
+    height: '100%',
   },
   restaurantMeta: {
     flex: 1,
     alignItems: 'flex-end',
-    marginRight: 10,
   },
   restaurantName: {
     fontSize: 15,

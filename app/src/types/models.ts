@@ -41,6 +41,7 @@ export type FoodItem = {
   image: string;
   restaurantId?: string;
   restaurantName?: string;
+  restaurantLogo?: string | null;
   storeType?: StoreType | string;
   currency?: string;
   category_name?: string;

@@ -11,6 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowRight,
@@ -31,6 +32,7 @@ import { useCartStore, SelectedModifier } from '../../store/cartStore';
 import { useFavoriteStore } from '../../store/favoriteStore';
 import { formatCurrency } from '../../constants/config';
 import { PRICING_UNIT_LABELS } from '../../constants/sectors';
+import { normalizeMediaUrl } from '../../utils/media';
 
 export default function ItemDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -42,6 +44,7 @@ export default function ItemDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [imageError, setImageError] = useState(false);
+  const [storeLogoError, setStoreLogoError] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [selectedByGroup, setSelectedByGroup] = useState<Record<string, string[]>>({});
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -59,6 +62,7 @@ export default function ItemDetailScreen() {
     setLoading(true);
     setError(null);
     setImageError(false);
+    setStoreLogoError(false);
     try {
       const res = await restaurantService.getMenuItemDetail(String(id));
       if (res.data) {
@@ -330,8 +334,27 @@ export default function ItemDetailScreen() {
               activeOpacity={0.75}
             >
               <View style={styles.storeBarRight}>
-                <View style={[styles.storeIconWrap, { backgroundColor: theme.card }]}>
-                  <Store size={15} color={theme.primary} />
+                <View
+                  style={[
+                    styles.storeIconWrap,
+                    {
+                      backgroundColor: theme.card,
+                      borderColor: theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  {item.restaurantLogo && !storeLogoError ? (
+                    <ExpoImage
+                      source={{ uri: normalizeMediaUrl(item.restaurantLogo) }}
+                      style={styles.storeLogoImage}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                      transition={120}
+                      onError={() => setStoreLogoError(true)}
+                    />
+                  ) : (
+                    <Store size={16} color={theme.textSecondary} />
+                  )}
                 </View>
                 <View style={styles.storeTextWrap}>
                   <Text style={[styles.storeNameText, { color: theme.text }]} numberOfLines={1}>
@@ -709,11 +732,17 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   storeIconWrap: {
-    width: 34,
-    height: 34,
+    width: 38,
+    height: 38,
     borderRadius: 10,
+    borderWidth: 1,
+    overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  storeLogoImage: {
+    width: '100%',
+    height: '100%',
   },
   storeTextWrap: {
     flex: 1,

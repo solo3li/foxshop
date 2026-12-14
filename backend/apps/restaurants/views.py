@@ -288,9 +288,60 @@ class CustomerSearchView(APIView):
         response['X-Cache-TTL'] = '120'
         return response
 
+def _get_catalog_cache_version() -> int:
+    version = cache.get('foxshop:search:version')
+    if version is None:
+        version = 1
+        cache.set('foxshop:search:version', 1, None)
+    return int(version)
+
+
+def _request_origin_sig(request) -> str:
+    req_proto = 'https' if _is_https_request(request) else 'http'
+    try:
+        req_host = request.get_host()
+    except Exception:
+        req_host = 'default'
+    return f'{req_proto}:{req_host}'
+
+
 class CustomerRestaurantListView(generics.ListAPIView):
     serializer_class = RestaurantListSerializer
     permission_classes = [permissions.AllowAny]
+
+    def list(self, request, *args, **kwargs):
+        version = _get_catalog_cache_version()
+        origin = _request_origin_sig(request)
+        store_type = (request.query_params.get('store_type') or 'ALL').strip().upper()
+        q = normalize_arabic(request.query_params.get('q') or '')
+        q_hash = hashlib.md5(q.encode('utf-8')).hexdigest()[:10] if q else 'all'
+
+        lat_p = request.query_params.get('lat') or request.query_params.get('latitude')
+        lng_p = request.query_params.get('lng') or request.query_params.get('longitude')
+        grid = 'nogeo'
+        if lat_p is not None and lng_p is not None:
+            try:
+                grid = f'{float(lat_p):.2f}:{float(lng_p):.2f}'
+            except (ValueError, TypeError):
+                grid = 'nogeo'
+
+        cache_key = f'foxshop:restaurants:v{version}:{origin}:{store_type}:{grid}:{q_hash}'
+        cached_data = cache.get(cache_key)
+        if cached_data is not None:
+            resp = Response(cached_data, status=status.HTTP_200_OK)
+            resp['X-Cache'] = 'HIT'
+            resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
+            return resp
+
+        queryset = self.filter_queryset(self.get_queryset())
+        serializer = self.get_serializer(queryset, many=True)
+        data = serializer.data
+        cache.set(cache_key, data, 120)
+
+        resp = Response(data, status=status.HTTP_200_OK)
+        resp['X-Cache'] = 'MISS'
+        resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
+        return resp
 
     def get_queryset(self):
         qs = Restaurant.objects.filter(is_active=True).prefetch_related('delivery_zones')
@@ -299,11 +350,11 @@ class CustomerRestaurantListView(generics.ListAPIView):
             qs = qs.filter(Q(name__icontains=search_query) | Q(description__icontains=search_query))
 
         store_type = self.request.query_params.get('store_type')
-        if store_type:
+        if store_type and store_type.upper() != 'ALL':
             qs = qs.filter(store_type=store_type.upper())
 
-        customer_lat = self.request.query_params.get('lat')
-        customer_lng = self.request.query_params.get('lng')
+        customer_lat = self.request.query_params.get('lat') or self.request.query_params.get('latitude')
+        customer_lng = self.request.query_params.get('lng') or self.request.query_params.get('longitude')
 
         if customer_lat and customer_lng:
             try:
@@ -461,13 +512,121 @@ class MerchantOperatingHoursView(APIView):
 
 
 class CustomerSectorListView(APIView):
-    """Public endpoint returning dynamic StoreSectors managed in Django Admin."""
+    """Public endpoint returning dynamic StoreSectors managed in Django Admin (Redis cached)."""
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        version = _get_catalog_cache_version()
+        origin = _request_origin_sig(request)
+        cache_key = f'foxshop:sectors:v{version}:{origin}'
+        cached_payload = cache.get(cache_key)
+        if cached_payload is not None:
+            resp = Response(cached_payload, status=status.HTTP_200_OK)
+            resp['X-Cache'] = 'HIT'
+            resp['Cache-Control'] = 'public, max-age=180, stale-while-revalidate=300'
+            return resp
+
         sectors = StoreSector.objects.filter(is_active=True).order_by('sort_order', 'name')
         serializer = StoreSectorSerializer(sectors, many=True, context={'request': request})
-        return Response({'sectors': serializer.data}, status=status.HTTP_200_OK)
+        payload = {'sectors': serializer.data}
+        cache.set(cache_key, payload, 300)
+
+        resp = Response(payload, status=status.HTTP_200_OK)
+        resp['X-Cache'] = 'MISS'
+        resp['Cache-Control'] = 'public, max-age=180, stale-while-revalidate=300'
+        return resp
+
+
+class CustomerHomeFeedView(APIView):
+    """
+    Unified, Redis-cached Home screen bootstrap endpoint.
+    Returns sectors, deliverable stores, and curated quick_products in ONE compact request.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        version = _get_catalog_cache_version()
+        origin = _request_origin_sig(request)
+
+        lat_p = request.query_params.get('lat') or request.query_params.get('latitude')
+        lng_p = request.query_params.get('lng') or request.query_params.get('longitude')
+        coords = None
+        grid = 'nogeo'
+        if lat_p is not None and lng_p is not None:
+            try:
+                coords = (float(lat_p), float(lng_p))
+                grid = f'{coords[0]:.2f}:{coords[1]:.2f}'
+            except (ValueError, TypeError):
+                coords = None
+
+        cache_key = f'foxshop:home:v{version}:{origin}:{grid}'
+        cached_payload = cache.get(cache_key)
+        if cached_payload is not None:
+            data = dict(cached_payload, cached=True)
+            resp = Response(data, status=status.HTTP_200_OK)
+            resp['X-Cache'] = 'HIT'
+            resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
+            return resp
+
+        sectors_qs = StoreSector.objects.filter(is_active=True).order_by('sort_order', 'name')
+        sectors_data = StoreSectorSerializer(sectors_qs, many=True, context={'request': request}).data
+
+        stores_qs = Restaurant.objects.filter(is_active=True).prefetch_related('delivery_zones')
+        if coords:
+            lat, lng = coords
+            deliverable_stores = []
+            for rest in stores_qs:
+                in_range, dist = rest.is_within_delivery_range(lat, lng)
+                if in_range:
+                    rest.computed_distance = round(dist, 2)
+                    deliverable_stores.append(rest)
+            deliverable_stores.sort(key=lambda x: getattr(x, 'computed_distance', 999))
+        else:
+            deliverable_stores = list(stores_qs[:30])
+
+        stores_data = RestaurantListSerializer(
+            deliverable_stores, many=True, context={'request': request}
+        ).data
+
+        # Pick up to 3 popular/available products per sector (max 24 total) for 0ms client-side filtering
+        deliverable_ids = [s.id for s in deliverable_stores]
+        quick_items = []
+        if deliverable_ids:
+            items_qs = (
+                MenuItem.objects.filter(
+                    is_available=True,
+                    category__restaurant_id__in=deliverable_ids,
+                )
+                .select_related('category', 'category__restaurant')
+                .prefetch_related('modifier_groups')
+                .order_by('-is_popular', '-created_at')[:80]
+            )
+            per_sector_counts: dict[str, int] = {}
+            for item in items_qs:
+                st = (item.category.restaurant.store_type or 'RESTAURANT').upper()
+                cnt = per_sector_counts.get(st, 0)
+                if cnt < 3:
+                    quick_items.append(item)
+                    per_sector_counts[st] = cnt + 1
+                if len(quick_items) >= 24:
+                    break
+
+        quick_products_data = SearchProductSerializer(
+            quick_items, many=True, context={'request': request}
+        ).data
+
+        payload = {
+            'sectors': sectors_data,
+            'stores': stores_data,
+            'quick_products': quick_products_data,
+            'cached': False,
+        }
+        cache.set(cache_key, dict(payload, cached=True), 120)
+
+        resp = Response(payload, status=status.HTTP_200_OK)
+        resp['X-Cache'] = 'MISS'
+        resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
+        return resp
 
 
 class CustomerZoneDetectView(APIView):

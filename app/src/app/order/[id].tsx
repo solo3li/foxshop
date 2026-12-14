@@ -12,12 +12,14 @@ import {
   TextInput,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { OrderDetailsSkeleton } from '../../components/Skeleton';
 import { orderService, OrderResponse } from '../../services/orderService';
 import { centrifugo } from '../../services/centrifugo';
 import { useTheme } from '../../hooks/use-theme';
 import { formatCurrency, CURRENCY } from '../../constants/config';
+import { normalizeMediaUrl } from '../../utils/media';
 import {
   PhoneCallSvg,
   WhatsAppSvg,
@@ -43,6 +45,7 @@ export default function OrderTrackingScreen() {
   const [returnOtp, setReturnOtp] = useState('');
   const [returnSubmitting, setReturnSubmitting] = useState(false);
   const [returnError, setReturnError] = useState<string | null>(null);
+  const [storeLogoError, setStoreLogoError] = useState(false);
 
   // 1. Fetch Order Details
   const fetchOrder = useCallback(async () => {
@@ -612,8 +615,28 @@ export default function OrderTrackingScreen() {
           {/* Restaurant Contact Section */}
           <View style={[styles.contactCard, { backgroundColor: theme.card }]}>
             <View style={styles.contactHeader}>
-              <View style={[styles.contactAvatarCircle, { backgroundColor: theme.primaryLight }]}>
-                <Store size={20} color={theme.primary} />
+              <View
+                style={[
+                  styles.contactAvatarCircle,
+                  styles.restaurantLogoCircle,
+                  {
+                    backgroundColor: theme.surfaceSecondary,
+                    borderColor: theme.borderSubtle,
+                  },
+                ]}
+              >
+                {order.restaurant_logo && !storeLogoError ? (
+                  <ExpoImage
+                    source={{ uri: normalizeMediaUrl(order.restaurant_logo) }}
+                    style={styles.restaurantLogoImg}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    transition={120}
+                    onError={() => setStoreLogoError(true)}
+                  />
+                ) : (
+                  <Store size={20} color={theme.textSecondary} />
+                )}
               </View>
               <View style={styles.contactInfoCol}>
                 <Text style={[styles.contactRole, { color: theme.textSecondary }]}>المطعم المُعد للطلب</Text>
@@ -964,6 +987,15 @@ const styles = StyleSheet.create({
     borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  restaurantLogoCircle: {
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  restaurantLogoImg: {
+    width: '100%',
+    height: '100%',
   },
   contactInfoCol: {
     flex: 1,

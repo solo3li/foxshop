@@ -1,12 +1,29 @@
-import React, { useRef, useState, useMemo } from 'react'; 
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Animated, ActivityIndicator, Platform } from 'react-native';
+import React, { useRef, useState, useMemo, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Animated,
+  Platform,
+  RefreshControl,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useQuery } from '@tanstack/react-query';
 import { notificationService } from '../../services/notificationService';
 import { CategoryItem } from '../../components/CategoryItem';
 import { HomeSkeleton } from '../../components/Skeleton';
 import { RestaurantCard } from '../../components/RestaurantCard';
 import { FoodItemCard } from '../../components/FoodItemCard';
-import { restaurantService, mapBackendRestaurantToModel, mapBackendMenuItemToFoodItem, BackendStoreSector } from '../../services/restaurantService';
+import {
+  restaurantService,
+  mapBackendRestaurantToModel,
+  mapBackendMenuItemToFoodItem,
+  BackendStoreSector,
+  HomeFeedResponse,
+} from '../../services/restaurantService';
+import { storage } from '../../services/storage';
 import { useRouter } from 'expo-router';
 import { ChevronLeft, ChevronDown, MapPin, Search, RotateCcw } from 'lucide-react-native';
 import { useTheme } from '../../hooks/use-theme';
@@ -17,6 +34,10 @@ import { useAddressStore } from '../../store/addressStore';
 import { MandatoryAddressGate } from '../../components/MandatoryAddressGate';
 import { orderService, OrderResponse } from '../../services/orderService';
 import { NotificationBellSvg } from '../../components/DiscoveryIcons';
+
+const HOME_CACHE_PREFIX = 'foxshop_home_feed_v1:';
+const memoryHomeCache: Record<string, HomeFeedResponse> = {};
+const INITIAL_VISIBLE_STORES = 10;
 
 const CATEGORY_TO_SECTOR: Record<string, SectorKey> = {
   all_1: 'RESTAURANT',
@@ -41,15 +62,99 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const [selectedSector, setSelectedSector] = useState<string>('ALL');
-  const [dynamicSectors, setDynamicSectors] = useState<BackendStoreSector[]>([]);
-  const [sectorsLoading, setSectorsLoading] = useState(true);
-  const [restaurantList, setRestaurantList] = useState<Restaurant[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [visibleStoreCount, setVisibleStoreCount] = useState<number>(INITIAL_VISIBLE_STORES);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [activeOrder, setActiveOrder] = useState<OrderResponse | null>(null);
-  const [quickProducts, setQuickProducts] = useState<FoodItem[]>([]);
+  const [persistedFeed, setPersistedFeed] = useState<HomeFeedResponse | undefined>(undefined);
 
-  const currentSectorDef = (SECTORS[selectedSector as SectorKey] || SECTORS.ALL);
+  const currentSectorDef = SECTORS[selectedSector as SectorKey] || SECTORS.ALL;
+
+  const { isAuthenticated } = useAuthStore();
+  const { selectedAddress, fetchAddresses, isInitialized: addressInitialized } = useAddressStore();
+
+  const hasCoords =
+    addressInitialized &&
+    selectedAddress !== null &&
+    selectedAddress.latitude !== undefined &&
+    selectedAddress.longitude !== undefined;
+
+  const geoGrid = hasCoords
+    ? `${Number(selectedAddress!.latitude).toFixed(2)}:${Number(selectedAddress!.longitude).toFixed(2)}`
+    : 'nogeo';
+
+  // Reset progressive list count when switching sector
+  useEffect(() => {
+    setVisibleStoreCount(INITIAL_VISIBLE_STORES);
+  }, [selectedSector, geoGrid]);
+
+  // Hydrate persisted Home snapshot immediately from local storage (0ms Stale-While-Revalidate)
+  useEffect(() => {
+    if (!hasCoords) return;
+    if (memoryHomeCache[geoGrid]) {
+      setPersistedFeed(memoryHomeCache[geoGrid]);
+      return;
+    }
+    let active = true;
+    storage
+      .getItem(`${HOME_CACHE_PREFIX}${geoGrid}`)
+      .then((raw) => {
+        if (!active || !raw) return;
+        const parsed = JSON.parse(raw) as HomeFeedResponse;
+        if (parsed && Array.isArray(parsed.stores)) {
+          memoryHomeCache[geoGrid] = parsed;
+          setPersistedFeed(parsed);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [hasCoords, geoGrid]);
+
+  // Unified React Query Home Feed (1 Redis-cached request instead of 3 waterfall requests)
+  const {
+    data: homeFeed,
+    isLoading: feedLoading,
+    isRefetching,
+    refetch: refetchHomeFeed,
+  } = useQuery<HomeFeedResponse>({
+    queryKey: ['customer-home-feed', geoGrid],
+    enabled: hasCoords,
+    staleTime: 2 * 60_000,
+    gcTime: 30 * 60_000,
+    placeholderData: persistedFeed || memoryHomeCache[geoGrid],
+    queryFn: async () => {
+      const res = await restaurantService.getHomeFeed({
+        lat: selectedAddress!.latitude,
+        lng: selectedAddress!.longitude,
+      });
+      if (!res.data) {
+        throw new Error(res.error || 'تعذر تحميل الصفحة الرئيسية');
+      }
+      memoryHomeCache[geoGrid] = res.data;
+      storage
+        .setItem(`${HOME_CACHE_PREFIX}${geoGrid}`, JSON.stringify(res.data))
+        .catch(() => {});
+      return res.data;
+    },
+  });
+
+  const activeFeed = homeFeed || persistedFeed || memoryHomeCache[geoGrid];
+  const dynamicSectors: BackendStoreSector[] = activeFeed?.sectors || [];
+  const sectorsLoading = !activeFeed && feedLoading;
+  const isLoading = !activeFeed && feedLoading;
+
+  const restaurantList: Restaurant[] = useMemo(() => {
+    if (!activeFeed?.stores) return [];
+    return activeFeed.stores.map(mapBackendRestaurantToModel);
+  }, [activeFeed?.stores]);
+
+  const allQuickProducts: FoodItem[] = useMemo(() => {
+    if (!activeFeed?.quick_products) return [];
+    return activeFeed.quick_products
+      .filter((p) => p.id && p.restaurant_id && p.is_available !== false)
+      .map((p) => mapBackendMenuItemToFoodItem(p, p.restaurant_id, p.restaurant_name));
+  }, [activeFeed?.quick_products]);
 
   const sectorFilterCategories = useMemo(() => {
     return dynamicSectors.map((sec) => ({
@@ -65,39 +170,23 @@ export default function HomeScreen() {
     return matched?.searchPlaceholder || currentSectorDef.searchPlaceholder;
   }, [sectorFilterCategories, selectedSector, currentSectorDef]);
 
-  const { isAuthenticated } = useAuthStore();
-  const { selectedAddress, fetchAddresses, isInitialized: addressInitialized } = useAddressStore();
-
-  React.useEffect(() => {
-    // Safely load saved address (guest local or user backend)
+  useEffect(() => {
+    // Hydrate cached address immediately & refresh in background
     fetchAddresses();
 
-    // Load dynamic sectors configured in Django Admin
-    setSectorsLoading(true);
-    restaurantService.getSectors().then((res) => {
-      if (res.data?.sectors) {
-        setDynamicSectors(res.data.sectors);
-      } else {
-        setDynamicSectors([]);
-      }
-    }).catch(() => {
-      setDynamicSectors([]);
-    }).finally(() => {
-      setSectorsLoading(false);
-    });
-
-    // Authenticated-only network requests (prevents 401s for guest browsing)
     if (isAuthenticated) {
-      // Check notifications unread count
-      notificationService.getNotifications().then((res) => {
-        if (res.data) {
-          setUnreadNotificationsCount(res.data.unread_count || 0);
-        }
-      }).catch(() => {});
+      notificationService
+        .getNotifications()
+        .then((res) => {
+          if (res.data) {
+            setUnreadNotificationsCount(res.data.unread_count || 0);
+          }
+        })
+        .catch(() => {});
 
-      const checkActiveOrder = async () => {
-        try {
-          const res = await orderService.getOrderHistory();
+      orderService
+        .getOrderHistory()
+        .then((res) => {
           if (res.data && res.data.length > 0) {
             const ongoing = res.data.find(
               (o) =>
@@ -107,98 +196,40 @@ export default function HomeScreen() {
                 o.status === 'READY_FOR_PICKUP' ||
                 o.status === 'ON_THE_WAY'
             );
-            if (ongoing) {
-              setActiveOrder(ongoing);
-            }
+            setActiveOrder(ongoing || null);
+          } else {
+            setActiveOrder(null);
           }
-        } catch {}
-      };
-      checkActiveOrder();
+        })
+        .catch(() => {});
     } else {
       setUnreadNotificationsCount(0);
       setActiveOrder(null);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, fetchAddresses]);
 
-  React.useEffect(() => {
-    let isMounted = true;
-    const fetchRestaurants = async () => {
-      if (
-        !addressInitialized ||
-        !selectedAddress ||
-        selectedAddress.latitude === undefined ||
-        selectedAddress.longitude === undefined
-      ) {
-        if (isMounted) {
-          setRestaurantList([]);
-          setQuickProducts([]);
-          setIsLoading(false);
-        }
-        return;
-      }
-
-      setIsLoading(true);
-      try {
-        const params: {
-          store_type?: string;
-          latitude?: number;
-          longitude?: number;
-          lat?: number;
-          lng?: number;
-        } = {
-          latitude: selectedAddress.latitude,
-          longitude: selectedAddress.longitude,
-          lat: selectedAddress.latitude,
-          lng: selectedAddress.longitude,
-        };
-
-        if (selectedSector !== 'ALL') {
-          params.store_type = selectedSector;
-        }
-
-        const [res, searchRes] = await Promise.all([
-          restaurantService.getRestaurants(params),
-          restaurantService.searchUniversal('', {
-            store_type: selectedSector === 'ALL' ? undefined : selectedSector,
-            lat: params.lat,
-            lng: params.lng,
-          }),
-        ]);
-        if (isMounted && res.data) {
-          const mapped: Restaurant[] = res.data.map(mapBackendRestaurantToModel);
-          setRestaurantList(mapped);
-        }
-        if (isMounted && searchRes.data) {
-          const rawProducts = searchRes.data.products || searchRes.data.items || [];
-          const mappedQuick: FoodItem[] = rawProducts
-            .filter((p) => p.id && p.restaurant_id && p.is_available !== false)
-            .slice(0, 3)
-            .map((p) => mapBackendMenuItemToFoodItem(p, p.restaurant_id, p.restaurant_name));
-          setQuickProducts(mappedQuick);
-        }
-      } catch {
-        // Backend unavailable — list stays empty, user sees empty state
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    };
-    fetchRestaurants();
-    return () => {
-      isMounted = false;
-    };
-  }, [selectedSector, addressInitialized, selectedAddress?.latitude, selectedAddress?.longitude]);
-
-  // Filtered restaurants computation
+  // 0ms instant in-memory filtering when user taps any sector circle!
   const filteredRestaurants = useMemo(() => {
-    let list = [...restaurantList];
-
-    // Filter by store_type (client-side safety check alongside backend query)
-    if (selectedSector !== 'ALL') {
-      list = list.filter((r) => (r.store_type || 'RESTAURANT') === selectedSector);
-    }
-
-    return list;
+    if (selectedSector === 'ALL') return restaurantList;
+    return restaurantList.filter((r) => (r.store_type || 'RESTAURANT') === selectedSector);
   }, [restaurantList, selectedSector]);
+
+  const quickProducts = useMemo(() => {
+    if (selectedSector === 'ALL') return allQuickProducts.slice(0, 4);
+    const matching = allQuickProducts.filter(
+      (p) => (p.storeType || 'RESTAURANT') === selectedSector
+    );
+    return matching.slice(0, 4);
+  }, [allQuickProducts, selectedSector]);
+
+  const visibleStores = useMemo(
+    () => filteredRestaurants.slice(0, visibleStoreCount),
+    [filteredRestaurants, visibleStoreCount]
+  );
+
+  const handleRefresh = useCallback(() => {
+    refetchHomeFeed();
+  }, [refetchHomeFeed]);
 
   const hasActiveFilters = selectedSector !== 'ALL';
 
@@ -235,9 +266,17 @@ export default function HomeScreen() {
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: Platform.OS === 'web' ? (theme.isDark ? theme.background : '#F3F4F6') : theme.background }}>
       <View style={[styles.container, { backgroundColor: theme.background }]}>
 
-      <Animated.ScrollView 
+      <Animated.ScrollView
         showsVerticalScrollIndicator={false}
         stickyHeaderIndices={[1]} // Make SearchBar sticky!
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefetching}
+            onRefresh={handleRefresh}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+          />
+        }
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { y: scrollY } } }],
           { useNativeDriver: false } // useNativeDriver: false is safer for web sticky headers
@@ -392,9 +431,26 @@ export default function HomeScreen() {
               </View>
               {isLoading ? null : (
                 <View style={{ paddingHorizontal: 16 }}>
-                  {filteredRestaurants.map((restaurant, index) => (
+                  {visibleStores.map((restaurant, index) => (
                     <RestaurantCard key={restaurant.id} restaurant={restaurant} index={index} />
                   ))}
+                  {filteredRestaurants.length > visibleStoreCount && (
+                    <TouchableOpacity
+                      style={[
+                        styles.loadMoreBtn,
+                        {
+                          backgroundColor: theme.surfaceSecondary,
+                          borderColor: theme.borderSubtle,
+                        },
+                      ]}
+                      activeOpacity={0.8}
+                      onPress={() => setVisibleStoreCount((prev) => prev + 10)}
+                    >
+                      <Text style={[styles.loadMoreText, { color: theme.text }]}>
+                        عرض المزيد من المتاجر ({filteredRestaurants.length - visibleStoreCount} متبقية)
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               )}
             </>
@@ -735,5 +791,17 @@ const styles = StyleSheet.create({
   },
   bannerDotInactive: {
     width: 6,
+  },
+  loadMoreBtn: {
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  loadMoreText: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_700Bold',
   },
 });

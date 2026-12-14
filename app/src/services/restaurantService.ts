@@ -46,6 +46,7 @@ export interface BackendMenuItem {
   category_name?: string;
   restaurant_id?: string;
   restaurant_name?: string;
+  restaurant_logo?: string | null;
   store_type?: string;
   currency?: string;
   name: string;
@@ -74,6 +75,7 @@ export interface BackendMenuCategory {
 export interface UniversalSearchProduct extends BackendMenuItem {
   restaurant_id?: string;
   restaurant_name?: string;
+  restaurant_logo?: string | null;
   store_type?: string;
   price?: number;
 }
@@ -130,7 +132,24 @@ export interface UniversalSearchResponse {
   items?: UniversalSearchProduct[];
 }
 
+export interface HomeFeedResponse {
+  sectors: BackendStoreSector[];
+  stores: BackendRestaurant[];
+  quick_products: UniversalSearchProduct[];
+  cached?: boolean;
+}
+
 export const restaurantService = {
+  /**
+   * Unified, Redis-cached Home screen feed (sectors + deliverable stores + curated quick products in 1 request).
+   */
+  async getHomeFeed(coords?: { lat?: number; lng?: number }) {
+    const params: Record<string, any> = {};
+    if (coords?.lat !== undefined) params.lat = coords.lat;
+    if (coords?.lng !== undefined) params.lng = coords.lng;
+    return api.get<HomeFeedResponse>('/api/v1/customer/home/', params);
+  },
+
   /**
    * Fetch all active restaurants, optionally filtered by lat, lng, search query, or store_type.
    */
@@ -311,6 +330,7 @@ export function mapBackendMenuItemToFoodItem(
     image: sanitizeImageUrl(item.image) || '',
     restaurantId: restaurantId || searchItem.restaurant_id,
     restaurantName: restaurantName || searchItem.restaurant_name,
+    restaurantLogo: sanitizeImageUrl(item.restaurant_logo || searchItem.restaurant_logo),
     storeType: searchItem.store_type,
     currency: item.currency,
     category_name: item.category_name,

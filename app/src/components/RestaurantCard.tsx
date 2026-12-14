@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Image } from 'expo-image';
 import { normalizeMediaUrl } from '../utils/media';
 import { Star, Heart, Bike, MapPin, Clock } from 'lucide-react-native';
-import Animated, { FadeInUp, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { Restaurant } from '../types/models';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../hooks/use-theme';
@@ -15,10 +15,9 @@ interface RestaurantCardProps {
   horizontal?: boolean;
 }
 
-export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> = ({
+export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> = React.memo(({
   restaurant,
   horizontal,
-  index = 0,
 }) => {
   const router = useRouter();
   const theme = useTheme();
@@ -45,10 +44,9 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
       onPressIn={() => (scale.value = withSpring(0.98))}
       onPressOut={() => (scale.value = withSpring(1))}
     >
-      <Animated.View entering={FadeInUp.delay(index * 120).springify()}>
-        <Animated.View
-          style={[styles.container, { backgroundColor: theme.card }, animatedStyle]}
-        >
+      <Animated.View
+        style={[styles.container, { backgroundColor: theme.card }, animatedStyle]}
+      >
           <View style={styles.imageContainer}>
             <Image
               source={{ uri: normalizeMediaUrl(restaurant.image) }}
@@ -144,11 +142,10 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
                 </View>
               </View>
             </View>
-          </Animated.View>
         </Animated.View>
       </Pressable>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {
