@@ -4,6 +4,7 @@ import { View, StyleSheet } from 'react-native';
 interface CreativeLocationPinProps {
   isMoving?: boolean;
   size?: number;
+  color?: string;
 }
 
 /**
@@ -12,6 +13,7 @@ interface CreativeLocationPinProps {
  */
 export const CreativeLocationPin: React.FC<CreativeLocationPinProps> = ({
   size = 10,
+  color = '#D70F64',
 }) => {
   return (
     <View style={styles.container} pointerEvents="none">
@@ -23,13 +25,14 @@ export const CreativeLocationPin: React.FC<CreativeLocationPinProps> = ({
             width: size,
             height: size,
             borderRadius: size / 2,
+            backgroundColor: color,
           },
         ]}
       />
       {/* Ultra-thin needle stem */}
-      <View style={styles.stem} />
+      <View style={[styles.stem, { backgroundColor: color }]} />
       {/* Tiny precision point on the map */}
-      <View style={styles.dot} />
+      <View style={[styles.dot, { backgroundColor: color }]} />
     </View>
   );
 };

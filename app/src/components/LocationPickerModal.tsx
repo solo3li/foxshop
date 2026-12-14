@@ -104,20 +104,78 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
   const mapPolygonsRef = useRef<any[]>([]);
   const zoneDetectReqRef = useRef<number>(0);
+  const zonesRef = useRef<BackendDeliveryZone[]>([]);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchReqIdRef = useRef<number>(0);
 
   const { createAddress, updateAddress } = useAddressStore();
 
-  const checkZoneForCoords = async (lat: number, lng: number) => {
+  const haversineKmLocal = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+    const toRad = (v: number) => (v * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
+  const getZoneCenter = (z: BackendDeliveryZone): { lat: number; lng: number } | null => {
+    if (z.center?.latitude != null && z.center?.longitude != null) {
+      return { lat: Number(z.center.latitude), lng: Number(z.center.longitude) };
+    }
+    const poly = z.polygon_coordinates || [];
+    if (poly.length >= 3) {
+      const lat = poly.reduce((s, p) => s + Number(p[0]), 0) / poly.length;
+      const lng = poly.reduce((s, p) => s + Number(p[1]), 0) / poly.length;
+      return { lat, lng };
+    }
+    return null;
+  };
+
+  const isPointInPolygon = (lat: number, lng: number, polygon: Array<[number, number]>) => {
+    if (!polygon || polygon.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const xi = Number(polygon[i][0]);
+      const yi = Number(polygon[i][1]);
+      const xj = Number(polygon[j][0]);
+      const yj = Number(polygon[j][1]);
+      const intersect = yi > lng !== yj > lng && lat < ((xj - xi) * (lng - yi)) / (yj - yi + 1e-12) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  };
+
+  const findZoneLocally = (lat: number, lng: number, list: BackendDeliveryZone[]): BackendDeliveryZone | null => {
+    for (const z of list) {
+      if (z.polygon_coordinates && z.polygon_coordinates.length >= 3 && isPointInPolygon(lat, lng, z.polygon_coordinates)) {
+        return z;
+      }
+    }
+    return null;
+  };
+
+  const checkZoneForCoords = async (lat: number, lng: number, forceFetch: boolean = false) => {
+    if (!forceFetch && zonesRef.current.length > 0) {
+      const localMatch = findZoneLocally(lat, lng, zonesRef.current);
+      setDetectedZone(localMatch);
+      setCheckingZone(false);
+      return localMatch;
+    }
     const reqId = ++zoneDetectReqRef.current;
     setCheckingZone(true);
     try {
       const res = await restaurantService.detectZone(lat, lng);
-      if (reqId !== zoneDetectReqRef.current) return;
+      if (reqId !== zoneDetectReqRef.current) return null;
       if (res.data) {
-        if (Array.isArray(res.data.zones)) setZones(res.data.zones);
-        setDetectedZone(res.data.matched_zone || null);
+        if (Array.isArray(res.data.zones)) {
+          zonesRef.current = res.data.zones;
+          setZones(res.data.zones);
+        }
+        const matched = res.data.matched_zone || (zonesRef.current.length > 0 ? findZoneLocally(lat, lng, zonesRef.current) : null);
+        setDetectedZone(matched);
+        return matched;
       }
     } catch {
       // ignore transient network failure
@@ -126,6 +184,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         setCheckingZone(false);
       }
     }
+    return null;
   };
 
   // Reset or populate fields when modal opens
@@ -259,13 +318,33 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   };
 
   const scheduleReverseGeocode = (lat: number, lng: number) => {
-    if (isSameCoord(lat, lng)) return;
+    // 1. Zero-network local polygon check immediately
+    let insideZone = true;
+    if (zonesRef.current.length > 0) {
+      const localMatch = findZoneLocally(lat, lng, zonesRef.current);
+      setDetectedZone(localMatch);
+      setCheckingZone(false);
+      insideZone = Boolean(localMatch);
+    }
+
     if (geocodeDebounceRef.current) {
       clearTimeout(geocodeDebounceRef.current);
+      geocodeDebounceRef.current = null;
     }
+
+    // 2. Skip reverseGeocode completely when outside all delivery polygons
+    if (!insideZone) {
+      geocodeReqIdRef.current++;
+      setIsGeocoding(false);
+      return;
+    }
+
+    if (isSameCoord(lat, lng)) return;
     geocodeDebounceRef.current = setTimeout(() => {
+      if (zonesRef.current.length === 0) {
+        checkZoneForCoords(lat, lng);
+      }
       reverseGeocode(lat, lng);
-      checkZoneForCoords(lat, lng);
     }, 250);
   };
 
@@ -845,7 +924,10 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
               {/* Clean Ultra-Thin Needle Pin */}
               <View pointerEvents="none" style={styles.centerMarkerContainer}>
-                <CreativeLocationPin size={10} />
+                <CreativeLocationPin
+                  size={10}
+                  color={!checkingZone && !detectedZone ? '#DC2626' : '#D70F64'}
+                />
               </View>
 
               {/* GPS Button */}
@@ -861,6 +943,55 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   <Crosshair size={20} color="#111827" />
                 )}
               </TouchableOpacity>
+
+              {/* Floating Out-of-Zone Overlay (never resizes map container!) */}
+              {!checkingZone && !detectedZone && zones.length > 0 && (() => {
+                const jumpableZones = zones
+                  .map((z) => {
+                    const c = getZoneCenter(z);
+                    if (!c) return null;
+                    const distKm = haversineKmLocal(selectedCoords.lat, selectedCoords.lng, c.lat, c.lng);
+                    return { zone: z, center: c, distKm };
+                  })
+                  .filter((x): x is { zone: BackendDeliveryZone; center: { lat: number; lng: number }; distKm: number } => Boolean(x))
+                  .sort((a, b) => a.distKm - b.distKm);
+
+                return (
+                  <View style={styles.outOfZoneFloatingOverlay}>
+                    <View style={styles.outOfZoneTopRow}>
+                      <AlertCircle size={15} color="#DC2626" />
+                      <Text style={styles.outOfZoneText}>
+                        خارج نطاق التوصيل — اسحب الدبوس داخل المنطقة المحددة
+                      </Text>
+                    </View>
+                    {jumpableZones.length > 0 && (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.zoneJumpRow}
+                      >
+                        {jumpableZones.map(({ zone: z, center, distKm }, idx) => (
+                          <TouchableOpacity
+                            key={z.id}
+                            style={[styles.zoneJumpPill, idx === 0 && { borderWidth: 1, borderColor: '#D70F64' }]}
+                            onPress={() => {
+                              panMapTo(center.lat, center.lng, 13);
+                              setSelectedCoords(center);
+                              checkZoneForCoords(center.lat, center.lng);
+                              reverseGeocode(center.lat, center.lng);
+                            }}
+                          >
+                            <MapPin size={12} color="#D70F64" />
+                            <Text style={styles.zoneJumpPillText}>
+                              {idx === 0 ? `أقرب منطقة: ${z.name} (${distKm.toFixed(1)} كم)` : z.name}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    )}
+                  </View>
+                );
+              })()}
             </View>
 
             {/* Compact Step 1 Confirmation Footer with Manual Address Edit + Note */}
@@ -897,67 +1028,53 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
               {(() => {
                 const isOutOfZone = !checkingZone && !detectedZone;
-                const jumpableZones = zones.filter(
-                  (z) => z.center || (z.polygon_coordinates && z.polygon_coordinates.length >= 3)
-                );
+                const nearest = isOutOfZone
+                  ? zones
+                      .map((z) => {
+                        const c = getZoneCenter(z);
+                        if (!c) return null;
+                        return {
+                          zone: z,
+                          center: c,
+                          distKm: haversineKmLocal(selectedCoords.lat, selectedCoords.lng, c.lat, c.lng),
+                        };
+                      })
+                      .filter((x): x is { zone: BackendDeliveryZone; center: { lat: number; lng: number }; distKm: number } => Boolean(x))
+                      .sort((a, b) => a.distKm - b.distKm)[0] || null
+                  : null;
                 return (
-                  <>
-                    {isOutOfZone && (
-                      <View style={styles.outOfZoneBanner}>
-                        <View style={styles.outOfZoneTopRow}>
-                          <AlertCircle size={16} color="#DC2626" />
-                          <Text style={styles.outOfZoneText}>
-                            التوصيل غير متوفر في هذه المنطقة في الوقت الحالي
-                          </Text>
-                        </View>
-                        {jumpableZones.length > 0 && (
-                          <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={styles.zoneJumpRow}
-                          >
-                            {jumpableZones.map((z) => {
-                              const lat = z.center?.latitude ?? z.polygon_coordinates[0][0];
-                              const lng = z.center?.longitude ?? z.polygon_coordinates[0][1];
-                              return (
-                                <TouchableOpacity
-                                  key={z.id}
-                                  style={styles.zoneJumpPill}
-                                  onPress={() => {
-                                    panMapTo(lat, lng, 13);
-                                    setSelectedCoords({ lat, lng });
-                                    reverseGeocode(lat, lng);
-                                    checkZoneForCoords(lat, lng);
-                                  }}
-                                >
-                                  <MapPin size={12} color="#D70F64" />
-                                  <Text style={styles.zoneJumpPillText}>{z.name}</Text>
-                                </TouchableOpacity>
-                              );
-                            })}
-                          </ScrollView>
-                        )}
-                      </View>
-                    )}
-
-                    <TouchableOpacity
-                      onPress={() => setStep('details')}
-                      disabled={isOutOfZone || checkingZone}
-                      style={[
-                        styles.primaryBtn,
-                        (isOutOfZone || checkingZone) && { backgroundColor: '#D1D5DB' },
-                      ]}
-                      activeOpacity={0.9}
-                    >
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (isOutOfZone) {
+                        if (nearest) {
+                          panMapTo(nearest.center.lat, nearest.center.lng, 13);
+                          setSelectedCoords(nearest.center);
+                          checkZoneForCoords(nearest.center.lat, nearest.center.lng);
+                          reverseGeocode(nearest.center.lat, nearest.center.lng);
+                        }
+                        return;
+                      }
+                      setStep('details');
+                    }}
+                    disabled={checkingZone || (isOutOfZone && !nearest)}
+                    style={[
+                      styles.primaryBtn,
+                      checkingZone && { backgroundColor: '#D1D5DB' },
+                      isOutOfZone && { backgroundColor: '#DC2626' },
+                    ]}
+                    activeOpacity={0.9}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                      {isOutOfZone && <AlertCircle size={17} color="#FFFFFF" />}
                       <Text style={styles.primaryBtnText}>
                         {checkingZone
                           ? 'جاري التحقق من المنطقة...'
                           : isOutOfZone
-                          ? 'التوصيل غير متوفر هنا'
+                          ? 'خارج مناطق التوصيل'
                           : 'تأكيد الموقع'}
                       </Text>
-                    </TouchableOpacity>
-                  </>
+                    </View>
+                  </TouchableOpacity>
                 );
               })()}
             </View>
@@ -1201,6 +1318,24 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginBottom: 8,
     gap: 8,
+  },
+  outOfZoneFloatingOverlay: {
+    position: 'absolute',
+    bottom: 14,
+    left: 12,
+    right: 64,
+    backgroundColor: 'rgba(254, 242, 242, 0.96)',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    padding: 10,
+    borderRadius: 12,
+    gap: 8,
+    zIndex: 45,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
+    elevation: 5,
   },
   outOfZoneTopRow: {
     flexDirection: 'row',
