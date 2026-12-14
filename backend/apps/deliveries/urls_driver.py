@@ -57,6 +57,8 @@ from apps.orders.views_returns import (
     DriverReturnRouteView,
     DriverReturnPickupPhotoView,
     DriverReturnCompleteStoreView,
+    DriverReturnRequestAssistanceView,
+    DriverReturnAssistantStatusView,
 )
 
 urlpatterns += [
@@ -66,4 +68,6 @@ urlpatterns += [
     path('returns/<uuid:return_id>/route/', DriverReturnRouteView.as_view(), name='driver-return-route'),
     path('returns/<uuid:return_id>/pickup-photo/', DriverReturnPickupPhotoView.as_view(), name='driver-return-pickup-photo'),
     path('returns/<uuid:return_id>/complete-store/', DriverReturnCompleteStoreView.as_view(), name='driver-return-complete-store'),
+    path('returns/<uuid:return_id>/request-assistance/', DriverReturnRequestAssistanceView.as_view(), name='driver-return-request-assistance'),
+    path('return-assistants/<uuid:assistant_id>/status/', DriverReturnAssistantStatusView.as_view(), name='driver-return-assistant-status'),
 ]

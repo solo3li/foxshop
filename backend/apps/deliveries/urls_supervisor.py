@@ -12,6 +12,7 @@ from .views_supervisor import (
     SupervisorSettlementRoutesView,
     SupervisorToggleLargeOrderView,
     SupervisorAssignTeamView,
+    SupervisorReviewAssistanceRequestView,
 )
 from .views_ops import (
     SupervisorTeamView,
@@ -60,6 +61,7 @@ from apps.orders.views_returns import (
     SupervisorOrdersListView,
     SupervisorOrderDetailView,
     SupervisorOrderCreateReturnView,
+    SupervisorReturnAssignTeamView,
 )
 
 urlpatterns += [
@@ -67,8 +69,10 @@ urlpatterns += [
     path('orders/<uuid:order_id>/', SupervisorOrderDetailView.as_view(), name='supervisor-order-detail'),
     path('orders/<uuid:order_id>/toggle-large/', SupervisorToggleLargeOrderView.as_view(), name='supervisor-order-toggle-large'),
     path('trips/<uuid:trip_id>/assign-team/', SupervisorAssignTeamView.as_view(), name='supervisor-trip-assign-team'),
+    path('assistance-requests/<uuid:req_id>/review/', SupervisorReviewAssistanceRequestView.as_view(), name='supervisor-assistance-review'),
     path('orders/<uuid:order_id>/create-return/', SupervisorOrderCreateReturnView.as_view(), name='supervisor-order-create-return'),
     path('returns/', SupervisorReturnsListView.as_view(), name='supervisor-returns-list'),
     path('returns/<uuid:return_id>/assign-driver/', SupervisorAssignReturnDriverView.as_view(), name='supervisor-return-assign-driver'),
+    path('returns/<uuid:return_id>/assign-team/', SupervisorReturnAssignTeamView.as_view(), name='supervisor-return-assign-team'),
     path('settlement-routes/', SupervisorSettlementRoutesView.as_view(), name='supervisor-settlement-routes'),
 ]

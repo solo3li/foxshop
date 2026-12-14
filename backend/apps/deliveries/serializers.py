@@ -37,6 +37,7 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
     leader = serializers.SerializerMethodField()
     assistants = serializers.SerializerMethodField()
     assistant_assignment = serializers.SerializerMethodField()
+    latest_assistance_request = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryTrip
@@ -46,7 +47,7 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             'customer_notes', 'total_amount', 'cash_to_collect', 'payment_method',
             'delivery_otp', 'pickup_photo_url', 'pod_photo_url', 'pending_store_custody', 'items',
             'is_large_order', 'required_assistants', 'needs_manual_assistant_dispatch',
-            'team_role', 'leader', 'assistants', 'assistant_assignment',
+            'team_role', 'leader', 'assistants', 'assistant_assignment', 'latest_assistance_request',
             'offered_at', 'accepted_at', 'picked_up_at', 'completed_at'
         ]
 
@@ -174,6 +175,21 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             'accepted_at': asst.accepted_at.isoformat() if asst.accepted_at else None,
             'picked_up_at': asst.picked_up_at.isoformat() if asst.picked_up_at else None,
             'delivered_at': asst.delivered_at.isoformat() if asst.delivered_at else None,
+        }
+
+    def get_latest_assistance_request(self, obj):
+        ar = obj.assistance_requests.order_by('-created_at').first()
+        if not ar:
+            return None
+        return {
+            'id': str(ar.id),
+            'status': ar.status,
+            'status_display': ar.get_status_display(),
+            'requested_count': ar.requested_count,
+            'approved_count': ar.approved_count,
+            'reason': ar.reason,
+            'ticket_id': str(ar.ticket_id) if ar.ticket_id else None,
+            'review_note': ar.review_note,
         }
 
 

@@ -29,6 +29,8 @@ import { api } from '../services/api';
 import { useThemeStore } from '../store/themeStore';
 import { Fonts, Radius } from '../constants/theme';
 import { capturePhotoCrossPlatform, appendMediaToFormData, PickedMedia } from '../utils/mediaPicker';
+import { AssistanceRequestModal } from './AssistanceRequestModal';
+import { useRouter } from 'expo-router';
 
 export interface DriverReturnItem {
   id: string;
@@ -43,6 +45,34 @@ export interface DriverReturnTask {
   id: string;
   order: string;
   order_number: string;
+  is_large_order?: boolean;
+  team_role?: 'LEADER' | 'ASSISTANT';
+  leader?: { id: string; name: string; phone_number?: string } | null;
+  assistants?: Array<{
+    id: string;
+    driver_id: string;
+    name: string;
+    phone_number?: string;
+    status: string;
+    status_display: string;
+    assistant_fee: string;
+  }>;
+  assistant_assignment?: {
+    id: string;
+    status: 'ACCEPTED' | 'ARRIVED_AT_CUSTOMER' | 'PICKED_UP_FROM_CUSTOMER' | 'COMPLETED' | 'CANCELLED';
+    status_display: string;
+    assistant_fee: string;
+  } | null;
+  latest_assistance_request?: {
+    id: string;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    status_display: string;
+    requested_count: number;
+    approved_count?: number | null;
+    reason: string;
+    ticket_id?: string | null;
+    review_note?: string;
+  } | null;
   restaurant_name: string;
   restaurant_address?: string;
   restaurant_phone?: string;
@@ -76,8 +106,10 @@ export const ActiveReturnCard: React.FC<ActiveReturnCardProps> = ({
   onCompleted,
   onClose,
 }) => {
+  const router = useRouter();
   const { colors } = useThemeStore();
   const insets = useSafeAreaInsets();
+  const [showAssistModal, setShowAssistModal] = useState(false);
   const [pickupPhoto, setPickupPhoto] = useState<PickedMedia | null>(null);
   const [dropoffPhoto, setDropoffPhoto] = useState<PickedMedia | null>(null);
   const [storeOtp, setStoreOtp] = useState('');
@@ -328,7 +360,115 @@ export const ActiveReturnCard: React.FC<ActiveReturnCardProps> = ({
 
         <View style={[styles.hairline, { backgroundColor: colors.border }]} />
 
-        {/* Action Section */}
+        {/* Return Team / Assistance Section */}
+        {task.team_role === 'ASSISTANT' && task.assistant_assignment ? (
+          <View style={[styles.section, { backgroundColor: '#EFF6FF', borderRadius: 12, margin: 12, padding: 12, borderWidth: 1, borderColor: '#BFDBFE' }]}>
+            <Text style={{ color: '#1E40AF', fontFamily: Fonts.extraBold, fontSize: 13, textAlign: 'right', marginBottom: 4 }}>
+              🤝 أنت مساعد في رحلة الإرجاع
+            </Text>
+            <Text style={{ color: '#1E3A8A', fontFamily: Fonts.medium, fontSize: 12, textAlign: 'right', marginBottom: 10 }}>
+              القائد: {task.leader?.name || 'القائد'} · أجرك: {task.assistant_assignment.assistant_fee} ج.م
+              {'\n'}القائد مسؤول عن كود التحقق وإتمام التسليم النهائي للمتجر.
+            </Text>
+            <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
+              {task.assistant_assignment.status === 'ACCEPTED' && (
+                <TouchableOpacity
+                  disabled={isSubmitting}
+                  onPress={async () => {
+                    setIsSubmitting(true);
+                    const res = await api.post(`/api/v1/driver/return-assistants/${task.assistant_assignment!.id}/status/`, { status: 'ARRIVED_AT_CUSTOMER' });
+                    setIsSubmitting(false);
+                    if (res.data?.return) await onRefresh();
+                  }}
+                  style={[styles.submitBtn, { flex: 1, backgroundColor: '#2563EB' }]}
+                >
+                  <Text style={{ color: '#FFFFFF', fontFamily: Fonts.bold, fontSize: 13 }}>وصلت إلى العميل</Text>
+                </TouchableOpacity>
+              )}
+              {task.assistant_assignment.status === 'ARRIVED_AT_CUSTOMER' && (
+                <TouchableOpacity
+                  disabled={isSubmitting}
+                  onPress={async () => {
+                    setIsSubmitting(true);
+                    const res = await api.post(`/api/v1/driver/return-assistants/${task.assistant_assignment!.id}/status/`, { status: 'PICKED_UP_FROM_CUSTOMER' });
+                    setIsSubmitting(false);
+                    if (res.data?.return) await onRefresh();
+                  }}
+                  style={[styles.submitBtn, { flex: 1, backgroundColor: '#2563EB' }]}
+                >
+                  <Text style={{ color: '#FFFFFF', fontFamily: Fonts.bold, fontSize: 13 }}>استلمت جزئي ومتجه للمتجر</Text>
+                </TouchableOpacity>
+              )}
+              {task.assistant_assignment.status === 'PICKED_UP_FROM_CUSTOMER' && (
+                <TouchableOpacity
+                  disabled={isSubmitting}
+                  onPress={async () => {
+                    setIsSubmitting(true);
+                    const res = await api.post(`/api/v1/driver/return-assistants/${task.assistant_assignment!.id}/status/`, { status: 'COMPLETED' });
+                    setIsSubmitting(false);
+                    if (res.data?.return) {
+                      Alert.alert('تم التسليم', 'تم تأكيد تسليم جزئك للمتجر وإضافة أجرك لمحفظتك.');
+                      await onCompleted();
+                    }
+                  }}
+                  style={[styles.submitBtn, { flex: 1, backgroundColor: '#10B981' }]}
+                >
+                  <Text style={{ color: '#FFFFFF', fontFamily: Fonts.bold, fontSize: 13 }}>تم تسليم جزئي للمتجر</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        ) : (
+          <View style={styles.section}>
+            <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <Text style={{ color: colors.text, fontFamily: Fonts.bold, fontSize: 13 }}>
+                {task.is_large_order ? '👑 قائد فريق إرجاع الأوردر الكبير' : 'فريق الإرجاع والمساعدة'}
+              </Text>
+              {task.latest_assistance_request?.status !== 'PENDING' && (
+              <TouchableOpacity
+                disabled={isSubmitting}
+                onPress={() => setShowAssistModal(true)}
+                style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#93C5FD' }}
+              >
+                <Text style={{ color: '#1D4ED8', fontFamily: Fonts.bold, fontSize: 12 }}>🤝 طلب مساعدة طيار</Text>
+              </TouchableOpacity>
+              )}
+            </View>
+            {task.latest_assistance_request && (
+              <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 8, gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.text, fontFamily: Fonts.bold, fontSize: 12, textAlign: 'right' }}>
+                    {task.latest_assistance_request.status_display} ({task.latest_assistance_request.approved_count ?? task.latest_assistance_request.requested_count} طيار)
+                  </Text>
+                  <Text style={{ color: colors.textSecondary, fontFamily: Fonts.regular, fontSize: 11, textAlign: 'right' }} numberOfLines={2}>
+                    {task.latest_assistance_request.reason}
+                  </Text>
+                </View>
+                {task.latest_assistance_request.ticket_id ? (
+                  <TouchableOpacity
+                    onPress={() => router.push(`/support/${task.latest_assistance_request!.ticket_id}` as any)}
+                    style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#2563EB' }}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontFamily: Fonts.bold, fontSize: 11 }}>💬 محادثة المشرف</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )}
+            {task.assistants && task.assistants.length > 0 && (
+              <View style={{ gap: 6, marginBottom: 6 }}>
+                {task.assistants.map((a) => (
+                  <View key={a.id} style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', backgroundColor: colors.surface, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 }}>
+                    <Text style={{ color: colors.text, fontFamily: Fonts.bold, fontSize: 12 }}>مساعد: {a.name}</Text>
+                    <Text style={{ color: '#2563EB', fontFamily: Fonts.medium, fontSize: 11 }}>{a.status_display}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Action Section (Leader only) */}
+        {task.team_role !== 'ASSISTANT' && (
         <View style={styles.section}>
           {isToCustomer ? (
             <>
@@ -444,7 +584,35 @@ export const ActiveReturnCard: React.FC<ActiveReturnCardProps> = ({
             </Text>
           ) : null}
         </View>
+        )}
       </ScrollView>
+
+      <AssistanceRequestModal
+        visible={showAssistModal}
+        isReturn
+        isSubmitting={isSubmitting}
+        onClose={() => setShowAssistModal(false)}
+        onSubmit={async ({ reason, count, photo }) => {
+          setIsSubmitting(true);
+          let body: any = { reason, count };
+          if (photo) {
+            const fd = new FormData();
+            fd.append('reason', reason);
+            fd.append('count', String(count));
+            await appendMediaToFormData(fd, 'photo', photo);
+            body = fd;
+          }
+          const res = await api.post(`/api/v1/driver/returns/${task.id}/request-assistance/`, body);
+          setIsSubmitting(false);
+          setShowAssistModal(false);
+          if (res.data?.return) await onRefresh();
+          if (res.data?.ticket_id) {
+            router.push(`/support/${res.data.ticket_id}` as any);
+          } else {
+            Alert.alert('طلب مساعدة', res.data?.message || res.error || '');
+          }
+        }}
+      />
     </View>
   );
 };

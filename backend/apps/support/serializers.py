@@ -141,6 +141,7 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
     messages = serializers.SerializerMethodField()
     order_evidence = serializers.SerializerMethodField()
     return_requests = serializers.SerializerMethodField()
+    assistance_request = serializers.SerializerMethodField()
 
     class Meta:
         model = SupportTicket
@@ -148,7 +149,8 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
             'id', 'ticket_number', 'user', 'user_name', 'user_role',
             'order', 'order_number', 'category', 'category_display', 'priority', 'priority_display',
             'status', 'status_display', 'subject', 'assigned_agent',
-            'assigned_agent_name', 'messages', 'order_evidence', 'return_requests', 'created_at', 'updated_at'
+            'assigned_agent_name', 'messages', 'order_evidence', 'return_requests', 'assistance_request',
+            'created_at', 'updated_at'
         ]
 
     def get_user_name(self, obj):
@@ -182,6 +184,28 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
             'payment_method': order.payment_method,
             'pickup_photo_url': build_support_attachment_url(trip.pickup_photo, request=req) if (trip and trip.pickup_photo) else None,
             'pod_photo_url': build_support_attachment_url(trip.pod_photo, request=req) if (trip and trip.pod_photo) else None,
+        }
+
+    def get_assistance_request(self, obj):
+        ar = getattr(obj, 'assistance_request', None)
+        if not ar:
+            return None
+        from apps.support.services import build_support_attachment_url
+        req = self.context.get('request')
+        return {
+            'id': str(ar.id),
+            'trip_id': str(ar.trip_id) if ar.trip_id else None,
+            'order_return_id': str(ar.order_return_id) if ar.order_return_id else None,
+            'order_number': (ar.trip.order.order_number if ar.trip else (ar.order_return.order.order_number if ar.order_return else None)),
+            'requested_count': ar.requested_count,
+            'approved_count': ar.approved_count,
+            'reason': ar.reason,
+            'photo_url': build_support_attachment_url(ar.photo, request=req) if ar.photo else None,
+            'status': ar.status,
+            'status_display': ar.get_status_display(),
+            'review_note': ar.review_note,
+            'reviewed_at': ar.reviewed_at.isoformat() if ar.reviewed_at else None,
+            'created_at': ar.created_at.isoformat(),
         }
 
     def get_return_requests(self, obj):

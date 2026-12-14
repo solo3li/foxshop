@@ -1424,3 +1424,114 @@ class SupervisorAssignTeamView(APIView):
 
         broadcast_team_updated(trip)
         return Response({'message': 'تم تحديث فريق التوصيل بنجاح ✅'})
+
+
+class SupervisorReviewAssistanceRequestView(APIView):
+    """Supervisor approves (with adjustable count) or rejects a driver's AssistanceRequest."""
+    permission_classes = [IsSupervisorOrAdmin]
+
+    def post(self, request, req_id):
+        from apps.deliveries.models import AssistanceRequest
+        from apps.deliveries.dispatch import request_trip_assistance, DEFAULT_ASSISTANT_FEE
+        from apps.orders.models import OrderReturnAssistant
+        from apps.support.models import TicketMessage
+
+        ar = AssistanceRequest.objects.select_related(
+            'trip', 'trip__order', 'trip__order__restaurant',
+            'order_return', 'order_return__order', 'order_return__order__restaurant',
+            'ticket', 'driver'
+        ).filter(id=req_id).first()
+        if not ar:
+            return Response({'error': 'طلب المساعدة غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+        if ar.status != AssistanceRequest.Status.PENDING:
+            return Response({'error': 'تمت مراجعة هذا الطلب مسبقاً'}, status=status.HTTP_400_BAD_REQUEST)
+
+        action_val = str(request.data.get('action') or 'APPROVE').upper().strip()
+        review_note = str(request.data.get('review_note') or '').strip()
+
+        if action_val == 'REJECT':
+            ar.status = AssistanceRequest.Status.REJECTED
+            ar.reviewed_by = request.user
+            ar.review_note = review_note or 'تم رفض طلب المساعدة من المشرف'
+            ar.reviewed_at = timezone.now()
+            ar.save(update_fields=['status', 'reviewed_by', 'review_note', 'reviewed_at'])
+            if ar.ticket:
+                TicketMessage.objects.create(
+                    ticket=ar.ticket,
+                    sender=request.user,
+                    message_text=f"❌ تم رفض طلب المساعدة. {ar.review_note}",
+                )
+            if ar.trip:
+                broadcast_team_updated(ar.trip)
+            elif ar.order_return and ar.order_return.driver_id:
+                publish_centrifugo_event(f"driver_{ar.order_return.driver_id}", "RETURN_UPDATED", {'return_id': str(ar.order_return_id)})
+            return Response({'message': 'تم رفض طلب المساعدة', 'status': ar.status})
+
+        # APPROVE
+        approved_count = int(request.data.get('approved_count') or ar.requested_count or 1)
+        approved_count = max(1, min(3, approved_count))
+        ar.status = AssistanceRequest.Status.APPROVED
+        ar.approved_count = approved_count
+        ar.reviewed_by = request.user
+        ar.review_note = review_note
+        ar.reviewed_at = timezone.now()
+        ar.save(update_fields=['status', 'approved_count', 'reviewed_by', 'review_note', 'reviewed_at'])
+
+        offers_sent = 0
+        assigned_count = 0
+
+        if ar.trip:
+            order = ar.trip.order
+            order.is_large_order = True
+            order.required_assistants = max(
+                int(order.required_assistants or 0),
+                ar.trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).count() + approved_count,
+            )
+            order.save(update_fields=['is_large_order', 'required_assistants', 'updated_at'])
+            offers = request_trip_assistance(ar.trip, count=approved_count)
+            offers_sent = len(offers)
+            broadcast_team_updated(ar.trip)
+        elif ar.order_return:
+            ret = ar.order_return
+            ret.order.is_large_order = True
+            ret.order.save(update_fields=['is_large_order', 'updated_at'])
+            exclude_ids = [ret.driver_id] if ret.driver_id else []
+            exclude_ids.extend(list(ret.assistants.values_list('driver_id', flat=True)))
+            rest = ret.order.restaurant
+            rest_lat = float(rest.latitude or 0) if rest else 0.0
+            rest_lng = float(rest.longitude or 0) if rest else 0.0
+            profiles = DriverProfile.objects.filter(is_online=True, is_busy=False).exclude(user_id__in=exclude_ids).select_related('user')
+            cands = []
+            for p in profiles:
+                if p.current_latitude is not None and p.current_longitude is not None:
+                    d = haversine_distance_km(rest_lat, rest_lng, float(p.current_latitude), float(p.current_longitude))
+                    if d <= 15.0:
+                        cands.append((p.user, d))
+            cands.sort(key=lambda x: x[1])
+            for asst_user, _ in cands[:approved_count]:
+                OrderReturnAssistant.objects.get_or_create(
+                    order_return=ret,
+                    driver=asst_user,
+                    defaults={'status': OrderReturnAssistant.Status.ACCEPTED, 'assistant_fee': DEFAULT_ASSISTANT_FEE},
+                )
+                DriverProfile.objects.filter(user=asst_user).update(is_busy=True, is_online=True)
+                publish_centrifugo_event(f"driver_{asst_user.id}", "RETURN_UPDATED", {'return_id': str(ret.id)})
+                assigned_count += 1
+            if ret.driver_id:
+                publish_centrifugo_event(f"driver_{ret.driver_id}", "RETURN_UPDATED", {'return_id': str(ret.id)})
+
+        if ar.ticket:
+            TicketMessage.objects.create(
+                ticket=ar.ticket,
+                sender=request.user,
+                message_text=f"✅ تمت الموافقة على طلب المساعدة لعدد ({approved_count}) كابتن. {review_note}".strip(),
+            )
+            publish_centrifugo_event(f"ticket_{ar.ticket_id}", "NEW_MESSAGE", {'ticket_id': str(ar.ticket_id)})
+
+        return Response({
+            'message': f'تمت الموافقة على طلب المساعدة ({approved_count} كابتن) ✅',
+            'status': ar.status,
+            'approved_count': approved_count,
+            'offers_sent': offers_sent,
+            'assigned_count': assigned_count,
+        })

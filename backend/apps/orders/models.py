@@ -362,3 +362,64 @@ class OrderReturn(models.Model):
 
     def __str__(self):
         return f"Return {self.order.order_number} ({self.get_status_display()})"
+
+
+class OrderReturnAssistant(models.Model):
+    class Status(models.TextChoices):
+        ACCEPTED = 'ACCEPTED', 'قبل المساعدة ومتجه للعميل'
+        ARRIVED_AT_CUSTOMER = 'ARRIVED_AT_CUSTOMER', 'وصل إلى العميل'
+        PICKED_UP_FROM_CUSTOMER = 'PICKED_UP_FROM_CUSTOMER', 'استلم جزئه من العميل ومتجه للمتجر'
+        COMPLETED = 'COMPLETED', 'تم تسليم جزئه للمتجر'
+        CANCELLED = 'CANCELLED', 'ملغي'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order_return = models.ForeignKey(OrderReturn, on_delete=models.CASCADE, related_name='assistants', verbose_name="طلب الإرجاع")
+    driver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='return_assistant_assignments', verbose_name="الكابتن المساعد")
+    status = models.CharField(max_length=30, choices=Status.choices, default=Status.ACCEPTED, verbose_name="حالة المساعد")
+    assistant_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0.00, verbose_name="أجر المساعد")
+    accepted_at = models.DateTimeField(auto_now_add=True)
+    picked_up_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        unique_together = ('order_return', 'driver')
+        ordering = ['accepted_at']
+        verbose_name = "مساعد رحلة إرجاع"
+        verbose_name_plural = "مساعدو رحلات الإرجاع"
+
+    def mark_completed(self):
+        from decimal import Decimal
+        from django.utils import timezone
+        if self.status == self.Status.COMPLETED:
+            return
+        self.status = self.Status.COMPLETED
+        self.completed_at = timezone.now()
+        self.save(update_fields=['status', 'completed_at'])
+
+        if self.driver and hasattr(self.driver, 'driver_profile'):
+            profile = self.driver.driver_profile
+            profile.is_busy = False
+            profile.total_delivered_orders += 1
+            profile.save(update_fields=['is_busy', 'total_delivered_orders'])
+
+        fee = Decimal(str(self.assistant_fee or '15.00'))
+        if self.driver and fee > Decimal('0.00'):
+            from apps.payments.models import Wallet, Transaction
+            ref_id = f"RETASST-{str(self.id)[:8].upper()}"
+            if not Transaction.objects.filter(reference_id=ref_id).exists():
+                wallet, _ = Wallet.objects.select_for_update().get_or_create(
+                    user=self.driver,
+                    defaults={'currency': getattr(self.order_return.order, 'currency', 'EGP') or 'EGP', 'balance': Decimal('0.00')},
+                )
+                wallet.balance = Decimal(str(wallet.balance)) + fee
+                wallet.save(update_fields=['balance', 'updated_at'])
+                Transaction.objects.create(
+                    wallet=wallet,
+                    amount=fee,
+                    transaction_type=Transaction.Types.TOPUP,
+                    reference_id=ref_id,
+                    description=f"أجر مساعدة إرجاع الطلب #{self.order_return.order.order_number}",
+                )
+
+    def __str__(self):
+        return f"مساعد إرجاع {self.driver.username} على {self.order_return.order.order_number}"

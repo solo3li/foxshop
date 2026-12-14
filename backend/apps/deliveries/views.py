@@ -848,11 +848,14 @@ class DriverWalletTransactionsView(APIView):
 
 
 class DriverRequestAssistanceView(APIView):
-    """Leader requests an assistant driver for a large order before pickup."""
+    """Leader submits an assistance request form (reason, count, optional photo) + opens SupportTicket for supervisor approval & chat."""
     permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, id):
-        from .dispatch import request_trip_assistance
+        from .models import AssistanceRequest
+        from apps.support.models import SupportTicket, TicketMessage
+
         try:
             trip = DeliveryTrip.objects.select_related('order', 'order__restaurant', 'driver').get(id=id, driver=request.user)
         except DeliveryTrip.DoesNotExist:
@@ -861,20 +864,73 @@ class DriverRequestAssistanceView(APIView):
         if trip.status not in (DeliveryTrip.Status.ACCEPTED, DeliveryTrip.Status.ARRIVED_AT_STORE):
             return Response({'error': 'يمكن طلب المساعدة فقط قبل استلام الطلب من المتجر'}, status=status.HTTP_400_BAD_REQUEST)
 
+        existing = trip.assistance_requests.filter(status=AssistanceRequest.Status.PENDING).first()
+        if existing:
+            return Response({
+                'message': 'لديك طلب مساعدة قيد المراجعة بالفعل من المشرف',
+                'assistance_request': {
+                    'id': str(existing.id),
+                    'status': existing.status,
+                    'requested_count': existing.requested_count,
+                    'reason': existing.reason,
+                    'ticket_id': str(existing.ticket_id) if existing.ticket_id else None,
+                },
+                'ticket_id': str(existing.ticket_id) if existing.ticket_id else None,
+            }, status=status.HTTP_200_OK)
+
         count = int(request.data.get('count') or 1)
         count = max(1, min(3, count))
+        reason = str(request.data.get('reason') or 'طلب مساعدة كابتن في توصيل أوردر كبير').strip()
+        photo = request.FILES.get('photo')
 
         order = trip.order
-        order.is_large_order = True
-        order.required_assistants = max(int(order.required_assistants or 0), trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).count() + count)
-        order.save(update_fields=['is_large_order', 'required_assistants', 'updated_at'])
+        ticket = SupportTicket.objects.create(
+            user=request.user,
+            user_role='DRIVER',
+            order=order,
+            category=SupportTicket.Category.ASSISTANCE_REQUEST,
+            priority=SupportTicket.Priority.HIGH,
+            subject=f"طلب مساعدة طيار ({count}) للطلب #{order.order_number}",
+        )
+        TicketMessage.objects.create(
+            ticket=ticket,
+            sender=request.user,
+            message_text=f"سبب طلب المساعدة: {reason}\nعدد الطيارين المطلوب: {count}",
+            attachment=photo if photo else None,
+        )
+        ar = AssistanceRequest.objects.create(
+            trip=trip,
+            driver=request.user,
+            ticket=ticket,
+            requested_count=count,
+            reason=reason,
+            photo=photo if photo else None,
+            status=AssistanceRequest.Status.PENDING,
+        )
 
-        offers = request_trip_assistance(trip, count=count)
+        publish_centrifugo_event("supervisor:operations", "ASSISTANCE_REQUEST_CREATED", {
+            'assistance_request_id': str(ar.id),
+            'ticket_id': str(ticket.id),
+            'order_number': order.order_number,
+            'driver_name': request.user.get_full_name() or request.user.username,
+            'requested_count': count,
+            'reason': reason,
+        })
+        publish_centrifugo_event("support_desk_updates", "NEW_TICKET", {'ticket_id': str(ticket.id)})
+
         return Response({
-            'message': f'تم إرسال طلب المساعدة إلى {len(offers)} كباتن قريبين' if offers else 'لا يوجد كباتن متاحون حالياً، تم تنبيه المشرف للتعيين اليدوي',
-            'offers_sent': len(offers),
-            'needs_manual_assistant_dispatch': trip.needs_manual_assistant_dispatch,
-        }, status=status.HTTP_200_OK)
+            'message': 'تم إرسال طلب المساعدة للمشرف للمراجعة والموافقة ✅',
+            'assistance_request': {
+                'id': str(ar.id),
+                'status': ar.status,
+                'status_display': ar.get_status_display(),
+                'requested_count': ar.requested_count,
+                'reason': ar.reason,
+                'ticket_id': str(ticket.id),
+            },
+            'ticket_id': str(ticket.id),
+            'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data,
+        }, status=status.HTTP_201_CREATED)
 
 
 class DriverAssistantStatusUpdateView(APIView):

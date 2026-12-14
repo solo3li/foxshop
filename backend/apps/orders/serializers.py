@@ -63,16 +63,23 @@ class OrderReturnSerializer(serializers.ModelSerializer):
     return_store_otp = serializers.SerializerMethodField()
     pickup_photo_url = serializers.SerializerMethodField()
     store_dropoff_photo_url = serializers.SerializerMethodField()
+    is_large_order = serializers.BooleanField(source='order.is_large_order', read_only=True)
+    team_role = serializers.SerializerMethodField()
+    leader = serializers.SerializerMethodField()
+    assistants = serializers.SerializerMethodField()
+    assistant_assignment = serializers.SerializerMethodField()
+    latest_assistance_request = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderReturn
         fields = [
-            'id', 'order', 'order_number', 'ticket',
+            'id', 'order', 'order_number', 'ticket', 'is_large_order',
             'restaurant', 'restaurant_name', 'restaurant_address', 'restaurant_phone',
             'restaurant_latitude', 'restaurant_longitude',
             'customer', 'customer_name', 'customer_phone', 'customer_address',
             'customer_latitude', 'customer_longitude',
             'driver', 'driver_name', 'driver_phone',
+            'team_role', 'leader', 'assistants', 'assistant_assignment', 'latest_assistance_request',
             'return_type', 'return_type_display',
             'liability', 'liability_display',
             'status', 'status_display',
@@ -88,6 +95,61 @@ class OrderReturnSerializer(serializers.ModelSerializer):
 
     def get_driver_name(self, obj):
         return obj.driver.get_full_name() or obj.driver.username if obj.driver else None
+
+    def get_team_role(self, obj):
+        if self.context.get('assistant_assignment'):
+            return 'ASSISTANT'
+        return 'LEADER'
+
+    def get_leader(self, obj):
+        if not obj.driver:
+            return None
+        return {
+            'id': str(obj.driver.id),
+            'name': obj.driver.get_full_name() or obj.driver.username,
+            'phone_number': getattr(obj.driver, 'phone_number', '') or '',
+        }
+
+    def get_assistants(self, obj):
+        from apps.orders.models import OrderReturnAssistant
+        return [
+            {
+                'id': str(a.id),
+                'driver_id': str(a.driver_id),
+                'name': a.driver.get_full_name() or a.driver.username,
+                'phone_number': getattr(a.driver, 'phone_number', '') or '',
+                'status': a.status,
+                'status_display': a.get_status_display(),
+                'assistant_fee': str(a.assistant_fee),
+            }
+            for a in obj.assistants.exclude(status=OrderReturnAssistant.Status.CANCELLED).select_related('driver')
+        ]
+
+    def get_assistant_assignment(self, obj):
+        asst = self.context.get('assistant_assignment')
+        if not asst:
+            return None
+        return {
+            'id': str(asst.id),
+            'status': asst.status,
+            'status_display': asst.get_status_display(),
+            'assistant_fee': str(asst.assistant_fee),
+        }
+
+    def get_latest_assistance_request(self, obj):
+        ar = obj.assistance_requests.order_by('-created_at').first()
+        if not ar:
+            return None
+        return {
+            'id': str(ar.id),
+            'status': ar.status,
+            'status_display': ar.get_status_display(),
+            'requested_count': ar.requested_count,
+            'approved_count': ar.approved_count,
+            'reason': ar.reason,
+            'ticket_id': str(ar.ticket_id) if ar.ticket_id else None,
+            'review_note': ar.review_note,
+        }
 
     def get_return_pickup_otp(self, obj):
         req = self.context.get('request')

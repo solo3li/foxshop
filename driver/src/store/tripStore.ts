@@ -102,6 +102,16 @@ export interface DeliveryTrip {
   leader?: TripTeamLeader | null;
   assistants?: TripAssistantMember[];
   assistant_assignment?: AssistantAssignment | null;
+  latest_assistance_request?: {
+    id: string;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    status_display: string;
+    requested_count: number;
+    approved_count?: number | null;
+    reason: string;
+    ticket_id?: string | null;
+    review_note?: string;
+  } | null;
   offer_role?: 'PRIMARY' | 'ASSISTANT';
   leader_name?: string | null;
 }
@@ -163,7 +173,10 @@ interface TripState {
   pickupTrip: (tripId: string, photo: PickedMedia) => Promise<{ success: boolean; error?: string }>;
   verifyOtpAndComplete: (tripId: string, otp: string, photo: PickedMedia) => Promise<{ success: boolean; error?: string }>;
   completeContactless: (tripId: string, note?: string) => Promise<{ success: boolean; error?: string }>;
-  requestAssistance: (tripId: string, count?: number) => Promise<{ success: boolean; message?: string; error?: string }>;
+  requestAssistance: (
+    tripId: string,
+    payload?: { reason?: string; count?: number; photo?: PickedMedia | null } | number
+  ) => Promise<{ success: boolean; message?: string; ticketId?: string | null; error?: string }>;
   updateAssistantStatus: (assistantId: string, status: 'ARRIVED_AT_STORE' | 'PICKED_UP' | 'DELIVERED') => Promise<{ success: boolean; error?: string }>;
 }
 
@@ -325,15 +338,31 @@ export const useTripStore = create<TripState>((set, get) => ({
     return { success: false, error: res.error || 'تعذر إتمام التسليم بدون تواصل' };
   },
 
-  requestAssistance: async (tripId: string, count = 1) => {
+  requestAssistance: async (tripId: string, payload) => {
     set({ isActionLoading: true });
-    const res = await api.post(`/api/v1/driver/trips/${tripId}/request-assistance/`, { count });
+    const opts = typeof payload === 'number' ? { count: payload } : (payload || {});
+    let body: any = {
+      count: opts.count || 1,
+      reason: opts.reason || 'طلب مساعدة كابتن في توصيل أوردر كبير',
+    };
+    if (opts.photo) {
+      const fd = new FormData();
+      fd.append('count', String(opts.count || 1));
+      fd.append('reason', opts.reason || 'طلب مساعدة كابتن في توصيل أوردر كبير');
+      await appendMediaToFormData(fd, 'photo', opts.photo);
+      body = fd;
+    }
+    const res = await api.post(`/api/v1/driver/trips/${tripId}/request-assistance/`, body);
     set({ isActionLoading: false });
     if (res.error) {
       return { success: false, error: res.error };
     }
     await get().fetchCurrentTrip();
-    return { success: true, message: res.data?.message || 'تم إرسال طلب المساعدة' };
+    return {
+      success: true,
+      message: res.data?.message || 'تم إرسال طلب المساعدة للمشرف',
+      ticketId: res.data?.ticket_id || null,
+    };
   },
 
   updateAssistantStatus: async (assistantId: string, status: 'ARRIVED_AT_STORE' | 'PICKED_UP' | 'DELIVERED') => {

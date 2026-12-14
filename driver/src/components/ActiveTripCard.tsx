@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Linking, TextInput, ScrollView, ActivityIndicator, Alert, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import { DeliveryTrip, useTripStore } from '../store/tripStore';
+import { AssistanceRequestModal } from './AssistanceRequestModal';
 import { api } from '../services/api';
 import { capturePhotoCrossPlatform, PickedMedia } from '../utils/mediaPicker';
 import { useSupportStore } from '../store/supportStore';
@@ -46,6 +47,7 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
   // New features: Quick Chat & Contactless POD
   const [showQuickChatModal, setShowQuickChatModal] = useState(false);
   const [showContactlessModal, setShowContactlessModal] = useState(false);
+  const [showAssistModal, setShowAssistModal] = useState(false);
   const [contactlessNote, setContactlessNote] = useState('تم ترك الطلب بأمان عند باب العميل');
   const [isPhotoAttached, setIsPhotoAttached] = useState(false);
 
@@ -578,13 +580,11 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
                     <Text style={{ color: colors.text, fontFamily: Fonts.bold, fontSize: 13 }}>
                       {trip.is_large_order ? '👑 أنت قائد فريق الأوردر الكبير' : 'فريق التوصيل والمساعدة'}
                     </Text>
-                    {(trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE') && (
+                    {(trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE') &&
+                      trip.latest_assistance_request?.status !== 'PENDING' && (
                       <TouchableOpacity
                         disabled={isActionLoading}
-                        onPress={async () => {
-                          const res = await requestAssistance(trip.id, 1);
-                          Alert.alert(res.success ? 'طلب مساعدة' : 'تنبيه', res.message || res.error || '');
-                        }}
+                        onPress={() => setShowAssistModal(true)}
                         style={{
                           paddingHorizontal: 12,
                           paddingVertical: 6,
@@ -600,6 +600,56 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
                       </TouchableOpacity>
                     )}
                   </View>
+                  {trip.latest_assistance_request && (
+                    <View
+                      style={{
+                        flexDirection: 'row-reverse',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        backgroundColor:
+                          trip.latest_assistance_request.status === 'APPROVED'
+                            ? '#ECFDF5'
+                            : trip.latest_assistance_request.status === 'REJECTED'
+                            ? '#FEF2F2'
+                            : '#FFFBEB',
+                        borderWidth: 1,
+                        borderColor:
+                          trip.latest_assistance_request.status === 'APPROVED'
+                            ? '#A7F3D0'
+                            : trip.latest_assistance_request.status === 'REJECTED'
+                            ? '#FECACA'
+                            : '#FDE68A',
+                        borderRadius: 10,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        gap: 8,
+                      }}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.text, fontFamily: Fonts.bold, fontSize: 12, textAlign: 'right' }}>
+                          {trip.latest_assistance_request.status_display} ({trip.latest_assistance_request.approved_count ?? trip.latest_assistance_request.requested_count} طيار)
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, fontFamily: Fonts.regular, fontSize: 11, textAlign: 'right' }} numberOfLines={2}>
+                          {trip.latest_assistance_request.reason}
+                        </Text>
+                      </View>
+                      {trip.latest_assistance_request.ticket_id ? (
+                        <TouchableOpacity
+                          onPress={() => router.push(`/support/${trip.latest_assistance_request!.ticket_id}` as any)}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 8,
+                            backgroundColor: '#2563EB',
+                          }}
+                        >
+                          <Text style={{ color: '#FFFFFF', fontFamily: Fonts.bold, fontSize: 11 }}>
+                            💬 محادثة المشرف
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  )}
                   {trip.assistants && trip.assistants.length > 0 ? (
                     <View style={{ gap: 6 }}>
                       {trip.assistants.map((a) => (
@@ -915,6 +965,20 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = ({ trip, onClose })
       )}
 
   {/* Quick Chat Canned Messages Modal */}
+  <AssistanceRequestModal
+    visible={showAssistModal}
+    isSubmitting={isActionLoading}
+    onClose={() => setShowAssistModal(false)}
+    onSubmit={async ({ reason, count, photo }) => {
+      const res = await requestAssistance(trip.id, { reason, count, photo });
+      setShowAssistModal(false);
+      if (res.success && res.ticketId) {
+        router.push(`/support/${res.ticketId}` as any);
+      } else {
+        Alert.alert(res.success ? 'طلب مساعدة' : 'تنبيه', res.message || res.error || '');
+      }
+    }}
+  />
   <Modal
     visible={showQuickChatModal}
     transparent

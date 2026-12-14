@@ -604,6 +604,19 @@ class SupervisorApiClient {
     });
   }
 
+  async reviewAssistanceRequest(
+    reqId: string,
+    payload: { action: 'APPROVE' | 'REJECT'; approved_count?: number; review_note?: string }
+  ) {
+    return this.request<{ message: string; status: string; approved_count?: number }>(
+      `/api/v1/supervisor/assistance-requests/${reqId}/review/`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
   async createOrderReturn(
     orderId: string,
     payload: {

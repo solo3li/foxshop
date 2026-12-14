@@ -78,6 +78,19 @@ interface SupportTicket {
     return_pickup_otp?: string | null;
     return_store_otp?: string | null;
   }>;
+  assistance_request?: {
+    id: string;
+    trip_id?: string | null;
+    order_return_id?: string | null;
+    order_number?: string | null;
+    requested_count: number;
+    approved_count?: number | null;
+    reason: string;
+    photo_url?: string | null;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    status_display: string;
+    review_note?: string;
+  } | null;
 }
 
 interface SupportDeskProps {
@@ -168,6 +181,18 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
 
   // Voice recording + pre-send preview
   const [isRecording, setIsRecording] = useState(false);
+  const [isReviewingAssist, setIsReviewingAssist] = useState(false);
+  const [assistApprovedCount, setAssistApprovedCount] = useState<number>(1);
+  const [assistReviewNote, setAssistReviewNote] = useState('');
+
+  React.useEffect(() => {
+    if (activeTicket?.assistance_request) {
+      setAssistApprovedCount(
+        activeTicket.assistance_request.approved_count || activeTicket.assistance_request.requested_count || 1
+      );
+      setAssistReviewNote('');
+    }
+  }, [activeTicket?.id, activeTicket?.assistance_request?.id]);
   const [showReturnForm, setShowReturnForm] = useState(false);
   const [returnType, setReturnType] = useState<'REFUND_ONLY' | 'PHYSICAL_RETURN'>('PHYSICAL_RETURN');
   const [returnLiability, setReturnLiability] = useState<'MERCHANT' | 'DRIVER' | 'PLATFORM'>('MERCHANT');
@@ -642,6 +667,90 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
                 )}
               </div>
             </div>
+
+            {/* Assistance Request Approval & Count Adjustment Card */}
+            {activeTicket.assistance_request && (
+              <div className="px-4 py-3 border-b border-blue-200 bg-blue-50/70 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-blue-900">🤝 طلب مساعدة كابتن</span>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white border border-blue-200 text-blue-800">
+                      {activeTicket.assistance_request.status_display}
+                    </span>
+                    <span className="text-slate-600">
+                      العدد المطلوب: <strong>{activeTicket.assistance_request.requested_count}</strong>
+                    </span>
+                  </div>
+                  {activeTicket.assistance_request.photo_url && (
+                    <a
+                      href={normalizeMediaUrl(activeTicket.assistance_request.photo_url) || '#'}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-blue-700 font-bold underline"
+                    >
+                      عرض صورة الشحنة 📸
+                    </a>
+                  )}
+                </div>
+                <div className="text-slate-700 font-medium">
+                  السبب: <strong>{activeTicket.assistance_request.reason}</strong>
+                </div>
+                {activeTicket.assistance_request.status === 'PENDING' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <label className="text-[11px] font-bold text-slate-700">تعديل العدد المعتمد:</label>
+                    <select
+                      value={assistApprovedCount}
+                      onChange={(e) => setAssistApprovedCount(Number(e.target.value))}
+                      className="px-2 py-1 rounded-lg border border-blue-300 bg-white text-xs font-bold text-slate-800"
+                    >
+                      <option value={1}>1 طيار</option>
+                      <option value={2}>2 طيارين</option>
+                      <option value={3}>3 طيارين</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={assistReviewNote}
+                      onChange={(e) => setAssistReviewNote(e.target.value)}
+                      placeholder="ملاحظة للكابتن (اختياري)..."
+                      className="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={isReviewingAssist}
+                      onClick={async () => {
+                        setIsReviewingAssist(true);
+                        await api.reviewAssistanceRequest(activeTicket.assistance_request!.id, {
+                          action: 'APPROVE',
+                          approved_count: assistApprovedCount,
+                          review_note: assistReviewNote,
+                        });
+                        setIsReviewingAssist(false);
+                        await fetchTicketDetail(activeTicket.id);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
+                    >
+                      ✅ موافقة وإرسال العروض
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isReviewingAssist}
+                      onClick={async () => {
+                        setIsReviewingAssist(true);
+                        await api.reviewAssistanceRequest(activeTicket.assistance_request!.id, {
+                          action: 'REJECT',
+                          review_note: assistReviewNote,
+                        });
+                        setIsReviewingAssist(false);
+                        await fetchTicketDetail(activeTicket.id);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+                    >
+                      ❌ رفض
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Order Proof Photos & Return Status */}
             {activeTicket.order_evidence && (

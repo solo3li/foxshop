@@ -12,7 +12,7 @@ from apps.accounts.models import User
 from apps.deliveries.models import DriverProfile
 from apps.deliveries.osrm_service import get_driving_route
 from apps.notifications.services import publish_centrifugo_event, send_fcm_push_notification
-from apps.orders.models import OrderReturn
+from apps.orders.models import OrderReturn, OrderReturnAssistant
 from apps.orders.serializers import OrderReturnSerializer
 from apps.support.models import SupportTicket
 
@@ -293,8 +293,24 @@ class DriverReturnsListView(APIView):
             status__in=[OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER]
         )
         offered_qs = base_qs.filter(status=OrderReturn.Status.OFFERED)
+
+        returns_data = list(OrderReturnSerializer(active_qs, many=True, context={'request': request}).data)
+        asst_qs = OrderReturnAssistant.objects.filter(
+            driver=request.user,
+            status__in=[
+                OrderReturnAssistant.Status.ACCEPTED,
+                OrderReturnAssistant.Status.ARRIVED_AT_CUSTOMER,
+                OrderReturnAssistant.Status.PICKED_UP_FROM_CUSTOMER,
+            ],
+            order_return__status__in=[OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER],
+        ).select_related('order_return', 'order_return__order', 'order_return__customer', 'order_return__restaurant', 'order_return__driver')
+        for asst in asst_qs:
+            returns_data.append(
+                OrderReturnSerializer(asst.order_return, context={'request': request, 'assistant_assignment': asst}).data
+            )
+
         return Response({
-            'returns': OrderReturnSerializer(active_qs, many=True, context={'request': request}).data,
+            'returns': returns_data,
             'offered_returns': OrderReturnSerializer(offered_qs, many=True, context={'request': request}).data,
         })
 
@@ -476,6 +492,11 @@ class DriverReturnCompleteStoreView(APIView):
             ret.status = OrderReturn.Status.COMPLETED
             ret.save(update_fields=['store_dropoff_photo', 'status', 'updated_at'])
             ret.execute_refund()
+
+            for asst in ret.assistants.exclude(
+                status__in=[OrderReturnAssistant.Status.COMPLETED, OrderReturnAssistant.Status.CANCELLED]
+            ).select_related('driver__driver_profile'):
+                asst.mark_completed()
 
             if Decimal(str(ret.driver_earnings or '0.00')) > Decimal('0.00'):
                 from apps.payments.models import Wallet, Transaction
@@ -766,3 +787,158 @@ class SupervisorOrderCreateReturnView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+class DriverReturnRequestAssistanceView(APIView):
+    """POST /api/v1/driver/returns/<uuid:return_id>/request-assistance/"""
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
+
+    def post(self, request, return_id):
+        from apps.deliveries.models import AssistanceRequest
+        from apps.support.models import SupportTicket, TicketMessage
+
+        ret = OrderReturn.objects.select_related('order', 'order__restaurant', 'driver').filter(
+            id=return_id, driver=request.user
+        ).first()
+        if not ret:
+            return Response({'error': 'مهمة الإرجاع غير موجودة أو لا تنتمي لك كقائد'}, status=status.HTTP_404_NOT_FOUND)
+        if ret.status not in (OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER):
+            return Response({'error': 'يمكن طلب المساعدة فقط أثناء رحلة الإرجاع النشطة'}, status=status.HTTP_400_BAD_REQUEST)
+
+        existing = ret.assistance_requests.filter(status=AssistanceRequest.Status.PENDING).first()
+        if existing:
+            return Response({
+                'message': 'لديك طلب مساعدة قيد المراجعة بالفعل من المشرف',
+                'ticket_id': str(existing.ticket_id) if existing.ticket_id else None,
+                'return': OrderReturnSerializer(ret, context={'request': request}).data,
+            }, status=status.HTTP_200_OK)
+
+        count = int(request.data.get('count') or 1)
+        count = max(1, min(3, count))
+        reason = str(request.data.get('reason') or 'طلب مساعدة كابتن في إرجاع أوردر كبير').strip()
+        photo = request.FILES.get('photo')
+
+        ticket = SupportTicket.objects.create(
+            user=request.user,
+            user_role='DRIVER',
+            order=ret.order,
+            category=SupportTicket.Category.ASSISTANCE_REQUEST,
+            priority=SupportTicket.Priority.HIGH,
+            subject=f"طلب مساعدة إرجاع ({count}) للطلب #{ret.order.order_number}",
+        )
+        TicketMessage.objects.create(
+            ticket=ticket,
+            sender=request.user,
+            message_text=f"سبب طلب المساعدة (إرجاع): {reason}\nعدد الطيارين المطلوب: {count}",
+            attachment=photo if photo else None,
+        )
+        ar = AssistanceRequest.objects.create(
+            order_return=ret,
+            driver=request.user,
+            ticket=ticket,
+            requested_count=count,
+            reason=reason,
+            photo=photo if photo else None,
+            status=AssistanceRequest.Status.PENDING,
+        )
+
+        publish_centrifugo_event("supervisor:operations", "ASSISTANCE_REQUEST_CREATED", {
+            'assistance_request_id': str(ar.id),
+            'ticket_id': str(ticket.id),
+            'order_number': ret.order.order_number,
+            'driver_name': request.user.get_full_name() or request.user.username,
+            'requested_count': count,
+            'reason': reason,
+            'is_return': True,
+        })
+        publish_centrifugo_event("support_desk_updates", "NEW_TICKET", {'ticket_id': str(ticket.id)})
+
+        return Response({
+            'message': 'تم إرسال طلب المساعدة للمشرف للمراجعة والموافقة ✅',
+            'ticket_id': str(ticket.id),
+            'return': OrderReturnSerializer(ret, context={'request': request}).data,
+        }, status=status.HTTP_201_CREATED)
+
+
+class DriverReturnAssistantStatusView(APIView):
+    """POST /api/v1/driver/return-assistants/<uuid:assistant_id>/status/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, assistant_id):
+        asst = OrderReturnAssistant.objects.select_related('order_return', 'order_return__order', 'driver__driver_profile').filter(
+            id=assistant_id, driver=request.user
+        ).first()
+        if not asst:
+            return Response({'error': 'مهمة مساعدة الإرجاع غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+
+        new_status = request.data.get('status')
+        allowed = {
+            OrderReturnAssistant.Status.ARRIVED_AT_CUSTOMER,
+            OrderReturnAssistant.Status.PICKED_UP_FROM_CUSTOMER,
+            OrderReturnAssistant.Status.COMPLETED,
+        }
+        if new_status not in allowed:
+            return Response({'error': 'حالة غير صالحة لمساعد الإرجاع'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if new_status == OrderReturnAssistant.Status.COMPLETED:
+            asst.mark_completed()
+        else:
+            asst.status = new_status
+            if new_status == OrderReturnAssistant.Status.PICKED_UP_FROM_CUSTOMER and not asst.picked_up_at:
+                asst.picked_up_at = timezone.now()
+                asst.save(update_fields=['status', 'picked_up_at'])
+            else:
+                asst.save(update_fields=['status'])
+
+        if asst.order_return.driver_id:
+            publish_centrifugo_event(f"driver_{asst.order_return.driver_id}", "RETURN_UPDATED", {'return_id': str(asst.order_return_id)})
+        return Response({
+            'message': 'تم تحديث حالة مساعد الإرجاع بنجاح',
+            'return': OrderReturnSerializer(asst.order_return, context={'request': request, 'assistant_assignment': asst}).data,
+        })
+
+
+class SupervisorReturnAssignTeamView(APIView):
+    """POST /api/v1/supervisor/returns/<uuid:return_id>/assign-team/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, return_id):
+        if not _is_support_or_supervisor(request.user):
+            return Response({'error': 'غير مصرح لك'}, status=status.HTTP_403_FORBIDDEN)
+        from apps.deliveries.dispatch import DEFAULT_ASSISTANT_FEE
+        ret = OrderReturn.objects.select_related('order', 'driver').filter(id=return_id).first()
+        if not ret:
+            return Response({'error': 'طلب الإرجاع غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+
+        add_ids = request.data.get('assistant_ids') or []
+        remove_id = request.data.get('remove_assistant_id')
+
+        with transaction.atomic():
+            if remove_id:
+                asst = OrderReturnAssistant.objects.filter(order_return=ret, driver_id=remove_id).first()
+                if asst:
+                    asst.status = OrderReturnAssistant.Status.CANCELLED
+                    asst.save(update_fields=['status'])
+                    DriverProfile.objects.filter(user_id=remove_id).update(is_busy=False)
+
+            for a_id in add_ids:
+                if str(a_id) == str(ret.driver_id or ''):
+                    continue
+                a_user = User.objects.filter(id=a_id, role=User.Roles.DRIVER).first()
+                if not a_user:
+                    continue
+                asst, created = OrderReturnAssistant.objects.get_or_create(
+                    order_return=ret,
+                    driver=a_user,
+                    defaults={'status': OrderReturnAssistant.Status.ACCEPTED, 'assistant_fee': DEFAULT_ASSISTANT_FEE},
+                )
+                if not created and asst.status == OrderReturnAssistant.Status.CANCELLED:
+                    asst.status = OrderReturnAssistant.Status.ACCEPTED
+                    asst.save(update_fields=['status'])
+                DriverProfile.objects.filter(user=a_user).update(is_busy=True, is_online=True)
+                publish_centrifugo_event(f"driver_{a_user.id}", "RETURN_UPDATED", {'return_id': str(ret.id)})
+
+        if ret.driver_id:
+            publish_centrifugo_event(f"driver_{ret.driver_id}", "RETURN_UPDATED", {'return_id': str(ret.id)})
+        return Response({'message': 'تم تحديث فريق رحلة الإرجاع بنجاح ✅', 'return': OrderReturnSerializer(ret, context={'request': request}).data})

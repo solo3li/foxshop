@@ -428,3 +428,38 @@ class DeliveryTripAssistant(models.Model):
     def __str__(self):
         return f"مساعد {self.driver.username} على {self.trip.order.order_number} ({self.get_status_display()})"
 
+
+class AssistanceRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'بانتظار موافقة المشرف'
+        APPROVED = 'APPROVED', 'تمت الموافقة وإرسال العروض'
+        REJECTED = 'REJECTED', 'مرفوض'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey(DeliveryTrip, on_delete=models.CASCADE, null=True, blank=True, related_name='assistance_requests', verbose_name="رحلة التوصيل")
+    order_return = models.ForeignKey('orders.OrderReturn', on_delete=models.CASCADE, null=True, blank=True, related_name='assistance_requests', verbose_name="رحلة الإرجاع")
+    driver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='assistance_requests', verbose_name="الكابتن الطالب")
+    ticket = models.OneToOneField('support.SupportTicket', on_delete=models.SET_NULL, null=True, blank=True, related_name='assistance_request', verbose_name="تذكرة الدعم")
+    requested_count = models.PositiveSmallIntegerField(default=1, verbose_name="العدد المطلوب")
+    approved_count = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="العدد المعتمد")
+    reason = models.TextField(verbose_name="سبب طلب المساعدة")
+    photo = models.ImageField(upload_to='deliveries/assistance_photos/', null=True, blank=True, verbose_name="صورة إثبات حجم الطلب")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, verbose_name="الحالة")
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='reviewed_assistance_requests', verbose_name="تمت المراجعة بواسطة")
+    review_note = models.CharField(max_length=255, blank=True, verbose_name="ملاحظة المشرف")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = "طلب مساعدة كابتن"
+        verbose_name_plural = "طلبات مساعدة الكباتن"
+
+    def save(self, *args, **kwargs):
+        from core.image_utils import compress_model_images
+        compress_model_images(self, [('photo', (1000, 1000), 75)])
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"طلب مساعدة {self.driver.username} ({self.get_status_display()})"
+

@@ -23,6 +23,7 @@ class SupportTicket(models.Model):
         FOOD_QUALITY = 'FOOD_QUALITY', 'جودة الطعام أو تلفه'
         PAYMENT_DISPUTE = 'PAYMENT_DISPUTE', 'نزاع مالي أو استرداد'
         DRIVER_ISSUE = 'DRIVER_ISSUE', 'مشكلة كابتن (عطل مركبة، إلخ)'
+        ASSISTANCE_REQUEST = 'ASSISTANCE_REQUEST', 'طلب مساعدة كابتن (أوردر كبير)'
         MERCHANT_INQUIRY = 'MERCHANT_INQUIRY', 'استفسار مطعم أو تسوية'
         OTHER = 'OTHER', 'أخرى'
 
