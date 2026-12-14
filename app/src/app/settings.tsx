@@ -8,31 +8,29 @@ import {
   Alert,
   Platform,
   Modal,
-  Image,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
-  ChevronRight,
   ChevronLeft,
   Bell,
-  MessageSquare,
+  Tag,
+  Smartphone,
   FileText,
-  ShieldCheck,
+  Lock,
   Info,
   LogOut,
   Trash2,
   LogIn,
-  CheckCircle2,
   X,
   AlertTriangle,
   User as UserIcon,
 } from 'lucide-react-native';
-import Animated, { FadeInUp } from 'react-native-reanimated';
 import { useTheme } from '../hooks/use-theme';
 import { useAuthStore } from '../store/authStore';
 import { normalizeMediaUrl } from '../utils/media';
-import { EditProfileSvg } from '../components/DiscoveryIcons';
+import { BackButton } from '../components/BackButton';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 
 export default function SettingsScreen() {
@@ -93,163 +91,163 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: theme.card }]}>
-        <TouchableOpacity
-          style={[styles.backButton, { backgroundColor: theme.surfaceSecondary }]}
+      {/* Unified Header */}
+      <View style={[styles.header, { backgroundColor: theme.background, borderBottomColor: theme.borderSubtle }]}>
+        <BackButton
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-          activeOpacity={0.7}
-        >
-          <ChevronRight size={24} color={theme.text} />
-        </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={[styles.headerTitle, { color: theme.text }]}>الإعدادات</Text>
-          <Text style={[styles.headerSubtitle, { color: theme.textSecondary }]}>تفضيلات الحساب، التنبيهات والأمان</Text>
-        </View>
+          variant="ghost"
+        />
+        <Text style={[styles.headerTitle, { color: theme.text }]}>الإعدادات</Text>
+        <View style={{ width: 40 }} />
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-        {/* User Card */}
+        {/* User Row */}
         {isAuthenticated ? (
-          <Animated.View entering={FadeInUp.delay(50).springify()}>
-            <TouchableOpacity
-              style={[styles.profileCard, { backgroundColor: theme.card }]}
-              activeOpacity={0.85}
-              onPress={() => router.push('/profile/edit' as any)}
-            >
-              <View style={[styles.avatarCircle, { backgroundColor: theme.primaryLight, overflow: 'hidden' }]}>
-                {user?.avatar ? (
-                  <Image
-                    source={{ uri: normalizeMediaUrl(user.avatar) }}
-                    style={{ width: '100%', height: '100%' }}
-                    resizeMode="cover"
-                  />
-                ) : (
-                  <Text style={[styles.avatarText, { color: theme.primary }]}>{displayName.charAt(0).toUpperCase()}</Text>
-                )}
-              </View>
-              <View style={styles.profileInfo}>
-                <View style={styles.nameRow}>
-                  <Text style={[styles.profileName, { color: theme.text }]}>{displayName}</Text>
-                  <View style={styles.verifiedBadge}>
-                    <CheckCircle2 size={12} color="#059669" />
-                    <Text style={styles.verifiedText}>موثق</Text>
-                  </View>
-                </View>
-                <Text style={[styles.profilePhone, { color: theme.textSecondary }]}>{user?.phone_number || `@${user?.username}`}</Text>
-              </View>
-              <View style={[styles.editBtnBox, { backgroundColor: theme.primaryLight }]}>
-                <EditProfileSvg size={16} color={theme.primary} />
-                <Text style={[styles.editBtnText, { color: theme.primary }]}>تعديل</Text>
-              </View>
-            </TouchableOpacity>
-          </Animated.View>
+          <TouchableOpacity
+            style={[styles.profileCard, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}
+            activeOpacity={0.8}
+            onPress={() => router.push('/profile/edit' as any)}
+          >
+            <View style={[styles.avatarCircle, { backgroundColor: theme.text, overflow: 'hidden' }]}>
+              {user?.avatar ? (
+                <ExpoImage
+                  source={{ uri: normalizeMediaUrl(user.avatar) }}
+                  style={{ width: '100%', height: '100%' }}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={120}
+                />
+              ) : (
+                <Text style={[styles.avatarText, { color: theme.background }]}>
+                  {displayName.charAt(0).toUpperCase()}
+                </Text>
+              )}
+            </View>
+            <View style={styles.profileInfo}>
+              <Text style={[styles.profileName, { color: theme.text }]} numberOfLines={1}>
+                {displayName}
+              </Text>
+              <Text style={[styles.profilePhone, { color: theme.textSecondary }]} numberOfLines={1}>
+                {user?.phone_number || `@${user?.username}`}
+              </Text>
+            </View>
+            <Text style={[styles.editBtnText, { color: theme.primary }]}>تعديل</Text>
+          </TouchableOpacity>
         ) : (
-          <Animated.View entering={FadeInUp.delay(50).springify()} style={[styles.guestCard, { backgroundColor: theme.card }]}>
+          <View style={[styles.guestCard, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
             <View style={[styles.guestIconCircle, { backgroundColor: theme.surfaceSecondary }]}>
-              <UserIcon size={24} color={theme.primary} />
+              <UserIcon size={22} color={theme.textSecondary} strokeWidth={1.8} />
             </View>
             <View style={styles.guestTextContainer}>
               <Text style={[styles.guestTitle, { color: theme.text }]}>أنت تتصفح كزائر</Text>
-              <Text style={[styles.guestSubtitle, { color: theme.textSecondary }]}>سجل الدخول لحفظ تفضيلاتك وتتبع طلباتك</Text>
+              <Text style={[styles.guestSubtitle, { color: theme.textSecondary }]}>
+                سجل الدخول لحفظ تفضيلاتك وتتبع طلباتك
+              </Text>
             </View>
             <TouchableOpacity
               style={[styles.guestLoginBtn, { backgroundColor: theme.primary }]}
               onPress={() => router.push('/auth/login')}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
             >
-              <LogIn size={16} color="#FFFFFF" />
+              <LogIn size={15} color="#FFFFFF" strokeWidth={1.9} />
               <Text style={styles.guestLoginBtnText}>دخول</Text>
             </TouchableOpacity>
-          </Animated.View>
+          </View>
         )}
 
         {/* SECTION 1: الإشعارات */}
-        <Animated.View entering={FadeInUp.delay(100).springify()} style={styles.section}>
+        <View style={styles.section}>
           <Text style={[styles.sectionHeading, { color: theme.textSecondary }]}>تفضيلات الإشعارات</Text>
-          <View style={[styles.cardGroup, { backgroundColor: theme.card }]}>
+          <View style={[styles.cardGroup, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
             <View style={styles.settingRow}>
               <View style={[styles.settingIconContainer, { backgroundColor: theme.surfaceSecondary }]}>
-                <Bell size={20} color={theme.primary} />
+                <Bell size={18} color={theme.textSecondary} strokeWidth={1.8} />
               </View>
               <View style={styles.settingTextContainer}>
                 <Text style={[styles.settingTitle, { color: theme.text }]}>إشعارات الطلبات المباشرة</Text>
-                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>تنبيهات فورية عند تحضير وتوصيل الطلب</Text>
+                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>
+                  تنبيهات فورية عند تحضير وتوصيل الطلب
+                </Text>
               </View>
               <ToggleSwitch
                 value={orderNotifs}
                 onValueChange={setOrderNotifs}
                 activeColor={theme.primary}
-                inactiveColor={theme.isDark ? '#334155' : '#E5E7EB'}
+                inactiveColor={theme.isDark ? '#27272E' : '#E4E4E7'}
                 accessibilityLabel="إشعارات الطلبات المباشرة"
               />
             </View>
 
-            <View style={[styles.divider, { backgroundColor: theme.surfaceSecondary }]} />
+            <View style={[styles.divider, { backgroundColor: theme.borderSubtle }]} />
 
             <View style={styles.settingRow}>
               <View style={[styles.settingIconContainer, { backgroundColor: theme.surfaceSecondary }]}>
-                <MessageSquare size={20} color={theme.primary} />
+                <Tag size={18} color={theme.textSecondary} strokeWidth={1.8} />
               </View>
               <View style={styles.settingTextContainer}>
-                <Text style={[styles.settingTitle, { color: theme.text }]}>العروض والخصومات الحصرية</Text>
-                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>إشعارك بأقوى الكوبونات وقسائم التوفير</Text>
+                <Text style={[styles.settingTitle, { color: theme.text }]}>العروض والخصومات</Text>
+                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>
+                  تنبيهات بالكوبونات وقسائم التوفير المتاحة
+                </Text>
               </View>
               <ToggleSwitch
                 value={promoNotifs}
                 onValueChange={setPromoNotifs}
                 activeColor={theme.primary}
-                inactiveColor={theme.isDark ? '#334155' : '#E5E7EB'}
-                accessibilityLabel="العروض والخصومات الحصرية"
+                inactiveColor={theme.isDark ? '#27272E' : '#E4E4E7'}
+                accessibilityLabel="العروض والخصومات"
               />
             </View>
 
-            <View style={[styles.divider, { backgroundColor: theme.surfaceSecondary }]} />
+            <View style={[styles.divider, { backgroundColor: theme.borderSubtle }]} />
 
             <View style={styles.settingRow}>
               <View style={[styles.settingIconContainer, { backgroundColor: theme.surfaceSecondary }]}>
-                <MessageSquare size={20} color={theme.primary} />
+                <Smartphone size={18} color={theme.textSecondary} strokeWidth={1.8} />
               </View>
               <View style={styles.settingTextContainer}>
                 <Text style={[styles.settingTitle, { color: theme.text }]}>تنبيهات الرسائل القصيرة (SMS)</Text>
-                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>إرسال رسائل نصية برقم الكابتن والتتبع</Text>
+                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>
+                  إرسال رسائل نصية بحالة الطلب والتوصيل
+                </Text>
               </View>
               <ToggleSwitch
                 value={smsNotifs}
                 onValueChange={setSmsNotifs}
                 activeColor={theme.primary}
-                inactiveColor={theme.isDark ? '#334155' : '#E5E7EB'}
+                inactiveColor={theme.isDark ? '#27272E' : '#E4E4E7'}
                 accessibilityLabel="تنبيهات الرسائل القصيرة"
               />
             </View>
           </View>
-        </Animated.View>
+        </View>
 
-        {/* SECTION 3: الشروط والخصوصية */}
-        <Animated.View entering={FadeInUp.delay(200).springify()} style={styles.section}>
-          <Text style={[styles.sectionHeading, { color: theme.textSecondary }]}>المعلومات القانونية والأمان</Text>
-          <View style={[styles.cardGroup, { backgroundColor: theme.card }]}>
+        {/* SECTION 2: الشروط والخصوصية */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionHeading, { color: theme.textSecondary }]}>القانونية وحول التطبيق</Text>
+          <View style={[styles.cardGroup, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
             <TouchableOpacity
               style={styles.settingRowClickable}
               onPress={() =>
                 setModalContent({
                   title: 'شروط وأحكام الخدمة',
                   body:
-                    'أهلاً بك في تطبيق هاتلي. باستخدامك للتطبيق فإنك توافق على الالتزام بجميع الشروط والسياسات الخاصة بالطلبات والتوصيل والدفع. يتم تجهيز جميع الوجبات بواسطة المطاعم الشريكة وتوصيلها بواسطة شبكة الكباتن المعتمدة مع ضمان أعلى معايير الجودة والأمان.',
+                    'أهلاً بك في تطبيق هاتلي. باستخدامك للتطبيق فإنك توافق على الالتزام بجميع الشروط والسياسات الخاصة بالطلبات والتوصيل والدفع. يتم تجهيز جميع الطلبات بواسطة المتاجر الشريكة وتوصيلها بواسطة شبكة الكباتن المعتمدة.',
                 })
               }
               activeOpacity={0.7}
             >
               <View style={[styles.settingIconContainer, { backgroundColor: theme.surfaceSecondary }]}>
-                <FileText size={20} color={theme.primary} />
+                <FileText size={18} color={theme.textSecondary} strokeWidth={1.8} />
               </View>
               <View style={styles.settingTextContainer}>
                 <Text style={[styles.settingTitle, { color: theme.text }]}>شروط الاستخدام والأحكام</Text>
               </View>
-              <ChevronLeft size={18} color={theme.textMuted} />
+              <ChevronLeft size={17} color={theme.textMuted} strokeWidth={1.8} />
             </TouchableOpacity>
 
-            <View style={[styles.divider, { backgroundColor: theme.surfaceSecondary }]} />
+            <View style={[styles.divider, { backgroundColor: theme.borderSubtle }]} />
 
             <TouchableOpacity
               style={styles.settingRowClickable}
@@ -257,60 +255,62 @@ export default function SettingsScreen() {
                 setModalContent({
                   title: 'سياسة الخصوصية وأمان البيانات',
                   body:
-                    'نحن نولي خصوصية بياناتك اهتماماً بالغاً. لا يتم استخدام بيانات موقعك الجغرافي أو رقم هاتفك إلا لغرض إتمام وتوصيل الطلبات وتوفير أفضل تجربة مستخدم ممكنة. يتم تشفير جميع المعاملات والبيانات الحساسة وفقاً لأعلى معايير التشفير العالمية.',
+                    'نحن نولي خصوصية بياناتك اهتماماً بالغاً. لا يتم استخدام بيانات موقعك الجغرافي أو رقم هاتفك إلا لغرض إتمام وتوصيل الطلبات وتوفير أفضل تجربة مستخدم ممكنة.',
                 })
               }
               activeOpacity={0.7}
             >
               <View style={[styles.settingIconContainer, { backgroundColor: theme.surfaceSecondary }]}>
-                <ShieldCheck size={20} color={theme.primary} />
+                <Lock size={18} color={theme.textSecondary} strokeWidth={1.8} />
               </View>
               <View style={styles.settingTextContainer}>
                 <Text style={[styles.settingTitle, { color: theme.text }]}>سياسة الخصوصية وحماية البيانات</Text>
               </View>
-              <ChevronLeft size={18} color={theme.textMuted} />
+              <ChevronLeft size={17} color={theme.textMuted} strokeWidth={1.8} />
             </TouchableOpacity>
 
-            <View style={[styles.divider, { backgroundColor: theme.surfaceSecondary }]} />
+            <View style={[styles.divider, { backgroundColor: theme.borderSubtle }]} />
 
             <View style={styles.settingRow}>
               <View style={[styles.settingIconContainer, { backgroundColor: theme.surfaceSecondary }]}>
-                <Info size={20} color={theme.primary} />
+                <Info size={18} color={theme.textSecondary} strokeWidth={1.8} />
               </View>
               <View style={styles.settingTextContainer}>
                 <Text style={[styles.settingTitle, { color: theme.text }]}>إصدار التطبيق</Text>
-                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>هاتلي • v1.0.0 (بناء 42 - مستقر)</Text>
+                <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>
+                  هاتلي · الإصدار 1.0.0
+                </Text>
               </View>
             </View>
           </View>
-        </Animated.View>
+        </View>
 
-        {/* SECTION 4: إجراءات الحساب */}
+        {/* SECTION 3: إجراءات الحساب */}
         {isAuthenticated && (
-          <Animated.View entering={FadeInUp.delay(250).springify()} style={styles.section}>
+          <View style={styles.section}>
             <Text style={[styles.sectionHeading, { color: theme.textSecondary }]}>إجراءات الحساب</Text>
-            <View style={[styles.cardGroup, { backgroundColor: theme.card }]}>
+            <View style={[styles.cardGroup, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
               <TouchableOpacity
                 style={styles.actionRow}
                 onPress={handleLogout}
                 activeOpacity={0.7}
               >
-                <LogOut size={20} color="#DC2626" />
-                <Text style={styles.actionLogoutText}>تسجيل الخروج من الحساب</Text>
+                <LogOut size={18} color={theme.error} strokeWidth={1.85} />
+                <Text style={[styles.actionLogoutText, { color: theme.error }]}>تسجيل الخروج</Text>
               </TouchableOpacity>
 
-              <View style={[styles.divider, { backgroundColor: theme.surfaceSecondary }]} />
+              <View style={[styles.divider, { backgroundColor: theme.borderSubtle }]} />
 
               <TouchableOpacity
                 style={styles.actionRow}
                 onPress={() => setShowDeleteModal(true)}
                 activeOpacity={0.7}
               >
-                <Trash2 size={20} color="#991B1B" />
-                <Text style={styles.actionDeleteText}>حذف الحساب نهائياً</Text>
+                <Trash2 size={18} color={theme.error} strokeWidth={1.85} />
+                <Text style={[styles.actionDeleteText, { color: theme.error }]}>حذف الحساب نهائياً</Text>
               </TouchableOpacity>
             </View>
-          </Animated.View>
+          </View>
         )}
       </ScrollView>
 
@@ -322,9 +322,12 @@ export default function SettingsScreen() {
         onRequestClose={() => setModalContent(null)}
       >
         <SafeAreaView style={[styles.modalContainer, { backgroundColor: theme.background }]}>
-          <View style={[styles.modalHeader, { backgroundColor: theme.card }]}>
-            <TouchableOpacity style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceSecondary }]} onPress={() => setModalContent(null)}>
-              <X size={22} color={theme.text} />
+          <View style={[styles.modalHeader, { backgroundColor: theme.background, borderBottomColor: theme.borderSubtle }]}>
+            <TouchableOpacity
+              style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceSecondary }]}
+              onPress={() => setModalContent(null)}
+            >
+              <X size={20} color={theme.text} strokeWidth={1.9} />
             </TouchableOpacity>
             <Text style={[styles.modalHeaderTitle, { color: theme.text }]}>{modalContent?.title}</Text>
             <View style={{ width: 36 }} />
@@ -343,23 +346,23 @@ export default function SettingsScreen() {
         onRequestClose={() => setShowDeleteModal(false)}
       >
         <View style={styles.dialogOverlay}>
-          <View style={styles.dialogCard}>
-            <View style={styles.warningCircle}>
-              <AlertTriangle size={32} color="#DC2626" />
+          <View style={[styles.dialogCard, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
+            <View style={[styles.warningCircle, { backgroundColor: theme.errorLight }]}>
+              <AlertTriangle size={28} color={theme.error} strokeWidth={1.85} />
             </View>
-            <Text style={styles.dialogTitle}>تأكيد حذف الحساب</Text>
-            <Text style={styles.dialogDesc}>
-              هل أنت متأكد من رغبتك في حذف حسابك؟ سيتم إلغاء تفعيل حسابك وحذف تفضيلاتك وسجل طلباتك ولا يمكن التراجع عن هذا الإجراء.
+            <Text style={[styles.dialogTitle, { color: theme.text }]}>تأكيد حذف الحساب</Text>
+            <Text style={[styles.dialogDesc, { color: theme.textSecondary }]}>
+              هل أنت متأكد من رغبتك في حذف حسابك؟ سيتم إلغاء تفعيل حسابك ولا يمكن التراجع عن هذا الإجراء.
             </Text>
             <View style={styles.dialogButtonsRow}>
               <TouchableOpacity
-                style={styles.dialogCancelBtn}
+                style={[styles.dialogCancelBtn, { backgroundColor: theme.surfaceSecondary }]}
                 onPress={() => setShowDeleteModal(false)}
               >
-                <Text style={styles.dialogCancelText}>إلغاء</Text>
+                <Text style={[styles.dialogCancelText, { color: theme.text }]}>إلغاء</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.dialogConfirmDeleteBtn}
+                style={[styles.dialogConfirmDeleteBtn, { backgroundColor: theme.error }]}
                 onPress={handleDeleteAccount}
               >
                 <Text style={styles.dialogConfirmDeleteText}>نعم، احذف الحساب</Text>
@@ -380,35 +383,14 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 0,
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#F3F4F6',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginLeft: 8,
-  },
-  headerTitleContainer: {
-    flex: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
   },
   headerTitle: {
-    fontSize: 20,
+    fontSize: 16,
     fontFamily: 'Tajawal_700Bold',
-    color: '#111827',
-    textAlign: 'left',
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    fontFamily: 'Tajawal_400Regular',
-    color: '#6B7280',
-    textAlign: 'left',
-    marginTop: 2,
   },
   scrollContent: {
     padding: 16,
@@ -417,12 +399,10 @@ const styles = StyleSheet.create({
   profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
     marginBottom: 20,
-    borderWidth: 0,
-    boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
   },
   avatarCircle: {
     width: 52,
@@ -543,10 +523,8 @@ const styles = StyleSheet.create({
     textAlign: 'left',
   },
   cardGroup: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 0,
-    boxShadow: '0 2px 6px rgba(0,0,0,0.02)',
+    borderRadius: 14,
+    borderWidth: 1,
     overflow: 'hidden',
   },
   settingRow: {

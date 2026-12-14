@@ -31,6 +31,7 @@ import {
   LogIn,
 } from 'lucide-react-native';
 import Animated, { FadeInUp, FadeInDown } from 'react-native-reanimated';
+import { BackButton } from '../components/BackButton';
 import { useTheme } from '../hooks/use-theme';
 import { useAuthStore } from '../store/authStore';
 import { centrifugo } from '../services/centrifugo';
@@ -173,50 +174,72 @@ export default function HelpScreen() {
   const getStatusBadge = (status: string, statusDisplay: string) => {
     switch (status) {
       case 'OPEN':
-        return { bg: '#DBEAFE', text: '#1E40AF', label: statusDisplay || 'مفتوحة' };
+        return {
+          bg: theme.isDark ? 'rgba(59, 130, 246, 0.16)' : '#EFF6FF',
+          text: theme.isDark ? '#93C5FD' : '#1D4ED8',
+          label: statusDisplay || 'مفتوحة',
+        };
       case 'IN_PROGRESS':
-        return { bg: '#FEF3C7', text: '#92400E', label: statusDisplay || 'قيد المعالجة' };
+        return {
+          bg: theme.warningLight,
+          text: theme.warning,
+          label: statusDisplay || 'قيد المعالجة',
+        };
       case 'WAITING_USER':
-        return { bg: '#FCE7F3', text: '#9D174D', label: statusDisplay || 'بانتظار ردك' };
+        return {
+          bg: theme.primaryLight,
+          text: theme.primary,
+          label: statusDisplay || 'بانتظار ردك',
+        };
       case 'RESOLVED':
-        return { bg: '#D1FAE5', text: '#065F46', label: statusDisplay || 'تم الحل' };
+        return {
+          bg: theme.successLight,
+          text: theme.success,
+          label: statusDisplay || 'تم الحل',
+        };
       case 'CLOSED':
-        return { bg: '#F3F4F6', text: '#4B5563', label: statusDisplay || 'مغلقة' };
       default:
-        return { bg: '#F3F4F6', text: '#4B5563', label: statusDisplay };
+        return {
+          bg: theme.surfaceSecondary,
+          text: theme.textSecondary,
+          label: statusDisplay || 'مغلقة',
+        };
     }
   };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: theme.card }]}>
-        <TouchableOpacity
-          style={[styles.backButton, { backgroundColor: theme.surfaceSecondary }]}
+      {/* Unified Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: theme.background,
+            borderBottomWidth: 1,
+            borderBottomColor: theme.borderSubtle,
+            justifyContent: 'space-between',
+          },
+        ]}
+      >
+        <BackButton
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-          activeOpacity={0.7}
-        >
-          <ChevronRight size={24} color={theme.text} />
-        </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={[styles.headerTitle, { color: theme.text }]}>مركز المساعدة والدعم</Text>
-          <Text style={[styles.headerSubtitle, { color: theme.textSecondary }]}>نحن هنا لمساعدتك على مدار الساعة</Text>
-        </View>
-        <View style={[styles.headerIconCircle, { backgroundColor: theme.primaryLight }]}>
-          <Headphones size={20} color={theme.primary} />
-        </View>
+          variant="ghost"
+        />
+        <Text style={[styles.headerTitle, { color: theme.text, fontSize: 16 }]}>مركز المساعدة</Text>
+        <View style={{ width: 40 }} />
       </View>
 
       {/* New Support Ticket Action */}
-      <View style={[styles.channelsContainer, { backgroundColor: theme.card }]}>
+      <View style={[styles.channelsContainer, { backgroundColor: theme.background }]}>
         <TouchableOpacity
           style={[
             styles.channelCard,
             {
-              backgroundColor: theme.primaryLight,
-              flexDirection: 'row-reverse',
+              backgroundColor: theme.text,
+              flexDirection: 'row',
               justifyContent: 'center',
               paddingVertical: 12,
+              borderRadius: 12,
               gap: 8,
             },
           ]}
@@ -224,10 +247,15 @@ export default function HelpScreen() {
             if (!isAuthenticated) router.push('/auth/login');
             else setShowModal(true);
           }}
-          activeOpacity={0.8}
+          activeOpacity={0.85}
         >
-          <PlusCircle size={20} color={theme.primary} />
-          <Text style={[styles.channelText, { color: theme.primary, fontSize: 14, fontFamily: 'Tajawal_700Bold' }]}>
+          <PlusCircle size={18} color={theme.background} strokeWidth={1.9} />
+          <Text
+            style={[
+              styles.channelText,
+              { color: theme.background, fontSize: 14, fontFamily: 'Tajawal_700Bold' },
+            ]}
+          >
             فتح تذكرة دعم جديدة
           </Text>
         </TouchableOpacity>

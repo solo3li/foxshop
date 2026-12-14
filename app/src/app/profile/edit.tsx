@@ -8,13 +8,12 @@ import {
   ScrollView,
   ActivityIndicator,
   Platform,
-  Image,
   KeyboardAvoidingView,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
-  ArrowRight,
   Camera,
   User as UserIcon,
   AtSign,
@@ -25,8 +24,10 @@ import {
   EyeOff,
   CheckCircle2,
   AlertCircle,
-  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react-native';
+import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { pickImageCrossPlatform, appendMediaToFormData, type PickedMedia } from '../../utils/mediaPicker';
 import { useTheme } from '../../hooks/use-theme';
@@ -48,7 +49,8 @@ export default function EditProfileScreen() {
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
 
-  // Password fields
+  // Password fields (collapsible)
+  const [isPasswordExpanded, setIsPasswordExpanded] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -163,243 +165,284 @@ export default function EditProfileScreen() {
   };
 
   const currentAvatarUri = avatarPreview || (user?.avatar ? normalizeMediaUrl(user.avatar) : '');
-  const initialLetter = (user?.first_name?.[0] || user?.username?.[0] || 'F').toUpperCase();
+  const initialLetter = (user?.first_name?.[0] || user?.username?.[0] || '').toUpperCase();
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.borderSubtle }]}>
-        <TouchableOpacity
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/account'))}
-          style={[styles.backBtn, { backgroundColor: colors.surface }]}
-          activeOpacity={0.7}
-        >
-          <ArrowRight size={20} color={colors.text} />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: colors.text }]}>تعديل الملف الشخصي</Text>
-        <View style={{ width: 38 }} />
-      </View>
+      <View style={styles.webContainer}>
+        {/* Unified Header */}
+        <View style={[styles.header, { backgroundColor: colors.background, borderBottomColor: colors.borderSubtle }]}>
+          <BackButton
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/account'))}
+            variant="ghost"
+          />
+          <Text style={[styles.headerTitle, { color: colors.text }]}>تعديل الملف الشخصي</Text>
+          <View style={{ width: 40 }} />
+        </View>
 
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          {/* Section 1: Avatar */}
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
-            <TouchableOpacity onPress={handleAvatarPick} activeOpacity={0.85} style={styles.avatarWrap}>
-              {currentAvatarUri ? (
-                <Image source={{ uri: currentAvatarUri }} style={styles.avatarImg} />
-              ) : (
-                <View style={[styles.avatarFallback, { backgroundColor: colors.primaryLight }]}>
-                  <Text style={[styles.avatarLetter, { color: colors.primary }]}>{initialLetter}</Text>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            {/* Section 1: Avatar */}
+            <View style={[styles.avatarSection, { backgroundColor: colors.background }]}>
+              <TouchableOpacity onPress={handleAvatarPick} activeOpacity={0.85} style={styles.avatarWrap}>
+                {currentAvatarUri ? (
+                  <ExpoImage
+                    source={{ uri: currentAvatarUri }}
+                    style={styles.avatarImg}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    transition={120}
+                  />
+                ) : (
+                  <View style={[styles.avatarFallback, { backgroundColor: colors.text }]}>
+                    {initialLetter ? (
+                      <Text style={[styles.avatarLetter, { color: colors.background }]}>{initialLetter}</Text>
+                    ) : (
+                      <UserIcon size={32} color={colors.background} strokeWidth={1.8} />
+                    )}
+                  </View>
+                )}
+                <View style={[styles.cameraBadge, { backgroundColor: colors.text, borderColor: colors.background }]}>
+                  <Camera size={14} color={colors.background} strokeWidth={2} />
+                </View>
+              </TouchableOpacity>
+              <Text style={[styles.avatarHint, { color: colors.textSecondary }]}>
+                اضغط لتغيير الصورة الشخصية
+              </Text>
+            </View>
+
+            <View style={[styles.sectionBand, { backgroundColor: colors.surface }]} />
+
+            {/* Section 2: Personal & Account Info */}
+            <View style={[styles.formSection, { backgroundColor: colors.background }]}>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>البيانات الأساسية</Text>
+
+              {(profileError || error) && (
+                <View style={[styles.alertBox, { backgroundColor: colors.errorLight }]}>
+                  <AlertCircle size={16} color={colors.error} strokeWidth={1.85} />
+                  <Text style={[styles.alertText, { color: colors.error }]}>{profileError || error}</Text>
                 </View>
               )}
-              <View style={[styles.cameraBadge, { backgroundColor: colors.primary, borderColor: colors.card }]}>
-                <Camera size={15} color="#FFFFFF" />
-              </View>
-            </TouchableOpacity>
-            <Text style={[styles.avatarHint, { color: colors.textSecondary }]}>
-              اضغط لتغيير الصورة الشخصية
-            </Text>
-          </View>
 
-          {/* Section 2: Personal & Account Info */}
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
-            <View style={styles.sectionHeader}>
-              <UserIcon size={18} color={colors.primary} />
-              <Text style={[styles.sectionTitle, { color: colors.text }]}>البيانات الأساسية والحساب</Text>
-            </View>
-
-            {(profileError || error) && (
-              <View style={[styles.alertBox, { backgroundColor: colors.errorLight }]}>
-                <AlertCircle size={16} color={colors.error} />
-                <Text style={[styles.alertText, { color: colors.error }]}>{profileError || error}</Text>
-              </View>
-            )}
-
-            {profileSuccess && (
-              <View style={[styles.alertBox, { backgroundColor: colors.successLight }]}>
-                <CheckCircle2 size={16} color={colors.success} />
-                <Text style={[styles.alertText, { color: colors.success }]}>{profileSuccess}</Text>
-              </View>
-            )}
-
-            <View style={styles.fieldGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>اسم المستخدم (Username) *</Text>
-              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <AtSign size={17} color={colors.textMuted} />
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={username}
-                  onChangeText={setUsername}
-                  placeholder="username"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="none"
-                />
-              </View>
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>الاسم الأول *</Text>
-              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <UserIcon size={17} color={colors.textMuted} />
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={firstName}
-                  onChangeText={setFirstName}
-                  placeholder="الاسم الأول"
-                  placeholderTextColor={colors.textMuted}
-                />
-              </View>
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>اسم العائلة</Text>
-              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <UserIcon size={17} color={colors.textMuted} />
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={lastName}
-                  onChangeText={setLastName}
-                  placeholder="اسم العائلة"
-                  placeholderTextColor={colors.textMuted}
-                />
-              </View>
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>البريد الإلكتروني</Text>
-              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Mail size={17} color={colors.textMuted} />
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={email}
-                  onChangeText={setEmail}
-                  placeholder="name@example.com"
-                  placeholderTextColor={colors.textMuted}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                />
-              </View>
-            </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>رقم الجوال</Text>
-              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Phone size={17} color={colors.textMuted} />
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={phoneNumber}
-                  onChangeText={setPhoneNumber}
-                  placeholder="+2010..."
-                  placeholderTextColor={colors.textMuted}
-                  keyboardType="phone-pad"
-                />
-              </View>
-            </View>
-
-            <TouchableOpacity
-              onPress={handleSaveProfile}
-              disabled={isLoading}
-              activeOpacity={0.85}
-              style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
-            >
-              {isLoading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.primaryBtnText}>حفظ التعديلات</Text>
+              {profileSuccess && (
+                <View style={[styles.alertBox, { backgroundColor: colors.successLight }]}>
+                  <CheckCircle2 size={16} color={colors.success} strokeWidth={1.85} />
+                  <Text style={[styles.alertText, { color: colors.success }]}>{profileSuccess}</Text>
+                </View>
               )}
-            </TouchableOpacity>
-          </View>
 
-          {/* Section 3: Security & Change Password */}
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
-            <View style={styles.sectionHeader}>
-              <ShieldCheck size={18} color={colors.primary} />
-              <Text style={[styles.sectionTitle, { color: colors.text }]}>الأمان وتغيير كلمة المرور</Text>
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>اسم المستخدم *</Text>
+                <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                  <AtSign size={17} color={colors.textMuted} strokeWidth={1.8} />
+                  <TextInput
+                    style={[styles.input, { color: colors.text }]}
+                    value={username}
+                    onChangeText={setUsername}
+                    placeholder="أدخل اسم المستخدم"
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.nameRow}>
+                <View style={[styles.fieldGroup, { flex: 1 }]}>
+                  <Text style={[styles.label, { color: colors.textSecondary }]}>الاسم الأول *</Text>
+                  <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                    <TextInput
+                      style={[styles.input, { color: colors.text }]}
+                      value={firstName}
+                      onChangeText={setFirstName}
+                      placeholder="الاسم الأول"
+                      placeholderTextColor={colors.textMuted}
+                    />
+                  </View>
+                </View>
+
+                <View style={[styles.fieldGroup, { flex: 1 }]}>
+                  <Text style={[styles.label, { color: colors.textSecondary }]}>اسم العائلة</Text>
+                  <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                    <TextInput
+                      style={[styles.input, { color: colors.text }]}
+                      value={lastName}
+                      onChangeText={setLastName}
+                      placeholder="اسم العائلة"
+                      placeholderTextColor={colors.textMuted}
+                    />
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>البريد الإلكتروني</Text>
+                <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                  <Mail size={17} color={colors.textMuted} strokeWidth={1.8} />
+                  <TextInput
+                    style={[styles.input, { color: colors.text }]}
+                    value={email}
+                    onChangeText={setEmail}
+                    placeholder="name@example.com"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.label, { color: colors.textSecondary }]}>رقم الموبايل</Text>
+                <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                  <Phone size={17} color={colors.textMuted} strokeWidth={1.8} />
+                  <TextInput
+                    style={[styles.input, { color: colors.text }]}
+                    value={phoneNumber}
+                    onChangeText={setPhoneNumber}
+                    placeholder="01XXXXXXXXX"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="phone-pad"
+                  />
+                </View>
+              </View>
+
+              <TouchableOpacity
+                onPress={handleSaveProfile}
+                disabled={isLoading}
+                activeOpacity={0.86}
+                style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>حفظ التعديلات</Text>
+                )}
+              </TouchableOpacity>
             </View>
 
-            {passError && (
-              <View style={[styles.alertBox, { backgroundColor: colors.errorLight }]}>
-                <AlertCircle size={16} color={colors.error} />
-                <Text style={[styles.alertText, { color: colors.error }]}>{passError}</Text>
-              </View>
-            )}
+            <View style={[styles.sectionBand, { backgroundColor: colors.surface }]} />
 
-            {passSuccess && (
-              <View style={[styles.alertBox, { backgroundColor: colors.successLight }]}>
-                <CheckCircle2 size={16} color={colors.success} />
-                <Text style={[styles.alertText, { color: colors.success }]}>{passSuccess}</Text>
-              </View>
-            )}
+            {/* Section 3: Collapsible Security & Change Password */}
+            <View style={[styles.formSection, { backgroundColor: colors.background }]}>
+              <TouchableOpacity
+                style={styles.collapsibleHeader}
+                onPress={() => setIsPasswordExpanded((v) => !v)}
+                activeOpacity={0.75}
+              >
+                <View style={styles.collapsibleTitleRow}>
+                  <Lock size={18} color={colors.textSecondary} strokeWidth={1.8} />
+                  <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>
+                    تغيير كلمة المرور
+                  </Text>
+                </View>
+                {isPasswordExpanded ? (
+                  <ChevronUp size={18} color={colors.textMuted} strokeWidth={1.8} />
+                ) : (
+                  <ChevronDown size={18} color={colors.textMuted} strokeWidth={1.8} />
+                )}
+              </TouchableOpacity>
 
-            <View style={styles.fieldGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>كلمة المرور الحالية</Text>
-              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Lock size={17} color={colors.textMuted} />
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={oldPassword}
-                  onChangeText={setOldPassword}
-                  placeholder="••••••••"
-                  placeholderTextColor={colors.textMuted}
-                  secureTextEntry={!showOldPass}
-                />
-                <TouchableOpacity onPress={() => setShowOldPass((v) => !v)}>
-                  {showOldPass ? <EyeOff size={17} color={colors.textMuted} /> : <Eye size={17} color={colors.textMuted} />}
-                </TouchableOpacity>
-              </View>
-            </View>
+              {isPasswordExpanded && (
+                <View style={styles.passwordBody}>
+                  {passError && (
+                    <View style={[styles.alertBox, { backgroundColor: colors.errorLight }]}>
+                      <AlertCircle size={16} color={colors.error} strokeWidth={1.85} />
+                      <Text style={[styles.alertText, { color: colors.error }]}>{passError}</Text>
+                    </View>
+                  )}
 
-            <View style={styles.fieldGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>كلمة المرور الجديدة</Text>
-              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Lock size={17} color={colors.textMuted} />
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={newPassword}
-                  onChangeText={setNewPassword}
-                  placeholder="6 أحرف على الأقل"
-                  placeholderTextColor={colors.textMuted}
-                  secureTextEntry={!showNewPass}
-                />
-                <TouchableOpacity onPress={() => setShowNewPass((v) => !v)}>
-                  {showNewPass ? <EyeOff size={17} color={colors.textMuted} /> : <Eye size={17} color={colors.textMuted} />}
-                </TouchableOpacity>
-              </View>
-            </View>
+                  {passSuccess && (
+                    <View style={[styles.alertBox, { backgroundColor: colors.successLight }]}>
+                      <CheckCircle2 size={16} color={colors.success} strokeWidth={1.85} />
+                      <Text style={[styles.alertText, { color: colors.success }]}>{passSuccess}</Text>
+                    </View>
+                  )}
 
-            <View style={styles.fieldGroup}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>تأكيد كلمة المرور الجديدة</Text>
-              <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Lock size={17} color={colors.textMuted} />
-                <TextInput
-                  style={[styles.input, { color: colors.text }]}
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
-                  placeholder="أعد إدخال كلمة المرور"
-                  placeholderTextColor={colors.textMuted}
-                  secureTextEntry={!showConfirmPass}
-                />
-                <TouchableOpacity onPress={() => setShowConfirmPass((v) => !v)}>
-                  {showConfirmPass ? <EyeOff size={17} color={colors.textMuted} /> : <Eye size={17} color={colors.textMuted} />}
-                </TouchableOpacity>
-              </View>
-            </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.label, { color: colors.textSecondary }]}>كلمة المرور الحالية</Text>
+                    <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                      <Lock size={17} color={colors.textMuted} strokeWidth={1.8} />
+                      <TextInput
+                        style={[styles.input, { color: colors.text }]}
+                        value={oldPassword}
+                        onChangeText={setOldPassword}
+                        placeholder="••••••••"
+                        placeholderTextColor={colors.textMuted}
+                        secureTextEntry={!showOldPass}
+                      />
+                      <TouchableOpacity onPress={() => setShowOldPass((v) => !v)}>
+                        {showOldPass ? (
+                          <EyeOff size={17} color={colors.textMuted} strokeWidth={1.8} />
+                        ) : (
+                          <Eye size={17} color={colors.textMuted} strokeWidth={1.8} />
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
 
-            <TouchableOpacity
-              onPress={handleUpdatePassword}
-              disabled={isChangingPass}
-              activeOpacity={0.85}
-              style={[styles.secondaryBtn, { backgroundColor: colors.primaryLight }]}
-            >
-              {isChangingPass ? (
-                <ActivityIndicator color={colors.primary} />
-              ) : (
-                <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>تحديث كلمة المرور</Text>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.label, { color: colors.textSecondary }]}>كلمة المرور الجديدة</Text>
+                    <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                      <Lock size={17} color={colors.textMuted} strokeWidth={1.8} />
+                      <TextInput
+                        style={[styles.input, { color: colors.text }]}
+                        value={newPassword}
+                        onChangeText={setNewPassword}
+                        placeholder="6 أحرف على الأقل"
+                        placeholderTextColor={colors.textMuted}
+                        secureTextEntry={!showNewPass}
+                      />
+                      <TouchableOpacity onPress={() => setShowNewPass((v) => !v)}>
+                        {showNewPass ? (
+                          <EyeOff size={17} color={colors.textMuted} strokeWidth={1.8} />
+                        ) : (
+                          <Eye size={17} color={colors.textMuted} strokeWidth={1.8} />
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.label, { color: colors.textSecondary }]}>تأكيد كلمة المرور الجديدة</Text>
+                    <View style={[styles.inputBox, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                      <Lock size={17} color={colors.textMuted} strokeWidth={1.8} />
+                      <TextInput
+                        style={[styles.input, { color: colors.text }]}
+                        value={confirmPassword}
+                        onChangeText={setConfirmPassword}
+                        placeholder="أعد إدخال كلمة المرور"
+                        placeholderTextColor={colors.textMuted}
+                        secureTextEntry={!showConfirmPass}
+                      />
+                      <TouchableOpacity onPress={() => setShowConfirmPass((v) => !v)}>
+                        {showConfirmPass ? (
+                          <EyeOff size={17} color={colors.textMuted} strokeWidth={1.8} />
+                        ) : (
+                          <Eye size={17} color={colors.textMuted} strokeWidth={1.8} />
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    onPress={handleUpdatePassword}
+                    disabled={isChangingPass}
+                    activeOpacity={0.85}
+                    style={[styles.secondaryBtn, { backgroundColor: colors.text }]}
+                  >
+                    {isChangingPass ? (
+                      <ActivityIndicator color={colors.background} />
+                    ) : (
+                      <Text style={[styles.secondaryBtnText, { color: colors.background }]}>
+                        تحديث كلمة المرور
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
               )}
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -408,63 +451,64 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  webContainer: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+  },
   header: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderBottomWidth: 1,
   },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   headerTitle: {
-    fontSize: 17,
+    fontSize: 16,
     fontFamily: 'Tajawal_700Bold',
   },
   scrollContent: {
-    padding: 16,
-    gap: 16,
     paddingBottom: 40,
   },
-  card: {
-    borderRadius: 20,
-    padding: 18,
-    borderWidth: 1,
-    gap: 12,
+  sectionBand: {
+    height: 8,
+    width: '100%',
+  },
+  avatarSection: {
+    alignItems: 'center',
+    paddingVertical: 24,
+    paddingHorizontal: 16,
+    gap: 10,
   },
   avatarWrap: {
     alignSelf: 'center',
     position: 'relative',
   },
   avatarImg: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
+    width: 88,
+    height: 88,
+    borderRadius: 44,
   },
   avatarFallback: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
+    width: 88,
+    height: 88,
+    borderRadius: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarLetter: {
-    fontSize: 34,
+    fontSize: 32,
     fontFamily: 'Tajawal_700Bold',
   },
   cameraBadge: {
     position: 'absolute',
     bottom: 0,
     right: 0,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -474,22 +518,42 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: 'Tajawal_500Medium',
   },
-  sectionHeader: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
+  formSection: {
+    paddingHorizontal: 16,
+    paddingVertical: 18,
+    gap: 14,
   },
   sectionTitle: {
     fontSize: 15,
     fontFamily: 'Tajawal_700Bold',
+    textAlign: 'right',
+    marginBottom: 2,
+  },
+  nameRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  collapsibleHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 2,
+  },
+  collapsibleTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  passwordBody: {
+    gap: 12,
+    marginTop: 6,
   },
   alertBox: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    padding: 10,
-    borderRadius: 12,
+    padding: 11,
+    borderRadius: 10,
   },
   alertText: {
     flex: 1,
@@ -502,16 +566,16 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    fontFamily: 'Tajawal_500Medium',
+    fontFamily: 'Tajawal_700Bold',
     textAlign: 'right',
   },
   inputBox: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 12,
     paddingHorizontal: 12,
-    height: 46,
+    height: 48,
     gap: 10,
   },
   input: {
@@ -522,7 +586,7 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     height: 48,
-    borderRadius: 14,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
@@ -534,7 +598,7 @@ const styles = StyleSheet.create({
   },
   secondaryBtn: {
     height: 46,
-    borderRadius: 14,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,

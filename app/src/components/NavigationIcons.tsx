@@ -1,5 +1,6 @@
 import React from 'react';
-import Svg, { Path, Circle, Rect, G } from 'react-native-svg';
+import Svg, { Path, Circle, Rect } from 'react-native-svg';
+import { ArrowRight } from 'lucide-react-native';
 
 export interface NavIconProps {
   size?: number;
@@ -8,186 +9,159 @@ export interface NavIconProps {
 }
 
 /**
- * Unique Bespoke Food/Home SVG Icon for Hatly
+ * Clean unified Home icon (Outline inactive / Solid filled active) — fits all 8 Hatly sectors.
  */
-export const HomeFoodSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3AF', focused = false }) => {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      {/* Dish Dome / Cloche */}
-      <Path
-        d="M3 17H21C20.5 12 16.5 8 12 8C7.5 8 3.5 12 3 17Z"
-        fill={focused ? color : 'none'}
-        fillOpacity={focused ? 0.16 : 0}
-        stroke={color}
-        strokeWidth={focused ? 2.2 : 1.9}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* Cloche Top Handle */}
-      <Path
-        d="M12 5V8"
-        stroke={color}
-        strokeWidth={focused ? 2.2 : 1.9}
-        strokeLinecap="round"
-      />
-      <Circle
-        cx="12"
-        cy="4.5"
-        r="1.8"
-        fill={focused ? color : 'none'}
-        stroke={color}
-        strokeWidth={1.6}
-      />
-      {/* Platter Base Line */}
-      <Path
-        d="M2 19.5H22"
-        stroke={color}
-        strokeWidth={focused ? 2.4 : 1.9}
-        strokeLinecap="round"
-      />
-      {/* Subtle Gourmet Accent Dots */}
-      {focused && (
-        <>
-          <Circle cx="8" cy="13.5" r="1.2" fill={color} />
-          <Circle cx="12" cy="12" r="1.2" fill={color} />
-          <Circle cx="16" cy="13.5" r="1.2" fill={color} />
-        </>
-      )}
-    </Svg>
-  );
-};
+export const HomeFoodSvg: React.FC<NavIconProps> = ({
+  size = 23,
+  color = '#71717A',
+  focused = false,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {focused ? (
+      <>
+        <Path
+          d="M3.5 10.6L11.2 4.1C11.66 3.71 12.34 3.71 12.8 4.1L20.5 10.6C20.82 10.87 21 11.26 21 11.68V19.25C21 20.22 20.22 21 19.25 21H15V15.25C15 14.56 14.44 14 13.75 14H10.25C9.56 14 9 14.56 9 15.25V21H4.75C3.78 21 3 20.22 3 19.25V11.68C3 11.26 3.18 10.87 3.5 10.6Z"
+          fill={color}
+        />
+      </>
+    ) : (
+      <>
+        <Path
+          d="M3.5 10.6L11.35 4.05C11.73 3.74 12.27 3.74 12.65 4.05L20.5 10.6C20.82 10.86 21 11.25 21 11.67V19.25C21 20.22 20.22 21 19.25 21H4.75C3.78 21 3 20.22 3 19.25V11.67C3 11.25 3.18 10.86 3.5 10.6Z"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <Path
+          d="M9.5 21V14.75C9.5 14.34 9.84 14 10.25 14H13.75C14.16 14 14.5 14.34 14.5 14.75V21"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </>
+    )}
+  </Svg>
+);
 
 /**
- * Unique Bespoke Shopping Cart / Bag SVG Icon for Hatly
+ * Clean unified Orders / Receipt icon (Outline inactive / Solid filled active).
  */
-export const CartShoppingSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3AF', focused = false }) => {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      {/* Cart Basket Base */}
-      <Path
-        d="M2 3H4.5L7.2 15.5C7.3 16.2 7.9 16.7 8.6 16.7H18.4C19.1 16.7 19.7 16.2 19.8 15.5L21.5 7H5.5"
-        fill={focused ? color : 'none'}
-        fillOpacity={focused ? 0.16 : 0}
-        stroke={color}
-        strokeWidth={focused ? 2.2 : 1.9}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* Wheels */}
-      <Circle
-        cx="9"
-        cy="20"
-        r="1.8"
-        fill={focused ? color : 'none'}
-        stroke={color}
-        strokeWidth={1.8}
-      />
-      <Circle
-        cx="18"
-        cy="20"
-        r="1.8"
-        fill={focused ? color : 'none'}
-        stroke={color}
-        strokeWidth={1.8}
-      />
-      {/* Item badge dot inside when focused */}
-      {focused && (
-        <Circle cx="14" cy="11" r="2" fill={color} />
-      )}
-    </Svg>
-  );
-};
+export const OrdersHistorySvg: React.FC<NavIconProps> = ({
+  size = 23,
+  color = '#71717A',
+  focused = false,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {focused ? (
+      <>
+        <Rect x="4" y="3" width="16" height="18" rx="3" fill={color} />
+        <Path
+          d="M8.5 8.5H15.5M8.5 12.25H15.5M8.5 16H12.5"
+          stroke="#FFFFFF"
+          strokeWidth={1.9}
+          strokeLinecap="round"
+        />
+      </>
+    ) : (
+      <>
+        <Rect
+          x="4.5"
+          y="3.5"
+          width="15"
+          height="17"
+          rx="2.75"
+          stroke={color}
+          strokeWidth={1.85}
+        />
+        <Path
+          d="M8.5 8.5H15.5M8.5 12.25H15.5M8.5 16H12.5"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+        />
+      </>
+    )}
+  </Svg>
+);
 
 /**
- * Unique Bespoke User Profile / Account SVG Icon for Hatly
+ * Clean unified Shopping Bag icon (Outline inactive / Solid filled active).
  */
-export const AccountUserSvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3AF', focused = false }) => {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      {/* Head */}
-      <Circle
-        cx="12"
-        cy="7.5"
-        r="4.2"
-        fill={focused ? color : 'none'}
-        fillOpacity={focused ? 0.18 : 0}
-        stroke={color}
-        strokeWidth={focused ? 2.2 : 1.9}
-      />
-      {/* Torso / Shoulders Curved Shield */}
-      <Path
-        d="M4.5 20.5C4.5 16.6 7.9 14.5 12 14.5C16.1 14.5 19.5 16.6 19.5 20.5"
-        fill={focused ? color : 'none'}
-        fillOpacity={focused ? 0.16 : 0}
-        stroke={color}
-        strokeWidth={focused ? 2.2 : 1.9}
-        strokeLinecap="round"
-      />
-      {/* Bottom Base Line */}
-      <Path
-        d="M8 20.5H16"
-        stroke={color}
-        strokeWidth={focused ? 2.4 : 1.9}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-};
+export const CartShoppingSvg: React.FC<NavIconProps> = ({
+  size = 23,
+  color = '#71717A',
+  focused = false,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {focused ? (
+      <>
+        <Path
+          d="M8.5 8V6.75C8.5 4.82 10.07 3.25 12 3.25C13.93 3.25 15.5 4.82 15.5 6.75V8"
+          stroke={color}
+          strokeWidth={2}
+          strokeLinecap="round"
+        />
+        <Path
+          d="M5.6 8H18.4C19.2 8 19.86 8.62 19.92 9.42L20.62 18.88C20.69 19.77 19.98 20.53 19.09 20.53H4.91C4.02 20.53 3.31 19.77 3.38 18.88L4.08 9.42C4.14 8.62 4.8 8 5.6 8Z"
+          fill={color}
+        />
+      </>
+    ) : (
+      <>
+        <Path
+          d="M8.5 8V6.75C8.5 4.82 10.07 3.25 12 3.25C13.93 3.25 15.5 4.82 15.5 6.75V8"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+        />
+        <Path
+          d="M5.6 8H18.4C19.16 8 19.79 8.59 19.85 9.35L20.52 18.62C20.58 19.47 19.91 20.2 19.05 20.2H4.95C4.09 20.2 3.42 19.47 3.48 18.62L4.15 9.35C4.21 8.59 4.84 8 5.6 8Z"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinejoin="round"
+        />
+      </>
+    )}
+  </Svg>
+);
 
 /**
- * Unique Bespoke Orders History / Receipt SVG Icon for Hatly
+ * Clean unified User Profile icon (Outline inactive / Solid filled active).
  */
-export const OrdersHistorySvg: React.FC<NavIconProps> = ({ size = 24, color = '#9CA3AF', focused = false }) => {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M19 3H5C3.89543 3 3 3.89543 3 5V19C3 20.1046 3.89543 21 5 21H19C20.1046 21 21 20.1046 21 19V5C21 3.89543 20.1046 3 19 3Z"
-        fill={focused ? color : 'none'}
-        fillOpacity={focused ? 0.16 : 0}
-        stroke={color}
-        strokeWidth={focused ? 2.2 : 1.9}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Path
-        d="M7 8H17M7 12H13M7 16H11"
-        stroke={color}
-        strokeWidth={focused ? 2.2 : 1.9}
-        strokeLinecap="round"
-      />
-      <Circle
-        cx="16"
-        cy="15"
-        r="2.8"
-        fill={focused ? color : 'none'}
-        stroke={color}
-        strokeWidth={1.8}
-      />
-      <Path
-        d="M14.8 15L15.6 15.8L17.2 14.2"
-        stroke={focused ? '#FFFFFF' : color}
-        strokeWidth={1.6}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-};
+export const AccountUserSvg: React.FC<NavIconProps> = ({
+  size = 23,
+  color = '#71717A',
+  focused = false,
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    {focused ? (
+      <>
+        <Circle cx="12" cy="8" r="4" fill={color} />
+        <Path
+          d="M4.5 19.5C4.5 15.9 7.86 13.75 12 13.75C16.14 13.75 19.5 15.9 19.5 19.5C19.5 20.19 18.94 20.75 18.25 20.75H5.75C5.06 20.75 4.5 20.19 4.5 19.5Z"
+          fill={color}
+        />
+      </>
+    ) : (
+      <>
+        <Circle cx="12" cy="8" r="3.8" stroke={color} strokeWidth={1.85} />
+        <Path
+          d="M5 19.75C5 16.4 8.13 14.25 12 14.25C15.87 14.25 19 16.4 19 19.75"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+        />
+      </>
+    )}
+  </Svg>
+);
 
 /**
- * Unique RTL Back Arrow SVG Icon
+ * Unified RTL Back Arrow delegating to Lucide ArrowRight.
  */
-export const SearchBackSvg: React.FC<{ size?: number; color?: string }> = ({ size = 22, color = '#111827' }) => {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M9 18L15 12L9 6"
-        stroke={color}
-        strokeWidth={2.4}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-};
-
+export const SearchBackSvg: React.FC<{ size?: number; color?: string }> = ({
+  size = 20,
+  color = '#18181B',
+}) => <ArrowRight size={size} color={color} strokeWidth={1.9} />;

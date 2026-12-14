@@ -21,6 +21,16 @@ export const CURRENCY = APP_CONFIG.currency;
 export const DEFAULT_COORDINATES = APP_CONFIG.defaultCoordinates;
 
 /**
+ * Round delivery fee to the nearest whole EGP (e.g. 10.72 -> 11) so fees never show odd piasters.
+ */
+export function roundDeliveryFee(fee: number | string | undefined | null): number {
+  if (fee === undefined || fee === null || fee === '') return 0;
+  const numeric = typeof fee === 'number' ? fee : parseFloat(String(fee));
+  if (isNaN(numeric) || numeric <= 0) return 0;
+  return Math.round(numeric);
+}
+
+/**
  * Format a numeric amount to unified Egyptian Pound string: e.g. "120 ج.م" or "120.50 ج.م"
  */
 export function formatCurrency(amount: number | string | undefined | null): string {

@@ -21,7 +21,7 @@ import {
   BackendMenuCategory,
 } from '../../services/restaurantService';
 import { FoodItemCard } from '../../components/FoodItemCard';
-import { ArrowLeft, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store } from 'lucide-react-native';
+import { ArrowRight, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCartStore } from '../../store/cartStore';
 import { useTheme } from '../../hooks/use-theme';
@@ -186,7 +186,7 @@ export default function RestaurantScreen() {
               onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
               activeOpacity={0.8}
             >
-              <ArrowLeft color={theme.text} size={20} />
+              <ArrowRight color={theme.text} size={20} strokeWidth={1.9} />
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -229,16 +229,16 @@ export default function RestaurantScreen() {
             </View>
 
             <View style={[styles.statPill, { backgroundColor: theme.surfaceSecondary }]}>
-              <Clock size={15} color="#0284C7" />
-              <Text style={[styles.statText, { color: theme.textSecondary }]}>{restaurant?.deliveryTime || '٢٥ دقيقة'}</Text>
+              <Clock size={14} color={theme.textSecondary} strokeWidth={1.8} />
+              <Text style={[styles.statText, { color: theme.textSecondary }]}>{restaurant?.deliveryTime || '25 دقيقة'}</Text>
             </View>
 
             <View style={[styles.statPill, { backgroundColor: theme.surfaceSecondary }]}>
-              <Bike size={15} color="#10B981" />
+              <Bike size={14} color={theme.textSecondary} strokeWidth={1.8} />
               <Text style={[styles.statText, { color: theme.textSecondary }]}>
                 {restaurant?.deliveryFee === 0
                   ? 'توصيل مجاني'
-                  : `توصيل ${restaurant?.deliveryFee} ${CURRENCY}`}
+                  : `توصيل ${Math.round(Number(restaurant?.deliveryFee || 0))} ${CURRENCY}`}
               </Text>
             </View>
           </View>

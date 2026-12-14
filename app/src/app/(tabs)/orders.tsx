@@ -22,7 +22,6 @@ import {
   RotateCcw,
   Navigation,
   UtensilsCrossed,
-  Sparkles,
   ShoppingBag,
 } from 'lucide-react-native';
 
@@ -214,8 +213,8 @@ export default function OrdersScreen() {
           contentContainerStyle={styles.emptyContainer}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         >
-          <View style={[styles.emptyIconCircle, { backgroundColor: theme.primaryLight }]}>
-            <UtensilsCrossed size={42} color={theme.primary} />
+          <View style={[styles.emptyIconCircle, { backgroundColor: theme.surfaceSecondary }]}>
+            <ShoppingBag size={36} color={theme.textSecondary} strokeWidth={1.7} />
           </View>
           <Text style={[styles.emptyTitle, { color: theme.text }]}>لا توجد طلبات في هذا القسم</Text>
           <Text style={[styles.emptyDesc, { color: theme.textSecondary }]}>
@@ -228,7 +227,6 @@ export default function OrdersScreen() {
             activeOpacity={0.8}
             style={[styles.exploreBtn, { backgroundColor: theme.primary }]}
           >
-            <Sparkles size={18} color="#FFFFFF" />
             <Text style={styles.exploreBtnText}>تصفح المتاجر وابدأ الطلب</Text>
           </TouchableOpacity>
         </ScrollView>

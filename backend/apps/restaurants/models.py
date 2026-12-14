@@ -253,7 +253,7 @@ def calculate_dynamic_delivery_fee(restaurant, customer_lat, customer_lng):
     
     fee_before_cap = distance_fee * surge_multiplier
     final_fee = min(fee_before_cap, max_fee)
-    final_fee = round(final_fee, 2)
+    final_fee = Decimal(str(round(final_fee)))
 
     return {
         'delivery_fee': final_fee,

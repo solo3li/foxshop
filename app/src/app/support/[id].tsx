@@ -439,7 +439,7 @@ export default function CustomerTicketChatScreen() {
                 >
                   {!isMe && (
                     <Text style={[styles.senderName, { color: colors.primary }]}>
-                      {msg.sender_name || 'فريق الدعم'} 🎧
+                      {msg.sender_name || 'فريق الدعم'}
                     </Text>
                   )}
 

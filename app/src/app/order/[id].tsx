@@ -205,8 +205,8 @@ export default function OrderTrackingScreen() {
     if (res.data) {
       setReturnOtp('');
       fetchOrder();
-      if (Platform.OS === 'web') window.alert('تم تأكيد تسليم المرتجع للكابتن بنجاح ✅');
-      else Alert.alert('تم بنجاح ✅', 'تم تأكيد تسليم المرتجع للكابتن');
+      if (Platform.OS === 'web') window.alert('تم تأكيد تسليم المرتجع للكابتن بنجاح');
+      else Alert.alert('تم بنجاح', 'تم تأكيد تسليم المرتجع للكابتن');
     } else {
       setReturnError(res.error || 'رمز التحقق غير صحيح');
     }
@@ -374,7 +374,7 @@ export default function OrderTrackingScreen() {
               )}
               {(activeRet.status === 'COMPLETED' || activeRet.status === 'RETURNED_TO_STORE') && (
                 <Text style={{ marginTop: 12, fontSize: 12, fontWeight: '800', color: '#10B981', textAlign: 'right' }}>
-                  تم تسليم المرتجع للمتجر ورد مبلغ {activeRet.refund_amount} ج.م إلى محفظتك بنجاح ✅
+                  تم تسليم المرتجع للمتجر ورد مبلغ {activeRet.refund_amount} ج.م إلى محفظتك بنجاح
                 </Text>
               )}
             </View>

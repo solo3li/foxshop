@@ -8,7 +8,7 @@ import { RestaurantCard } from '../../components/RestaurantCard';
 import { FoodItemCard } from '../../components/FoodItemCard';
 import { restaurantService, mapBackendRestaurantToModel, mapBackendMenuItemToFoodItem, BackendStoreSector } from '../../services/restaurantService';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, ChevronDown, MapPin, Search, RotateCcw, Sparkles } from 'lucide-react-native';
+import { ChevronLeft, ChevronDown, MapPin, Search, RotateCcw } from 'lucide-react-native';
 import { useTheme } from '../../hooks/use-theme';
 import { Restaurant, FoodCategory, FoodItem } from '../../types/models';
 import { SECTORS, SectorKey } from '../../constants/sectors';
@@ -404,22 +404,23 @@ export default function HomeScreen() {
           {quickProducts.length > 0 && (
             <View style={styles.quickAddSection}>
               <View style={styles.sectionHeader}>
-                <View style={styles.sectionTitleWithIcon}>
-                  <Sparkles size={20} color={theme.primary} />
-                  <Text style={[styles.sectionTitle, { color: theme.text }]}>
-                    {selectedSector === 'SUPERMARKET'
-                      ? 'مقاضي سريعة الإضافة'
-                      : selectedSector === 'PHARMACY'
-                      ? 'مستلزمات طبية سريعة الإضافة'
-                      : selectedSector === 'BUTCHERY_VEG'
-                      ? 'طازج وسريع الإضافة'
-                      : selectedSector === 'FLOWERS_GIFTS'
-                      ? 'هدايا وباقات سريعة الإضافة'
-                      : selectedSector === 'GENERAL_RETAIL'
-                      ? 'منتجات تجزئة سريعة الإضافة'
-                      : 'منتجات متوفرة في منطقتك'}
-                  </Text>
-                </View>
+                <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                  {selectedSector === 'SUPERMARKET'
+                    ? 'مقاضي سريعة الإضافة'
+                    : selectedSector === 'PHARMACY'
+                    ? 'مستلزمات طبية سريعة الإضافة'
+                    : selectedSector === 'CAFE'
+                    ? 'مشروبات طازجة سريعة الإضافة'
+                    : selectedSector === 'SWEETS'
+                    ? 'حلويات ومخبوزات مميزة'
+                    : selectedSector === 'BUTCHERY_VEG'
+                    ? 'طازج وسريع الإضافة'
+                    : selectedSector === 'FLOWERS_GIFTS'
+                    ? 'هدايا وباقات سريعة الإضافة'
+                    : selectedSector === 'GENERAL_RETAIL'
+                    ? 'منتجات تجزئة سريعة الإضافة'
+                    : 'منتجات متوفرة في منطقتك'}
+                </Text>
               </View>
               <View style={{ marginBottom: 14 }}>
                 {quickProducts.map((item) => (

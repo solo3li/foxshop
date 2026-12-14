@@ -20,14 +20,14 @@ export interface SectorDefinition {
 }
 
 export const STORE_TYPE_LABELS: Record<string, string> = {
-  RESTAURANT: '🍔 مطعم',
-  SUPERMARKET: '🛒 سوبرماركت وبقالة',
-  PHARMACY: '💊 صيدلية',
-  CAFE: '☕ كافيه ومشروبات',
-  SWEETS: '🍰 حلويات ومخبوزات',
-  BUTCHERY_VEG: '🥩 لحوم وخضار',
-  FLOWERS_GIFTS: '🎁 زهور وهدايا',
-  GENERAL_RETAIL: '🛍️ تجزئة عامة',
+  RESTAURANT: 'مطعم',
+  SUPERMARKET: 'سوبرماركت وبقالة',
+  PHARMACY: 'صيدلية',
+  CAFE: 'كافيه ومشروبات',
+  SWEETS: 'حلويات ومخبوزات',
+  BUTCHERY_VEG: 'لحوم وخضار',
+  FLOWERS_GIFTS: 'زهور وهدايا',
+  GENERAL_RETAIL: 'تجزئة عامة',
 };
 
 export const PRICING_UNIT_LABELS: Record<string, string> = {

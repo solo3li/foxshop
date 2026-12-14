@@ -24,6 +24,7 @@ import {
 } from 'lucide-react-native';
 import { Address } from '../../services/orderService';
 import { useAddressStore } from '../../store/addressStore';
+import { BackButton } from '../../components/BackButton';
 import { useTheme } from '../../hooks/use-theme';
 
 export default function AddressesScreen() {
@@ -101,17 +102,14 @@ export default function AddressesScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
-      {/* Top Header */}
-      <View style={[styles.header, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
-        <TouchableOpacity
+      {/* Unified Top Header */}
+      <View style={[styles.header, { backgroundColor: theme.background, borderBottomColor: theme.borderSubtle }]}>
+        <BackButton
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-          style={[styles.backBtn, { backgroundColor: theme.surfaceSecondary }]}
-          activeOpacity={0.75}
-        >
-          <ArrowRight size={20} color={theme.text} />
-        </TouchableOpacity>
+          variant="ghost"
+        />
         <Text style={[styles.headerTitle, { color: theme.text }]}>عناوين التوصيل</Text>
-        <View style={{ width: 38 }} />
+        <View style={{ width: 40 }} />
       </View>
 
       {/* Addresses List */}
@@ -127,8 +125,8 @@ export default function AddressesScreen() {
           </View>
         ) : addresses.length === 0 ? (
           <View style={styles.centerState}>
-            <View style={[styles.emptyIconCircle, { backgroundColor: theme.primaryLight }]}>
-              <MapPin size={34} color={theme.primary} />
+            <View style={[styles.emptyIconCircle, { backgroundColor: theme.surfaceSecondary }]}>
+              <MapPin size={32} color={theme.textSecondary} strokeWidth={1.75} />
             </View>
             <Text style={[styles.emptyTitle, { color: theme.text }]}>لا توجد عناوين محفوظة بعد</Text>
             <Text style={[styles.emptySub, { color: theme.textSecondary }]}>
@@ -151,8 +149,9 @@ export default function AddressesScreen() {
                   style={[
                     styles.card,
                     {
-                      backgroundColor: isSelected ? theme.primaryLight : theme.card,
-                      borderColor: isSelected ? theme.primary : theme.border,
+                      backgroundColor: theme.card,
+                      borderColor: isSelected ? theme.primary : theme.borderSubtle,
+                      borderWidth: isSelected ? 1.5 : 1,
                     },
                   ]}
                 >
@@ -160,7 +159,7 @@ export default function AddressesScreen() {
                     <View
                       style={[
                         styles.iconCircle,
-                        { backgroundColor: isSelected ? theme.primary : theme.surfaceSecondary },
+                        { backgroundColor: isSelected ? theme.text : theme.surfaceSecondary },
                       ]}
                     >
                       {getAddressIcon(addr.title, isSelected)}
@@ -171,12 +170,12 @@ export default function AddressesScreen() {
                         <Text style={[styles.addrTitle, { color: theme.text }]}>{addr.title}</Text>
                         {addr.is_default && (
                           <View style={[styles.badge, { backgroundColor: theme.surfaceSecondary }]}>
-                            <Text style={[styles.badgeText, { color: theme.primary }]}>افتراضي</Text>
+                            <Text style={[styles.badgeText, { color: theme.textSecondary }]}>افتراضي</Text>
                           </View>
                         )}
                         {isSelected && (
                           <View style={[styles.selectedCheck, { backgroundColor: theme.primary }]}>
-                            <Check size={12} color="#FFFFFF" />
+                            <Check size={12} color="#FFFFFF" strokeWidth={2.4} />
                           </View>
                         )}
                       </View>
@@ -200,7 +199,7 @@ export default function AddressesScreen() {
                   </View>
 
                   {/* Actions Row */}
-                  <View style={[styles.actionsRow, { borderTopColor: isSelected ? 'rgba(215,15,100,0.12)' : theme.border }]}>
+                  <View style={[styles.actionsRow, { borderTopColor: theme.borderSubtle }]}>
                     {!addr.is_default && !addr.id.startsWith('guest-') ? (
                       <TouchableOpacity
                         onPress={(e) => {
@@ -211,11 +210,11 @@ export default function AddressesScreen() {
                         style={[styles.actionBtn, { backgroundColor: theme.surfaceSecondary }]}
                       >
                         {isSettingDefault ? (
-                          <ActivityIndicator size="small" color={theme.primary} />
+                          <ActivityIndicator size="small" color={theme.text} />
                         ) : (
                           <>
-                            <Star size={14} color={theme.primary} />
-                            <Text style={[styles.actionText, { color: theme.primary }]}>تعيين كافتراضي</Text>
+                            <Star size={14} color={theme.textSecondary} strokeWidth={1.8} />
+                            <Text style={[styles.actionText, { color: theme.text }]}>تعيين كافتراضي</Text>
                           </>
                         )}
                       </TouchableOpacity>

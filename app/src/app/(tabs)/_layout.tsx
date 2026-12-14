@@ -20,48 +20,39 @@ export default function TabsLayout() {
     state.items.reduce((sum, item) => sum + item.quantity, 0)
   );
 
-  const barBg = theme.isDark ? '#0F172A' : '#FFFFFF';
-  const barBorderTop = theme.isDark ? '#1E293B' : '#E2E8F0';
-
-  const activeIndicatorBg = theme.isDark
-    ? 'rgba(215, 15, 100, 0.16)'
-    : 'rgba(215, 15, 100, 0.08)';
+  const barBg = theme.isDark ? '#09090B' : '#FFFFFF';
+  const barBorderTop = theme.borderSubtle;
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: theme.primary,
-        tabBarInactiveTintColor: theme.textSecondary,
+        tabBarInactiveTintColor: theme.textMuted,
         tabBarStyle: {
           backgroundColor: barBg,
-          height: 60 + bottomPad,
+          height: 58 + bottomPad,
           paddingBottom: bottomPad,
           paddingTop: 6,
-          borderTopWidth: 1,
+          borderTopWidth: 0.75,
           borderTopColor: barBorderTop,
           elevation: 0,
           shadowOpacity: 0,
         },
         tabBarLabelStyle: {
-          fontFamily: 'Tajawal_700Bold',
+          fontFamily: 'Tajawal_500Medium',
           fontSize: 11,
-          marginTop: -2,
+          marginTop: 1,
         },
       }}
     >
-      {/* ── 1. Restaurants & Food Discovery Tab ── */}
+      {/* ── 1. Discovery Home Tab ── */}
       <Tabs.Screen
         name="index"
         options={{
           title: 'الرئيسية',
           tabBarIcon: ({ color, focused }) => (
-            <View
-              style={[
-                styles.tabIconWrapper,
-                focused && [styles.activeTabIndicator, { backgroundColor: activeIndicatorBg }],
-              ]}
-            >
+            <View style={styles.tabIconWrapper}>
               <HomeFoodSvg size={22} color={color} focused={focused} />
             </View>
           ),
@@ -74,12 +65,7 @@ export default function TabsLayout() {
         options={{
           title: 'طلباتي',
           tabBarIcon: ({ color, focused }) => (
-            <View
-              style={[
-                styles.tabIconWrapper,
-                focused && [styles.activeTabIndicator, { backgroundColor: activeIndicatorBg }],
-              ]}
-            >
+            <View style={styles.tabIconWrapper}>
               <OrdersHistorySvg size={22} color={color} focused={focused} />
             </View>
           ),
@@ -93,12 +79,7 @@ export default function TabsLayout() {
           title: 'السلة',
           tabBarStyle: { display: 'none' },
           tabBarIcon: ({ color, focused }) => (
-            <View
-              style={[
-                styles.tabIconWrapper,
-                focused && [styles.activeTabIndicator, { backgroundColor: activeIndicatorBg }],
-              ]}
-            >
+            <View style={styles.tabIconWrapper}>
               <CartShoppingSvg size={22} color={color} focused={focused} />
               {cartItemsCount > 0 && (
                 <Animated.View
@@ -122,12 +103,7 @@ export default function TabsLayout() {
         options={{
           title: 'حسابي',
           tabBarIcon: ({ color, focused }) => (
-            <View
-              style={[
-                styles.tabIconWrapper,
-                focused && [styles.activeTabIndicator, { backgroundColor: activeIndicatorBg }],
-              ]}
-            >
+            <View style={styles.tabIconWrapper}>
               <AccountUserSvg size={22} color={color} focused={focused} />
             </View>
           ),

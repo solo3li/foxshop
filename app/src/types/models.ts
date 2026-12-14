@@ -62,6 +62,7 @@ export type Restaurant = {
   deliveryTime: string;
   deliveryFee: number;
   image: string;
+  logo?: string | null;
   isBusy?: boolean;
   distanceKm?: number | null;
   store_type?: StoreType;

@@ -9,48 +9,48 @@ import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    text: '#111827',
+    text: '#18181B',
     background: '#FFFFFF',
-    surface: '#F9FAFB',
-    surfaceSecondary: '#F3F4F6',
+    surface: '#F7F7F8',
+    surfaceSecondary: '#F2F2F4',
     card: '#FFFFFF',
-    backgroundElement: '#F3F4F6',
-    backgroundSelected: '#E5E7EB',
-    textSecondary: '#6B7280',
-    textMuted: '#9CA3AF',
-    primary: '#D70F64', // Ruby Pink
-    primaryLight: '#FCE7F3', // Light ruby pink for backgrounds/pills
-    primaryDark: '#BE123C',
-    border: 'transparent', // Zero-border architecture
-    borderSubtle: '#F3F4F6',
-    success: '#10B981',
+    backgroundElement: '#F2F2F4',
+    backgroundSelected: '#E4E4E7',
+    textSecondary: '#52525B',
+    textMuted: '#A1A1AA',
+    primary: '#D70F64', // Hatly Ruby Pink — reserved for primary CTA & active focus
+    primaryLight: '#FDF2F6', // Soft restrained blush for subtle active pills
+    primaryDark: '#B80C54',
+    border: 'transparent',
+    borderSubtle: '#ECECEE',
+    success: '#059669',
     successLight: '#ECFDF5',
-    warning: '#F59E0B',
+    warning: '#D97706',
     warningLight: '#FFFBEB',
-    error: '#EF4444',
+    error: '#DC2626',
     errorLight: '#FEF2F2',
   },
   dark: {
-    text: '#F9FAFB',
-    background: '#0B0F19',
-    surface: '#151D2F',
-    surfaceSecondary: '#1E293B',
-    card: '#161F32',
-    backgroundElement: '#1F2937',
-    backgroundSelected: '#374151',
-    textSecondary: '#9CA3AF',
-    textMuted: '#6B7280',
-    primary: '#D70F64', // Ruby Pink
-    primaryLight: '#831843', // Deep ruby pink for dark mode
+    text: '#FAFAFA',
+    background: '#09090B',
+    surface: '#121215',
+    surfaceSecondary: '#1C1C21',
+    card: '#141418',
+    backgroundElement: '#1E1E24',
+    backgroundSelected: '#27272E',
+    textSecondary: '#A1A1AA',
+    textMuted: '#71717A',
+    primary: '#E11D6D',
+    primaryLight: 'rgba(225, 29, 109, 0.14)',
     primaryDark: '#9F1239',
-    border: 'transparent', // Zero-border architecture
-    borderSubtle: '#243048',
+    border: 'transparent',
+    borderSubtle: '#26262D',
     success: '#10B981',
-    successLight: '#064E3B',
+    successLight: 'rgba(16, 185, 129, 0.14)',
     warning: '#F59E0B',
-    warningLight: '#78350F',
+    warningLight: 'rgba(245, 158, 11, 0.14)',
     error: '#EF4444',
-    errorLight: '#7F1D1D',
+    errorLight: 'rgba(239, 68, 68, 0.14)',
   },
 } as const;
 
@@ -86,6 +86,13 @@ export const Spacing = {
   four: 24,
   five: 32,
   six: 64,
+} as const;
+
+export const Radius = {
+  sm: 8,
+  md: 12,
+  lg: 16,
+  full: 999,
 } as const;
 
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;

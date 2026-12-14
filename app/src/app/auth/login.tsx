@@ -14,10 +14,12 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { User, Lock, Eye, EyeOff, ArrowLeft, AlertCircle, CheckCircle2, Phone, X, ShoppingBag } from 'lucide-react-native';
+import { User, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, Phone, X } from 'lucide-react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useTheme } from '../../hooks/use-theme';
 import { useAuthStore } from '../../store/authStore';
 import { PasswordKeySvg } from '../../components/DiscoveryIcons';
+import { BackButton } from '../../components/BackButton';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -91,120 +93,145 @@ export default function LoginScreen() {
         style={{ flex: 1 }}
       >
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          
-          {/* Header */}
-          <View style={styles.header}>
-            <TouchableOpacity
-              onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-              style={[styles.backBtn, { backgroundColor: theme.surfaceSecondary }]}
-            >
-              <ArrowLeft color={theme.text} size={24} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}>
-              <Text style={[styles.guestText, { color: theme.primary }]}>تصفح كـ زائر</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Logo & Welcome */}
-          <View style={styles.welcomeSection}>
-            <View style={[styles.logoBadge, { backgroundColor: theme.primary }]}>
-              <ShoppingBag size={28} color="#FFFFFF" strokeWidth={2} />
-            </View>
-            <Text style={[styles.title, { color: theme.text }]}>تسجيل الدخول</Text>
-            <Text style={[styles.subtitle, { color: theme.textSecondary }]}>أهلاً بك مجدداً في هاتلي</Text>
-          </View>
-
-          {/* Error Banner */}
-          {error && (
-            <View style={styles.errorBanner}>
-              <AlertCircle size={18} color="#EF4444" />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          )}
-
-          {/* Form */}
-          <View style={styles.form}>
-            {/* Username Input */}
-            <Text style={[styles.inputLabel, { color: theme.text }]}>اسم المستخدم</Text>
-            <View style={[styles.inputContainer, { backgroundColor: theme.surfaceSecondary }]}>
-              <User size={20} color={theme.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={[styles.input, { color: theme.text }]}
-                placeholder="أدخل اسم المستخدم"
-                placeholderTextColor={theme.textMuted}
-                value={username}
-                onChangeText={(val) => {
-                  clearError();
-                  setUsername(val);
-                }}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-            </View>
-
-            {/* Password Input */}
-            <Text style={[styles.inputLabel, { color: theme.text }]}>كلمة المرور</Text>
-            <View style={[styles.inputContainer, { backgroundColor: theme.surfaceSecondary }]}>
-              <Lock size={20} color={theme.textMuted} style={styles.inputIcon} />
-              <TextInput
-                style={[styles.input, { color: theme.text }]}
-                placeholder="أدخل كلمة المرور"
-                placeholderTextColor={theme.textMuted}
-                secureTextEntry={!showPassword}
-                value={password}
-                onChangeText={(val) => {
-                  clearError();
-                  setPassword(val);
-                }}
+          <View style={styles.authSheet}>
+            {/* Header */}
+            <View style={styles.header}>
+              <BackButton
+                onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
+                variant="ghost"
               />
               <TouchableOpacity
-                onPress={() => setShowPassword(!showPassword)}
-                style={styles.eyeBtn}
+                onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
+                activeOpacity={0.7}
               >
-                {showPassword ? (
-                  <EyeOff size={20} color={theme.textMuted} />
+                <Text style={[styles.guestText, { color: theme.textSecondary }]}>تصفح كزائر</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Brand Logo & Welcome */}
+            <View style={styles.welcomeSection}>
+              <View style={[styles.logoFrame, { borderColor: theme.borderSubtle }]}>
+                <ExpoImage
+                  source={require('../../../assets/images/icon.png')}
+                  style={styles.logoImg}
+                  contentFit="cover"
+                />
+              </View>
+              <Text style={[styles.title, { color: theme.text }]}>تسجيل الدخول</Text>
+              <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+                أهلاً بك مجدداً في هاتلي
+              </Text>
+            </View>
+
+            {/* Error Banner */}
+            {error && (
+              <View style={[styles.errorBanner, { backgroundColor: theme.errorLight }]}>
+                <AlertCircle size={17} color={theme.error} strokeWidth={1.85} />
+                <Text style={[styles.errorText, { color: theme.error }]}>{error}</Text>
+              </View>
+            )}
+
+            {/* Form */}
+            <View style={styles.form}>
+              {/* Username Input */}
+              <Text style={[styles.inputLabel, { color: theme.text }]}>اسم المستخدم</Text>
+              <View
+                style={[
+                  styles.inputContainer,
+                  { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
+                ]}
+              >
+                <User size={18} color={theme.textMuted} strokeWidth={1.8} style={styles.inputIcon} />
+                <TextInput
+                  style={[styles.input, { color: theme.text }]}
+                  placeholder="أدخل اسم المستخدم"
+                  placeholderTextColor={theme.textMuted}
+                  value={username}
+                  onChangeText={(val) => {
+                    clearError();
+                    setUsername(val);
+                  }}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+              </View>
+
+              {/* Password Input */}
+              <Text style={[styles.inputLabel, { color: theme.text }]}>كلمة المرور</Text>
+              <View
+                style={[
+                  styles.inputContainer,
+                  { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
+                ]}
+              >
+                <Lock size={18} color={theme.textMuted} strokeWidth={1.8} style={styles.inputIcon} />
+                <TextInput
+                  style={[styles.input, { color: theme.text }]}
+                  placeholder="أدخل كلمة المرور"
+                  placeholderTextColor={theme.textMuted}
+                  secureTextEntry={!showPassword}
+                  value={password}
+                  onChangeText={(val) => {
+                    clearError();
+                    setPassword(val);
+                  }}
+                />
+                <TouchableOpacity
+                  onPress={() => setShowPassword(!showPassword)}
+                  style={styles.eyeBtn}
+                >
+                  {showPassword ? (
+                    <EyeOff size={18} color={theme.textMuted} strokeWidth={1.8} />
+                  ) : (
+                    <Eye size={18} color={theme.textMuted} strokeWidth={1.8} />
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              {/* Forgot Password Link */}
+              <TouchableOpacity
+                onPress={() => {
+                  setRecoveryIdentifier(username);
+                  setShowForgotModal(true);
+                }}
+                style={styles.forgotBtn}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.forgotText, { color: theme.textSecondary }]}>
+                  نسيت كلمة المرور؟
+                </Text>
+              </TouchableOpacity>
+
+              {/* Submit Button */}
+              <TouchableOpacity
+                style={[
+                  styles.submitBtn,
+                  { backgroundColor: theme.primary },
+                  (!username.trim() || !password || isLoading) && styles.submitBtnDisabled,
+                ]}
+                onPress={handleLogin}
+                disabled={!username.trim() || !password || isLoading}
+                activeOpacity={0.86}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Eye size={20} color={theme.textMuted} />
+                  <Text style={styles.submitBtnText}>تسجيل الدخول</Text>
                 )}
               </TouchableOpacity>
+
+              {/* Register Link */}
+              <View style={styles.registerRow}>
+                <Text style={[styles.registerLabel, { color: theme.textSecondary }]}>
+                  ليس لديك حساب؟
+                </Text>
+                <TouchableOpacity onPress={() => router.push('/auth/register' as any)}>
+                  <Text style={[styles.registerLink, { color: theme.primary }]}>
+                    إنشاء حساب جديد
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
-
-            {/* Forgot Password Link */}
-            <TouchableOpacity
-              onPress={() => {
-                setRecoveryIdentifier(username);
-                setShowForgotModal(true);
-              }}
-              style={styles.forgotBtn}
-            >
-              <Text style={[styles.forgotText, { color: theme.primary }]}>نسيت كلمة المرور؟</Text>
-            </TouchableOpacity>
-
-            {/* Submit Button */}
-            <TouchableOpacity
-              style={[
-                styles.submitBtn,
-                { backgroundColor: theme.primary, shadowColor: theme.primary },
-                (!username.trim() || !password || isLoading) && styles.submitBtnDisabled,
-              ]}
-              onPress={handleLogin}
-              disabled={!username.trim() || !password || isLoading}
-            >
-              {isLoading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.submitBtnText}>تسجيل الدخول</Text>
-              )}
-            </TouchableOpacity>
-
-            {/* Register Link */}
-            <View style={styles.registerRow}>
-              <Text style={[styles.registerLabel, { color: theme.textSecondary }]}>ليس لديك حساب؟</Text>
-              <TouchableOpacity onPress={() => router.push('/auth/register' as any)}>
-                <Text style={[styles.registerLink, { color: theme.primary }]}>إنشاء حساب جديد</Text>
-              </TouchableOpacity>
-            </View>
-
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -217,53 +244,77 @@ export default function LoginScreen() {
         onRequestClose={resetForgotModal}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.recoveryCard, { backgroundColor: theme.card }]}>
+          <View style={[styles.recoveryCard, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
             {/* Modal Header */}
             <View style={styles.modalHeader}>
-              <TouchableOpacity onPress={resetForgotModal} style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceSecondary }]}>
-                <X size={20} color={theme.text} />
+              <TouchableOpacity
+                onPress={resetForgotModal}
+                style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceSecondary }]}
+              >
+                <X size={18} color={theme.text} strokeWidth={1.9} />
               </TouchableOpacity>
-              <Text style={[styles.modalHeaderTitle, { color: theme.text }]}>استعادة كلمة المرور</Text>
-              <View style={{ width: 32 }} />
+              <Text style={[styles.modalHeaderTitle, { color: theme.text }]}>
+                استعادة كلمة المرور
+              </Text>
+              <View style={{ width: 34 }} />
             </View>
 
-            {/* Icon Banner */}
-            <View style={[styles.recoveryIconCircle, { backgroundColor: theme.primaryLight }]}>
-              <PasswordKeySvg size={36} color={theme.primary} />
+            {/* Restrained Icon Badge */}
+            <View style={[styles.recoveryIconCircle, { backgroundColor: theme.surfaceSecondary }]}>
+              <PasswordKeySvg size={26} color={theme.text} />
             </View>
 
             {recoverySuccess ? (
               <View style={styles.successBox}>
-                <CheckCircle2 size={40} color="#10B981" style={{ alignSelf: 'center', marginBottom: 12 }} />
-                <Text style={[styles.successTitle, { color: theme.text }]}>تم إرسال تعليمات الاستعادة!</Text>
+                <CheckCircle2
+                  size={36}
+                  color={theme.success}
+                  strokeWidth={1.85}
+                  style={{ alignSelf: 'center', marginBottom: 12 }}
+                />
+                <Text style={[styles.successTitle, { color: theme.text }]}>
+                  تم إرسال تعليمات الاستعادة
+                </Text>
                 <Text style={[styles.successDesc, { color: theme.textSecondary }]}>
-                  إذا كان الحساب مسجلاً لدينا، فستتلقى رسالة نصية أو بريد إلكتروني يحتوي على رابط إعادة تعيين كلمة المرور فوراً.
+                  إذا كان الحساب مسجلاً لدينا، ستصلك رسالة تحتوي على خطوات إعادة تعيين كلمة المرور.
                 </Text>
                 <TouchableOpacity
                   style={[styles.closeDoneBtn, { backgroundColor: theme.primary }]}
                   onPress={resetForgotModal}
                 >
-                  <Text style={styles.closeDoneBtnText}>حسناً، فهمت</Text>
+                  <Text style={styles.closeDoneBtnText}>حسناً</Text>
                 </TouchableOpacity>
               </View>
             ) : (
               <View>
                 <Text style={[styles.recoveryInstruction, { color: theme.textSecondary }]}>
-                  أدخل اسم المستخدم أو رقم هاتفك المسجل أو بريدك الإلكتروني لإرسال كود استعادة الحساب.
+                  أدخل اسم المستخدم أو رقم الموبايل أو البريد الإلكتروني لإرسال كود الاستعادة.
                 </Text>
 
                 {recoveryError ? (
-                  <View style={styles.recoveryErrorBox}>
-                    <AlertCircle size={16} color="#EF4444" />
-                    <Text style={styles.recoveryErrorText}>{recoveryError}</Text>
+                  <View style={[styles.recoveryErrorBox, { backgroundColor: theme.errorLight }]}>
+                    <AlertCircle size={16} color={theme.error} strokeWidth={1.85} />
+                    <Text style={[styles.recoveryErrorText, { color: theme.error }]}>
+                      {recoveryError}
+                    </Text>
                   </View>
                 ) : null}
 
-                <View style={[styles.inputContainer, { marginTop: 12, backgroundColor: theme.surfaceSecondary }]}>
-                  <User size={18} color={theme.textMuted} style={styles.inputIcon} />
+                <View
+                  style={[
+                    styles.inputContainer,
+                    {
+                      marginTop: 12,
+                      marginBottom: 12,
+                      backgroundColor: theme.surface,
+                      borderColor: theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  <User size={18} color={theme.textMuted} strokeWidth={1.8} style={styles.inputIcon} />
                   <TextInput
                     style={[styles.input, { color: theme.text }]}
-                    placeholder="اسم المستخدم / رقم الهاتف / الإيميل"
+                    placeholder="اسم المستخدم / رقم الموبايل / الإيميل"
                     placeholderTextColor={theme.textMuted}
                     value={recoveryIdentifier}
                     onChangeText={(val) => {
@@ -275,9 +326,14 @@ export default function LoginScreen() {
                 </View>
 
                 <TouchableOpacity
-                  style={[styles.recoverySubmitBtn, { backgroundColor: theme.primary }, recoveryLoading && { opacity: 0.7 }]}
+                  style={[
+                    styles.recoverySubmitBtn,
+                    { backgroundColor: theme.primary },
+                    recoveryLoading && { opacity: 0.7 },
+                  ]}
                   onPress={handleSendRecovery}
                   disabled={recoveryLoading}
+                  activeOpacity={0.86}
                 >
                   {recoveryLoading ? (
                     <ActivityIndicator color="#FFFFFF" />
@@ -286,19 +342,25 @@ export default function LoginScreen() {
                   )}
                 </TouchableOpacity>
 
-                {/* Support Option */}
+                {/* Visible Divider */}
                 <View style={styles.supportDividerRow}>
-                  <View style={[styles.supportDivider, { backgroundColor: theme.border }]} />
+                  <View style={[styles.supportDivider, { backgroundColor: theme.borderSubtle }]} />
                   <Text style={[styles.supportDividerText, { color: theme.textMuted }]}>أو</Text>
-                  <View style={[styles.supportDivider, { backgroundColor: theme.border }]} />
+                  <View style={[styles.supportDivider, { backgroundColor: theme.borderSubtle }]} />
                 </View>
 
                 <TouchableOpacity
-                  style={styles.whatsappSupportBtn}
+                  style={[
+                    styles.supportBtn,
+                    { backgroundColor: theme.surfaceSecondary, borderColor: theme.borderSubtle },
+                  ]}
                   onPress={handleContactSupport}
+                  activeOpacity={0.8}
                 >
-                  <Phone size={18} color="#10B981" />
-                  <Text style={styles.whatsappSupportText}>التواصل مع خدمة العملاء للمساعدة</Text>
+                  <Phone size={16} color={theme.text} strokeWidth={1.85} />
+                  <Text style={[styles.supportBtnText, { color: theme.text }]}>
+                    التواصل مع خدمة العملاء
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -312,71 +374,66 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
   },
   scrollContent: {
-    paddingHorizontal: 24,
+    flexGrow: 1,
+    paddingHorizontal: 20,
     paddingBottom: 40,
+  },
+  authSheet: {
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#F3F4F6',
-    justifyContent: 'center',
-    alignItems: 'center',
+    paddingVertical: 10,
   },
   guestText: {
     fontSize: 14,
-    color: '#D70F64',
-    fontWeight: '600',
+    fontFamily: 'Tajawal_500Medium',
+    paddingVertical: 6,
+    paddingHorizontal: 4,
   },
   welcomeSection: {
     alignItems: 'center',
-    marginTop: 24,
+    marginTop: 20,
     marginBottom: 28,
   },
-  logoBadge: {
+  logoFrame: {
     width: 64,
     height: 64,
-    borderRadius: 32,
-    backgroundColor: '#FFF1F2',
-    justifyContent: 'center',
-    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: 'hidden',
     marginBottom: 16,
   },
-  logoEmoji: {
-    fontSize: 32,
+  logoImg: {
+    width: '100%',
+    height: '100%',
   },
   title: {
-    fontSize: 26,
-    fontWeight: 'bold',
-    color: '#111827',
+    fontSize: 24,
+    fontFamily: 'Tajawal_700Bold',
     marginBottom: 6,
   },
   subtitle: {
-    fontSize: 15,
-    color: '#6B7280',
+    fontSize: 14,
+    fontFamily: 'Tajawal_400Regular',
   },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FEF2F2',
-    borderWidth: 0,
-    borderRadius: 12,
+    borderRadius: 10,
     padding: 12,
-    marginBottom: 20,
+    marginBottom: 18,
     gap: 8,
   },
   errorText: {
-    color: '#DC2626',
-    fontSize: 14,
+    fontSize: 13,
+    fontFamily: 'Tajawal_500Medium',
     flex: 1,
     textAlign: 'right',
   },
@@ -384,85 +441,75 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   inputLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#374151',
+    fontSize: 13,
+    fontFamily: 'Tajawal_700Bold',
     marginBottom: 8,
     textAlign: 'right',
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F9FAFB',
-    borderWidth: 0,
-    borderRadius: 14,
+    borderWidth: 1,
+    borderRadius: 12,
     paddingHorizontal: 14,
-    height: 52,
-    marginBottom: 20,
+    height: 50,
+    marginBottom: 16,
   },
   inputIcon: {
-    marginRight: 10,
+    marginEnd: 10,
   },
   input: {
     flex: 1,
-    fontSize: 15,
-    color: '#111827',
+    fontSize: 14,
+    fontFamily: 'Tajawal_500Medium',
     textAlign: 'right',
   },
   eyeBtn: {
     padding: 6,
   },
   submitBtn: {
-    backgroundColor: '#D70F64',
-    height: 54,
-    borderRadius: 27,
+    height: 50,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 10,
-    shadowColor: '#D70F64',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
+    marginTop: 8,
   },
   submitBtnDisabled: {
-    opacity: 0.6,
+    opacity: 0.48,
   },
   submitBtnText: {
     color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 15,
+    fontFamily: 'Tajawal_700Bold',
   },
   registerRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 24,
+    marginTop: 22,
     gap: 6,
   },
   registerLabel: {
     fontSize: 14,
-    color: '#6B7280',
+    fontFamily: 'Tajawal_400Regular',
   },
   registerLink: {
     fontSize: 14,
-    fontWeight: 'bold',
-    color: '#D70F64',
+    fontFamily: 'Tajawal_700Bold',
   },
   forgotBtn: {
     alignSelf: 'flex-start',
-    marginTop: -8,
-    marginBottom: 20,
+    marginTop: -4,
+    marginBottom: 16,
     paddingVertical: 4,
   },
   forgotText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#D70F64',
+    fontFamily: 'Tajawal_500Medium',
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(9, 9, 11, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -470,14 +517,9 @@ const styles = StyleSheet.create({
   recoveryCard: {
     width: '100%',
     maxWidth: 420,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.15,
-    shadowRadius: 20,
-    elevation: 8,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 22,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -486,123 +528,112 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   modalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F3F4F6',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalHeaderTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111827',
+    fontSize: 16,
+    fontFamily: 'Tajawal_700Bold',
   },
   recoveryIconCircle: {
-    width: 70,
-    height: 70,
-    borderRadius: 35,
-    backgroundColor: '#FFF1F2',
+    width: 56,
+    height: 56,
+    borderRadius: 14,
     alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   recoveryInstruction: {
-    fontSize: 14,
-    lineHeight: 22,
-    color: '#4B5563',
+    fontSize: 13,
+    fontFamily: 'Tajawal_400Regular',
+    lineHeight: 21,
     textAlign: 'center',
-    marginBottom: 8,
+    marginBottom: 4,
   },
   recoveryErrorBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FEF2F2',
-    borderWidth: 0,
     borderRadius: 10,
     padding: 10,
     marginTop: 8,
     gap: 8,
   },
   recoveryErrorText: {
-    color: '#DC2626',
     fontSize: 13,
+    fontFamily: 'Tajawal_500Medium',
     flex: 1,
     textAlign: 'right',
   },
   recoverySubmitBtn: {
-    backgroundColor: '#D70F64',
-    height: 50,
-    borderRadius: 25,
+    height: 48,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 14,
+    marginTop: 4,
   },
   recoverySubmitText: {
     color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: 'bold',
+    fontFamily: 'Tajawal_700Bold',
   },
   supportDividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 18,
+    marginVertical: 16,
   },
   supportDivider: {
     flex: 1,
     height: 1,
-    backgroundColor: '#E5E7EB',
   },
   supportDividerText: {
     marginHorizontal: 10,
     fontSize: 12,
-    color: '#9CA3AF',
+    fontFamily: 'Tajawal_500Medium',
   },
-  whatsappSupportBtn: {
+  supportBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ECFDF5',
-    borderWidth: 0,
-    height: 48,
-    borderRadius: 24,
+    borderWidth: 1,
+    height: 46,
+    borderRadius: 12,
     gap: 8,
   },
-  whatsappSupportText: {
+  supportBtnText: {
     fontSize: 13,
-    fontWeight: 'bold',
-    color: '#059669',
+    fontFamily: 'Tajawal_700Bold',
   },
   successBox: {
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
   successTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111827',
+    fontSize: 17,
+    fontFamily: 'Tajawal_700Bold',
     marginBottom: 8,
     textAlign: 'center',
   },
   successDesc: {
-    fontSize: 14,
-    lineHeight: 22,
-    color: '#4B5563',
+    fontSize: 13,
+    fontFamily: 'Tajawal_400Regular',
+    lineHeight: 21,
     textAlign: 'center',
     marginBottom: 20,
   },
   closeDoneBtn: {
-    backgroundColor: '#D70F64',
-    height: 48,
+    height: 46,
     paddingHorizontal: 32,
-    borderRadius: 24,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeDoneBtnText: {
     color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: 'bold',
+    fontFamily: 'Tajawal_700Bold',
   },
 });

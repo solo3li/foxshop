@@ -453,7 +453,7 @@ export default function OrderLiveTrackingScreen() {
                       </View>
                       <View style={styles.driverDetailsCol}>
                         <Text style={[styles.driverRole, { color: theme.textSecondary }]}>
-                          {order.delivery_info.is_large_order ? '👑 قائد فريق التوصيل' : 'كابتن التوصيل'}
+                          {order.delivery_info.is_large_order ? 'قائد فريق التوصيل' : 'كابتن التوصيل'}
                         </Text>
                         <Text style={[styles.driverName, { color: theme.text }]}>{order.delivery_info.driver_name}</Text>
                         {liveDriverLoc?.speed ? (
@@ -466,7 +466,7 @@ export default function OrderLiveTrackingScreen() {
 
                     {Array.isArray(order.delivery_info.assistants) && order.delivery_info.assistants.length > 0 && (
                       <View style={{ gap: 6, padding: 10, borderRadius: 10, backgroundColor: theme.surfaceSecondary }}>
-                        <Text style={[styles.driverRole, { color: theme.textSecondary }]}>🤝 المساعدون في التوصيل</Text>
+                        <Text style={[styles.driverRole, { color: theme.textSecondary }]}>المساعدون في التوصيل</Text>
                         {order.delivery_info.assistants.map((a: any) => (
                           <View key={a.id} style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>{a.driver_name}</Text>

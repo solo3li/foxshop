@@ -1,6 +1,7 @@
 import { api } from './api';
 import { Restaurant, FoodItem, StoreType } from '../types/models';
 import { normalizeMediaUrl } from '../utils/media';
+import { roundDeliveryFee } from '../constants/config';
 
 export interface BackendRestaurant {
   id: string;
@@ -260,11 +261,12 @@ export function mapBackendRestaurantToModel(r: BackendRestaurant): Restaurant {
     rating: Number(r.rating) || 0,
     ratingCount: r.rating_count,
     deliveryTime: `${r.estimated_prep_time_minutes || 25} دقيقة`,
-    deliveryFee: Number(r.delivery_fee) || 0,
+    deliveryFee: roundDeliveryFee(r.delivery_fee),
     image:
       sanitizeImageUrl(r.cover_image) ||
       sanitizeImageUrl(r.logo) ||
       'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?q=80&w=600&auto=format&fit=crop',
+    logo: sanitizeImageUrl(r.logo),
     isBusy: r.is_busy,
     distanceKm: r.distance_km,
     store_type: (r.store_type as StoreType) || 'RESTAURANT',

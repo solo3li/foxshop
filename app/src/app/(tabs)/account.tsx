@@ -14,7 +14,6 @@ import {
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import {
   User as UserIcon,
   Heart,
@@ -177,7 +176,7 @@ export default function AccountScreen() {
       title: 'طلباتي وعملياتي',
       items: [
         { id: 'orders', title: 'الطلبات', icon: ShoppingBag, badge: null, requiresAuth: true },
-        { id: 'vouchers', title: 'القسائم والعروض', icon: Ticket, badge: '٣', requiresAuth: false },
+        { id: 'vouchers', title: 'القسائم والعروض', icon: Ticket, badge: null, requiresAuth: false },
         { id: 'addresses', title: 'العناوين المحفوظة', icon: MapPin, badge: null, requiresAuth: true },
       ],
     },
@@ -190,7 +189,7 @@ export default function AccountScreen() {
           id: 'notifications',
           title: 'الإشعارات',
           icon: Bell,
-          badge: unreadNotifsCount > 0 ? (unreadNotifsCount > 9 ? '+٩' : `${unreadNotifsCount}`) : null,
+          badge: unreadNotifsCount > 0 ? (unreadNotifsCount > 9 ? '+9' : `${unreadNotifsCount}`) : null,
           requiresAuth: false,
         },
         { id: 'settings', title: 'الإعدادات', icon: Settings, badge: null, requiresAuth: false },
@@ -239,8 +238,8 @@ export default function AccountScreen() {
           },
         ]}
       >
-        <View style={[styles.avatarCircle, { backgroundColor: 'rgba(215, 15, 100, 0.1)', marginBottom: 16 }]}>
-          <UserIcon size={34} color={theme.primary} strokeWidth={2} />
+        <View style={[styles.avatarCircle, { backgroundColor: theme.surfaceSecondary, marginBottom: 16 }]}>
+          <UserIcon size={32} color={theme.textSecondary} strokeWidth={1.8} />
         </View>
         <Text style={[styles.userName, { color: theme.text, textAlign: 'center', marginBottom: 8 }]}>
           يجب تسجيل الدخول أولاً
@@ -279,32 +278,18 @@ export default function AccountScreen() {
           />
         }
       >
-        {/* Ambient Top Glow + Hero Header */}
+        {/* Clean Hero Header (No ambient radial glow) */}
         <View style={styles.heroSection}>
-          {/* Subtle Ambient Radial Glow */}
-          <View style={[styles.ambientGlow, { pointerEvents: 'none' as any }]}>
-            <Svg width="100%" height="100%" viewBox="0 0 400 240" preserveAspectRatio="none">
-              <Defs>
-                <RadialGradient id="headerAmbientGlow" cx="50%" cy="0%" r="85%" fx="50%" fy="0%">
-                  <Stop offset="0%" stopColor="#D70F64" stopOpacity={theme.isDark ? 0.12 : 0.05} />
-                  <Stop offset="50%" stopColor="#D70F64" stopOpacity={theme.isDark ? 0.04 : 0.015} />
-                  <Stop offset="100%" stopColor="#D70F64" stopOpacity={0} />
-                </RadialGradient>
-              </Defs>
-              <Rect x="0" y="0" width="400" height="240" fill="url(#headerAmbientGlow)" />
-            </Svg>
-          </View>
-
-          {/* 72px Avatar with Soft Halo Ring */}
+          {/* 72px Avatar */}
           <View style={styles.avatarHalo}>
             <View
               style={[
                 styles.avatarCircle,
                 {
                   backgroundColor: isAuthenticated
-                    ? theme.primary
-                    : 'rgba(215, 15, 100, 0.08)',
-                  borderColor: theme.background,
+                    ? theme.text
+                    : theme.surfaceSecondary,
+                  borderColor: theme.borderSubtle,
                   overflow: 'hidden',
                 },
               ]}
@@ -377,12 +362,12 @@ export default function AccountScreen() {
               if (Platform.OS === 'web') {
                 window.alert(msg);
               } else {
-                Alert.alert('محفظة فوكس', msg);
+                Alert.alert('محفظة هاتلي', msg);
               }
             }}
           >
-            <View style={[styles.statIconWrap, { backgroundColor: 'rgba(215, 15, 100, 0.08)' }]}>
-              <Wallet size={16} color={theme.primary} strokeWidth={2} />
+            <View style={[styles.statIconWrap, { backgroundColor: theme.surfaceSecondary }]}>
+              <Wallet size={16} color={theme.text} strokeWidth={1.85} />
             </View>
             <Text style={[styles.statValue, { color: theme.text }]} numberOfLines={1}>
               {formatCurrency(0)}
@@ -397,7 +382,7 @@ export default function AccountScreen() {
               {
                 backgroundColor: theme.isDark
                   ? 'rgba(255, 255, 255, 0.04)'
-                  : 'rgba(0, 0, 0, 0.025)',
+                  : theme.surface,
               },
             ]}
             activeOpacity={0.7}
@@ -409,15 +394,15 @@ export default function AccountScreen() {
               }
             }}
           >
-            <View style={[styles.statIconWrap, { backgroundColor: 'rgba(2, 132, 199, 0.1)' }]}>
-              <ShoppingBag size={16} color="#0284C7" strokeWidth={2} />
+            <View style={[styles.statIconWrap, { backgroundColor: theme.surfaceSecondary }]}>
+              <ShoppingBag size={16} color={theme.text} strokeWidth={1.85} />
             </View>
             <Text style={[styles.statValue, { color: theme.text }]} numberOfLines={1}>
               {isAuthenticated
                 ? activeOrdersCount > 0
                   ? `${activeOrdersCount} نشط`
                   : 'لا توجد'
-                : '٠ نشط'}
+                : '0 نشط'}
             </Text>
             <Text style={[styles.statLabel, { color: theme.textSecondary }]}>طلباتي النشطة</Text>
           </TouchableOpacity>
@@ -448,10 +433,10 @@ export default function AccountScreen() {
                           <View
                             style={[
                               styles.menuIconContainer,
-                              { backgroundColor: 'rgba(215, 15, 100, 0.08)' },
+                              { backgroundColor: theme.surfaceSecondary },
                             ]}
                           >
-                            <Icon size={19} color={theme.primary} strokeWidth={2} />
+                            <Icon size={18} color={theme.textSecondary} strokeWidth={1.8} />
                           </View>
                           <Text style={[styles.menuRowTitle, { color: theme.text }]}>
                             {item.title}

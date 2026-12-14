@@ -20,7 +20,6 @@ import {
   Plus,
   Trash2,
   Clock,
-  Sparkles,
 } from 'lucide-react-native';
 import Animated, { FadeInUp } from 'react-native-reanimated';
 import { useTheme } from '../hooks/use-theme';
@@ -222,7 +221,7 @@ export default function FavoritesScreen() {
             {items.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <View style={[styles.emptyHeartCircle, { backgroundColor: theme.surfaceSecondary }]}>
-                  <Sparkles size={44} color={theme.textMuted} />
+                  <Heart size={36} color={theme.textMuted} strokeWidth={1.7} />
                 </View>
                 <Text style={[styles.emptyTitle, { color: theme.text }]}>لا توجد منتجات في المفضلة</Text>
                 <Text style={[styles.emptySubtitle, { color: theme.textSecondary }]}>

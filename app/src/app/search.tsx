@@ -22,7 +22,6 @@ import {
   MapPin,
   Store,
   ShoppingBag,
-  Sparkles,
   ArrowUpRight,
   Trash,
   LayoutGrid,
@@ -40,7 +39,7 @@ import {
 } from 'lucide-react-native';
 import Animated, { FadeInUp, FadeIn } from 'react-native-reanimated';
 import { useTheme } from '../hooks/use-theme';
-import { formatCurrency, normalizeArabic } from '../constants/config';
+import { formatCurrency, normalizeArabic, roundDeliveryFee } from '../constants/config';
 import { SECTORS, SECTOR_KEYS, SectorKey, STORE_TYPE_LABELS } from '../constants/sectors';
 import { DynamicSvgIcon } from '../components/DynamicSvgIcon';
 import { FoodItemCard } from '../components/FoodItemCard';
@@ -804,7 +803,7 @@ export default function SearchScreen() {
       sanitizeImageUrl(restaurant.logo) ||
       sanitizeImageUrl(restaurant.cover_image) ||
       getStoreFallbackImage(restaurant.store_type);
-    const deliveryFeeNum = Number(restaurant.delivery_fee) || 0;
+    const deliveryFeeNum = roundDeliveryFee(restaurant.delivery_fee);
 
     return (
       <Animated.View
@@ -823,7 +822,13 @@ export default function SearchScreen() {
           activeOpacity={0.82}
           onPress={() => router.push(`/restaurant/${restaurant.id}` as any)}
         >
-          <Image source={{ uri: storeImg }} style={styles.restaurantImg} />
+          <ExpoImage
+            source={{ uri: storeImg }}
+            style={styles.restaurantImg}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            transition={120}
+          />
 
           <View style={styles.restaurantInfoCol}>
             <View style={styles.restaurantHeaderRow}>
@@ -1057,12 +1062,9 @@ export default function SearchScreen() {
           {isTypingMode && (
             <Animated.View entering={FadeIn.duration(150)} style={styles.suggestionsContainer}>
               <View style={styles.suggestionsHeader}>
-                <View style={styles.sectionTitleRow}>
-                  <Sparkles size={15} color={theme.primary} strokeWidth={1.9} />
-                  <Text style={[styles.suggestionsHeaderText, { color: theme.textSecondary }]}>
-                    اقتراحات البحث السريعة
-                  </Text>
-                </View>
+                <Text style={[styles.suggestionsHeaderText, { color: theme.textSecondary }]}>
+                  اقتراحات البحث
+                </Text>
                 {loadingSuggestions && (
                   <ActivityIndicator size="small" color={theme.primary} />
                 )}

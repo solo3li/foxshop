@@ -11,6 +11,7 @@ import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { ArrowRight, CheckCheck, Trash2, ShoppingBag, Tag, Bell, ChevronLeft, Copy, Check } from 'lucide-react-native';
+import { BackButton } from '../components/BackButton';
 import { useTheme } from '../hooks/use-theme';
 import { NotificationBellSvg } from '../components/DiscoveryIcons';
 import { notificationService, BackendNotification } from '../services/notificationService';
@@ -150,33 +151,30 @@ export default function NotificationsScreen() {
     switch (type) {
       case 'order':
         return {
-          icon: <ShoppingBag size={20} color="#D70F64" />,
-          bg: theme.isDark ? 'rgba(215,15,100,0.18)' : '#FDF2F8',
+          icon: <ShoppingBag size={18} color={theme.text} strokeWidth={1.8} />,
+          bg: theme.surfaceSecondary,
         };
       case 'promo':
         return {
-          icon: <Tag size={20} color="#F59E0B" />,
-          bg: theme.isDark ? 'rgba(245,158,11,0.18)' : '#FEF3C7',
+          icon: <Tag size={18} color={theme.text} strokeWidth={1.8} />,
+          bg: theme.surfaceSecondary,
         };
       default:
         return {
-          icon: <Bell size={20} color="#3B82F6" />,
-          bg: theme.isDark ? 'rgba(59,130,246,0.18)' : '#EFF6FF',
+          icon: <Bell size={18} color={theme.text} strokeWidth={1.8} />,
+          bg: theme.surfaceSecondary,
         };
     }
   };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
+      {/* Unified Header */}
+      <View style={[styles.header, { borderBottomWidth: 1, borderBottomColor: theme.borderSubtle }]}>
+        <BackButton
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-          style={[styles.backBtn, { backgroundColor: theme.surfaceSecondary }]}
-          activeOpacity={0.7}
-        >
-          <ArrowRight size={20} color={theme.text} />
-        </TouchableOpacity>
+          variant="ghost"
+        />
 
         <View style={styles.headerTitleGroup}>
           <Text style={[styles.headerTitle, { color: theme.text }]}>الإشعارات</Text>

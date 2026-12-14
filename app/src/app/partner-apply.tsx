@@ -24,7 +24,6 @@ import {
   Phone,
   Lock,
   AlertCircle,
-  Sparkles,
 } from 'lucide-react-native';
 import { useTheme } from '../hooks/use-theme';
 import {
@@ -564,7 +563,7 @@ export default function PartnerApplyScreen() {
                       setSelectedSectorId(sec.id !== sec.code ? sec.id : undefined);
                     }}
                   >
-                    <Sparkles size={13} color={selected ? theme.primary : theme.textMuted} />
+                    <Store size={13} color={selected ? theme.primary : theme.textMuted} strokeWidth={1.85} />
                     <Text
                       style={[
                         styles.pillChipText,

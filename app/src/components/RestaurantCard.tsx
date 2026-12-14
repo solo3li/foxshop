@@ -8,7 +8,7 @@ import { Restaurant } from '../types/models';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../hooks/use-theme';
 import { useFavoriteStore } from '../store/favoriteStore';
-import { CURRENCY } from '../constants/config';
+import { CURRENCY, roundDeliveryFee } from '../constants/config';
 
 interface RestaurantCardProps {
   restaurant: Restaurant;
@@ -31,10 +31,12 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
     transform: [{ scale: scale.value }],
   }));
 
+  const feeRounded = roundDeliveryFee(restaurant.deliveryFee);
   const deliveryFeeDisplay =
-    Number(restaurant.deliveryFee) === 0
+    feeRounded === 0
       ? 'توصيل مجاني'
-      : `توصيل: ${restaurant.deliveryFee} ${CURRENCY}`;
+      : `توصيل ${feeRounded} ${CURRENCY}`;
+  const logoUri = restaurant.logo ? normalizeMediaUrl(restaurant.logo) : '';
 
   return (
     <Pressable
@@ -68,8 +70,29 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
                 size={16}
                 color={isFavorite ? theme.primary : theme.textSecondary}
                 fill={isFavorite ? theme.primary : 'none'}
+                strokeWidth={1.85}
               />
             </Pressable>
+
+            {logoUri ? (
+              <View
+                style={[
+                  styles.storeLogoBadge,
+                  {
+                    backgroundColor: theme.card,
+                    borderColor: theme.card,
+                  },
+                ]}
+              >
+                <Image
+                  source={{ uri: logoUri }}
+                  style={styles.storeLogoImg}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={120}
+                />
+              </View>
+            ) : null}
           </View>
 
             <View style={styles.infoContainer}>
@@ -133,29 +156,43 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   container: {
-    borderRadius: 20,
+    borderRadius: 16,
     overflow: 'hidden',
-    paddingBottom: 14,
-    borderWidth: 0,
-    elevation: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
+    paddingBottom: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(24, 24, 27, 0.06)',
   },
   cardHorizontal: {
     width: 272,
-    marginRight: 16,
+    marginRight: 14,
     marginBottom: 0,
   },
   imageContainer: {
     position: 'relative',
-    height: 152,
-    borderRadius: 18,
+    height: 148,
     overflow: 'hidden',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   image: {
+    width: '100%',
+    height: '100%',
+  },
+  storeLogoBadge: {
+    position: 'absolute',
+    bottom: 10,
+    left: 10,
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    borderWidth: 2,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  storeLogoImg: {
     width: '100%',
     height: '100%',
   },

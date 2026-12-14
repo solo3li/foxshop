@@ -19,7 +19,6 @@ import {
   Check,
   Tag,
   Percent,
-  Sparkles,
   AlertCircle,
   Calendar,
   ShoppingBag,
@@ -27,6 +26,7 @@ import {
   BadgePercent,
 } from 'lucide-react-native';
 import Animated, { FadeInUp, FadeInDown } from 'react-native-reanimated';
+import { BackButton } from '../components/BackButton';
 import { useTheme } from '../hooks/use-theme';
 import { CURRENCY, formatCurrency } from '../constants/config';
 import { promotionService, CouponItem } from '../services/promotionService';
@@ -116,7 +116,7 @@ export default function VouchersScreen() {
       if (res.data && res.data.valid) {
         setValidationResult({
           success: true,
-          message: `كوبون صالح! يوفر خصم بقيمة ${res.data.discount_amount} ${CURRENCY} على طلب تجريبي بقيمة 100 ${CURRENCY}`,
+          message: `كوبون صالح! يمنحك خصماً بقيمة ${res.data.discount_amount} ${CURRENCY} عند الاستخدام`,
           discount: res.data.discount_amount,
         });
       } else {
@@ -150,24 +150,24 @@ export default function VouchersScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* Top Header */}
-      <View style={[styles.header, { backgroundColor: theme.card }]}>
-        <TouchableOpacity
-          style={[styles.backButton, { backgroundColor: theme.surfaceSecondary }]}
+      {/* Unified Top Header */}
+      <View
+        style={[
+          styles.header,
+          {
+            backgroundColor: theme.background,
+            borderBottomWidth: 1,
+            borderBottomColor: theme.borderSubtle,
+            justifyContent: 'space-between',
+          },
+        ]}
+      >
+        <BackButton
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-          activeOpacity={0.7}
-        >
-          <ChevronRight size={24} color={theme.text} />
-        </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={[styles.headerTitle, { color: theme.text }]}>القسائم والعروض</Text>
-          <Text style={[styles.headerSubtitle, { color: theme.textSecondary }]}>وفر أكثر مع كوبونات هاتلي الحصرية</Text>
-        </View>
-        <View style={styles.badgeWrapper}>
-          <View style={[styles.countBadge, { backgroundColor: theme.primaryLight }]}>
-            <Text style={[styles.countBadgeText, { color: theme.primary }]}>{coupons.length}</Text>
-          </View>
-        </View>
+          variant="ghost"
+        />
+        <Text style={[styles.headerTitle, { color: theme.text, fontSize: 16 }]}>القسائم والعروض</Text>
+        <View style={{ width: 40 }} />
       </View>
 
       <ScrollView
@@ -177,17 +177,22 @@ export default function VouchersScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.primary} />
         }
       >
-        {/* Manual Voucher Input Card */}
-        <Animated.View entering={FadeInUp.delay(100).springify()} style={[styles.inputCard, { backgroundColor: theme.card }]}>
+        {/* Manual Voucher Input Section */}
+        <View
+          style={[
+            styles.inputCard,
+            { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.borderSubtle },
+          ]}
+        >
           <View style={styles.inputCardHeader}>
-            <Ticket size={20} color={theme.primary} />
-            <Text style={[styles.inputCardTitle, { color: theme.text }]}>هل لديك كود خصم خاص؟</Text>
+            <Ticket size={18} color={theme.textSecondary} strokeWidth={1.8} />
+            <Text style={[styles.inputCardTitle, { color: theme.text }]}>هل لديك كود خصم؟</Text>
           </View>
           <View style={styles.inputRow}>
             <TextInput
               style={[styles.input, { color: theme.text, backgroundColor: theme.surfaceSecondary }]}
-              placeholder="أدخل كود الكوبون هنا..."
-              placeholderTextColor="#9CA3AF"
+              placeholder="أدخل كود الكوبون..."
+              placeholderTextColor={theme.textMuted}
               value={inputCode}
               onChangeText={(txt) => {
                 setInputCode(txt.toUpperCase());
@@ -196,15 +201,19 @@ export default function VouchersScreen() {
               autoCapitalize="characters"
             />
             <TouchableOpacity
-              style={[styles.applyButton, { backgroundColor: theme.primary }, (!inputCode.trim() || validating) && styles.applyButtonDisabled]}
+              style={[
+                styles.applyButton,
+                { backgroundColor: theme.text },
+                (!inputCode.trim() || validating) && styles.applyButtonDisabled,
+              ]}
               onPress={handleValidateCode}
               disabled={!inputCode.trim() || validating}
               activeOpacity={0.8}
             >
               {validating ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={theme.background} />
               ) : (
-                <Text style={styles.applyButtonText}>تحقق</Text>
+                <Text style={[styles.applyButtonText, { color: theme.background }]}>تحقق</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -219,9 +228,9 @@ export default function VouchersScreen() {
               ]}
             >
               {validationResult.success ? (
-                <Check size={18} color="#059669" style={{ marginLeft: 8 }} />
+                <Check size={18} color={theme.success} style={{ marginLeft: 8 }} />
               ) : (
-                <AlertCircle size={18} color="#DC2626" style={{ marginLeft: 8 }} />
+                <AlertCircle size={18} color={theme.error} style={{ marginLeft: 8 }} />
               )}
               <Text
                 style={[
@@ -233,11 +242,11 @@ export default function VouchersScreen() {
               </Text>
             </Animated.View>
           )}
-        </Animated.View>
+        </View>
 
         {/* Section Title */}
         <View style={styles.sectionHeader}>
-          <Sparkles size={20} color={theme.primary} />
+          <Tag size={18} color={theme.text} strokeWidth={1.85} />
           <Text style={[styles.sectionTitle, { color: theme.text }]}>العروض المتاحة لك الآن</Text>
         </View>
 
