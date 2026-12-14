@@ -815,6 +815,7 @@ export const DriverMap: React.FC<DriverMapProps> = ({
           destinationName={destinationName}
           destinationType={destinationType}
           settlementStops={settlementStops}
+          teamMembers={teamMembers}
           coveredCoords={routeProgress.coveredCoords}
           remainingCoords={routeProgress.remainingCoords}
         />

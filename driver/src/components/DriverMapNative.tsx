@@ -33,6 +33,7 @@ interface DriverMapNativeProps {
   destinationName?: string;
   destinationType?: 'RESTAURANT' | 'CUSTOMER';
   settlementStops?: SettlementMapStop[];
+  teamMembers?: Array<{ id: string; name: string; role: 'LEADER' | 'ASSISTANT'; latitude: number; longitude: number }>;
   coveredCoords: [number, number][];
   remainingCoords: [number, number][];
 }
@@ -107,6 +108,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
   destinationName,
   destinationType = 'CUSTOMER',
   settlementStops = [],
+  teamMembers = [],
   coveredCoords,
   remainingCoords,
 }) => {
@@ -422,6 +424,28 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
           ) : null
         )}
 
+        {teamMembers.map((tm) =>
+          tm.latitude && tm.longitude ? (
+            <ViewAnnotation
+              key={`team-member-${tm.id}`}
+              id={`team-member-${tm.id}`}
+              lngLat={[Number(tm.longitude), Number(tm.latitude)]}
+              anchor="center"
+            >
+              <View
+                style={[
+                  styles.teamBadge,
+                  { backgroundColor: tm.role === 'LEADER' ? '#D97706' : '#2563EB' },
+                ]}
+              >
+                <Text style={styles.teamBadgeText}>
+                  {tm.role === 'LEADER' ? '👑' : '🤝'} {tm.name}
+                </Text>
+              </View>
+            </ViewAnnotation>
+          ) : null
+        )}
+
         {driverLngLat ? (
           <ViewAnnotation
             id="drv-pin-scooter"
@@ -447,6 +471,18 @@ const styles = StyleSheet.create({
   container: { flex: 1, width: '100%', height: '100%' },
   map: { flex: 1, width: '100%', height: '100%' },
   stopPinWrap: { width: 20, height: 26, alignItems: 'center', justifyContent: 'flex-end' },
+  teamBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  teamBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
   stopCircle: {
     width: 16,
     height: 16,

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import {
   Map,
   Camera,
@@ -26,6 +26,12 @@ interface OrderTrackingMapNativeProps {
   restaurantLocation?: { latitude: number; longitude: number; name?: string } | null;
   customerLocation?: { latitude: number; longitude: number; address?: string } | null;
   driverLocation?: { latitude: number; longitude: number; heading?: number; speed?: number } | null;
+  assistants?: Array<{
+    id: string;
+    driver_name: string;
+    driver_latitude?: number | null;
+    driver_longitude?: number | null;
+  }>;
   coveredCoords: [number, number][];
   remainingCoords: [number, number][];
 }
@@ -94,6 +100,7 @@ export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
   restaurantLocation,
   customerLocation,
   driverLocation,
+  assistants = [],
   coveredCoords,
   remainingCoords,
 }) => {
@@ -303,6 +310,21 @@ export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
           </ViewAnnotation>
         ))}
 
+        {assistants.map((a) =>
+          a.driver_latitude && a.driver_longitude ? (
+            <ViewAnnotation
+              key={`cust-asst-${a.id}`}
+              id={`cust-asst-${a.id}`}
+              lngLat={[Number(a.driver_longitude), Number(a.driver_latitude)]}
+              anchor="center"
+            >
+              <View style={styles.assistantBadge}>
+                <Text style={styles.assistantBadgeText}>🤝 {a.driver_name || 'مساعد'}</Text>
+              </View>
+            </ViewAnnotation>
+          ) : null
+        )}
+
         {restaurantLocation?.latitude && restaurantLocation?.longitude ? (
           <ViewAnnotation
             id="cust-pin-restaurant"
@@ -344,4 +366,17 @@ export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
 const styles = StyleSheet.create({
   container: { flex: 1, width: '100%', height: '100%' },
   map: { flex: 1, width: '100%', height: '100%' },
+  assistantBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: '#2563EB',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  assistantBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
 });

@@ -661,6 +661,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           restaurantLocation={restaurantLocation}
           customerLocation={customerLocation}
           driverLocation={driverLocation}
+          assistants={assistants}
           coveredCoords={routeProgress.coveredCoords}
           remainingCoords={routeProgress.remainingCoords}
         />
