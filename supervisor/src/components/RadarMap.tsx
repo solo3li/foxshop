@@ -284,9 +284,13 @@ export const RadarMap: React.FC<RadarMapProps> = ({
         bgColor = '#9333ea'; // purple returning order
         statusText = 'في رحلة إرجاع مرتجع';
         statusBadgeClass = 'bg-purple-50 text-purple-700 border-purple-200';
+      } else if (driver.active_role === 'ASSISTANT') {
+        bgColor = '#2563eb'; // royal blue assistant
+        statusText = 'مساعد في توصيل طلب';
+        statusBadgeClass = 'bg-blue-50 text-blue-700 border-blue-200';
       } else if (driver.is_busy || driver.active_trip) {
         bgColor = '#f59e0b'; // amber busy
-        statusText = 'في رحلة توصيل طلب';
+        statusText = driver.active_role === 'LEADER' ? 'قائد رحلة توصيل' : 'في رحلة توصيل طلب';
         statusBadgeClass = 'bg-amber-50 text-amber-700 border-amber-200';
       } else if (!driver.is_online) {
         bgColor = '#64748b'; // slate offline
@@ -302,16 +306,20 @@ export const RadarMap: React.FC<RadarMapProps> = ({
       const headingDeg = Math.round(driver.heading || 0);
       const isMoving = Number(driver.speed || 0) > 0.5;
       const gid = driver.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'drv';
-      const scooterSize = isSelected ? 42 : 36;
+      const isAssistantRole = driver.active_role === 'ASSISTANT';
+      const boxTop = isAssistantRole ? '#60A5FA' : '#FB7185';
+      const boxMid = isAssistantRole ? '#2563EB' : '#D70F64';
+      const boxBot = isAssistantRole ? '#1E3A8A' : '#881337';
+      const scooterSize = isSelected ? (isAssistantRole ? 38 : 42) : (isAssistantRole ? 31 : 36);
       const arrowHead = isMoving
-        ? `<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="#D70F64" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
+        ? `<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="${boxMid}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
         : '';
       const riderSvg = `
         <svg width="${scooterSize}" height="${scooterSize}" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform: rotate(${headingDeg}deg); transition: transform 0.35s ease; filter: drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
           <defs>
             <linearGradient id="beam_${gid}" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
             <linearGradient id="body_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>
-            <linearGradient id="box_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FB7185"/><stop offset="50%" stop-color="#D70F64"/><stop offset="100%" stop-color="#881337"/></linearGradient>
+            <linearGradient id="box_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${boxTop}"/><stop offset="50%" stop-color="${boxMid}"/><stop offset="100%" stop-color="${boxBot}"/></linearGradient>
             <radialGradient id="helm_${gid}" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
           </defs>
           ${arrowHead}
@@ -1367,11 +1375,11 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                           </span>
                         ) : driver.active_role === 'ASSISTANT' ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold">
-                            🤝 مساعد{driver.assistant_trip?.order_number ? ` #${driver.assistant_trip.order_number}` : ''}
+                            مساعد{driver.assistant_trip?.order_number ? ` #${driver.assistant_trip.order_number}` : ''}
                           </span>
                         ) : driver.is_busy || driver.active_trip ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
-                            {driver.active_role === 'LEADER' ? '👑 قائد طلب' : 'توصيل طلب'}
+                            {driver.active_role === 'LEADER' ? 'قائد طلب' : 'توصيل طلب'}
                           </span>
                         ) : driver.is_online ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">

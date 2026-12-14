@@ -766,7 +766,7 @@ export default function DriverHomeScreen() {
           settlementStops={settlementMapStops}
           teamMembers={(() => {
             if (!activeTrip) return [];
-            const members: Array<{ id: string; name: string; role: 'LEADER' | 'ASSISTANT'; latitude: number; longitude: number }> = [];
+            const members: Array<{ id: string; name: string; role: 'LEADER' | 'ASSISTANT'; latitude: number; longitude: number; heading?: number; speed?: number }> = [];
             if (activeTrip.team_role === 'ASSISTANT' && activeTrip.leader?.latitude && activeTrip.leader?.longitude) {
               members.push({
                 id: activeTrip.leader.id,
@@ -774,6 +774,8 @@ export default function DriverHomeScreen() {
                 role: 'LEADER',
                 latitude: activeTrip.leader.latitude,
                 longitude: activeTrip.leader.longitude,
+                heading: activeTrip.leader.heading || 0,
+                speed: activeTrip.leader.speed || 0,
               });
             }
             (activeTrip.assistants || []).forEach((a) => {
@@ -785,6 +787,8 @@ export default function DriverHomeScreen() {
                   role: 'ASSISTANT',
                   latitude: a.latitude,
                   longitude: a.longitude,
+                  heading: a.heading || 0,
+                  speed: a.speed || 0,
                 });
               }
             });

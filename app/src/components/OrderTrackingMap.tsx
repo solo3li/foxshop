@@ -22,6 +22,8 @@ export interface OrderTrackingMapProps {
     driver_name: string;
     driver_latitude?: number | null;
     driver_longitude?: number | null;
+    driver_heading?: number;
+    driver_speed?: number;
   }>;
   routePolyline?: string;
   orderStatus?: string;
@@ -295,13 +297,46 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     assistantMarkersRef.current.forEach((m) => m.remove());
     assistantMarkersRef.current = [];
     if (assistants && assistants.length > 0) {
-      assistants.forEach((a) => {
+      assistants.forEach((a, aIdx) => {
         if (!a.driver_latitude || !a.driver_longitude) return;
+        const deg = Math.round(a.driver_heading || 0);
+        const mv = Number(a.driver_speed || 0) > 0.5;
+        const gid = `ca${aIdx}`;
+        const nose = mv
+          ? `<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
+          : '';
         const aIcon = L.divIcon({
           className: 'foxshop-slim-pin',
-          html: `<div style="padding:2px 7px;border-radius:10px;background:#2563EB;color:#FFF;font-size:10px;font-weight:800;white-space:nowrap;border:1.5px solid #FFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);font-family:sans-serif;">🤝 ${a.driver_name || 'مساعد'}</div>`,
-          iconSize: [96, 24],
-          iconAnchor: [48, 12],
+          html: `<div style="display:flex;flex-direction:column;align-items:center;pointer-events:none;">
+            <svg width="30" height="30" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate(${deg}deg);filter:drop-shadow(0 2px 4px rgba(15,23,42,0.34));">
+              <defs>
+                <linearGradient id="bm_${gid}" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
+                <linearGradient id="bd_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+                <linearGradient id="bx_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#60A5FA"/><stop offset="50%" stop-color="#2563EB"/><stop offset="100%" stop-color="#1E3A8A"/></linearGradient>
+                <radialGradient id="hl_${gid}" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
+              </defs>
+              ${nose}
+              <polygon points="20,9 13,1 27,1" fill="url(#bm_${gid})"/>
+              <ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>
+              <rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+              <rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+              <path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>
+              <rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#bd_${gid})" stroke="#475569" stroke-width="0.7"/>
+              <rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#bx_${gid})" stroke="#FFFFFF" stroke-width="0.9"/>
+              <line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>
+              <path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>
+              <path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="20" cy="17.5" r="4.6" fill="url(#hl_${gid})" stroke="#0F172A" stroke-width="0.7"/>
+              <path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            <div style="margin-top:-2px;display:inline-flex;align-items:center;gap:4px;padding:1.5px 6px;border-radius:999px;background:rgba(15,23,42,0.9);color:#FFFFFF;font-size:9.5px;font-weight:700;white-space:nowrap;border:1px solid rgba(255,255,255,0.85);box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:sans-serif;">
+              <span style="width:5px;height:5px;border-radius:50%;background:#2563EB;display:inline-block;"></span>
+              <span>${a.driver_name || 'مساعد'}</span>
+            </div>
+          </div>`,
+          iconSize: [96, 48],
+          iconAnchor: [48, 16],
         });
         const am = L.marker([Number(a.driver_latitude), Number(a.driver_longitude)], { icon: aIcon, zIndexOffset: 900 }).addTo(map);
         assistantMarkersRef.current.push(am);
@@ -548,13 +583,44 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           asstMarkers.forEach(function(m){ map.removeLayer(m); });
           asstMarkers = [];
           if (assts && assts.length) {
-            assts.forEach(function(a) {
+            assts.forEach(function(a, aIdx) {
               if (!a.driver_latitude || !a.driver_longitude) return;
+              var deg = Math.round(a.driver_heading || 0);
+              var mv = Number(a.driver_speed || 0) > 0.5;
+              var gid = 'wca' + aIdx;
+              var nose = mv
+                ? '<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+                : '';
+              var svgHtml = '<svg width="30" height="30" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate('+deg+'deg);filter:drop-shadow(0 2px 4px rgba(15,23,42,0.34));">'
+                + '<defs>'
+                + '<linearGradient id="bm_'+gid+'" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>'
+                + '<linearGradient id="bd_'+gid+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>'
+                + '<linearGradient id="bx_'+gid+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#60A5FA"/><stop offset="50%" stop-color="#2563EB"/><stop offset="100%" stop-color="#1E3A8A"/></linearGradient>'
+                + '<radialGradient id="hl_'+gid+'" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>'
+                + '</defs>'
+                + nose
+                + '<polygon points="20,9 13,1 27,1" fill="url(#bm_'+gid+')"/>'
+                + '<ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>'
+                + '<rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
+                + '<rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
+                + '<path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>'
+                + '<circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>'
+                + '<rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#bd_'+gid+')" stroke="#475569" stroke-width="0.7"/>'
+                + '<rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#bx_'+gid+')" stroke="#FFFFFF" stroke-width="0.9"/>'
+                + '<line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>'
+                + '<path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>'
+                + '<path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>'
+                + '<circle cx="20" cy="17.5" r="4.6" fill="url(#hl_'+gid+')" stroke="#0F172A" stroke-width="0.7"/>'
+                + '<path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>'
+                + '</svg>';
               var aIcon = L.divIcon({
                 className: 'foxshop-slim-pin',
-                html: '<div style="padding:2px 7px;border-radius:10px;background:#2563EB;color:#FFF;font-size:10px;font-weight:800;white-space:nowrap;border:1.5px solid #FFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);font-family:sans-serif;">🤝 '+esc(a.driver_name || 'مساعد')+'</div>',
-                iconSize: [96, 24],
-                iconAnchor: [48, 12]
+                html: '<div style="display:flex;flex-direction:column;align-items:center;pointer-events:none;">'
+                  + svgHtml
+                  + '<div style="margin-top:-2px;display:inline-flex;align-items:center;gap:4px;padding:1.5px 6px;border-radius:999px;background:rgba(15,23,42,0.9);color:#FFFFFF;font-size:9.5px;font-weight:700;white-space:nowrap;border:1px solid rgba(255,255,255,0.85);box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:sans-serif;"><span style="width:5px;height:5px;border-radius:50%;background:#2563EB;display:inline-block;"></span><span>'+esc(a.driver_name || 'مساعد')+'</span></div>'
+                  + '</div>',
+                iconSize: [96, 48],
+                iconAnchor: [48, 16]
               });
               asstMarkers.push(L.marker([Number(a.driver_latitude), Number(a.driver_longitude)], {icon:aIcon, zIndexOffset:290}).addTo(map));
               pts.push([Number(a.driver_latitude), Number(a.driver_longitude)]);

@@ -132,23 +132,49 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             return 'ASSISTANT'
         return 'LEADER'
 
+    def _resolve_live_geo(self, driver_user):
+        prof = getattr(driver_user, 'driver_profile', None)
+        lat = float(prof.current_latitude) if prof and prof.current_latitude is not None else None
+        lng = float(prof.current_longitude) if prof and prof.current_longitude is not None else None
+        heading = 0.0
+        speed = 0.0
+        try:
+            import json
+            from .services import get_redis_client
+            r = get_redis_client()
+            if r:
+                raw = r.get(f"driver:{driver_user.id}:pos")
+                if raw:
+                    pos = json.loads(raw)
+                    if pos.get('latitude') is not None and pos.get('longitude') is not None:
+                        lat = float(pos['latitude'])
+                        lng = float(pos['longitude'])
+                    heading = float(pos.get('heading') or 0.0)
+                    speed = float(pos.get('speed') or 0.0)
+        except Exception:
+            pass
+        return lat, lng, heading, speed
+
     def get_leader(self, obj):
         if not obj.driver:
             return None
         d = obj.driver
-        prof = getattr(d, 'driver_profile', None)
+        lat, lng, heading, speed = self._resolve_live_geo(d)
         return {
             'id': str(d.id),
             'name': d.get_full_name() or d.username,
             'phone_number': getattr(d, 'phone_number', '') or '',
-            'latitude': float(prof.current_latitude) if prof and prof.current_latitude is not None else None,
-            'longitude': float(prof.current_longitude) if prof and prof.current_longitude is not None else None,
+            'latitude': lat,
+            'longitude': lng,
+            'heading': heading,
+            'speed': speed,
         }
 
     def get_assistants(self, obj):
         res = []
         for asst in obj.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).select_related('driver', 'driver__driver_profile'):
             prof = getattr(asst.driver, 'driver_profile', None)
+            lat, lng, heading, speed = self._resolve_live_geo(asst.driver)
             res.append({
                 'id': str(asst.id),
                 'driver_id': str(asst.driver_id),
@@ -158,8 +184,10 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
                 'status': asst.status,
                 'status_display': asst.get_status_display(),
                 'assistant_fee': str(asst.assistant_fee),
-                'latitude': float(prof.current_latitude) if prof and prof.current_latitude is not None else None,
-                'longitude': float(prof.current_longitude) if prof and prof.current_longitude is not None else None,
+                'latitude': lat,
+                'longitude': lng,
+                'heading': heading,
+                'speed': speed,
             })
         return res
 

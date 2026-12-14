@@ -79,29 +79,43 @@ export function computeLeadAndTailLines(
   return { leadCoords, tailCoords };
 }
 
-export const ScooterPinSvg: React.FC<{ headingDeg: number; isMoving: boolean }> = ({
+export const ScooterPinSvg: React.FC<{
+  headingDeg: number;
+  isMoving: boolean;
+  variant?: 'primary' | 'assistant' | 'leader';
+  size?: number;
+}> = ({
   headingDeg,
   isMoving,
-}) => (
+  variant = 'primary',
+  size = 34,
+}) => {
+  const palette =
+    variant === 'assistant'
+      ? { top: '#60A5FA', mid: '#2563EB', bot: '#1E3A8A', accent: '#2563EB', gid: 'casst' }
+      : variant === 'leader'
+      ? { top: '#FBBF24', mid: '#D97706', bot: '#92400E', accent: '#D97706', gid: 'clead' }
+      : { top: '#FB7185', mid: '#D70F64', bot: '#881337', accent: '#D70F64', gid: 'cprim' };
+  return (
   <View style={styles.scooterWrap}>
     <View style={{ transform: [{ rotate: `${Math.round(headingDeg || 0)}deg` }] }}>
-      <Svg width={34} height={34} viewBox="0 0 40 40">
+      <Svg width={size} height={size} viewBox="0 0 40 40">
         <Defs>
-          <LinearGradient id="cBeamG" x1="0" y1="1" x2="0" y2="0">
+          <LinearGradient id={`cBeamG_${palette.gid}`} x1="0" y1="1" x2="0" y2="0">
             <Stop offset="0%" stopColor="#FEF08A" stopOpacity={0.45} />
             <Stop offset="100%" stopColor="#FEF08A" stopOpacity={0} />
           </LinearGradient>
-          <LinearGradient id="cBodyG" x1="0" y1="0" x2="1" y2="1">
+          <LinearGradient id={`cBodyG_${palette.gid}`} x1="0" y1="0" x2="1" y2="1">
             <Stop offset="0%" stopColor="#334155" />
             <Stop offset="55%" stopColor="#0F172A" />
             <Stop offset="100%" stopColor="#020617" />
           </LinearGradient>
-          <LinearGradient id="cBoxG" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0%" stopColor="#FB7185" />
-            <Stop offset="50%" stopColor="#D70F64" />
-            <Stop offset="100%" stopColor="#881337" />
+          <LinearGradient id={`cBoxG_${palette.gid}`} x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0%" stopColor={palette.top} />
+            <Stop offset="50%" stopColor={palette.mid} />
+            <Stop offset="100%" stopColor={palette.bot} />
           </LinearGradient>
-          <RadialGradient id="cHelmG" cx="38%" cy="32%" r="65%">
+          <RadialGradient id={`cHelmG_${palette.gid}`} cx="38%" cy="32%" r="65%">
             <Stop offset="0%" stopColor="#FFFFFF" />
             <Stop offset="60%" stopColor="#CBD5E1" />
             <Stop offset="100%" stopColor="#64748B" />
@@ -112,7 +126,7 @@ export const ScooterPinSvg: React.FC<{ headingDeg: number; isMoving: boolean }> 
             <Path
               d="M14.5 5.8 L20 0.6 L25.5 5.8"
               fill="none"
-              stroke="#D70F64"
+              stroke={palette.accent}
               strokeWidth={2.6}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -127,15 +141,15 @@ export const ScooterPinSvg: React.FC<{ headingDeg: number; isMoving: boolean }> 
             />
           </>
         ) : null}
-        <Polygon points="20,9 13,1 27,1" fill="url(#cBeamG)" />
+        <Polygon points="20,9 13,1 27,1" fill={`url(#cBeamG_${palette.gid})`} />
         <Ellipse cx={20} cy={22} rx={7.5} ry={13.5} fill="rgba(2,6,23,0.22)" />
         <Rect x={18} y={6} width={4} height={7} rx={2} fill="#0F172A" stroke="#475569" strokeWidth={0.6} />
         <Rect x={17.8} y={29} width={4.4} height={7} rx={2} fill="#0F172A" stroke="#475569" strokeWidth={0.6} />
         <Path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" strokeWidth={2} strokeLinecap="round" />
         <Circle cx={12.5} cy={12.5} r={1.4} fill="#0F172A" />
         <Circle cx={27.5} cy={12.5} r={1.4} fill="#0F172A" />
-        <Rect x={15.2} y={10} width={9.6} height={19} rx={4.8} fill="url(#cBodyG)" stroke="#475569" strokeWidth={0.7} />
-        <Rect x={14.5} y={23.5} width={11} height={8.5} rx={2.4} fill="url(#cBoxG)" stroke="#FFFFFF" strokeWidth={0.9} />
+        <Rect x={15.2} y={10} width={9.6} height={19} rx={4.8} fill={`url(#cBodyG_${palette.gid})`} stroke="#475569" strokeWidth={0.7} />
+        <Rect x={14.5} y={23.5} width={11} height={8.5} rx={2.4} fill={`url(#cBoxG_${palette.gid})`} stroke="#FFFFFF" strokeWidth={0.9} />
         <Line x1={16} y1={25} x2={24} y2={25} stroke="rgba(255,255,255,0.45)" strokeWidth={1} strokeLinecap="round" />
         <Path
           d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z"
@@ -144,16 +158,33 @@ export const ScooterPinSvg: React.FC<{ headingDeg: number; isMoving: boolean }> 
           strokeWidth={0.6}
         />
         <Path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" strokeWidth={2} strokeLinecap="round" />
-        <Circle cx={20} cy={17.5} r={4.6} fill="url(#cHelmG)" stroke="#0F172A" strokeWidth={0.7} />
+        <Circle cx={20} cy={17.5} r={4.6} fill={`url(#cHelmG_${palette.gid})`} stroke="#0F172A" strokeWidth={0.7} />
         <Path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" strokeWidth={1.8} strokeLinecap="round" />
         <Path d="M17.8 15.8 Q20 14.4 22.2 15.8" fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={0.8} strokeLinecap="round" />
       </Svg>
     </View>
-    {!isMoving ? (
+    {!isMoving && variant === 'primary' ? (
       <View style={styles.pauseBadge}>
         <Text style={styles.pauseText}>⏸</Text>
       </View>
     ) : null}
+  </View>
+  );
+};
+
+export const AssistantScooterPin: React.FC<{
+  name: string;
+  headingDeg?: number;
+  isMoving?: boolean;
+}> = ({ name, headingDeg = 0, isMoving = true }) => (
+  <View style={styles.teamPinContainer} pointerEvents="none">
+    <ScooterPinSvg headingDeg={headingDeg} isMoving={isMoving} variant="assistant" size={30} />
+    <View style={styles.teamNamePill}>
+      <View style={styles.teamStatusDot} />
+      <Text style={styles.teamNameText} numberOfLines={1}>
+        {name}
+      </Text>
+    </View>
   </View>
 );
 
@@ -263,5 +294,33 @@ const styles = StyleSheet.create({
     height: 18,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  teamPinContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  teamNamePill: {
+    marginTop: -2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.85)',
+  },
+  teamStatusDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#2563EB',
+  },
+  teamNameText: {
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    fontWeight: '700',
+    maxWidth: 82,
   },
 });

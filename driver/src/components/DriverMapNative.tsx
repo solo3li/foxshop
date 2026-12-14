@@ -12,6 +12,7 @@ import { API_BASE_URL } from '../services/api';
 import type { SettlementMapStop } from './DriverMap';
 import {
   ScooterPinSvg,
+  TeamScooterPin,
   SlimPin,
   RouteArrowPin,
   computeRouteArrows,
@@ -33,7 +34,7 @@ interface DriverMapNativeProps {
   destinationName?: string;
   destinationType?: 'RESTAURANT' | 'CUSTOMER';
   settlementStops?: SettlementMapStop[];
-  teamMembers?: Array<{ id: string; name: string; role: 'LEADER' | 'ASSISTANT'; latitude: number; longitude: number }>;
+  teamMembers?: Array<{ id: string; name: string; role: 'LEADER' | 'ASSISTANT'; latitude: number; longitude: number; heading?: number; speed?: number }>;
   coveredCoords: [number, number][];
   remainingCoords: [number, number][];
 }
@@ -432,16 +433,12 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
               lngLat={[Number(tm.longitude), Number(tm.latitude)]}
               anchor="center"
             >
-              <View
-                style={[
-                  styles.teamBadge,
-                  { backgroundColor: tm.role === 'LEADER' ? '#D97706' : '#2563EB' },
-                ]}
-              >
-                <Text style={styles.teamBadgeText}>
-                  {tm.role === 'LEADER' ? '👑' : '🤝'} {tm.name}
-                </Text>
-              </View>
+              <TeamScooterPin
+                name={tm.name}
+                role={tm.role}
+                headingDeg={tm.heading || 0}
+                isMoving={Number(tm.speed || 0) > 0.5}
+              />
             </ViewAnnotation>
           ) : null
         )}

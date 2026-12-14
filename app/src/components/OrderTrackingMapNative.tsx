@@ -11,6 +11,7 @@ import {
 import { API_BASE_URL } from '../services/api';
 import {
   ScooterPinSvg,
+  AssistantScooterPin,
   SlimPin,
   RouteArrowPin,
   computeRouteArrows,
@@ -31,6 +32,8 @@ interface OrderTrackingMapNativeProps {
     driver_name: string;
     driver_latitude?: number | null;
     driver_longitude?: number | null;
+    driver_heading?: number;
+    driver_speed?: number;
   }>;
   coveredCoords: [number, number][];
   remainingCoords: [number, number][];
@@ -318,9 +321,11 @@ export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
               lngLat={[Number(a.driver_longitude), Number(a.driver_latitude)]}
               anchor="center"
             >
-              <View style={styles.assistantBadge}>
-                <Text style={styles.assistantBadgeText}>🤝 {a.driver_name || 'مساعد'}</Text>
-              </View>
+              <AssistantScooterPin
+                name={a.driver_name || 'مساعد'}
+                headingDeg={a.driver_heading || 0}
+                isMoving={Number(a.driver_speed || 0) > 0.5}
+              />
             </ViewAnnotation>
           ) : null
         )}

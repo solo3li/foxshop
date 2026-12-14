@@ -9,6 +9,8 @@ export interface TripTeamLeader {
   phone_number?: string;
   latitude?: number | null;
   longitude?: number | null;
+  heading?: number;
+  speed?: number;
 }
 
 export interface TripAssistantMember {
@@ -22,6 +24,8 @@ export interface TripAssistantMember {
   assistant_fee: string;
   latitude?: number | null;
   longitude?: number | null;
+  heading?: number;
+  speed?: number;
 }
 
 export interface AssistantAssignment {
