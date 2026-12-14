@@ -124,7 +124,17 @@ class SupportMediaProxyView(APIView):
 
     def get(self, request, key):
         clean_key = (key or '').lstrip('/')
-        if not clean_key.startswith(('support/', 'settlement_receipts/', 'avatars/')) or '..' in clean_key:
+        allowed_prefixes = (
+            'support/',
+            'settlement_receipts/',
+            'avatars/',
+            'restaurants/',
+            'menu_items/',
+            'sectors/',
+            'banners/',
+            'categories/',
+        )
+        if not clean_key.startswith(allowed_prefixes) or '..' in clean_key:
             raise Http404()
         if not default_storage.exists(clean_key):
             raise Http404()

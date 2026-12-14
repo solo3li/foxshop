@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Image as ExpoImage } from 'expo-image';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import {
   Search,
@@ -28,6 +29,8 @@ import {
   UtensilsCrossed,
   ShoppingBasket,
   Pill,
+  Coffee,
+  CakeSlice,
   Beef,
   Gift,
   RefreshCw,
@@ -60,13 +63,104 @@ export interface SearchSuggestion {
   type: 'history' | 'store' | 'product' | 'category' | 'query';
   subtitle?: string;
   targetId?: string;
+  imageUrl?: string | null;
+  rating?: number | null;
+  deliveryTime?: string | null;
+  price?: number | null;
+  restaurantId?: string;
+  storeType?: string;
 }
+
+const stripLeadingEmoji = (label?: string): string => {
+  if (!label) return 'متجر';
+  return label.replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\s]+/u, '').trim() || label;
+};
+
+const renderHighlightedText = (text: string, query: string, highlightColor: string) => {
+  const cleanQ = query.trim();
+  if (!cleanQ) return text;
+  const idx = text.toLowerCase().indexOf(cleanQ.toLowerCase());
+  if (idx === -1) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <Text style={{ color: highlightColor, fontFamily: 'Tajawal_700Bold' }}>
+        {text.slice(idx, idx + cleanQ.length)}
+      </Text>
+      {text.slice(idx + cleanQ.length)}
+    </>
+  );
+};
 
 type ResultTab = 'ALL' | 'STORES' | 'PRODUCTS';
 type SortOption = 'default' | 'nearest' | 'rating' | 'delivery_fee';
 
 const FALLBACK_STORE_IMAGE =
-  'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=500&q=80';
+  'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=400&q=80';
+
+const FALLBACK_PRODUCT_IMAGE =
+  'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=400&q=80';
+
+const SECTOR_FALLBACK_IMAGES: Record<string, string> = {
+  RESTAURANT: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=400&q=80',
+  SUPERMARKET: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=400&q=80',
+  PHARMACY: 'https://images.unsplash.com/photo-1587854692152-cbe660dbde88?w=400&q=80',
+  CAFE: 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=400&q=80',
+  SWEETS: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=400&q=80',
+  BUTCHERY_VEG: 'https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?w=400&q=80',
+  FLOWERS_GIFTS: 'https://images.unsplash.com/photo-1487530811176-3780de880c2d?w=400&q=80',
+  GENERAL_RETAIL: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=400&q=80',
+};
+
+function getStoreFallbackImage(storeType?: string | null): string {
+  if (storeType && SECTOR_FALLBACK_IMAGES[storeType]) {
+    return SECTOR_FALLBACK_IMAGES[storeType];
+  }
+  return FALLBACK_STORE_IMAGE;
+}
+
+const SuggestionThumb = React.memo(
+  ({
+    uri,
+    fallbackUri,
+    borderColor,
+    backgroundColor,
+  }: {
+    uri?: string | null;
+    fallbackUri: string;
+    borderColor: string;
+    backgroundColor: string;
+  }) => {
+    const [failed, setFailed] = useState(false);
+
+    useEffect(() => {
+      setFailed(false);
+    }, [uri]);
+
+    const activeUri = !failed && uri ? uri : fallbackUri;
+
+    return (
+      <View
+        style={[
+          styles.suggestionThumbBox,
+          {
+            borderColor,
+            backgroundColor,
+          },
+        ]}
+      >
+        <ExpoImage
+          source={{ uri: activeUri }}
+          style={styles.suggestionThumbImg}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={120}
+          onError={() => setFailed(true)}
+        />
+      </View>
+    );
+  }
+);
 
 function isValidSectorKey(val: unknown): val is SectorKey {
   return typeof val === 'string' && (SECTOR_KEYS as string[]).includes(val);
@@ -83,6 +177,10 @@ function renderSectorIcon(key: SectorKey, color: string, size = 15) {
       return <ShoppingBasket {...props} />;
     case 'PHARMACY':
       return <Pill {...props} />;
+    case 'CAFE':
+      return <Coffee {...props} />;
+    case 'SWEETS':
+      return <CakeSlice {...props} />;
     case 'BUTCHERY_VEG':
       return <Beef {...props} />;
     case 'FLOWERS_GIFTS':
@@ -284,9 +382,53 @@ export default function SearchScreen() {
         }
       }
 
+      for (const s of areaStores) {
+        if (!normalizeArabic(s.name).includes(normQuery)) continue;
+        const key = `store:${s.id}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          const rawLabel =
+            s.store_type && STORE_TYPE_LABELS[s.store_type]
+              ? STORE_TYPE_LABELS[s.store_type]
+              : 'متجر';
+          deduped.push({
+            id: `store_${s.id}`,
+            text: s.name,
+            type: 'store',
+            targetId: s.id,
+            subtitle: stripLeadingEmoji(rawLabel),
+            imageUrl: sanitizeImageUrl(s.logo || s.cover_image || '') || null,
+            storeType: s.store_type,
+            rating: Number(s.rating || 0) || null,
+            deliveryTime:
+              (s as any).delivery_time ||
+              ((s as any).estimated_prep_time_minutes
+                ? `${(s as any).estimated_prep_time_minutes} د`
+                : null),
+          });
+        }
+      }
+
+      for (const p of areaProducts) {
+        if (!normalizeArabic(p.name).includes(normQuery)) continue;
+        const key = normalizeArabic(p.name);
+        if (!seen.has(key)) {
+          seen.add(key);
+          deduped.push({
+            id: `prod_${p.id}`,
+            text: p.name,
+            type: 'product',
+            subtitle: p.restaurantName ? `في ${p.restaurantName}` : 'منتج',
+            imageUrl: sanitizeImageUrl(p.image || '') || null,
+            price: Number(p.price || 0) || null,
+            restaurantId: p.restaurantId,
+          });
+        }
+      }
+
       return deduped;
     },
-    [history]
+    [history, areaStores, areaProducts]
   );
 
   // Fetch real deliverable stores & products for the active delivery area
@@ -409,15 +551,24 @@ export default function SearchScreen() {
           const products = res.data.products || res.data.items || [];
 
           stores.forEach((s) => {
+            const rawLabel =
+              s.store_type && STORE_TYPE_LABELS[s.store_type]
+                ? STORE_TYPE_LABELS[s.store_type]
+                : 'متجر';
             remoteSuggestions.push({
               id: `store_${s.id}`,
               text: s.name,
               type: 'store',
               targetId: s.id,
-              subtitle:
-                s.store_type && STORE_TYPE_LABELS[s.store_type]
-                  ? STORE_TYPE_LABELS[s.store_type]
-                  : 'متجر',
+              subtitle: stripLeadingEmoji(rawLabel),
+              imageUrl: sanitizeImageUrl(s.logo || s.cover_image || '') || null,
+              storeType: s.store_type,
+              rating: Number(s.rating || 0) || null,
+              deliveryTime:
+                (s as any).delivery_time ||
+                ((s as any).estimated_prep_time_minutes
+                  ? `${(s as any).estimated_prep_time_minutes} د`
+                  : null),
             });
           });
 
@@ -427,6 +578,9 @@ export default function SearchScreen() {
               text: p.name,
               type: 'product',
               subtitle: p.restaurant_name ? `في ${p.restaurant_name}` : 'منتج',
+              imageUrl: sanitizeImageUrl((p as any).image || '') || null,
+              price: Number((p as any).base_price ?? (p as any).price ?? 0) || null,
+              restaurantId: p.restaurant_id,
             });
           });
         }
@@ -649,7 +803,7 @@ export default function SearchScreen() {
     const storeImg =
       sanitizeImageUrl(restaurant.logo) ||
       sanitizeImageUrl(restaurant.cover_image) ||
-      FALLBACK_STORE_IMAGE;
+      getStoreFallbackImage(restaurant.store_type);
     const deliveryFeeNum = Number(restaurant.delivery_fee) || 0;
 
     return (
@@ -931,60 +1085,85 @@ export default function SearchScreen() {
                       activeOpacity={0.7}
                       onPress={() => handleSuggestionPress(item)}
                     >
-                      <View
-                        style={[
-                          styles.suggestionIconBox,
-                          {
-                            backgroundColor:
-                              item.type === 'store'
-                                ? theme.primaryLight
-                                : theme.isDark
-                                ? theme.surfaceSecondary
-                                : '#F8FAFC',
-                          },
-                        ]}
-                      >
-                        {item.type === 'history' ? (
-                          <Clock size={15} color={theme.textMuted} strokeWidth={1.75} />
-                        ) : item.type === 'store' ? (
-                          <Store size={15} color={theme.primary} strokeWidth={1.75} />
-                        ) : item.type === 'product' ? (
-                          <ShoppingBag size={15} color={theme.primary} strokeWidth={1.75} />
-                        ) : (
-                          <Search size={15} color={theme.textMuted} strokeWidth={1.75} />
-                        )}
-                      </View>
+                      {item.type === 'store' || item.type === 'product' ? (
+                        <SuggestionThumb
+                          uri={item.imageUrl}
+                          fallbackUri={
+                            item.type === 'store'
+                              ? getStoreFallbackImage(item.storeType)
+                              : FALLBACK_PRODUCT_IMAGE
+                          }
+                          borderColor={theme.borderSubtle}
+                          backgroundColor={theme.isDark ? theme.surfaceSecondary : '#FFFFFF'}
+                        />
+                      ) : (
+                        <View
+                          style={[
+                            styles.suggestionIconBox,
+                            {
+                              backgroundColor: theme.isDark ? theme.surfaceSecondary : '#F8FAFC',
+                            },
+                          ]}
+                        >
+                          {item.type === 'history' ? (
+                            <Clock size={15} color={theme.textMuted} strokeWidth={1.75} />
+                          ) : (
+                            <Search size={15} color={theme.textMuted} strokeWidth={1.75} />
+                          )}
+                        </View>
+                      )}
 
                       <View style={styles.suggestionTextBox}>
                         <Text
                           style={[styles.suggestionText, { color: theme.text }]}
                           numberOfLines={1}
                         >
-                          {item.text}
+                          {renderHighlightedText(item.text, searchQuery, theme.primary)}
                         </Text>
-                        {item.subtitle && (
-                          <Text
-                            style={[styles.suggestionSubtitle, { color: theme.textMuted }]}
-                            numberOfLines={1}
-                          >
-                            {item.subtitle}
-                          </Text>
-                        )}
+                        <View style={styles.suggestionMetaRow}>
+                          {item.subtitle ? (
+                            <Text
+                              style={[styles.suggestionSubtitle, { color: theme.textMuted }]}
+                              numberOfLines={1}
+                            >
+                              {item.subtitle}
+                            </Text>
+                          ) : null}
+                          {item.type === 'store' && item.rating ? (
+                            <View style={styles.suggestionRatingBadge}>
+                              <Star size={10} color="#F59E0B" fill="#F59E0B" />
+                              <Text style={[styles.suggestionRatingText, { color: theme.textSecondary }]}>
+                                {item.rating.toFixed(1)}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {item.type === 'store' && item.deliveryTime ? (
+                            <Text style={[styles.suggestionSubtitle, { color: theme.textMuted }]}>
+                              · {item.deliveryTime}
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
                     </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={[
-                        styles.suggestionArrowBtn,
-                        { backgroundColor: theme.isDark ? theme.surfaceSecondary : '#F8FAFC' },
-                      ]}
-                      activeOpacity={0.7}
-                      onPress={() => handleFillSuggestion(item.text)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessibilityLabel="إكمال الكلمة في حقل البحث"
-                    >
-                      <ArrowUpRight size={15} color={theme.textSecondary} strokeWidth={1.75} />
-                    </TouchableOpacity>
+                    {item.type === 'product' && item.price ? (
+                      <Text style={[styles.suggestionPriceText, { color: theme.primary }]}>
+                        {formatCurrency(item.price)}
+                      </Text>
+                    ) : (
+                      <TouchableOpacity
+                        style={[
+                          styles.suggestionArrowBtn,
+                          { backgroundColor: theme.isDark ? theme.surfaceSecondary : '#F8FAFC' },
+                        ]}
+                        activeOpacity={0.7}
+                        onPress={() => handleFillSuggestion(item.text)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityLabel="إكمال الكلمة في حقل البحث"
+                      >
+                        <ArrowUpRight size={15} color={theme.textSecondary} strokeWidth={1.75} />
+                      </TouchableOpacity>
+                    )}
                   </View>
                 ))}
 
@@ -1669,11 +1848,54 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   suggestionIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  suggestionThumbBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: 1,
+  },
+  suggestionThumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  suggestionMonogramBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestionMonogramText: {
+    fontSize: 15,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  suggestionMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2,
+  },
+  suggestionRatingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  suggestionRatingText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  suggestionPriceText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_700Bold',
+    marginStart: 8,
   },
   suggestionTextBox: {
     flex: 1,

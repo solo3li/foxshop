@@ -1,5 +1,6 @@
 import { api } from './api';
 import { Restaurant, FoodItem, StoreType } from '../types/models';
+import { normalizeMediaUrl } from '../utils/media';
 
 export interface BackendRestaurant {
   id: string;
@@ -234,20 +235,21 @@ export const restaurantService = {
 
 export function sanitizeImageUrl(url: string | null | undefined): string | null {
   if (!url) return null;
-  if (url.includes('/media/http%3A/') || url.includes('/media/https%3A/')) {
-    const parts = url.split('/media/');
+  let cleaned = url;
+  if (cleaned.includes('/media/http%3A/') || cleaned.includes('/media/https%3A/')) {
+    const parts = cleaned.split('/media/');
     if (parts[1]) {
       const decoded = decodeURIComponent(parts[1]);
-      return decoded.replace('https:/images', 'https://images').replace('http:/', 'http://');
+      cleaned = decoded.replace('https:/images', 'https://images').replace('http:/', 'http://');
     }
-  }
-  if (url.includes('/media/http:/') || url.includes('/media/https:/')) {
-    const parts = url.split('/media/');
+  } else if (cleaned.includes('/media/http:/') || cleaned.includes('/media/https:/')) {
+    const parts = cleaned.split('/media/');
     if (parts[1]) {
-      return parts[1].replace('https:/', 'https://').replace('http:/', 'http://');
+      cleaned = parts[1].replace('https:/', 'https://').replace('http:/', 'http://');
     }
   }
-  return url;
+  const normalized = normalizeMediaUrl(cleaned);
+  return normalized || null;
 }
 
 export function mapBackendRestaurantToModel(r: BackendRestaurant): Restaurant {

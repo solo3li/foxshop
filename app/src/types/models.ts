@@ -5,6 +5,8 @@ export type StoreType =
   | 'RESTAURANT'
   | 'SUPERMARKET'
   | 'PHARMACY'
+  | 'CAFE'
+  | 'SWEETS'
   | 'BUTCHERY_VEG'
   | 'FLOWERS_GIFTS'
   | 'GENERAL_RETAIL';
