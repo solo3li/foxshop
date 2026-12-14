@@ -38,6 +38,12 @@ class Coupon(models.Model):
     valid_to = models.DateTimeField()
     max_usage_per_user = models.PositiveIntegerField(default=1)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['restaurant', '-valid_from']),
+            models.Index(fields=['is_active', 'valid_from', 'valid_to']),
+        ]
+
     def calculate_discount(self, subtotal, delivery_fee=Decimal('0.00')):
         subtotal = Decimal(str(subtotal))
         delivery_fee = Decimal(str(delivery_fee or 0))

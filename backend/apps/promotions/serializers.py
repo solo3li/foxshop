@@ -40,6 +40,9 @@ class MerchantCouponSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'funded_by', 'restaurant', 'restaurant_name', 'usage_count']
 
     def get_usage_count(self, obj):
+        annotated = getattr(obj, 'usage_count', None)
+        if annotated is not None:
+            return annotated
         return obj.usages.count()
 
     def validate_code(self, value):

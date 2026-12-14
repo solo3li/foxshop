@@ -84,6 +84,9 @@ class MenuCategorySerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'restaurant', 'items_count']
 
     def get_items_count(self, obj):
+        annotated = getattr(obj, 'items_count', None)
+        if annotated is not None:
+            return annotated
         return obj.items.count()
 
 

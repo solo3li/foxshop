@@ -173,7 +173,7 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
         return {
             'id': str(r.id),
             'name': r.name,
-            'phone_number': getattr(r, 'phone', '') or '',
+            'phone_number': getattr(getattr(r, 'owner', None), 'phone_number', '') or '',
             'address_text': getattr(r, 'address_text', '') or '',
             'logo': build_restaurant_logo(r, request=self.context.get('request')),
             'latitude': float(r.latitude) if r.latitude else None,
@@ -381,7 +381,7 @@ class DeliveryOfferDetailSerializer(serializers.ModelSerializer):
         return {
             'id': str(r.id),
             'name': r.name,
-            'phone_number': getattr(r, 'phone', '') or '',
+            'phone_number': getattr(getattr(r, 'owner', None), 'phone_number', '') or '',
             'address_text': getattr(r, 'address_text', '') or '',
             'logo': build_restaurant_logo(r, request=self.context.get('request')),
             'latitude': float(r.latitude) if r.latitude else None,

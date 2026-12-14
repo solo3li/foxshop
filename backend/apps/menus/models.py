@@ -47,6 +47,9 @@ class MenuItem(models.Model):
     class Meta:
         verbose_name = "منتج / صنف"
         verbose_name_plural = "المنتجات والأصناف"
+        indexes = [
+            models.Index(fields=['category', 'is_available']),
+        ]
 
     def save(self, *args, **kwargs):
         from core.image_utils import compress_model_images

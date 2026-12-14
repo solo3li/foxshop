@@ -94,6 +94,12 @@ class Order(models.Model):
         ordering = ['-created_at']
         verbose_name = "طلب"
         verbose_name_plural = "إدارة الطلبات"
+        indexes = [
+            models.Index(fields=['restaurant', '-created_at']),
+            models.Index(fields=['restaurant', 'status', '-created_at']),
+            models.Index(fields=['restaurant', 'status', 'payment_method', 'is_settled_with_merchant']),
+            models.Index(fields=['status', '-created_at']),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.order_number:
@@ -288,6 +294,11 @@ class OrderReturn(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['driver', 'status']),
+            models.Index(fields=['order', 'status']),
+            models.Index(fields=['-created_at']),
+        ]
 
     def save(self, *args, **kwargs):
         import random

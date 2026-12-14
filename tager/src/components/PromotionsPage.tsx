@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { 
   Tag, 
   Percent, 
@@ -7,7 +9,7 @@ import {
   XCircle, 
   Clock, 
   Users, 
-  Sparkles, 
+  BadgeCheck,
   RefreshCw, 
   AlertCircle,
   Truck,
@@ -20,15 +22,26 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { Coupon } from '../types';
+import { formatDateOnlyEG } from '../utils/format';
 
 export const PromotionsPage: React.FC = () => {
-  const [coupons, setCoupons] = useState<Coupon[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const couponsQuery = useQuery<Coupon[]>({
+    queryKey: ['merchant-coupons'],
+    queryFn: async () => {
+      const res = await api.getCoupons();
+      if (res.error || !res.data) throw new Error(res.error || 'تعذر تحميل قائمة الكوبونات');
+      return res.data;
+    },
+  });
+  const coupons = couponsQuery.data ?? [];
+  const isLoading = couponsQuery.isLoading || couponsQuery.isFetching;
+  const errorMessage = couponsQuery.error instanceof Error ? couponsQuery.error.message : null;
+  const setCoupons = (updater: (prev: Coupon[]) => Coupon[]) =>
+    queryClient.setQueryData<Coupon[]>(['merchant-coupons'], (prev) => updater(prev ?? []));
   const [filter, setFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   // Form State for new coupon
   const [formData, setFormData] = useState({
@@ -44,45 +57,25 @@ export const PromotionsPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const loadCoupons = async () => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const res = await api.getCoupons();
-      if (res.data) {
-        setCoupons(res.data);
-      } else if (res.error) {
-        setErrorMessage(res.error);
-      }
-    } catch (err: any) {
-      setErrorMessage(err.message || 'تعذر تحميل قائمة الكوبونات');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadCoupons();
-  }, []);
+  const loadCoupons = () => { couponsQuery.refetch(); };
 
   const handleToggle = async (coupon: Coupon) => {
     try {
       const res = await api.toggleCoupon(coupon.id);
       if (res.data) {
         setCoupons(prev => prev.map(c => c.id === coupon.id ? { ...c, is_active: res.data!.is_active } : c));
-        setSuccessMessage(res.data.message);
-        setTimeout(() => setSuccessMessage(null), 3000);
+        toast.success(res.data.message || 'تم تحديث حالة الكوبون');
       } else if (res.error) {
-        setErrorMessage(res.error);
+        toast.error(res.error);
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'حدث خطأ أثناء تعديل حالة الكوبون');
+      toast.error(err.message || 'حدث خطأ أثناء تعديل حالة الكوبون');
     }
   };
 
   const copyToClipboard = (code: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(code);
+      navigator.clipboard.writeText(code).catch(() => toast.error('تعذر نسخ الكود'));
       setCopiedCode(code);
       setTimeout(() => setCopiedCode(null), 2000);
     }
@@ -134,8 +127,7 @@ export const PromotionsPage: React.FC = () => {
       if (res.data) {
         setCoupons(prev => [res.data!, ...prev]);
         setShowCreateModal(false);
-        setSuccessMessage(`تم إنشاء الكوبون ${res.data.code} بنجاح! 🎉`);
-        setTimeout(() => setSuccessMessage(null), 4000);
+        toast.success(`تم إنشاء الكوبون ${res.data.code} بنجاح`);
         // Reset form
         setFormData({
           code: '',
@@ -167,11 +159,11 @@ export const PromotionsPage: React.FC = () => {
   const totalRedemptions = coupons.reduce((sum, c) => sum + (c.usage_count || 0), 0);
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 max-w-7xl mx-auto w-full font-sans">
+    <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 max-w-7xl mx-auto w-full font-tajawal">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-orange-50 border border-primary/20 flex items-center justify-center text-primary shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-pink-50 border border-primary/20 flex items-center justify-center text-primary shadow-sm">
             <Tag size={26} />
           </div>
           <div>
@@ -200,16 +192,8 @@ export const PromotionsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Success / Error Alerts */}
-      {successMessage && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl flex items-center gap-3 animate-fadeIn text-sm">
-          <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
-          <span className="font-medium">{successMessage}</span>
-        </div>
-      )}
-
       {errorMessage && (
-        <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl flex items-center gap-3 animate-fadeIn text-sm">
+        <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl flex items-center gap-3 text-sm">
           <AlertCircle size={18} className="text-rose-600 shrink-0" />
           <span className="font-medium">{errorMessage}</span>
         </div>
@@ -233,7 +217,7 @@ export const PromotionsPage: React.FC = () => {
             <h3 className="text-2xl font-black text-emerald-600 mt-1">{activeCount}</h3>
           </div>
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-            <Sparkles size={22} />
+            <BadgeCheck size={22} />
           </div>
         </div>
 
@@ -242,7 +226,7 @@ export const PromotionsPage: React.FC = () => {
             <p className="text-xs font-semibold text-slate-400">إجمالي مرات الاستخدام</p>
             <h3 className="text-2xl font-black text-primary mt-1">{totalRedemptions}</h3>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-orange-50 text-primary flex items-center justify-center">
+          <div className="w-12 h-12 rounded-xl bg-pink-50 text-primary flex items-center justify-center">
             <Users size={22} />
           </div>
         </div>
@@ -290,7 +274,7 @@ export const PromotionsPage: React.FC = () => {
         </div>
       ) : filteredCoupons.length === 0 ? (
         <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-12 text-center flex flex-col items-center justify-center">
-          <div className="w-16 h-16 rounded-2xl bg-orange-50 text-primary flex items-center justify-center mb-4">
+          <div className="w-16 h-16 rounded-2xl bg-pink-50 text-primary flex items-center justify-center mb-4">
             <Tag size={32} />
           </div>
           <h3 className="text-lg font-bold text-slate-800">لا توجد كوبونات مضافة بعد</h3>
@@ -318,7 +302,7 @@ export const PromotionsPage: React.FC = () => {
                 {/* Header: Code & Active Toggle */}
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <div className="border-2 border-dashed border-primary/40 bg-orange-50 font-mono font-black text-primary px-3 py-1.5 rounded-xl text-base tracking-wider flex items-center gap-2">
+                    <div className="border-2 border-dashed border-primary/40 bg-pink-50 font-mono font-black text-primary px-3 py-1.5 rounded-xl text-base tracking-wider flex items-center gap-2">
                       <span>{coupon.code}</span>
                       <button
                         onClick={() => copyToClipboard(coupon.code)}
@@ -336,6 +320,8 @@ export const PromotionsPage: React.FC = () => {
                       type="checkbox"
                       checked={coupon.is_active}
                       onChange={() => handleToggle(coupon)}
+                      role="switch"
+                      aria-label="تفعيل الكوبون"
                       className="sr-only peer"
                     />
                     <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
@@ -346,7 +332,7 @@ export const PromotionsPage: React.FC = () => {
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     {coupon.discount_type === 'PERCENT' ? (
-                      <div className="w-8 h-8 rounded-lg bg-orange-100 text-primary flex items-center justify-center font-bold">
+                      <div className="w-8 h-8 rounded-lg bg-pink-100 text-primary flex items-center justify-center font-bold">
                         <Percent size={16} />
                       </div>
                     ) : coupon.discount_type === 'FREE_DELIVERY' ? (
@@ -363,7 +349,7 @@ export const PromotionsPage: React.FC = () => {
                         {coupon.discount_type === 'PERCENT'
                           ? `خصم ${parseFloat(String(coupon.discount_value))}%`
                           : coupon.discount_type === 'FREE_DELIVERY'
-                          ? 'توصيل مجاني 🛵'
+                          ? 'توصيل مجاني'
                           : `خصم ${parseFloat(String(coupon.discount_value))} ج.م`}
                       </p>
                       {coupon.discount_type === 'PERCENT' && coupon.max_discount_amount && (
@@ -391,7 +377,7 @@ export const PromotionsPage: React.FC = () => {
                     <span className="text-slate-400">الفئة المستهدفة:</span>
                     <span className="font-semibold text-slate-700">
                       {coupon.first_order_only ? (
-                        <span className="text-amber-600 font-bold bg-amber-50 px-2 py-0.5 rounded-md">للطلب الأول فقط ⭐</span>
+                        <span className="text-amber-600 font-bold bg-amber-50 px-2 py-0.5 rounded-md">للطلب الأول فقط</span>
                       ) : (
                         'جميع العملاء'
                       )}
@@ -402,7 +388,7 @@ export const PromotionsPage: React.FC = () => {
                     <span className="text-slate-400">تاريخ الانتهاء:</span>
                     <span className="font-medium text-slate-700 flex items-center gap-1">
                       <Calendar size={13} className="text-slate-400" />
-                      {new Date(coupon.valid_to).toLocaleDateString('ar-SA')}
+                      {formatDateOnlyEG(coupon.valid_to)}
                     </span>
                   </div>
                 </div>
@@ -414,7 +400,7 @@ export const PromotionsPage: React.FC = () => {
                   <Users size={14} className="text-slate-400" />
                   عدد مرات الاستخدام:
                 </span>
-                <span className="font-black text-slate-800 bg-white border border-slate-200 px-2.5 py-0.5 rounded-lg shadow-2xs">
+                <span className="font-black text-slate-800 bg-white border border-slate-200 px-2.5 py-0.5 rounded-lg shadow-sm">
                   {coupon.usage_count || 0} مرة
                 </span>
               </div>
@@ -425,8 +411,8 @@ export const PromotionsPage: React.FC = () => {
 
       {/* Modal: Create New Store Coupon */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 sm:p-8 animate-fadeIn relative space-y-6">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 sm:p-8 relative space-y-6">
             <button
               onClick={() => setShowCreateModal(false)}
               className="absolute top-5 left-5 text-slate-400 hover:text-slate-600 p-1.5 rounded-xl hover:bg-slate-100 transition-colors"
@@ -435,7 +421,7 @@ export const PromotionsPage: React.FC = () => {
             </button>
 
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-orange-50 border border-primary/20 flex items-center justify-center text-primary">
+              <div className="w-10 h-10 rounded-xl bg-pink-50 border border-primary/20 flex items-center justify-center text-primary">
                 <Tag size={20} />
               </div>
               <div>
@@ -460,7 +446,7 @@ export const PromotionsPage: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="مثال: FOX20 أو SUMMER15"
+                  placeholder="مثال: HATLY20 أو SUMMER15"
                   value={formData.code}
                   onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase().replace(/\s+/g, '') })}
                   className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary font-mono text-base font-bold uppercase tracking-wider text-slate-800"
@@ -473,10 +459,10 @@ export const PromotionsPage: React.FC = () => {
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onClick={() => setFormData({ ...formData, discount_type: 'PERCENT' })}
+                    onClick={() => setFormData({ ...formData, discount_type: 'PERCENT', discount_value: formData.discount_type === 'PERCENT' ? formData.discount_value : '15' })}
                     className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex flex-col items-center gap-1 ${
                       formData.discount_type === 'PERCENT'
-                        ? 'border-primary bg-orange-50 text-primary shadow-xs'
+                        ? 'border-primary bg-pink-50 text-primary shadow-sm'
                         : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                     }`}
                   >
@@ -485,10 +471,10 @@ export const PromotionsPage: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFormData({ ...formData, discount_type: 'FLAT' })}
+                    onClick={() => setFormData({ ...formData, discount_type: 'FLAT', discount_value: formData.discount_type === 'FLAT' ? formData.discount_value : '50' })}
                     className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex flex-col items-center gap-1 ${
                       formData.discount_type === 'FLAT'
-                        ? 'border-primary bg-orange-50 text-primary shadow-xs'
+                        ? 'border-primary bg-pink-50 text-primary shadow-sm'
                         : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                     }`}
                   >
@@ -500,7 +486,7 @@ export const PromotionsPage: React.FC = () => {
                     onClick={() => setFormData({ ...formData, discount_type: 'FREE_DELIVERY', discount_value: '0' })}
                     className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex flex-col items-center gap-1 ${
                       formData.discount_type === 'FREE_DELIVERY'
-                        ? 'border-primary bg-orange-50 text-primary shadow-xs'
+                        ? 'border-primary bg-pink-50 text-primary shadow-sm'
                         : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                     }`}
                   >

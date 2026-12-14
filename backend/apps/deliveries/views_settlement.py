@@ -34,7 +34,7 @@ class DriverPendingSettlementsView(APIView):
 
         serializer = ShiftSettlementSerializer(settlements, many=True)
         return Response({
-            'count': settlements.count(),
+            'count': len(serializer.data),
             'settlements': serializer.data
         }, status=status.HTTP_200_OK)
 
@@ -137,7 +137,12 @@ class DriverVerifySettlementOTPView(APIView):
 
         ver_key = f"settlement_route_v:{request.user.id}"
         cache.set(ver_key, (cache.get(ver_key) or 0) + 1, timeout=3600)
-        cache.delete(f"driver_analytics:{request.user.id}")
+        cache.delete_many([
+            f"driver_analytics:{request.user.id}",
+            'supervisor_cash_reconciliation:v1',
+            'supervisor_stats:v1',
+            'supervisor_settlement_routes:v1',
+        ])
 
         publish_centrifugo_event(
             channel="supervisor:operations",
@@ -272,47 +277,58 @@ class DriverSettlementRouteView(APIView):
 
 class MerchantSettlementsListView(APIView):
     """
-    Returns list of shift settlements and active unsettled drivers for merchant.
+    Returns list of shift settlements and active unsettled drivers for merchant (supports multi-branch merchants).
     """
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        restaurant = Restaurant.objects.filter(owner=request.user).first()
-        if not restaurant:
+        restaurant_id = request.query_params.get('restaurant_id') or request.query_params.get('restaurant')
+        restaurants_qs = Restaurant.objects.filter(owner=request.user)
+        if restaurant_id:
+            restaurants_qs = restaurants_qs.filter(id=restaurant_id)
+        if not restaurants_qs.exists():
             return Response({'error': 'لا يوجد متجر مسجل لهذا الحساب'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Past / current settlements
+        base_filter = {'restaurant__owner': request.user}
+        if restaurant_id:
+            base_filter['restaurant_id'] = restaurant_id
+
+        # Past / current settlements across all owned branches (or selected branch)
         settlements = ShiftSettlement.objects.filter(
-            restaurant=restaurant
-        ).select_related('driver').prefetch_related('orders').order_by('-created_at')
+            **base_filter
+        ).select_related('driver', 'restaurant').prefetch_related('orders').order_by('-created_at')
 
         # Find delivered COD orders that have not been settled yet
         unsettled_orders = Order.objects.filter(
-            restaurant=restaurant,
+            **base_filter,
             status=Order.Status.DELIVERED,
             payment_method=Order.PaymentMethod.COD,
             is_settled_with_merchant=False
-        ).select_related('delivery_trip__driver')
+        ).select_related('delivery_trip__driver', 'restaurant')
 
-        # Group by driver
+        # Group by (driver, restaurant) so multi-branch merchants see per-branch settlement amounts
         drivers_map = {}
         for order in unsettled_orders:
             driver = getattr(order.delivery_trip, 'driver', None) if hasattr(order, 'delivery_trip') else None
             if not driver:
                 continue
             driver_id = str(driver.id)
-            if driver_id not in drivers_map:
-                drivers_map[driver_id] = {
+            rest_id = str(order.restaurant_id)
+            map_key = f"{driver_id}:{rest_id}"
+            if map_key not in drivers_map:
+                drivers_map[map_key] = {
                     'driver_id': driver_id,
                     'driver_name': driver.get_full_name() or driver.username,
                     'phone_number': getattr(driver, 'phone_number', '') or '',
+                    'restaurant_id': rest_id,
+                    'restaurant_name': order.restaurant.name if order.restaurant else '',
                     'orders_count': 0,
                     'total_goods_amount': Decimal('0.00'),
                     'order_ids': []
                 }
-            drivers_map[driver_id]['orders_count'] += 1
-            drivers_map[driver_id]['total_goods_amount'] += order.subtotal
-            drivers_map[driver_id]['order_ids'].append(str(order.id))
+            drivers_map[map_key]['orders_count'] += 1
+            drivers_map[map_key]['total_goods_amount'] += order.subtotal
+            drivers_map[map_key]['order_ids'].append(str(order.id))
 
         # Format unsettled drivers list
         unsettled_drivers = [
@@ -320,6 +336,8 @@ class MerchantSettlementsListView(APIView):
                 'driver_id': v['driver_id'],
                 'driver_name': v['driver_name'],
                 'phone_number': v['phone_number'],
+                'restaurant_id': v['restaurant_id'],
+                'restaurant_name': v['restaurant_name'],
                 'orders_count': v['orders_count'],
                 'total_goods_amount': float(v['total_goods_amount']),
                 'order_ids': v['order_ids']
@@ -336,19 +354,28 @@ class MerchantSettlementsListView(APIView):
 
 class MerchantPendingSettlementsView(APIView):
     """
-    Returns active PENDING settlements showing the 6-digit OTP code to hand to the driver.
+    Returns active PENDING settlements showing the 6-digit OTP code to hand to the driver (supports multi-branch merchants).
     """
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        restaurant = Restaurant.objects.filter(owner=request.user).first()
-        if not restaurant:
+        restaurant_id = request.query_params.get('restaurant_id') or request.query_params.get('restaurant')
+        restaurants_qs = Restaurant.objects.filter(owner=request.user)
+        if restaurant_id:
+            restaurants_qs = restaurants_qs.filter(id=restaurant_id)
+        if not restaurants_qs.exists():
             return Response({'error': 'لا يوجد متجر مسجل لهذا الحساب'}, status=status.HTTP_404_NOT_FOUND)
 
+        base_filter = {
+            'restaurant__owner': request.user,
+            'status': ShiftSettlement.Status.PENDING,
+        }
+        if restaurant_id:
+            base_filter['restaurant_id'] = restaurant_id
+
         pending = ShiftSettlement.objects.filter(
-            restaurant=restaurant,
-            status=ShiftSettlement.Status.PENDING
-        ).select_related('driver').prefetch_related('orders').order_by('-created_at')
+            **base_filter
+        ).select_related('driver', 'restaurant').prefetch_related('orders').order_by('-created_at')
 
         serializer = ShiftSettlementSerializer(pending, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -436,6 +463,7 @@ class MerchantCreateSettlementOTPView(APIView):
 
         ver_key = f"settlement_route_v:{driver.id}"
         cache.set(ver_key, (cache.get(ver_key) or 0) + 1, timeout=3600)
+        cache.delete('supervisor_settlement_routes:v1')
 
         # Real-time event to driver
         publish_centrifugo_event(

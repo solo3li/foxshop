@@ -3,24 +3,24 @@ import { Lock, User, AlertCircle, ArrowLeft } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 
 export const LoginPage: React.FC = () => {
-  const { login, isLoading, error } = useAuthStore();
+  const login = useAuthStore((s) => s.login);
+  const isLoading = useAuthStore((s) => s.isLoading);
+  const error = useAuthStore((s) => s.error);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username || !password) return;
-    await login({ username, password });
+    if (!username.trim() || !password) return;
+    await login({ username: username.trim(), password });
   };
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-rose-50/50 flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Subtle Light Decorative Blur Orbs */}
       <div className="absolute top-1/4 -right-20 w-80 h-80 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 -left-20 w-80 h-80 bg-secondary/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="w-full max-w-md bg-white rounded-3xl p-8 shadow-xl shadow-slate-200/70 relative z-10 border border-slate-200/80">
-        {/* Brand Header */}
         <div className="text-center mb-8">
           <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-xl shadow-primary/25 mx-auto mb-4">
             <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
@@ -31,7 +31,6 @@ export const LoginPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Error Alert */}
         {error && (
           <div className="mb-6 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2">
             <AlertCircle size={16} className="shrink-0" />
@@ -39,19 +38,19 @@ export const LoginPage: React.FC = () => {
           </div>
         )}
 
-        {/* Login Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              اسم المستخدم (Username)
+              اسم المستخدم
             </label>
             <div className="relative">
               <User size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
+                autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="اسم المستخدم"
+                placeholder="أدخل اسم المستخدم"
                 required
                 className="w-full pr-10 pl-4 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all"
               />
@@ -60,12 +59,13 @@ export const LoginPage: React.FC = () => {
 
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              كلمة المرور (Password)
+              كلمة المرور
             </label>
             <div className="relative">
               <Lock size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"

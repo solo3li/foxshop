@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   BarChart3,
-  TrendingUp,
   Award,
   Users,
   MapPin,
@@ -9,14 +8,14 @@ import {
   Send,
   RefreshCw,
   Plus,
-  ShieldCheck,
   Clock,
-  ChevronRight,
   Activity,
-  X
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { OpsAnalyticsData, DeliveryZoneItem } from '../types';
+import type { OpsAnalyticsData } from '../types';
+import { formatEGP, formatDateEG, formatRoleAr } from '../utils/format';
 
 interface OpsAnalyticsProps {
   onNotify?: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -25,24 +24,30 @@ interface OpsAnalyticsProps {
 export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
   const [data, setData] = useState<OpsAnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [isAddZoneOpen, setIsAddZoneOpen] = useState(false);
 
-  // New Zone Form
+  // New Zone Form (Cairo / Shorouk defaults)
   const [zoneForm, setZoneForm] = useState({
     name: '',
     code: '',
     city: 'القاهرة',
-    center_latitude: 30.0444,
-    center_longitude: 31.2357,
+    center_latitude: 30.12,
+    center_longitude: 31.61,
     radius_km: 6.0,
   });
   const [submittingZone, setSubmittingZone] = useState(false);
 
   const loadAnalytics = async () => {
     setLoading(true);
+    setError(null);
     const res = await api.getOpsAnalytics();
     if (res.data) {
       setData(res.data);
+    } else {
+      const msg = res.error || 'تعذر تحميل المؤشرات التشغيلية';
+      setError(msg);
+      onNotify?.(msg, 'error');
     }
     setLoading(false);
   };
@@ -64,8 +69,8 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
         name: '',
         code: '',
         city: 'القاهرة',
-        center_latitude: 30.0444,
-        center_longitude: 31.2357,
+        center_latitude: 30.12,
+        center_longitude: 31.61,
         radius_km: 6.0,
       });
       loadAnalytics();
@@ -75,21 +80,21 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
   };
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto" dir="rtl">
+    <div className="space-y-6" dir="rtl">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-white shadow-md shadow-emerald-500/20">
+          <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20">
             <BarChart3 className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              لوحة التحليلات ومؤشرات الأداء التشغيلي (Ops KPIs)
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 font-medium border border-emerald-200 dark:border-emerald-800">
-                Talabat Executive Board
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
+              لوحة التحليلات ومؤشرات الأداء التشغيلي
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-primary/10 text-primary font-semibold border border-primary/20">
+                لوحة مؤشرات العمليات التنفيذية
               </span>
             </h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
+            <p className="text-sm text-slate-500">
               تقييم كفاءة المشرفين، تدفق الإرسال، الكاش المورد، وتغطية الزونات الجغرافية
             </p>
           </div>
@@ -97,33 +102,44 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
 
         <button
           onClick={() => loadAnalytics()}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium transition-colors"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium transition-colors"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           <span>تحديث المؤشرات</span>
         </button>
       </div>
 
-      {loading || !data ? (
+      {loading ? (
         <div className="py-20 text-center">
-          <RefreshCw className="w-8 h-8 text-emerald-500 animate-spin mx-auto mb-3" />
-          <p className="text-slate-500 dark:text-slate-400 text-sm">جاري حساب المؤشرات التشغيلية...</p>
+          <RefreshCw className="w-8 h-8 text-primary animate-spin mx-auto mb-3" />
+          <p className="text-slate-500 text-sm">جاري حساب المؤشرات التشغيلية...</p>
+        </div>
+      ) : error || !data ? (
+        <div className="bg-white rounded-2xl border border-rose-200 p-10 text-center space-y-3">
+          <AlertTriangle className="w-10 h-10 text-rose-500 mx-auto" />
+          <p className="text-sm font-bold text-rose-700">{error || 'تعذر تحميل بيانات التحليلات'}</p>
+          <button
+            onClick={() => loadAnalytics()}
+            className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark transition"
+          >
+            إعادة المحاولة
+          </button>
         </div>
       ) : (
         <>
           {/* Executive KPI Stats */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span className="text-xs font-semibold text-slate-500">
                   فريق المشرفين النشط
                 </span>
-                <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
                   <Users className="w-4 h-4" />
                 </div>
               </div>
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-black text-slate-900 dark:text-white">
+                <span className="text-2xl font-black text-slate-900">
                   {data.team.active_supervisors}
                 </span>
                 <span className="text-xs text-slate-400 font-medium">
@@ -132,51 +148,50 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
               </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span className="text-xs font-semibold text-slate-500">
                   الإرسال اليدوي اليوم
                 </span>
-                <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
                   <Send className="w-4 h-4" />
                 </div>
               </div>
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-black text-blue-600 dark:text-blue-400">
+                <span className="text-2xl font-black text-blue-600">
                   {data.dispatches.manual_dispatches_today}
                 </span>
                 <span className="text-xs text-slate-400 font-medium">عملية إسناد</span>
               </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span className="text-xs font-semibold text-slate-500">
                   الكاش المورد والمعتمد اليوم
                 </span>
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
                   <DollarSign className="w-4 h-4" />
                 </div>
               </div>
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                  {data.cash.approved_settlements_today.toLocaleString()}
+                <span className="text-2xl font-black text-emerald-600">
+                  {formatEGP(data.cash.approved_settlements_today)}
                 </span>
-                <span className="text-xs text-slate-400 font-medium">ج.م</span>
               </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span className="text-xs font-semibold text-slate-500">
                   إجمالي العمليات المنفذة اليوم
                 </span>
-                <div className="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center">
+                <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center">
                   <Activity className="w-4 h-4" />
                 </div>
               </div>
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-black text-purple-600 dark:text-purple-400">
+                <span className="text-2xl font-black text-purple-600">
                   {data.team.actions_today}
                 </span>
                 <span className="text-xs text-slate-400 font-medium">حركة رقابية</span>
@@ -187,11 +202,11 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
           {/* Supervisor Leaderboard & Recent Events */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Leaderboard (2 cols) */}
-            <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-                <h2 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h2 className="font-bold text-slate-900 text-base flex items-center gap-2">
                   <Award className="w-5 h-5 text-amber-500" />
-                  <span>لوحة شرف أداء المشرفين اليوم (Leaderboard)</span>
+                  <span>لوحة شرف أداء المشرفين اليوم</span>
                 </h2>
                 <span className="text-xs text-slate-400">مرتبة حسب الفاعلية التشغيلية</span>
               </div>
@@ -203,35 +218,35 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                   {data.leaderboard.map((sup, idx) => (
                     <div
                       key={sup.id}
-                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3"
+                      className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3">
                         <span
-                          className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs ${
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
                             idx === 0
-                              ? 'bg-amber-500 text-white shadow-xs'
+                              ? 'bg-amber-500 text-white shadow-sm'
                               : idx === 1
-                              ? 'bg-slate-300 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
+                              ? 'bg-slate-300 text-slate-800'
                               : idx === 2
                               ? 'bg-amber-700 text-white'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                              : 'bg-slate-100 text-slate-500'
                           }`}
                         >
                           #{idx + 1}
                         </span>
 
                         <div>
-                          <h4 className="font-bold text-slate-900 dark:text-white text-sm">
+                          <h4 className="font-bold text-slate-900 text-sm">
                             {sup.name}
                           </h4>
-                          <span className="text-[11px] text-slate-400">{sup.role}</span>
+                          <span className="text-[11px] text-slate-400">{formatRoleAr(sup.role)}</span>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-4 text-xs">
+                      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-3 text-xs">
                         <div className="text-center">
                           <span className="text-slate-400 block text-[10px]">إسناد طلبات</span>
-                          <span className="font-bold text-slate-800 dark:text-slate-200">{sup.dispatches}</span>
+                          <span className="font-bold text-slate-800">{sup.dispatches}</span>
                         </div>
                         <div className="text-center">
                           <span className="text-slate-400 block text-[10px]">تسويات</span>
@@ -241,7 +256,7 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                           <span className="text-slate-400 block text-[10px]">تفعيل كباتن</span>
                           <span className="font-bold text-blue-600">{sup.approved_drivers}</span>
                         </div>
-                        <div className="bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-1 rounded-lg text-indigo-700 dark:text-indigo-300 font-black">
+                        <div className="bg-primary/10 text-primary border border-primary/20 px-2.5 py-1 rounded-lg font-black text-center">
                           {sup.total_actions} حركة
                         </div>
                       </div>
@@ -252,10 +267,10 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
             </div>
 
             {/* Recent Critical Events (1 col) */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4">
-              <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
-                <h2 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-indigo-500" />
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+              <div className="border-b border-slate-100 pb-3">
+                <h2 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                  <Clock className="w-5 h-5 text-primary" />
                   <span>آخر الأحداث اللحظية</span>
                 </h2>
               </div>
@@ -267,18 +282,18 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                   {data.recent_events.map((ev) => (
                     <div
                       key={ev.id}
-                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 text-xs flex items-start justify-between gap-2 border border-slate-100 dark:border-slate-800"
+                      className="p-2.5 rounded-xl bg-slate-50 text-xs flex items-start justify-between gap-2 border border-slate-100"
                     >
                       <div className="min-w-0">
-                        <span className="font-bold text-slate-900 dark:text-white block truncate">
+                        <span className="font-bold text-slate-900 block truncate">
                           {ev.actor_name}
                         </span>
-                        <span className="text-slate-500 dark:text-slate-400 text-[11px] block truncate">
+                        <span className="text-slate-500 text-[11px] block truncate">
                           {ev.action_label} • {ev.target_name}
                         </span>
                       </div>
-                      <span className="text-[10px] font-mono text-slate-400 shrink-0 mt-0.5">
-                        {ev.created_at}
+                      <span className="text-[10px] text-slate-400 shrink-0 mt-0.5">
+                        {formatDateEG(ev.created_at)}
                       </span>
                     </div>
                   ))}
@@ -288,18 +303,18 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
           </div>
 
           {/* Zones Management Bar */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-indigo-600" />
-                <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                  مناطق التشغيل والزونات (Talabat Clusters)
+                <MapPin className="w-5 h-5 text-primary" />
+                <h3 className="font-bold text-slate-900 text-base">
+                  مناطق التشغيل والزونات
                 </h3>
               </div>
 
               <button
                 onClick={() => setIsAddZoneOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-xs shadow-xs cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary hover:bg-primary-dark text-white font-medium text-xs shadow-sm cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>إضافة منطقة جديدة</span>
@@ -315,13 +330,13 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                 {data.zones.map((zone) => (
                   <div
                     key={zone.id}
-                    className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-2"
+                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-900 dark:text-white text-sm">
+                      <span className="font-bold text-slate-900 text-sm">
                         {zone.name}
                       </span>
-                      <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                      <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-slate-200 text-slate-700">
                         {zone.code}
                       </span>
                     </div>
@@ -331,8 +346,8 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                       <span>النطاق: {zone.radius_km} كم</span>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200 dark:border-slate-700">
-                      <span className="text-indigo-600 font-semibold">
+                    <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200">
+                      <span className="text-primary font-semibold">
                         {zone.supervisors_count} مشرفين
                       </span>
                       <span className="text-emerald-600 font-semibold">
@@ -350,10 +365,10 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
       {/* Add Zone Modal */}
       {isAddZoneOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h3 className="font-bold text-slate-900 dark:text-white text-base flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-indigo-600" />
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                <MapPin className="w-5 h-5 text-primary" />
                 <span>إضافة منطقة تشغيلية (زون)</span>
               </h3>
               <button
@@ -366,7 +381,7 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
 
             <form onSubmit={handleCreateZone} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
                   اسم المنطقة *
                 </label>
                 <input
@@ -375,13 +390,13 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                   value={zoneForm.name}
                   onChange={(e) => setZoneForm({ ...zoneForm, name: e.target.value })}
                   placeholder="مثال: المعادي ودجلة"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     كود المنطقة *
                   </label>
                   <input
@@ -390,11 +405,11 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                     value={zoneForm.code}
                     onChange={(e) => setZoneForm({ ...zoneForm, code: e.target.value.toUpperCase() })}
                     placeholder="MAADI-01"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white font-mono"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     المدينة
                   </label>
                   <input
@@ -402,49 +417,62 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                     required
                     value={zoneForm.city}
                     onChange={(e) => setZoneForm({ ...zoneForm, city: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    خط العرض (Lat)
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    خط العرض
                   </label>
                   <input
                     type="number"
                     step="0.0001"
                     required
                     value={zoneForm.center_latitude}
-                    onChange={(e) => setZoneForm({ ...zoneForm, center_latitude: parseFloat(e.target.value) })}
-                    className="w-full px-2 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      setZoneForm({ ...zoneForm, center_latitude: Number.isFinite(v) ? v : 0 });
+                    }}
+                    className="w-full px-2 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
+                    dir="ltr"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                    خط الطول (Lng)
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    خط الطول
                   </label>
                   <input
                     type="number"
                     step="0.0001"
                     required
                     value={zoneForm.center_longitude}
-                    onChange={(e) => setZoneForm({ ...zoneForm, center_longitude: parseFloat(e.target.value) })}
-                    className="w-full px-2 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      setZoneForm({ ...zoneForm, center_longitude: Number.isFinite(v) ? v : 0 });
+                    }}
+                    className="w-full px-2 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
+                    dir="ltr"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
                     النطاق (كم)
                   </label>
                   <input
                     type="number"
                     step="0.5"
+                    min="0.5"
                     required
                     value={zoneForm.radius_km}
-                    onChange={(e) => setZoneForm({ ...zoneForm, radius_km: parseFloat(e.target.value) })}
-                    className="w-full px-2 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono"
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      setZoneForm({ ...zoneForm, radius_km: Number.isFinite(v) ? v : 1 });
+                    }}
+                    className="w-full px-2 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono"
+                    dir="ltr"
                   />
                 </div>
               </div>
@@ -453,14 +481,14 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                 <button
                   type="button"
                   onClick={() => setIsAddZoneOpen(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 text-xs font-medium"
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-medium"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
                   disabled={submittingZone}
-                  className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition-all cursor-pointer disabled:opacity-50"
+                  className="flex-1 py-2.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold shadow-md shadow-primary/20 transition-all cursor-pointer disabled:opacity-50"
                 >
                   حفظ المنطقة
                 </button>

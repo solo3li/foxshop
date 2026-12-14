@@ -1,53 +1,104 @@
 import { Centrifuge, Subscription } from 'centrifuge';
-import { api } from './client';
+import { api, API_BASE_URL } from './client';
 
 type MessageHandler = (data: any) => void;
+type ConnectionListener = (connected: boolean) => void;
 
 export class CentrifugoClient {
   private client: Centrifuge | null = null;
   private handlersMap: Map<string, Set<MessageHandler>> = new Map();
   private subsMap: Map<string, Subscription> = new Map();
+  private wiredSubs: WeakSet<Subscription> = new WeakSet();
+  private connectionListeners: Set<ConnectionListener> = new Set();
+  private connected: boolean = false;
+  private connectingOrConnected: boolean = false;
 
   private getWsUrl(): string {
-    if (typeof window !== 'undefined' && window.location && window.location.hostname) {
-      const { protocol, hostname } = window.location;
-      if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-        const apiHost = hostname.replace(/^(supervisor-foxshop|supervisor)\./, 'api-foxshop.');
-        return `wss://${apiHost}/connection/websocket`;
+    const envWs = import.meta.env.VITE_WS_URL;
+    if (envWs && typeof envWs === 'string' && envWs.trim()) {
+      const cleaned = envWs.trim();
+      if (!(API_BASE_URL.startsWith('https://') && cleaned.startsWith('ws://'))) {
+        return cleaned;
       }
-      const wsProto = protocol === 'https:' ? 'wss:' : 'ws:';
-      return `${wsProto}//${hostname}:8180/connection/websocket`;
     }
-    return 'ws://localhost:8180/connection/websocket';
+    try {
+      const parsed = new URL(API_BASE_URL);
+      const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${wsProto}//${parsed.host}/connection/websocket`;
+    } catch {
+      if (typeof window !== 'undefined' && window.location && window.location.hostname) {
+        const { protocol, hostname } = window.location;
+        if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
+          const apiHost = hostname.replace(/^(supervisor-foxshop|supervisor)\./, 'api-foxshop.');
+          return `wss://${apiHost}/connection/websocket`;
+        }
+        const wsProto = protocol === 'https:' ? 'wss:' : 'ws:';
+        return `${wsProto}//${hostname}:8180/connection/websocket`;
+      }
+      return 'ws://localhost:8180/connection/websocket';
+    }
+  }
+
+  private setConnected(next: boolean) {
+    if (this.connected === next) return;
+    this.connected = next;
+    this.connectionListeners.forEach((cb) => {
+      try {
+        cb(next);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  public isConnected(): boolean {
+    return this.connected;
+  }
+
+  public onConnectionChange(listener: ConnectionListener): () => void {
+    this.connectionListeners.add(listener);
+    listener(this.connected);
+    return () => {
+      this.connectionListeners.delete(listener);
+    };
   }
 
   private ensureSubscription(channel: string) {
     if (!this.client || this.subsMap.has(channel)) return;
     const existing = this.client.getSubscription(channel);
     const sub = existing || this.client.newSubscription(channel);
-    sub.on('publication', (ctx) => {
-      const handlers = this.handlersMap.get(channel);
-      if (handlers && ctx?.data) {
-        handlers.forEach((fn) => {
-          try {
-            fn(ctx.data);
-          } catch (e) {
-            console.error(`Error in channel ${channel} handler:`, e);
-          }
-        });
-      }
-    });
+
+    if (!this.wiredSubs.has(sub)) {
+      this.wiredSubs.add(sub);
+      sub.on('publication', (ctx) => {
+        const handlers = this.handlersMap.get(channel);
+        if (handlers && ctx?.data) {
+          handlers.forEach((fn) => {
+            try {
+              fn(ctx.data);
+            } catch (e) {
+              console.error(`Error in channel ${channel} handler:`, e);
+            }
+          });
+        }
+      });
+    }
+
     sub.subscribe();
     this.subsMap.set(channel, sub);
   }
 
-  async connect() {
+  async connect(_userId?: string) {
     if (this.client) {
-      this.client.connect();
+      if (!this.connectingOrConnected) {
+        this.connectingOrConnected = true;
+        this.client.connect();
+      }
       return;
     }
 
     const wsUrl = this.getWsUrl();
+    this.connectingOrConnected = true;
     this.client = new Centrifuge(wsUrl, {
       getToken: async () => {
         try {
@@ -58,6 +109,21 @@ export class CentrifugoClient {
           return '';
         }
       },
+    });
+
+    this.client.on('connected', () => {
+      this.connectingOrConnected = true;
+      this.setConnected(true);
+    });
+
+    this.client.on('connecting', () => {
+      this.connectingOrConnected = true;
+      this.setConnected(false);
+    });
+
+    this.client.on('disconnected', () => {
+      this.connectingOrConnected = false;
+      this.setConnected(false);
     });
 
     for (const channel of this.handlersMap.keys()) {
@@ -85,8 +151,12 @@ export class CentrifugoClient {
           this.handlersMap.delete(channel);
           const sub = this.subsMap.get(channel);
           if (sub && this.client) {
-            sub.unsubscribe();
-            this.client.removeSubscription(sub);
+            try {
+              sub.unsubscribe();
+              this.client.removeSubscription(sub);
+            } catch {
+              // ignore cleanup errors
+            }
             this.subsMap.delete(channel);
           }
         }
@@ -100,13 +170,17 @@ export class CentrifugoClient {
         try {
           sub.unsubscribe();
           this.client?.removeSubscription(sub);
-        } catch {}
+        } catch {
+          // ignore cleanup errors
+        }
       });
       this.subsMap.clear();
       this.client.disconnect();
       this.client = null;
     }
     this.handlersMap.clear();
+    this.connectingOrConnected = false;
+    this.setConnected(false);
   }
 }
 

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { toast } from 'sonner';
 import { api } from '../api/client';
 import type { SupportTicket, TicketMessage } from '../types';
 
@@ -14,7 +15,9 @@ interface SupportState {
   setActiveTicket: (ticket: SupportTicket | null) => void;
   fetchTickets: () => Promise<void>;
   fetchTicketDetail: (ticketId: string) => Promise<void>;
-  createTicket: (data: FormData | { subject: string; initial_message: string; category: string; priority: string; order?: string }) => Promise<SupportTicket | null>;
+  createTicket: (
+    data: FormData | { subject: string; initial_message: string; category: string; priority: string; order?: string }
+  ) => Promise<SupportTicket | null>;
   sendMessage: (ticketId: string, messageText: string, attachment?: File | Blob) => Promise<boolean>;
   closeTicket: (ticketId: string) => Promise<boolean>;
   addIncomingMessage: (ticketId: string, message: TicketMessage) => void;
@@ -36,7 +39,6 @@ export const useSupportStore = create<SupportState>((set, get) => ({
   setActiveTicket: (ticket) => {
     set({ activeTicket: ticket });
     if (ticket) {
-      // Refresh full details including messages
       get().fetchTicketDetail(ticket.id);
     }
   },
@@ -45,28 +47,29 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     set({ isLoading: true, error: null });
     const res = await api.getSupportTickets();
     if (res.data) {
-      set({ tickets: res.data, isLoading: false });
-      // If activeTicket is selected, keep it updated
+      set({ tickets: res.data, isLoading: false, error: null });
       const currentActive = get().activeTicket;
       if (currentActive) {
-        const updated = res.data.find(t => t.id === currentActive.id);
+        const updated = res.data.find((t) => t.id === currentActive.id);
         if (updated) {
           set({ activeTicket: { ...currentActive, ...updated } });
         }
       }
     } else {
-      set({ error: res.error, isLoading: false });
+      const errMsg = res.error || 'تعذر تحميل التذاكر';
+      set({ error: errMsg, isLoading: false });
     }
   },
 
   fetchTicketDetail: async (ticketId) => {
     const res = await api.getTicketDetail(ticketId);
     if (res.data) {
-      set({ activeTicket: res.data });
-      // Update in list as well
       set({
-        tickets: get().tickets.map(t => t.id === ticketId ? { ...t, ...res.data! } : t)
+        activeTicket: res.data,
+        tickets: get().tickets.map((t) => (t.id === ticketId ? { ...t, ...res.data! } : t)),
       });
+    } else if (res.error) {
+      toast.error(res.error);
     }
   },
 
@@ -76,22 +79,23 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     set({ isSending: false });
 
     if (res.data) {
-      // Add to list and set as active
       set({
         tickets: [res.data, ...get().tickets],
-        activeTicket: res.data
+        activeTicket: res.data,
+        error: null,
       });
-      // Fetch full details
       await get().fetchTicketDetail(res.data.id);
       return res.data;
     } else {
-      set({ error: res.error });
+      const errMsg = res.error || 'تعذر إنشاء التذكرة، يرجى المحاولة مرة أخرى';
+      set({ error: errMsg });
+      toast.error(errMsg);
       return null;
     }
   },
 
   sendMessage: async (ticketId, messageText, attachment) => {
-    set({ isSending: true });
+    set({ isSending: true, error: null });
 
     let payload: FormData | { message_text: string };
     if (attachment) {
@@ -107,21 +111,24 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     set({ isSending: false });
 
     if (res.data) {
-      // Append message to activeTicket (deduped)
       const currentActive = get().activeTicket;
       if (currentActive && currentActive.id === ticketId) {
         const existingMessages = currentActive.messages || [];
-        const exists = existingMessages.some(m => m.id === res.data!.id);
+        const exists = existingMessages.some((m) => m.id === res.data!.id);
         set({
           activeTicket: {
             ...currentActive,
             messages: exists ? existingMessages : [...existingMessages, res.data],
-            status: currentActive.status === 'WAITING_USER' ? 'IN_PROGRESS' : currentActive.status
-          }
+            status: currentActive.status === 'WAITING_USER' ? 'IN_PROGRESS' : currentActive.status,
+          },
         });
       }
       return true;
     }
+
+    const errMsg = res.error || 'تعذر إرسال الرسالة، تم الاحتفاظ بالنص للمحاولة مرة أخرى';
+    set({ error: errMsg });
+    toast.error(errMsg);
     return false;
   },
 
@@ -130,10 +137,12 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     if (res.data) {
       set({
         activeTicket: res.data,
-        tickets: get().tickets.map(t => t.id === ticketId ? res.data! : t)
+        tickets: get().tickets.map((t) => (t.id === ticketId ? res.data! : t)),
       });
+      toast.success('تم إغلاق التذكرة بنجاح');
       return true;
     }
+    toast.error(res.error || 'تعذر إغلاق التذكرة');
     return false;
   },
 
@@ -141,12 +150,12 @@ export const useSupportStore = create<SupportState>((set, get) => ({
     const currentActive = get().activeTicket;
     if (currentActive && currentActive.id === ticketId) {
       const existingMessages = currentActive.messages || [];
-      if (!existingMessages.some(m => m.id === message.id)) {
+      if (!existingMessages.some((m) => m.id === message.id)) {
         set({
           activeTicket: {
             ...currentActive,
             messages: [...existingMessages, message],
-          }
+          },
         });
       }
     }
@@ -162,13 +171,15 @@ export const useSupportStore = create<SupportState>((set, get) => ({
           ...currentActive,
           status: data.status,
           status_display: data.status_display || currentActive.status_display,
-        }
+        },
       });
     }
     set({
-      tickets: get().tickets.map(t =>
-        t.id === ticketId ? { ...t, status: data.status, status_display: data.status_display || t.status_display } : t
-      )
+      tickets: get().tickets.map((t) =>
+        t.id === ticketId
+          ? { ...t, status: data.status, status_display: data.status_display || t.status_display }
+          : t
+      ),
     });
-  }
+  },
 }));

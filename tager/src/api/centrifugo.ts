@@ -1,5 +1,5 @@
-import { Centrifuge, Subscription } from 'centrifuge';
-import { api } from './client';
+import { Centrifuge, Subscription, State } from 'centrifuge';
+import { api, API_BASE_URL } from './client';
 
 type MessageHandler = (data: any) => void;
 
@@ -7,43 +7,56 @@ export class CentrifugoClient {
   private client: Centrifuge | null = null;
   private handlersMap: Map<string, Set<MessageHandler>> = new Map();
   private subsMap: Map<string, Subscription> = new Map();
+  private wiredSubs: WeakSet<Subscription> = new WeakSet();
 
   private getWsUrl(): string {
-    if (typeof window !== 'undefined' && window.location && window.location.hostname) {
-      const { protocol, hostname } = window.location;
-      if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-        const apiHost = hostname.replace(/^(tager-foxshop|tager|merchant-foxshop)\./, 'api-foxshop.');
-        return `wss://${apiHost}/connection/websocket`;
+    const explicitWs = import.meta.env.VITE_CENTRIFUGO_WS_URL;
+    if (explicitWs && typeof explicitWs === 'string' && explicitWs.trim()) {
+      const cleaned = explicitWs.trim();
+      if (!(API_BASE_URL.startsWith('https://') && cleaned.startsWith('ws://'))) {
+        return cleaned;
       }
-      const wsProto = protocol === 'https:' ? 'wss:' : 'ws:';
-      return `${wsProto}//${hostname}:8180/connection/websocket`;
     }
-    return 'ws://localhost:8180/connection/websocket';
+    try {
+      const parsed = new URL(API_BASE_URL);
+      const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${wsProto}//${parsed.host}/connection/websocket`;
+    } catch {
+      return 'ws://localhost:8180/connection/websocket';
+    }
   }
 
   private ensureSubscription(channel: string) {
     if (!this.client || this.subsMap.has(channel)) return;
     const existing = this.client.getSubscription(channel);
     const sub = existing || this.client.newSubscription(channel);
-    sub.on('publication', (ctx) => {
-      const handlers = this.handlersMap.get(channel);
-      if (handlers && ctx?.data) {
-        handlers.forEach((fn) => {
-          try {
-            fn(ctx.data);
-          } catch (e) {
-            console.error(`Error in channel ${channel} handler:`, e);
-          }
-        });
-      }
-    });
+    if (!this.wiredSubs.has(sub)) {
+      this.wiredSubs.add(sub);
+      sub.on('publication', (ctx) => {
+        const handlers = this.handlersMap.get(channel);
+        if (handlers && ctx?.data) {
+          handlers.forEach((fn) => {
+            try {
+              fn(ctx.data);
+            } catch (e) {
+              console.error(`Error in channel ${channel} handler:`, e);
+            }
+          });
+        }
+      });
+    }
     sub.subscribe();
     this.subsMap.set(channel, sub);
   }
 
-  async connect() {
+  connect() {
     if (this.client) {
-      this.client.connect();
+      if (this.client.state === State.Disconnected) {
+        this.client.connect();
+      }
+      for (const channel of this.handlersMap.keys()) {
+        this.ensureSubscription(channel);
+      }
       return;
     }
 
@@ -51,7 +64,7 @@ export class CentrifugoClient {
     this.client = new Centrifuge(wsUrl, {
       getToken: async () => {
         try {
-          const tokenRes = await api.client.get('/api/v1/realtime/token/');
+          const tokenRes = await api.get<{ token?: string }>('/api/v1/realtime/token/');
           return tokenRes.data?.token || '';
         } catch (err) {
           console.warn('[Centrifugo] Could not fetch connection token:', err);
@@ -85,8 +98,12 @@ export class CentrifugoClient {
           this.handlersMap.delete(channel);
           const sub = this.subsMap.get(channel);
           if (sub && this.client) {
-            sub.unsubscribe();
-            this.client.removeSubscription(sub);
+            try {
+              sub.unsubscribe();
+              this.client.removeSubscription(sub);
+            } catch {
+              // ignore cleanup error
+            }
             this.subsMap.delete(channel);
           }
         }
@@ -100,7 +117,9 @@ export class CentrifugoClient {
         try {
           sub.unsubscribe();
           this.client?.removeSubscription(sub);
-        } catch {}
+        } catch {
+          // ignore cleanup error
+        }
       });
       this.subsMap.clear();
       this.client.disconnect();

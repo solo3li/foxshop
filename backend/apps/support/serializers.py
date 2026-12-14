@@ -63,9 +63,14 @@ class TicketMessageSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         user = self.context['request'].user
         validated_data['sender'] = user
-        
+        is_staff_user = bool(
+            user.is_superuser
+            or user.is_staff
+            or getattr(user, 'role', '') in ('ADMIN', 'SUPERVISOR', 'OPS_MANAGER')
+        )
+
         # Non-staff users cannot create internal notes
-        if not (user.is_staff or user.role == 'ADMIN'):
+        if not is_staff_user:
             validated_data['is_internal_note'] = False
 
         message = super().create(validated_data)
@@ -78,7 +83,7 @@ class TicketMessageSerializer(serializers.ModelSerializer):
         if user == ticket.user and ticket.status in [SupportTicket.Status.WAITING_USER, SupportTicket.Status.RESOLVED]:
             ticket.status = SupportTicket.Status.IN_PROGRESS
             ticket.save(update_fields=['status', 'updated_at'])
-        elif user.is_staff and ticket.status == SupportTicket.Status.OPEN:
+        elif is_staff_user and ticket.status == SupportTicket.Status.OPEN:
             ticket.status = SupportTicket.Status.IN_PROGRESS
             ticket.save(update_fields=['status', 'updated_at'])
 
@@ -121,7 +126,12 @@ class SupportTicketListSerializer(serializers.ModelSerializer):
         return None
 
     def get_last_message(self, obj):
-        last_msg = obj.messages.filter(is_internal_note=False).last()
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'messages' in prefetched:
+            public_msgs = [m for m in obj.messages.all() if not m.is_internal_note]
+            last_msg = public_msgs[-1] if public_msgs else None
+        else:
+            last_msg = obj.messages.filter(is_internal_note=False).select_related('sender').last()
         if last_msg:
             return {
                 'sender_name': last_msg.sender.get_full_name() or last_msg.sender.username,
@@ -163,10 +173,22 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
 
     def get_messages(self, obj):
         user = self.context['request'].user
-        qs = obj.messages.all()
-        if not (user.is_staff or getattr(user, 'role', '') == 'ADMIN'):
-            qs = qs.filter(is_internal_note=False)
-        return TicketMessageSerializer(qs, many=True, context=self.context).data
+        is_staff_user = bool(
+            user.is_superuser
+            or user.is_staff
+            or getattr(user, 'role', '') in ('ADMIN', 'SUPERVISOR', 'OPS_MANAGER')
+        )
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'messages' in prefetched:
+            msgs = list(obj.messages.all())
+            if not is_staff_user:
+                msgs = [m for m in msgs if not m.is_internal_note]
+        else:
+            qs = obj.messages.select_related('sender', 'seen_by').all()
+            if not is_staff_user:
+                qs = qs.filter(is_internal_note=False)
+            msgs = qs
+        return TicketMessageSerializer(msgs, many=True, context=self.context).data
 
     def get_order_evidence(self, obj):
         if not obj.order:

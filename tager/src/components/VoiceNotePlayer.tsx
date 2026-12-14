@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, Pause, RotateCcw, Volume2 } from 'lucide-react';
+import { Play, Pause } from 'lucide-react';
+import { normalizeMediaUrl } from '../api/client';
 
 interface VoiceNotePlayerProps {
   src: string;
@@ -23,9 +24,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ src, isMerchan
   const [isLoading, setIsLoading] = useState(true);
 
   // Normalize media URL if relative
-  const normalizedSrc = src.startsWith('http') 
-    ? src 
-    : `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'}${src.startsWith('/') ? src : `/${src}`}`;
+  const normalizedSrc = normalizeMediaUrl(src);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -40,7 +39,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ src, isMerchan
 
     const handleTimeUpdate = () => {
       setCurrentTime(audio.currentTime);
-      if (!duration && audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
+      if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
         setDuration(audio.duration);
       }
     };
@@ -69,13 +68,14 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ src, isMerchan
     audio.addEventListener('error', handleError);
 
     return () => {
+      audio.pause();
       audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
       audio.removeEventListener('timeupdate', handleTimeUpdate);
       audio.removeEventListener('ended', handleEnded);
       audio.removeEventListener('canplay', handleCanPlay);
       audio.removeEventListener('error', handleError);
     };
-  }, []);
+  }, [normalizedSrc]);
 
   const togglePlay = () => {
     const audio = audioRef.current;
@@ -178,7 +178,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({ src, isMerchan
                   className={`
                     flex-1 rounded-full transition-all duration-75 min-w-[2px]
                     ${isPlayed 
-                      ? (isMerchant ? 'bg-white shadow-xs' : 'bg-primary') 
+                      ? (isMerchant ? 'bg-white shadow-sm' : 'bg-primary') 
                       : (isMerchant ? 'bg-white/35 hover:bg-white/50' : 'bg-slate-300 hover:bg-slate-400')}
                   `}
                 />

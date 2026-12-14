@@ -1,12 +1,14 @@
 import logging
 from decimal import Decimal
+from django.core.cache import cache
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Sum, Q, Count
+from django.db.models import Sum, Q, Count, OuterRef, Subquery
 from rest_framework import permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 
+from core.image_utils import build_imgproxy_url
 from apps.accounts.models import User, PlatformSetting
 from apps.orders.models import Order
 from apps.deliveries.models import (
@@ -19,8 +21,8 @@ from apps.deliveries.models import (
     SupervisorActionLog,
     DeliveryTripAssistant,
 )
+from apps.deliveries.serializers import build_restaurant_logo
 from apps.payments.models import Wallet, Transaction
-from apps.support.services import build_support_attachment_url
 from apps.deliveries.dispatch import (
     send_manual_offer_to_drivers,
     broadcast_team_updated,
@@ -33,13 +35,45 @@ from apps.deliveries.views_ops import log_supervisor_action, IsOpsManagerOrAdmin
 logger = logging.getLogger(__name__)
 
 
+def _build_receipt_screenshot_url(receipt_field, request=None):
+    """Build an absolute, imgproxy-optimized URL for a settlement receipt image."""
+    if not receipt_field:
+        return None
+    try:
+        url = receipt_field.url
+    except Exception:
+        return None
+    if not url:
+        return None
+    if request and not url.startswith(('http://', 'https://')):
+        url = request.build_absolute_uri(url)
+    return build_imgproxy_url(url, request=request, width=900, height=900, quality=80) or url
+
+
+def _invalidate_supervisor_cash_caches():
+    cache.delete_many([
+        'supervisor_cash_reconciliation:v1',
+        'supervisor_stats:v1',
+        'supervisor_settlement_routes:v1',
+    ])
+
+
 class IsSupervisorOrAdmin(permissions.BasePermission):
-    """Allows access strictly to authenticated users with role SUPERVISOR."""
+    """Allows access to authenticated SUPERVISOR, OPS_MANAGER, ADMIN, staff, or superusers."""
     def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
         return bool(
-            request.user and
-            request.user.is_authenticated and
-            getattr(request.user, 'role', '') == User.Roles.SUPERVISOR
+            user and
+            user.is_authenticated and
+            (
+                user.is_superuser or
+                user.is_staff or
+                getattr(user, 'role', '') in (
+                    User.Roles.SUPERVISOR,
+                    User.Roles.OPS_MANAGER,
+                    User.Roles.ADMIN,
+                )
+            )
         )
 
 
@@ -47,46 +81,65 @@ class SupervisorStatsView(APIView):
     permission_classes = [IsSupervisorOrAdmin]
 
     def get(self, request):
+        cache_key = "supervisor_stats:v1"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
         settings = PlatformSetting.get_settings()
         cod_ceiling = float(settings.cod_max_ceiling)
 
-        # Drivers queries
-        driver_users = User.objects.filter(role=User.Roles.DRIVER)
-        total_drivers = driver_users.count()
-        pending_drivers = driver_users.filter(is_active=False).count()
-
-        active_profiles = DriverProfile.objects.filter(user__is_active=True, user__role=User.Roles.DRIVER)
-        online_drivers = active_profiles.filter(is_online=True).count()
-        busy_drivers = active_profiles.filter(is_busy=True).count()
-        offline_drivers = max(0, active_profiles.count() - online_drivers)
-
-        # Cash stats
-        cash_sum = active_profiles.aggregate(total=Sum('cash_in_hand'))['total'] or Decimal('0.00')
-        over_ceiling_count = active_profiles.filter(cash_in_hand__gte=cod_ceiling).count()
-
-        # Orders queries (Only platform-managed fleet orders)
-        from apps.restaurants.models import Restaurant
-        live_orders = Order.objects.filter(
-            restaurant__delivery_mode=Restaurant.DeliveryMode.PLATFORM_MANAGED,
-            status__in=[
-                Order.Status.CONFIRMED,
-                Order.Status.PREPARING,
-                Order.Status.READY_FOR_PICKUP,
-                Order.Status.ON_THE_WAY
-            ]
+        # Drivers user counts (single conditional aggregate)
+        driver_user_stats = User.objects.filter(role=User.Roles.DRIVER).aggregate(
+            total_drivers=Count('id'),
+            pending_drivers=Count('id', filter=Q(is_active=False)),
         )
-        total_live_orders = live_orders.count()
+        total_drivers = driver_user_stats['total_drivers'] or 0
+        pending_drivers = driver_user_stats['pending_drivers'] or 0
 
-        # Unassigned orders: live orders where no DeliveryTrip exists OR trip driver is null / trip in DISPATCHING or MANUAL_DISPATCH_REQUIRED
-        unassigned_orders = live_orders.filter(
+        # Active DriverProfile + Cash stats (single conditional aggregate)
+        profile_stats = DriverProfile.objects.filter(
+            user__is_active=True,
+            user__role=User.Roles.DRIVER,
+        ).aggregate(
+            active_total=Count('id'),
+            online_drivers=Count('id', filter=Q(is_online=True)),
+            busy_drivers=Count('id', filter=Q(is_busy=True)),
+            total_cash=Sum('cash_in_hand'),
+            over_ceiling_count=Count('id', filter=Q(cash_in_hand__gte=cod_ceiling)),
+        )
+        active_total = profile_stats['active_total'] or 0
+        online_drivers = profile_stats['online_drivers'] or 0
+        busy_drivers = profile_stats['busy_drivers'] or 0
+        offline_drivers = max(0, active_total - online_drivers)
+        cash_sum = profile_stats['total_cash'] or Decimal('0.00')
+        over_ceiling_count = profile_stats['over_ceiling_count'] or 0
+
+        # Orders stats (single conditional aggregate for platform-managed fleet orders)
+        from apps.restaurants.models import Restaurant
+        unassigned_q = (
             Q(delivery_trip__isnull=True) |
             Q(delivery_trip__driver__isnull=True) |
             Q(delivery_trip__status__in=[
                 DeliveryTrip.Status.DISPATCHING,
                 DeliveryTrip.Status.MANUAL_DISPATCH_REQUIRED,
-                DeliveryTrip.Status.CANCELLED
+                DeliveryTrip.Status.CANCELLED,
             ])
-        ).count()
+        )
+        order_stats = Order.objects.filter(
+            restaurant__delivery_mode=Restaurant.DeliveryMode.PLATFORM_MANAGED,
+            status__in=[
+                Order.Status.CONFIRMED,
+                Order.Status.PREPARING,
+                Order.Status.READY_FOR_PICKUP,
+                Order.Status.ON_THE_WAY,
+            ],
+        ).aggregate(
+            total_live_orders=Count('id'),
+            unassigned_orders=Count('id', filter=unassigned_q),
+        )
+        total_live_orders = order_stats['total_live_orders'] or 0
+        unassigned_orders = order_stats['unassigned_orders'] or 0
 
         # Delivered today
         today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -95,7 +148,7 @@ class SupervisorStatsView(APIView):
             completed_at__gte=today_start
         ).count()
 
-        return Response({
+        payload = {
             'fleet': {
                 'total_drivers': total_drivers,
                 'online_drivers': online_drivers,
@@ -113,7 +166,9 @@ class SupervisorStatsView(APIView):
                 'cod_max_ceiling': cod_ceiling,
                 'drivers_over_ceiling': over_ceiling_count,
             }
-        })
+        }
+        cache.set(cache_key, payload, timeout=10)
+        return Response(payload)
 
 
 class SupervisorDriverRadarView(APIView):
@@ -135,7 +190,7 @@ class SupervisorDriverRadarView(APIView):
         if online_only:
             profiles = [p for p in profiles if p.is_online]
 
-        # Read real-time coordinates from Redis first (zero-lag over DB write-behind)
+        # Read real-time coordinates from Redis in a single mget round-trip
         redis_positions = {}
         try:
             import json
@@ -146,9 +201,70 @@ class SupervisorDriverRadarView(APIView):
                 raw_vals = r.mget(keys)
                 for p, raw in zip(profiles, raw_vals):
                     if raw:
-                        redis_positions[str(p.user_id)] = json.loads(raw)
+                        try:
+                            redis_positions[str(p.user_id)] = json.loads(raw)
+                        except Exception:
+                            pass
         except Exception:
             pass
+
+        # Bulk-prefetch active trips, returns, and assistant assignments before looping
+        driver_ids = [p.user_id for p in profiles]
+        active_trips_by_driver = {}
+        active_returns_by_driver = {}
+        active_assistants_by_driver = {}
+
+        if driver_ids:
+            for trip in (
+                DeliveryTrip.objects.filter(
+                    driver_id__in=driver_ids,
+                    status__in=[
+                        DeliveryTrip.Status.ACCEPTED,
+                        DeliveryTrip.Status.ARRIVED_AT_STORE,
+                        DeliveryTrip.Status.PICKED_UP,
+                        DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+                    ],
+                )
+                .select_related('order', 'order__restaurant', 'order__customer', 'order__delivery_address')
+                .order_by('-accepted_at', '-offered_at')
+            ):
+                if trip.driver_id not in active_trips_by_driver:
+                    active_trips_by_driver[trip.driver_id] = trip
+
+            from apps.orders.models import OrderReturn
+            for ret in (
+                OrderReturn.objects.filter(
+                    driver_id__in=driver_ids,
+                    status__in=[OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER],
+                )
+                .select_related('order', 'order__delivery_address', 'customer', 'restaurant')
+                .order_by('-created_at')
+            ):
+                if ret.driver_id not in active_returns_by_driver:
+                    active_returns_by_driver[ret.driver_id] = ret
+
+            for asst in (
+                DeliveryTripAssistant.objects.filter(
+                    driver_id__in=driver_ids,
+                    status__in=[
+                        DeliveryTripAssistant.Status.ACCEPTED,
+                        DeliveryTripAssistant.Status.ARRIVED_AT_STORE,
+                        DeliveryTripAssistant.Status.PICKED_UP,
+                    ],
+                    trip__status__in=[
+                        DeliveryTrip.Status.ACCEPTED,
+                        DeliveryTrip.Status.ARRIVED_AT_STORE,
+                        DeliveryTrip.Status.PICKED_UP,
+                        DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+                    ],
+                )
+                .select_related('trip', 'trip__order', 'trip__order__restaurant', 'trip__driver')
+                .order_by('-accepted_at')
+            ):
+                if asst.driver_id not in active_assistants_by_driver:
+                    active_assistants_by_driver[asst.driver_id] = asst
+
+        from .services import get_cached_driver_settlement_route
 
         results = []
         for idx, p in enumerate(profiles):
@@ -166,80 +282,84 @@ class SupervisorDriverRadarView(APIView):
                 speed = 0.0
             cash = float(p.cash_in_hand or 0.0)
 
-            # Find active trip if any
+            # Active trip lookup (O(1) dict lookup, zero SQL queries)
             active_trip = None
-            if p.is_busy:
-                trip = DeliveryTrip.objects.filter(
-                    driver=user,
-                    status__in=[
-                        DeliveryTrip.Status.ACCEPTED,
-                        DeliveryTrip.Status.ARRIVED_AT_STORE,
-                        DeliveryTrip.Status.PICKED_UP,
-                        DeliveryTrip.Status.ARRIVED_AT_CUSTOMER
-                    ]
-                ).select_related('order', 'order__restaurant', 'order__customer', 'order__delivery_address').first()
+            trip = active_trips_by_driver.get(user.id) if p.is_busy else None
+            if trip and trip.order:
+                order = trip.order
+                restaurant = order.restaurant
+                customer = order.customer
+                addr_snap = order.delivery_address_snapshot or {}
+                deliv_lat = addr_snap.get('latitude') or (float(order.delivery_address.latitude) if order.delivery_address else None)
+                deliv_lng = addr_snap.get('longitude') or (float(order.delivery_address.longitude) if order.delivery_address else None)
+                deliv_text = (
+                    addr_snap.get('street')
+                    or (order.delivery_address.street if order.delivery_address and order.delivery_address.street else '')
+                    or (order.delivery_address.title if order.delivery_address and order.delivery_address.title else '')
+                    or 'عنوان العميل'
+                )
 
-                if trip and trip.order:
-                    order = trip.order
-                    restaurant = order.restaurant
-                    customer = order.customer
-                    addr_snap = order.delivery_address_snapshot or {}
-                    deliv_lat = addr_snap.get('latitude') or (float(order.delivery_address.latitude) if order.delivery_address else None)
-                    deliv_lng = addr_snap.get('longitude') or (float(order.delivery_address.longitude) if order.delivery_address else None)
-                    deliv_text = addr_snap.get('street') or (order.delivery_address.street if order.delivery_address else 'عنوان العميل')
-
-                    active_trip = {
-                        'trip_id': str(trip.id),
-                        'order_id': str(order.id),
-                        'order_number': order.order_number,
-                        'status': trip.status,
-                        'status_display': trip.get_status_display(),
-                        'restaurant_name': restaurant.name if restaurant else '',
-                        'restaurant_store_type': getattr(restaurant, 'store_type', '') if restaurant else '',
-                        'restaurant_address': restaurant.address_text if restaurant else '',
-                        'restaurant_latitude': float(restaurant.latitude or 24.7136) if restaurant else 24.7136,
-                        'restaurant_longitude': float(restaurant.longitude or 46.6753) if restaurant else 46.6753,
-                        'customer_name': (customer.get_full_name() or customer.username) if customer else 'عميل',
-                        'customer_phone': customer.phone_number if customer else '',
-                        'customer_address': deliv_text,
-                        'customer_latitude': float(deliv_lat or 24.7150),
-                        'customer_longitude': float(deliv_lng or 46.6780),
-                        'distance_km': float(trip.distance_km),
-                        'driver_earnings': float(trip.driver_earnings),
-                        'delivery_otp': trip.delivery_otp,
-                    }
+                active_trip = {
+                    'trip_id': str(trip.id),
+                    'order_id': str(order.id),
+                    'order_number': order.order_number,
+                    'status': trip.status,
+                    'status_display': trip.get_status_display(),
+                    'restaurant_name': restaurant.name if restaurant else '',
+                    'restaurant_store_type': getattr(restaurant, 'store_type', '') if restaurant else '',
+                    'restaurant_address': restaurant.address_text if restaurant else '',
+                    'restaurant_latitude': float(restaurant.latitude or 24.7136) if restaurant else 24.7136,
+                    'restaurant_longitude': float(restaurant.longitude or 46.6753) if restaurant else 46.6753,
+                    'customer_name': (customer.get_full_name() or customer.username) if customer else 'عميل',
+                    'customer_phone': customer.phone_number if customer else '',
+                    'customer_address': deliv_text,
+                    'customer_latitude': float(deliv_lat or 24.7150),
+                    'customer_longitude': float(deliv_lng or 46.6780),
+                    'distance_km': float(trip.distance_km),
+                    'driver_earnings': float(trip.driver_earnings),
+                    'delivery_otp': trip.delivery_otp,
+                }
 
             is_over_limit = cash >= cod_ceiling
             limit_percent = round((cash / cod_ceiling) * 100, 1) if cod_ceiling > 0 else 0
 
-            # Find active physical return task if any
+            # Active physical return lookup (O(1) dict lookup + 60s Redis cached OSRM polyline)
             active_return = None
-            from apps.orders.models import OrderReturn
-            ret = OrderReturn.objects.filter(
-                driver=user,
-                status__in=[OrderReturn.Status.ASSIGNED, OrderReturn.Status.PICKED_UP_FROM_CUSTOMER],
-            ).select_related('order', 'order__delivery_address', 'customer', 'restaurant').first()
+            ret = active_returns_by_driver.get(user.id)
             if ret and ret.order:
+                from apps.orders.models import OrderReturn
                 r_rest = ret.restaurant
                 r_cust = ret.customer
                 r_snap = ret.order.delivery_address_snapshot or {}
                 c_lat = r_snap.get('latitude') or (float(ret.order.delivery_address.latitude) if ret.order.delivery_address else None)
                 c_lng = r_snap.get('longitude') or (float(ret.order.delivery_address.longitude) if ret.order.delivery_address else None)
-                c_addr = r_snap.get('address_text') or r_snap.get('street') or (getattr(ret.order.delivery_address, 'street_address', '') if ret.order.delivery_address else '') or 'عنوان العميل'
+                c_addr = (
+                    r_snap.get('address_text')
+                    or r_snap.get('street')
+                    or (ret.order.delivery_address.street if ret.order.delivery_address and ret.order.delivery_address.street else '')
+                    or (ret.order.delivery_address.title if ret.order.delivery_address and ret.order.delivery_address.title else '')
+                    or 'عنوان العميل'
+                )
                 r_lat = float(r_rest.latitude) if r_rest and r_rest.latitude else None
                 r_lng = float(r_rest.longitude) if r_rest and r_rest.longitude else None
 
                 ret_polyline = ''
-                try:
-                    from .osrm_service import get_driving_route
-                    if ret.status == OrderReturn.Status.ASSIGNED and c_lat and c_lng:
-                        osrm_res = get_driving_route(lat, lng, float(c_lat), float(c_lng), overview=True)
-                        ret_polyline = osrm_res.get('polyline', '') if osrm_res else ''
-                    elif ret.status == OrderReturn.Status.PICKED_UP_FROM_CUSTOMER and r_lat and r_lng:
-                        osrm_res = get_driving_route(lat, lng, r_lat, r_lng, overview=True)
-                        ret_polyline = osrm_res.get('polyline', '') if osrm_res else ''
-                except Exception:
-                    pass
+                ret_cache_key = f"return_route:{ret.id}"
+                cached_ret_route = cache.get(ret_cache_key)
+                if isinstance(cached_ret_route, dict) and cached_ret_route.get('status') == ret.status:
+                    ret_polyline = cached_ret_route.get('polyline', '')
+                else:
+                    try:
+                        from .osrm_service import get_driving_route
+                        if ret.status == OrderReturn.Status.ASSIGNED and c_lat and c_lng:
+                            osrm_res = get_driving_route(lat, lng, float(c_lat), float(c_lng), overview=True)
+                            ret_polyline = osrm_res.get('polyline', '') if osrm_res else ''
+                        elif ret.status == OrderReturn.Status.PICKED_UP_FROM_CUSTOMER and r_lat and r_lng:
+                            osrm_res = get_driving_route(lat, lng, r_lat, r_lng, overview=True)
+                            ret_polyline = osrm_res.get('polyline', '') if osrm_res else ''
+                        cache.set(ret_cache_key, {'status': ret.status, 'polyline': ret_polyline}, timeout=60)
+                    except Exception:
+                        pass
 
                 active_return = {
                     'id': str(ret.id),
@@ -261,15 +381,17 @@ class SupervisorDriverRadarView(APIView):
                     'route_polyline': ret_polyline,
                 }
 
+            # Read cached settlement route from Redis (20s TTL); only fetch OSRM polyline when settling custody
             settlement_route = None
             if p.is_settling_custody or (not active_trip and not active_return and cash > 0):
-                from .services import build_driver_settlement_route
-                s_route = build_driver_settlement_route(
+                s_route = get_cached_driver_settlement_route(
                     user,
                     p,
                     cur_lat=lat,
                     cur_lng=lng,
-                    include_polyline=True,
+                    include_polyline=bool(p.is_settling_custody),
+                    ttl=20,
+                    prefer_cached_polyline=True,
                 )
                 if s_route['stops_count'] > 0:
                     settlement_route = s_route
@@ -277,20 +399,7 @@ class SupervisorDriverRadarView(APIView):
             active_role = 'LEADER' if active_trip else None
             assistant_trip_info = None
             if not active_trip:
-                asst = DeliveryTripAssistant.objects.filter(
-                    driver=user,
-                    status__in=[
-                        DeliveryTripAssistant.Status.ACCEPTED,
-                        DeliveryTripAssistant.Status.ARRIVED_AT_STORE,
-                        DeliveryTripAssistant.Status.PICKED_UP,
-                    ],
-                    trip__status__in=[
-                        DeliveryTrip.Status.ACCEPTED,
-                        DeliveryTrip.Status.ARRIVED_AT_STORE,
-                        DeliveryTrip.Status.PICKED_UP,
-                        DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
-                    ],
-                ).select_related('trip', 'trip__order', 'trip__order__restaurant', 'trip__driver').first()
+                asst = active_assistants_by_driver.get(user.id)
                 if asst and asst.trip:
                     active_role = 'ASSISTANT'
                     t = asst.trip
@@ -386,9 +495,17 @@ class SupervisorLiveOrdersDispatchView(APIView):
             )
 
         orders = qs.select_related(
-            'restaurant', 'customer', 'delivery_address'
+            'customer',
+            'restaurant',
+            'restaurant__owner',
+            'delivery_address',
+            'delivery_trip',
+            'delivery_trip__driver',
+            'delivery_trip__driver__driver_profile',
         ).prefetch_related(
-            'delivery_offers__driver', 'items'
+            'items',
+            'delivery_offers__driver',
+            'delivery_trip__assistants__driver',
         ).order_by('-created_at')[:100]
 
         now = timezone.now()
@@ -423,8 +540,11 @@ class SupervisorLiveOrdersDispatchView(APIView):
                         'vehicle_type_display': driver_profile.get_vehicle_type_display() if driver_profile else '',
                     }
 
-            # Pending offers
-            pending_offers = order.delivery_offers.filter(status=DeliveryOffer.Status.PENDING, expires_at__gt=now)
+            # Pending offers (Python-filtered on prefetched delivery_offers)
+            pending_offers = [
+                o for o in order.delivery_offers.all()
+                if o.status == DeliveryOffer.Status.PENDING and o.expires_at and o.expires_at > now
+            ]
             offered_drivers = [
                 {
                     'id': str(o.driver.id),
@@ -445,7 +565,26 @@ class SupervisorLiveOrdersDispatchView(APIView):
             addr_snapshot = order.delivery_address_snapshot or {}
             deliv_lat = addr_snapshot.get('latitude') or (float(order.delivery_address.latitude) if order.delivery_address else None)
             deliv_lng = addr_snapshot.get('longitude') or (float(order.delivery_address.longitude) if order.delivery_address else None)
-            deliv_text = addr_snapshot.get('street') or (order.delivery_address.street if order.delivery_address else 'عنوان العميل')
+            deliv_text = (
+                addr_snapshot.get('street')
+                or (order.delivery_address.street if order.delivery_address and order.delivery_address.street else '')
+                or (order.delivery_address.title if order.delivery_address and order.delivery_address.title else '')
+                or 'عنوان العميل'
+            )
+
+            # Active assistants (Python-filtered on prefetched trip assistants)
+            trip_assistants = [
+                {
+                    'id': str(a.id),
+                    'driver_id': str(a.driver_id),
+                    'name': a.driver.get_full_name() or a.driver.username,
+                    'phone_number': a.driver.phone_number or '',
+                    'status': a.status,
+                    'status_display': a.get_status_display(),
+                }
+                for a in (trip.assistants.all() if trip else [])
+                if a.status != DeliveryTripAssistant.Status.CANCELLED
+            ]
 
             results.append({
                 'id': str(order.id),
@@ -463,7 +602,8 @@ class SupervisorLiveOrdersDispatchView(APIView):
                     'id': str(order.restaurant.id),
                     'name': order.restaurant.name,
                     'store_type': order.restaurant.store_type,
-                    'phone': getattr(order.restaurant, 'phone_number', '') or (order.restaurant.owner.phone_number if getattr(order.restaurant, 'owner', None) else ''),
+                    'phone': getattr(getattr(order.restaurant, 'owner', None), 'phone_number', '') or '',
+                    'logo': build_restaurant_logo(order.restaurant, request=request),
                     'address': order.restaurant.address_text or '',
                     'latitude': float(order.restaurant.latitude or 24.7136),
                     'longitude': float(order.restaurant.longitude or 46.6753),
@@ -478,21 +618,11 @@ class SupervisorLiveOrdersDispatchView(APIView):
                     'latitude': float(deliv_lat or 24.7150),
                     'longitude': float(deliv_lng or 46.6780),
                 },
-                'items_count': order.items.count(),
+                'items_count': len(order.items.all()),
                 'is_large_order': bool(order.is_large_order),
                 'required_assistants': int(order.required_assistants or 0),
                 'needs_manual_assistant_dispatch': bool(trip.needs_manual_assistant_dispatch) if trip else False,
-                'assistants': [
-                    {
-                        'id': str(a.id),
-                        'driver_id': str(a.driver_id),
-                        'name': a.driver.get_full_name() or a.driver.username,
-                        'phone_number': a.driver.phone_number or '',
-                        'status': a.status,
-                        'status_display': a.get_status_display(),
-                    }
-                    for a in (trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).select_related('driver') if trip else [])
-                ],
+                'assistants': trip_assistants,
                 'has_assigned_driver': has_assigned_driver,
                 'needs_driver': needs_driver,
                 'assigned_driver': assigned_driver,
@@ -557,7 +687,7 @@ class SupervisorManualDispatchView(APIView):
                 details={'mode': 'offer', 'drivers': driver_names, 'offers_sent': len(offers)}
             )
             return Response({
-                'message': f"تم إرسال عرض التوصيل للطلب #{order.order_number} إلى ({driver_names}) بنجاح 🚀",
+                'message': f"تم إرسال عرض التوصيل للطلب #{order.order_number} إلى ({driver_names}) بنجاح",
                 'mode': 'offer',
                 'offers_sent': len(offers),
                 'order_number': order.order_number,
@@ -648,8 +778,9 @@ class SupervisorManualDispatchView(APIView):
                 target_name=f"إسناد مباشر للطلب #{order.order_number}",
                 details={'mode': 'direct', 'driver_id': str(driver.id), 'driver_name': driver_name, 'trip_id': str(trip.id)}
             )
+            cache.delete('supervisor_stats:v1')
             return Response({
-                'message': f"تم تعيين الطلب #{order.order_number} مباشرة للكابتن ({driver_name}) بنجاح 🎉",
+                'message': f"تم تعيين الطلب #{order.order_number} مباشرة للكابتن ({driver_name}) بنجاح",
                 'mode': 'direct',
                 'order_number': order.order_number,
                 'driver_name': driver_name,
@@ -663,12 +794,28 @@ class SupervisorCashReconciliationView(APIView):
     permission_classes = [IsSupervisorOrAdmin]
 
     def get(self, request):
+        cache_key = "supervisor_cash_reconciliation:v1"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
         settings = PlatformSetting.get_settings()
         cod_ceiling = float(settings.cod_max_ceiling)
 
-        profiles = list(DriverProfile.objects.select_related('user').filter(
-            user__role=User.Roles.DRIVER
-        ).order_by('-cash_in_hand'))
+        latest_approved_qs = DriverCashSettlement.objects.filter(
+            driver_id=OuterRef('user_id'),
+            status=DriverCashSettlement.Status.APPROVED,
+        ).order_by('-created_at')
+
+        profiles = list(
+            DriverProfile.objects.select_related('user')
+            .filter(user__role=User.Roles.DRIVER)
+            .annotate(
+                last_settlement_amount=Subquery(latest_approved_qs.values('amount')[:1]),
+                last_settlement_date=Subquery(latest_approved_qs.values('created_at')[:1]),
+            )
+            .order_by('-cash_in_hand')
+        )
 
         driver_users = [p.user for p in profiles]
         wallets_map = {
@@ -704,11 +851,6 @@ class SupervisorCashReconciliationView(APIView):
 
             pct = round((cash / cod_ceiling) * 100, 1) if cod_ceiling > 0 else 0
 
-            # Last APPROVED settlement only
-            last_settlement = p.user.cash_settlements.filter(
-                status=DriverCashSettlement.Status.APPROVED
-            ).first()
-
             drivers_list.append({
                 'id': str(p.user.id),
                 'profile_id': p.id,
@@ -728,9 +870,9 @@ class SupervisorCashReconciliationView(APIView):
                 'limit_percent': pct,
                 'total_delivered_orders': p.total_delivered_orders,
                 'last_settlement': {
-                    'amount': float(last_settlement.amount),
-                    'date': last_settlement.created_at.strftime('%Y-%m-%d %H:%M')
-                } if last_settlement else None
+                    'amount': float(p.last_settlement_amount),
+                    'date': p.last_settlement_date.strftime('%Y-%m-%d %H:%M')
+                } if p.last_settlement_date is not None else None
             })
 
         # Recent settlements
@@ -750,7 +892,7 @@ class SupervisorCashReconciliationView(APIView):
                 'status': s.status,
                 'status_display': s.get_status_display(),
                 'reference_number': s.reference_number or '',
-                'receipt_screenshot_url': build_support_attachment_url(s.receipt_screenshot, request) if s.receipt_screenshot else None,
+                'receipt_screenshot_url': _build_receipt_screenshot_url(s.receipt_screenshot, request),
                 'rejection_reason': s.rejection_reason or '',
                 'notes': s.notes or '',
                 'created_at': s.created_at.strftime('%Y-%m-%d %H:%M'),
@@ -787,7 +929,7 @@ class SupervisorCashReconciliationView(APIView):
             total=Sum('amount')
         )
 
-        return Response({
+        payload = {
             'cod_max_ceiling': cod_ceiling,
             'supervisor_max_settlement_limit': float(getattr(settings, 'supervisor_max_settlement_limit', 500.00)),
             'pending_approvals_count': pending_count,
@@ -800,7 +942,9 @@ class SupervisorCashReconciliationView(APIView):
             'drivers': drivers_list,
             'recent_settlements': recent_settlements,
             'payout_requests': payout_requests,
-        })
+        }
+        cache.set(cache_key, payload, timeout=10)
+        return Response(payload)
 
 
 class SupervisorPayoutActionView(APIView):
@@ -848,11 +992,12 @@ class SupervisorPayoutActionView(APIView):
                     {
                         'amount': float(payout.amount),
                         'reference_number': payout.reference_number,
-                        'message': f"تمت الموافقة وتحويل مبلغ {payout.amount} ج.م بنجاح ✅"
+                        'message': f"تمت الموافقة وتحويل مبلغ {payout.amount} ج.م بنجاح"
                     }
                 )
+                _invalidate_supervisor_cash_caches()
                 return Response({
-                    'message': f'تم اعتماد طلب السحب بمبلغ {payout.amount} ج.م بنجاح ✅',
+                    'message': f'تم اعتماد طلب السحب بمبلغ {payout.amount} ج.م بنجاح',
                     'payout_id': str(payout.id),
                     'status': payout.status,
                 })
@@ -887,9 +1032,10 @@ class SupervisorPayoutActionView(APIView):
                     'message': f"تم رفض طلب السحب ({payout.rejection_reason}) ورد {payout.amount} ج.م لمحفظتك"
                 }
             )
+            _invalidate_supervisor_cash_caches()
 
             return Response({
-                'message': f'تم رفض طلب السحب ورد مبلغ {payout.amount} ج.م إلى محفظة الكابتن ↩️',
+                'message': f'تم رفض طلب السحب ورد مبلغ {payout.amount} ج.م إلى محفظة الكابتن',
                 'payout_id': str(payout.id),
                 'status': payout.status,
                 'wallet_balance': float(wallet.balance),
@@ -993,9 +1139,11 @@ class SupervisorRecordSettlementView(APIView):
                     }
                 )
 
+                _invalidate_supervisor_cash_caches()
+
                 return Response({
                     'pending_approval': True,
-                    'message': f"المبلغ التراكمي اليومي ({Decimal(str(daily_settled)) + settle_amount} ج.م) يتجاوز سقف المشرف ({supervisor_limit} ج.م). تم رفع السند لمدير العمليات للاعتماد ⏳",
+                    'message': f"المبلغ التراكمي اليومي ({Decimal(str(daily_settled)) + settle_amount} ج.م) يتجاوز سقف المشرف ({supervisor_limit} ج.م). تم رفع السند لمدير العمليات للاعتماد",
                     'settlement_id': str(settlement.id),
                     'amount': float(settle_amount),
                     'balance_before': float(balance_before),
@@ -1060,9 +1208,11 @@ class SupervisorRecordSettlementView(APIView):
                 }
             )
 
+            _invalidate_supervisor_cash_caches()
+
             return Response({
                 'pending_approval': False,
-                'message': f"تم تسجيل توريد مبلغ {settle_amount} ج.م من الكابتن ({driver_name}) بنجاح ✅",
+                'message': f"تم تسجيل توريد مبلغ {settle_amount} ج.م من الكابتن ({driver_name}) بنجاح",
                 'settlement_id': str(settlement.id),
                 'amount': float(settle_amount),
                 'balance_before': float(balance_before),
@@ -1214,7 +1364,7 @@ class SupervisorDriverActionView(APIView):
                     target_id=profile.id,
                     target_name=driver_name
                 )
-                msg = f"تم اعتماد وتفعيل حساب الكابتن ({driver_name}) بنجاح 🎉"
+                msg = f"تم اعتماد وتفعيل حساب الكابتن ({driver_name}) بنجاح"
             else:
                 log_supervisor_action(
                     request,
@@ -1225,6 +1375,7 @@ class SupervisorDriverActionView(APIView):
                 )
                 msg = f"تم تعطيل / إيقاف حساب الكابتن ({driver_name})"
 
+            cache.delete('supervisor_stats:v1')
             return Response({
                 'message': msg,
                 'driver_id': str(user.id),
@@ -1242,8 +1393,9 @@ class SupervisorDriverActionView(APIView):
                 target_name=driver_name,
                 details={'action': 'toggle_online', 'is_online': profile.is_online}
             )
+            cache.delete('supervisor_stats:v1')
             return Response({
-                'message': f"الكابتن الآن {'متصل 🟢' if profile.is_online else 'غير متصل 🔴'}",
+                'message': f"الكابتن الآن {'متصل' if profile.is_online else 'غير متصل'}",
                 'driver_id': str(user.id),
                 'is_online': profile.is_online
             })
@@ -1259,6 +1411,7 @@ class SupervisorDriverActionView(APIView):
                 target_name=driver_name,
                 details={'action': 'toggle_busy', 'is_busy': profile.is_busy}
             )
+            cache.delete('supervisor_stats:v1')
             return Response({
                 'message': f"حالة انشغال الكابتن تغيرت إلى: {'مشغول في رحلة' if profile.is_busy else 'متاح للعمل'}",
                 'driver_id': str(user.id),
@@ -1277,19 +1430,53 @@ class SupervisorSettlementRoutesView(APIView):
     permission_classes = [IsSupervisorOrAdmin]
 
     def get(self, request):
-        from .models import ShiftSettlement
-        from .services import build_driver_settlement_route
+        cache_key = "supervisor_settlement_routes:v1"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
 
-        profiles = DriverProfile.objects.select_related('user').filter(
-            user__role=User.Roles.DRIVER
-        ).order_by('-is_settling_custody', '-cash_in_hand')
+        from .models import ShiftSettlement
+        from .services import get_cached_driver_settlement_route
+
+        profiles = list(
+            DriverProfile.objects.select_related('user')
+            .filter(user__role=User.Roles.DRIVER)
+            .filter(Q(is_settling_custody=True) | Q(cash_in_hand__gt=0))
+            .order_by('-is_settling_custody', '-cash_in_hand')
+        )
+
+        # Read live Redis positions in a single mget so cache keys align with Radar & Driver App
+        redis_positions = {}
+        try:
+            import json
+            from .services import get_redis_client
+            r = get_redis_client()
+            if r and profiles:
+                keys = [f"driver:{p.user_id}:pos" for p in profiles]
+                raw_vals = r.mget(keys)
+                for p, raw in zip(profiles, raw_vals):
+                    if raw:
+                        try:
+                            redis_positions[str(p.user_id)] = json.loads(raw)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
 
         active_routes = []
         for p in profiles:
             cash = float(p.cash_in_hand or 0.0)
-            if not p.is_settling_custody and cash <= 0:
-                continue
-            route_data = build_driver_settlement_route(p.user, p, include_polyline=True)
+            r_pos = redis_positions.get(str(p.user_id))
+            cur_lat = float(r_pos['latitude']) if r_pos and r_pos.get('latitude') is not None else None
+            cur_lng = float(r_pos['longitude']) if r_pos and r_pos.get('longitude') is not None else None
+            route_data = get_cached_driver_settlement_route(
+                p.user,
+                p,
+                cur_lat=cur_lat,
+                cur_lng=cur_lng,
+                include_polyline=True,
+                ttl=20,
+            )
             if not p.is_settling_custody and route_data['stops_count'] == 0:
                 continue
             active_routes.append({
@@ -1318,10 +1505,12 @@ class SupervisorSettlementRoutesView(APIView):
             }
             for s in recent
         ]
-        return Response({
+        payload = {
             'active_routes': active_routes,
             'recent_settlements': recent_list,
-        })
+        }
+        cache.set(cache_key, payload, timeout=10)
+        return Response(payload)
 
 
 class SupervisorToggleLargeOrderView(APIView):
@@ -1423,7 +1612,7 @@ class SupervisorAssignTeamView(APIView):
                     trip.save(update_fields=['needs_manual_assistant_dispatch'])
 
         broadcast_team_updated(trip)
-        return Response({'message': 'تم تحديث فريق التوصيل بنجاح ✅'})
+        return Response({'message': 'تم تحديث فريق التوصيل بنجاح'})
 
 
 class SupervisorReviewAssistanceRequestView(APIView):
@@ -1459,7 +1648,7 @@ class SupervisorReviewAssistanceRequestView(APIView):
                 TicketMessage.objects.create(
                     ticket=ar.ticket,
                     sender=request.user,
-                    message_text=f"❌ تم رفض طلب المساعدة. {ar.review_note}",
+                    message_text=f"تم رفض طلب المساعدة. {ar.review_note}",
                 )
             if ar.trip:
                 broadcast_team_updated(ar.trip)
@@ -1524,12 +1713,12 @@ class SupervisorReviewAssistanceRequestView(APIView):
             TicketMessage.objects.create(
                 ticket=ar.ticket,
                 sender=request.user,
-                message_text=f"✅ تمت الموافقة على طلب المساعدة لعدد ({approved_count}) كابتن. {review_note}".strip(),
+                message_text=f"تمت الموافقة على طلب المساعدة لعدد ({approved_count}) كابتن. {review_note}".strip(),
             )
             publish_centrifugo_event(f"ticket_{ar.ticket_id}", "NEW_MESSAGE", {'ticket_id': str(ar.ticket_id)})
 
         return Response({
-            'message': f'تمت الموافقة على طلب المساعدة ({approved_count} كابتن) ✅',
+            'message': f'تمت الموافقة على طلب المساعدة ({approved_count} كابتن)',
             'status': ar.status,
             'approved_count': approved_count,
             'offers_sent': offers_sent,

@@ -46,6 +46,10 @@ class Transaction(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['reference_id']),
+            models.Index(fields=['wallet', '-created_at']),
+        ]
 
     def __str__(self):
         return f"{self.get_transaction_type_display()} - {self.amount} ({self.wallet.user.username})"

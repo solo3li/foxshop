@@ -390,8 +390,10 @@ class MerchantRestaurantViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         # Allow merchant to manage their own restaurants (or admin to manage all)
         if self.request.user.is_staff or self.request.user.role == 'ADMIN':
-            return Restaurant.objects.all()
-        return Restaurant.objects.filter(owner=self.request.user)
+            qs = Restaurant.objects.all()
+        else:
+            qs = Restaurant.objects.filter(owner=self.request.user)
+        return qs.prefetch_related('operating_hours', 'delivery_zones')
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)

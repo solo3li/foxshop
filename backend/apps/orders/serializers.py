@@ -112,6 +112,11 @@ class OrderReturnSerializer(serializers.ModelSerializer):
 
     def get_assistants(self, obj):
         from apps.orders.models import OrderReturnAssistant
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'assistants' in prefetched:
+            assts = [a for a in obj.assistants.all() if a.status != OrderReturnAssistant.Status.CANCELLED]
+        else:
+            assts = obj.assistants.exclude(status=OrderReturnAssistant.Status.CANCELLED).select_related('driver')
         return [
             {
                 'id': str(a.id),
@@ -122,7 +127,7 @@ class OrderReturnSerializer(serializers.ModelSerializer):
                 'status_display': a.get_status_display(),
                 'assistant_fee': str(a.assistant_fee),
             }
-            for a in obj.assistants.exclude(status=OrderReturnAssistant.Status.CANCELLED).select_related('driver')
+            for a in assts
         ]
 
     def get_assistant_assignment(self, obj):
@@ -137,7 +142,12 @@ class OrderReturnSerializer(serializers.ModelSerializer):
         }
 
     def get_latest_assistance_request(self, obj):
-        ar = obj.assistance_requests.order_by('-created_at').first()
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'assistance_requests' in prefetched:
+            ars = list(obj.assistance_requests.all())
+            ar = ars[0] if ars else None
+        else:
+            ar = obj.assistance_requests.order_by('-created_at').first()
         if not ar:
             return None
         return {
@@ -193,11 +203,14 @@ class OrderReturnSerializer(serializers.ModelSerializer):
         snap = dict(getattr(obj.order, 'delivery_address_snapshot', None) or {})
         lat = snap.get('latitude')
         lng = snap.get('longitude')
-        text = snap.get('address_text') or snap.get('street_address') or snap.get('label') or ''
-        if (lat is None or lng is None) and obj.order and obj.order.delivery_address:
-            lat = obj.order.delivery_address.latitude
-            lng = obj.order.delivery_address.longitude
-            text = text or getattr(obj.order.delivery_address, 'street_address', '') or getattr(obj.order.delivery_address, 'label', '')
+        text = snap.get('address_text') or snap.get('street') or snap.get('title') or snap.get('street_address') or snap.get('label') or ''
+        if obj.order and obj.order.delivery_address:
+            addr = obj.order.delivery_address
+            if lat is None or lng is None:
+                lat = addr.latitude
+                lng = addr.longitude
+            if not text:
+                text = getattr(addr, 'street', '') or getattr(addr, 'title', '') or ''
         return lat, lng, text
 
     def get_customer_latitude(self, obj):
@@ -215,6 +228,11 @@ class OrderReturnSerializer(serializers.ModelSerializer):
     def get_items(self, obj):
         if not obj.order:
             return []
+        order_prefetched = getattr(obj.order, '_prefetched_objects_cache', None)
+        if order_prefetched and 'items' in order_prefetched:
+            order_items = obj.order.items.all()
+        else:
+            order_items = obj.order.items.select_related('menu_item').all()
         return [
             {
                 'id': str(it.id),
@@ -224,7 +242,7 @@ class OrderReturnSerializer(serializers.ModelSerializer):
                 'total_price': str(getattr(it, 'total_price', it.unit_price * it.quantity)),
                 'special_instructions': getattr(it, 'special_instructions', None) or getattr(it, 'notes', '') or '',
             }
-            for it in obj.order.items.select_related('menu_item').all()
+            for it in order_items
         ]
 
 
@@ -260,11 +278,21 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'items', 'status_history', 'created_at'
         ]
 
+    def _get_returns_list(self, obj):
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'returns' in prefetched:
+            return list(obj.returns.all())
+        return list(
+            obj.returns.select_related(
+                'driver', 'driver__driver_profile', 'customer', 'restaurant', 'restaurant__owner'
+            ).all()
+        )
+
     def get_active_return(self, obj):
-        ret = obj.returns.first()
-        if not ret:
+        returns = self._get_returns_list(obj)
+        if not returns:
             return None
-        return OrderReturnSerializer(ret, context=self.context).data
+        return OrderReturnSerializer(returns[0], context=self.context).data
 
     def get_customer_name(self, obj):
         if obj.customer:
@@ -317,10 +345,14 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         return driver_name, driver_phone, driver_lat, driver_lng, driver_heading, driver_speed
 
     def get_delivery_info(self, obj):
-        active_ret = obj.returns.filter(
-            status__in=['OFFERED', 'ASSIGNED', 'PICKED_UP_FROM_CUSTOMER'],
-            driver__isnull=False,
-        ).select_related('driver', 'driver__driver_profile').first()
+        returns = self._get_returns_list(obj)
+        active_ret = next(
+            (
+                r for r in returns
+                if r.status in ('OFFERED', 'ASSIGNED', 'PICKED_UP_FROM_CUSTOMER') and r.driver_id is not None
+            ),
+            None,
+        )
 
         if active_ret and active_ret.driver:
             driver = active_ret.driver
@@ -377,6 +409,32 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         if hasattr(obj, 'delivery_trip') and obj.delivery_trip:
             trip = obj.delivery_trip
             driver = trip.driver
+
+            # Skip live Redis / OSRM / assistants lookups for terminal orders
+            if obj.status in (Order.Status.DELIVERED, Order.Status.CANCELLED):
+                driver_name = (
+                    f"{driver.first_name or ''} {driver.last_name or ''}".strip() or driver.username
+                ) if driver else None
+                driver_phone = getattr(driver, 'phone_number', None) if driver else None
+                return {
+                    'id': str(trip.id),
+                    'status': trip.status,
+                    'status_display': trip.get_status_display(),
+                    'is_large_order': bool(obj.is_large_order),
+                    'driver_id': str(driver.id) if driver else None,
+                    'driver_name': driver_name,
+                    'driver_phone': driver_phone,
+                    'driver_latitude': None,
+                    'driver_longitude': None,
+                    'driver_heading': 0.0,
+                    'driver_speed': 0.0,
+                    'assistants': [],
+                    'route_polyline': '',
+                    'delivery_otp': trip.delivery_otp,
+                    'picked_up_at': trip.picked_up_at.isoformat() if trip.picked_up_at else None,
+                    'completed_at': trip.completed_at.isoformat() if trip.completed_at else None,
+                }
+
             driver_name, driver_phone, driver_lat, driver_lng, driver_heading, driver_speed = self._resolve_driver_geo(driver)
 
             route_polyline = ''
@@ -409,7 +467,12 @@ class OrderDetailSerializer(serializers.ModelSerializer):
 
             assistants_data = []
             from apps.deliveries.models import DeliveryTripAssistant
-            for asst in trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).select_related('driver'):
+            trip_prefetched = getattr(trip, '_prefetched_objects_cache', None)
+            if trip_prefetched and 'assistants' in trip_prefetched:
+                active_assts = [a for a in trip.assistants.all() if a.status != DeliveryTripAssistant.Status.CANCELLED]
+            else:
+                active_assts = trip.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).select_related('driver')
+            for asst in active_assts:
                 a_name, a_phone, a_lat, a_lng, a_heading, a_speed = self._resolve_driver_geo(asst.driver)
                 assistants_data.append({
                     'id': str(asst.id),

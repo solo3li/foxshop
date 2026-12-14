@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import {
   Search,
   RefreshCw,
@@ -18,6 +19,10 @@ import {
   Filter,
 } from 'lucide-react';
 import { api } from '../api/client';
+import type { DriverRadarItem } from '../types';
+import { formatPaymentMethodAr, formatPaymentStatusAr } from '../utils/format';
+
+const PAGE_SIZE = 25;
 
 interface OrderSummary {
   id: string;
@@ -60,14 +65,18 @@ interface OrderSummary {
 const STATUS_BADGE: Record<string, string> = {
   PENDING: 'bg-amber-50 text-amber-700 border-amber-200',
   CONFIRMED: 'bg-sky-50 text-sky-700 border-sky-200',
-  PREPARING: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  PREPARING: 'bg-orange-50 text-orange-700 border-orange-200',
   READY_FOR_PICKUP: 'bg-purple-50 text-purple-700 border-purple-200',
   ON_THE_WAY: 'bg-blue-50 text-blue-700 border-blue-200',
   DELIVERED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   CANCELLED: 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
-export const OrdersManagement: React.FC = () => {
+interface OrdersManagementProps {
+  radarDrivers?: DriverRadarItem[];
+}
+
+export const OrdersManagement: React.FC<OrdersManagementProps> = ({ radarDrivers = [] }) => {
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +95,10 @@ export const OrdersManagement: React.FC = () => {
 
   // Assign Return Modal
   const [returnModalOrder, setReturnModalOrder] = useState<OrderSummary | null>(null);
-  const [drivers, setDrivers] = useState<any[]>([]);
+  const drivers = radarDrivers as any[];
+  const [page, setPage] = useState(1);
+  const fetchSeq = useRef(0);
+  const detailSeq = useRef(0);
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [liability, setLiability] = useState<'PLATFORM' | 'MERCHANT' | 'DRIVER'>('PLATFORM');
   const [refundAmount, setRefundAmount] = useState('');
@@ -96,6 +108,7 @@ export const OrdersManagement: React.FC = () => {
   const [returnModalMsg, setReturnModalMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const fetchOrders = useCallback(async () => {
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError(null);
     const res = await api.getOrders({
@@ -106,9 +119,11 @@ export const OrdersManagement: React.FC = () => {
       date_from: dateFrom || undefined,
       date_to: dateTo || undefined,
     });
+    if (seq !== fetchSeq.current) return;
     setLoading(false);
     if (res.data) {
       setOrders(res.data.orders || []);
+      setPage(1);
     } else {
       setError(res.error || 'تعذر تحميل الطلبات');
     }
@@ -122,9 +137,11 @@ export const OrdersManagement: React.FC = () => {
   }, [fetchOrders]);
 
   const openOrderDetail = async (orderId: string) => {
+    const seq = ++detailSeq.current;
     setDetailLoading(true);
     setSelectedOrder({ id: orderId });
     const res = await api.getOrderDetail(orderId);
+    if (seq !== detailSeq.current) return;
     setDetailLoading(false);
     if (res.data?.order) {
       setSelectedOrder(res.data.order);
@@ -133,7 +150,7 @@ export const OrdersManagement: React.FC = () => {
     }
   };
 
-  const openReturnModal = async (order: OrderSummary) => {
+  const openReturnModal = (order: OrderSummary) => {
     setReturnModalOrder(order);
     setRefundAmount(order.total_amount);
     setDriverEarnings('');
@@ -141,11 +158,6 @@ export const OrdersManagement: React.FC = () => {
     setSelectedDriverId('');
     setLiability('PLATFORM');
     setReturnModalMsg(null);
-
-    const radarRes = await api.getRadar();
-    if (radarRes.data?.drivers) {
-      setDrivers(radarRes.data.drivers);
-    }
   };
 
   const handleCreateOrAssignReturn = async (e: React.FormEvent) => {
@@ -174,9 +186,10 @@ export const OrdersManagement: React.FC = () => {
 
     setSubmittingReturn(false);
     if (res.data) {
+      toast.success(res.data.message || 'تم إنشاء / تعيين رحلة الإرجاع بنجاح');
       setReturnModalMsg({
         type: 'ok',
-        text: res.data.message || 'تم إنشاء / تعيين رحلة الإرجاع بنجاح ✅',
+        text: res.data.message || 'تم إنشاء / تعيين رحلة الإرجاع بنجاح',
       });
       fetchOrders();
       if (selectedOrder?.id === returnModalOrder.id) {
@@ -192,6 +205,9 @@ export const OrdersManagement: React.FC = () => {
       });
     }
   };
+
+  const totalPages = Math.max(1, Math.ceil(orders.length / PAGE_SIZE));
+  const pagedOrders = useMemo(() => orders.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), [orders, page]);
 
   const resetFilters = () => {
     setQ('');
@@ -214,14 +230,14 @@ export const OrdersManagement: React.FC = () => {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="ابحث برقم الطلب، username العميل، الإيميل، الهاتف، أو المتجر..."
-              className="w-full pr-10 pl-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-rose-400 focus:bg-white"
+              className="w-full pr-10 pl-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary focus:bg-white"
             />
           </div>
 
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-rose-400"
+            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
           >
             <option value="ALL">كل الحالات</option>
             <option value="PENDING">بانتظار المتجر</option>
@@ -236,7 +252,7 @@ export const OrdersManagement: React.FC = () => {
           <select
             value={paymentFilter}
             onChange={(e) => setPaymentFilter(e.target.value)}
-            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-rose-400"
+            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
           >
             <option value="ALL">كل طرق الدفع</option>
             <option value="COD">كاش (COD)</option>
@@ -247,27 +263,33 @@ export const OrdersManagement: React.FC = () => {
           <select
             value={returnFilter}
             onChange={(e) => setReturnFilter(e.target.value)}
-            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-rose-400"
+            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
           >
             <option value="ALL">كل الطلبات (المرتجعات)</option>
             <option value="true">عليها مرتجع فقط</option>
             <option value="false">بدون مرتجع</option>
           </select>
 
-          <input
+          <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+            من تاريخ
+            <input
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            title="من تاريخ"
+            aria-label="من تاريخ"
             className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
           />
-          <input
+          </label>
+          <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+            إلى تاريخ
+            <input
             type="date"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            title="إلى تاريخ"
+            aria-label="إلى تاريخ"
             className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
           />
+          </label>
 
           <button
             onClick={resetFilters}
@@ -279,7 +301,7 @@ export const OrdersManagement: React.FC = () => {
 
           <button
             onClick={fetchOrders}
-            className="px-3.5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl flex items-center gap-1.5"
+            className="px-3.5 py-2 text-xs font-bold text-white bg-primary hover:bg-primary-dark rounded-xl flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             تحديث ({orders.length})
@@ -324,7 +346,7 @@ export const OrdersManagement: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                orders.map((order) => {
+                pagedOrders.map((order) => {
                   const ret = order.active_return;
                   const canAssignReturn =
                     !ret ||
@@ -351,7 +373,7 @@ export const OrdersManagement: React.FC = () => {
                         {order.customer ? (
                           <div className="space-y-0.5">
                             <div className="font-bold text-slate-800">{order.customer.name}</div>
-                            <div className="text-xs font-mono text-indigo-600">@{order.customer.username}</div>
+                            <div className="text-xs font-mono text-slate-500">@{order.customer.username}</div>
                             {order.customer.email && (
                               <div className="text-[11px] text-slate-500 flex items-center gap-1">
                                 <Mail className="w-3 h-3 text-slate-400" />
@@ -372,7 +394,7 @@ export const OrdersManagement: React.FC = () => {
                       <td className="py-3.5 px-4 align-top">
                         <div className="font-extrabold text-slate-800">{order.total_amount} ج.م</div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
-                          {order.payment_method} • {order.payment_status}
+                          {formatPaymentMethodAr(order.payment_method)} • {formatPaymentStatusAr(order.payment_status)}
                         </div>
                       </td>
 
@@ -429,11 +451,20 @@ export const OrdersManagement: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {orders.length > PAGE_SIZE && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 text-xs font-bold text-slate-600">
+            <span>صفحة {page} من {totalPages} ({orders.length} طلب)</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40">السابق</button>
+              <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40">التالي</button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Order Details Slide-Over Modal */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex justify-end">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex justify-end">
           <div className="bg-white w-full max-w-2xl h-full overflow-y-auto shadow-2xl border-r border-slate-200 flex flex-col">
             <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
               <div>
@@ -441,7 +472,7 @@ export const OrdersManagement: React.FC = () => {
                   تفاصيل الطلب {selectedOrder.order_number ? `#${selectedOrder.order_number}` : ''}
                 </h3>
                 {selectedOrder.status_display && (
-                  <span className="text-xs font-bold text-rose-600">{selectedOrder.status_display}</span>
+                  <span className="text-xs font-bold text-primary">{selectedOrder.status_display}</span>
                 )}
               </div>
               <button
@@ -463,7 +494,7 @@ export const OrdersManagement: React.FC = () => {
                       <User className="w-3.5 h-3.5" /> بيانات العميل
                     </div>
                     <div className="font-extrabold text-slate-800">{selectedOrder.customer_name}</div>
-                    <div className="text-xs font-mono text-indigo-600">@{selectedOrder.customer_username}</div>
+                    <div className="text-xs font-mono text-slate-500">@{selectedOrder.customer_username}</div>
                     {selectedOrder.customer_email && (
                       <div className="text-xs text-slate-600 flex items-center gap-1">
                         <Mail className="w-3 h-3" /> {selectedOrder.customer_email}
@@ -492,7 +523,7 @@ export const OrdersManagement: React.FC = () => {
                     )}
                     {selectedOrder.delivery_info?.driver_name && (
                       <div className="pt-2 mt-2 border-t border-slate-200 text-xs text-slate-700 flex items-center gap-1.5">
-                        <Bike className="w-3.5 h-3.5 text-rose-600" />
+                        <Bike className="w-3.5 h-3.5 text-primary" />
                         <span>
                           الكابتن: <strong>{selectedOrder.delivery_info.driver_name}</strong>{' '}
                           {selectedOrder.delivery_info.is_return ? '(كابتن الإرجاع)' : ''}
@@ -530,7 +561,7 @@ export const OrdersManagement: React.FC = () => {
                       <span>{selectedOrder.delivery_fee} ج.م</span>
                     </div>
                     <div className="flex justify-between text-sm font-extrabold text-slate-900 pt-1 border-t border-slate-200">
-                      <span>الإجمالي ({selectedOrder.payment_method})</span>
+                      <span>الإجمالي ({formatPaymentMethodAr(selectedOrder.payment_method)})</span>
                       <span>{selectedOrder.total_amount} ج.م</span>
                     </div>
                   </div>
@@ -566,7 +597,7 @@ export const OrdersManagement: React.FC = () => {
                             active_return: null,
                           })
                         }
-                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white"
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-primary hover:bg-primary-dark text-white"
                       >
                         + تعيين رحلة إرجاع لهذا الطلب
                       </button>
@@ -631,7 +662,7 @@ export const OrdersManagement: React.FC = () => {
 
       {/* Assign Return Trip Modal */}
       {returnModalOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateOrAssignReturn}
             className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4"
@@ -738,7 +769,7 @@ export const OrdersManagement: React.FC = () => {
               <button
                 type="submit"
                 disabled={submittingReturn}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-orange-600 hover:bg-orange-700 text-white disabled:opacity-50"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-primary hover:bg-primary-dark text-white disabled:opacity-50"
               >
                 {submittingReturn ? 'جارٍ التنفيذ...' : 'تأكيد وإرسال العرض'}
               </button>

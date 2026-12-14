@@ -22,7 +22,7 @@ class RegisterView(generics.CreateAPIView):
         access_token = str(refresh.access_token)
         refresh_token = str(refresh)
         return Response({
-            'user': UserSerializer(user).data,
+            'user': UserSerializer(user, context={'request': request}).data,
             'access': access_token,
             'refresh': refresh_token,
             'tokens': {
@@ -42,7 +42,7 @@ class DriverRegisterView(generics.CreateAPIView):
         user = serializer.save()
         return Response({
             'message': 'تم تسجيل طلب انضمام الكابتن بنجاح، وحسابك الآن قيد مراجعة وتدقيق الإدارة',
-            'user': UserSerializer(user).data,
+            'user': UserSerializer(user, context={'request': request}).data,
             'is_pending_approval': True
         }, status=status.HTTP_201_CREATED)
 
@@ -59,7 +59,7 @@ class PartnerRegisterView(generics.CreateAPIView):
         restaurant = result['restaurant']
         return Response({
             'message': 'تم استلام طلب انضمام المتجر بنجاح! سيقوم فريق الإدارة بمراجعة الطلب وتفعيله قريباً.',
-            'user': UserSerializer(result['user']).data,
+            'user': UserSerializer(result['user'], context={'request': request}).data,
             'restaurant_id': str(restaurant.id),
             'store_name': restaurant.name,
             'detected_zone': {
@@ -75,13 +75,19 @@ class LoginView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
-        serializer = LoginSerializer(data=request.data)
+        serializer = LoginSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         if request.data.get('portal') == 'supervisor':
-            user_role = (data.get('user') or {}).get('role')
-            if user_role != 'SUPERVISOR':
-                msg = 'غير مصرح بالدخول. هذه اللوحة مخصصة لحسابات السوبرفايزر فقط.'
+            auth_user = getattr(serializer, 'user', None)
+            user_role = getattr(auth_user, 'role', None) or (data.get('user') or {}).get('role')
+            is_allowed = (
+                user_role in ('SUPERVISOR', 'OPS_MANAGER', 'ADMIN')
+                or bool(getattr(auth_user, 'is_superuser', False))
+                or bool(getattr(auth_user, 'is_staff', False))
+            )
+            if not is_allowed:
+                msg = 'غير مصرح بالدخول. هذه اللوحة مخصصة لحسابات السوبرفايزر وإدارة العمليات فقط.'
                 return Response({'detail': msg, 'error': msg}, status=status.HTTP_403_FORBIDDEN)
         return Response(data, status=status.HTTP_200_OK)
 

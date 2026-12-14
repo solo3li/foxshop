@@ -4,6 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.generics import ListCreateAPIView
 from django.utils import timezone
 from django.db import models
+from django.db.models import Count
 from decimal import Decimal
 from .models import Coupon, CouponUsage
 from .serializers import (
@@ -97,25 +98,36 @@ class CustomerListCouponsView(APIView):
 class MerchantCouponListCreateView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
-    def _get_merchant_restaurant(self, request):
-        restaurant = request.user.owned_restaurants.first()
-        if not restaurant and (request.user.is_staff or getattr(request.user, 'role', '') == 'ADMIN'):
-            restaurant = Restaurant.objects.first()
-        return restaurant
+    def _get_merchant_restaurants(self, request):
+        if request.user.is_staff or request.user.is_superuser or getattr(request.user, 'role', '') == 'ADMIN':
+            return Restaurant.objects.all()
+        return request.user.owned_restaurants.all()
 
     def get(self, request):
-        restaurant = self._get_merchant_restaurant(request)
-        if not restaurant:
+        restaurants = self._get_merchant_restaurants(request)
+        if not restaurants.exists():
             return Response({'error': 'المستخدم الحالي ليس لديه متجر مسجل'}, status=status.HTTP_403_FORBIDDEN)
 
-        coupons = Coupon.objects.filter(restaurant=restaurant).order_by('-valid_from')
+        coupons = (
+            Coupon.objects.filter(restaurant__in=restaurants)
+            .select_related('restaurant')
+            .annotate(usage_count=Count('usages'))
+            .order_by('-valid_from')
+        )
         serializer = MerchantCouponSerializer(coupons, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        restaurant = self._get_merchant_restaurant(request)
-        if not restaurant:
+        restaurants = self._get_merchant_restaurants(request)
+        if not restaurants.exists():
             return Response({'error': 'المستخدم الحالي ليس لديه متجر مسجل'}, status=status.HTTP_403_FORBIDDEN)
+
+        requested_rest_id = request.data.get('restaurant') or request.data.get('restaurant_id')
+        restaurant = None
+        if requested_rest_id:
+            restaurant = restaurants.filter(id=requested_rest_id).first()
+        if not restaurant:
+            restaurant = restaurants.first()
 
         serializer = MerchantCouponSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -131,7 +143,10 @@ class MerchantCouponToggleView(APIView):
 
     def post(self, request, pk):
         try:
-            coupon = Coupon.objects.get(id=pk, restaurant__owner=request.user)
+            if request.user.is_staff or request.user.is_superuser or getattr(request.user, 'role', '') == 'ADMIN':
+                coupon = Coupon.objects.select_related('restaurant').get(id=pk)
+            else:
+                coupon = Coupon.objects.select_related('restaurant').get(id=pk, restaurant__owner=request.user)
         except Coupon.DoesNotExist:
             return Response({'error': 'الكوبون غير موجود أو ليس لديك صلاحية تعديله'}, status=status.HTTP_404_NOT_FOUND)
 

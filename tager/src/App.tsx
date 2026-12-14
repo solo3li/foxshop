@@ -1,67 +1,188 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState, useRef, useCallback } from 'react';
 import { useAuthStore } from './store/authStore';
 import { useOrderStore } from './store/orderStore';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
-import { KanbanBoard } from './components/KanbanBoard';
-import { OrdersArchive } from './components/OrdersArchive';
-import { OrderDetailPage } from './components/OrderDetailPage';
-import { MenuManager } from './components/MenuManager';
-import { OperatingHoursManager } from './components/OperatingHoursManager';
-import { SupportCenter } from './components/SupportCenter';
-import { AnalyticsDashboard } from './components/AnalyticsDashboard';
-import { SettingsPage } from './components/SettingsPage';
-import { DriverSettlementsView } from './components/DriverSettlementsView';
-import { PromotionsPage } from './components/PromotionsPage';
 import { LoginPage } from './components/LoginPage';
 import { centrifugo } from './api/centrifugo';
-import { Package, ClipboardList, ShoppingBag, Clock, Headphones, BarChart3, Settings, Receipt, Tag } from 'lucide-react';
+import type { TagerTab } from './types';
+import {
+  Package,
+  ClipboardList,
+  ShoppingBag,
+  Clock,
+  Headphones,
+  BarChart3,
+  Settings,
+  Receipt,
+  Tag,
+  MoreHorizontal,
+  X,
+  RefreshCw,
+} from 'lucide-react';
+
+// Lazy-loaded page views for code splitting
+const KanbanBoard = lazy(() =>
+  import('./components/KanbanBoard').then((m) => ({ default: m.KanbanBoard }))
+);
+const OrdersArchive = lazy(() =>
+  import('./components/OrdersArchive').then((m) => ({ default: m.OrdersArchive }))
+);
+const OrderDetailPage = lazy(() =>
+  import('./components/OrderDetailPage').then((m) => ({ default: m.OrderDetailPage }))
+);
+const MenuManager = lazy(() =>
+  import('./components/MenuManager').then((m) => ({ default: m.MenuManager }))
+);
+const OperatingHoursManager = lazy(() =>
+  import('./components/OperatingHoursManager').then((m) => ({ default: m.OperatingHoursManager }))
+);
+const SupportCenter = lazy(() =>
+  import('./components/SupportCenter').then((m) => ({ default: m.SupportCenter }))
+);
+const AnalyticsDashboard = lazy(() =>
+  import('./components/AnalyticsDashboard').then((m) => ({ default: m.AnalyticsDashboard }))
+);
+const SettingsPage = lazy(() =>
+  import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const DriverSettlementsView = lazy(() =>
+  import('./components/DriverSettlementsView').then((m) => ({ default: m.DriverSettlementsView }))
+);
+const PromotionsPage = lazy(() =>
+  import('./components/PromotionsPage').then((m) => ({ default: m.PromotionsPage }))
+);
+
+const PageSkeleton: React.FC = () => (
+  <div className="flex-1 p-6 space-y-5 max-w-7xl mx-auto w-full">
+    <div className="h-8 w-56 rounded-xl bg-slate-200 animate-pulse" />
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="h-28 rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+          <div className="h-4 w-24 bg-slate-200 rounded animate-pulse" />
+          <div className="h-7 w-32 bg-slate-200 rounded animate-pulse" />
+        </div>
+      ))}
+    </div>
+    <div className="h-72 rounded-2xl bg-white border border-slate-200 animate-pulse" />
+  </div>
+);
+
+const MORE_TABS: Array<{
+  id: TagerTab;
+  label: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+}> = [
+  { id: 'promotions', label: 'العروض والكوبونات', icon: Tag },
+  { id: 'hours', label: 'ساعات العمل', icon: Clock },
+  { id: 'settlements', label: 'تسوية الكباتن', icon: Receipt },
+  { id: 'support', label: 'الدعم الفني', icon: Headphones },
+  { id: 'settings', label: 'إعدادات المتجر', icon: Settings },
+];
 
 export function App() {
-  const { isAuthenticated, isLoading, loadStoredAuth, user, restaurant } = useAuthStore();
-  const { orders, fetchLiveOrders } = useOrderStore();
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isLoading = useAuthStore((s) => s.isLoading);
+  const authError = useAuthStore((s) => s.error);
+  const token = useAuthStore((s) => s.token);
+  const loadStoredAuth = useAuthStore((s) => s.loadStoredAuth);
+  const logout = useAuthStore((s) => s.logout);
+  const userId = useAuthStore((s) => s.user?.id);
+  const restaurantId = useAuthStore((s) => s.restaurant?.id);
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'all_orders' | 'menu' | 'hours' | 'promotions' | 'settlements' | 'support' | 'analytics' | 'settings'>('orders');
+  const orders = useOrderStore((s) => s.orders);
+  const fetchLiveOrders = useOrderStore((s) => s.fetchLiveOrders);
+  const upsertOrder = useOrderStore((s) => s.upsertOrder);
+
+  const [activeTab, setActiveTab] = useState<TagerTab>('orders');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isMoreDrawerOpen, setIsMoreDrawerOpen] = useState(false);
 
-  const handleTabChange = (tab: 'orders' | 'all_orders' | 'menu' | 'hours' | 'promotions' | 'settlements' | 'support' | 'analytics' | 'settings') => {
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleTabChange = useCallback((tab: TagerTab) => {
     setSelectedOrderId(null);
     setActiveTab(tab);
-  };
-
-  // Initialize Auth
-  useEffect(() => {
-    loadStoredAuth();
+    setIsMoreDrawerOpen(false);
   }, []);
 
-  // Real-time Centrifugo order updates + initial snapshot when authenticated (no polling)
+  // Initialize Auth once on mount
+  useEffect(() => {
+    loadStoredAuth();
+  }, [loadStoredAuth]);
+
+  // Real-time Centrifugo order updates + debounced fetchLiveOrders (300ms)
   useEffect(() => {
     if (!isAuthenticated) return;
 
     fetchLiveOrders();
 
     centrifugo.connect();
-    const merchantId = user?.id || restaurant?.id || 'all';
+    const merchantId = userId || restaurantId || 'all';
     const channel = `orders:merchant_${merchantId}`;
     const unsubscribe = centrifugo.subscribe(channel, () => {
-      fetchLiveOrders();
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        fetchLiveOrders();
+      }, 300);
     });
 
     return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
       unsubscribe();
       centrifugo.close();
     };
-  }, [isAuthenticated, user?.id, restaurant?.id]);
+  }, [isAuthenticated, userId, restaurantId, fetchLiveOrders]);
 
   if (isLoading && !isAuthenticated) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-rose-50/50 flex flex-col items-center justify-center text-slate-800 p-4">
-        <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-xl shadow-primary/25 mb-4 animate-bounce">
+        <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-xl shadow-primary/25 mb-4">
           <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
         </div>
-        <p className="text-slate-500 font-bold text-sm">جاري التحقق من بيانات التاجر...</p>
+        <div className="flex items-center gap-2 text-slate-500 font-bold text-sm">
+          <RefreshCw size={16} className="animate-spin text-primary" />
+          <span>جاري التحقق من بيانات التاجر...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Transient server/network outage while token is still valid — allow retry instead of kicking user out
+  if (!isAuthenticated && token && authError) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 shadow-lg p-7 text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl overflow-hidden shadow-md mx-auto">
+            <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
+          </div>
+          <h2 className="text-lg font-black text-slate-900">تعذر الاتصال بالخادم مؤقتاً</h2>
+          <p className="text-xs text-slate-500 font-medium leading-relaxed">{authError}</p>
+          <div className="flex items-center justify-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => loadStoredAuth()}
+              className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-extrabold flex items-center gap-2"
+            >
+              <RefreshCw size={15} />
+              <span>إعادة المحاولة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => logout()}
+              className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-bold"
+            >
+              تسجيل الدخول مجدداً
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -71,12 +192,13 @@ export function App() {
   }
 
   const activeOrdersCount = orders.filter(
-    o => o.status === 'CONFIRMED' || o.status === 'PREPARING'
+    (o) => o.status === 'PENDING' || o.status === 'CONFIRMED' || o.status === 'PREPARING'
   ).length;
+
+  const isMoreTabActive = MORE_TABS.some((t) => t.id === activeTab);
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col antialiased text-slate-800">
-      {/* Responsive Sidebar */}
       <Sidebar
         activeTab={activeTab}
         setActiveTab={handleTabChange}
@@ -86,147 +208,169 @@ export function App() {
         setIsMobileOpen={setIsMobileMenuOpen}
       />
 
-      {/* Main Content Area (Margin adjusts according to Sidebar on Desktop) */}
-      <div 
+      <div
         className={`
-          flex-1 flex flex-col transition-all duration-300 ease-in-out pb-16 md:pb-0
+          print-main flex-1 flex flex-col transition-all duration-300 ease-in-out pb-20 md:pb-0
           ${isSidebarCollapsed ? 'md:mr-20' : 'md:mr-64'}
         `}
       >
-        {/* Top Live Store Header */}
-        <Header onOpenMobileMenu={() => setIsMobileMenuOpen(true)} />
+        <Header
+          activeTab={activeTab}
+          isOrderDetail={Boolean(selectedOrderId)}
+          onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
+        />
 
-        {/* Dynamic Page Views */}
         <main className="flex-1 flex flex-col overflow-hidden">
-          {activeTab === 'orders' && (
-            selectedOrderId ? (
-              <OrderDetailPage
-                orderId={selectedOrderId}
-                onBack={() => setSelectedOrderId(null)}
-                onNavigateToSupport={() => {
-                  setSelectedOrderId(null);
-                  handleTabChange('support');
-                }}
-              />
-            ) : (
-              <KanbanBoard 
-                orders={orders} 
-                onNavigateToSupport={() => handleTabChange('support')} 
-                onSelectOrder={(id) => setSelectedOrderId(id)}
-              />
-            )
-          )}
-          {activeTab === 'all_orders' && (
-            selectedOrderId ? (
-              <OrderDetailPage
-                orderId={selectedOrderId}
-                onBack={() => setSelectedOrderId(null)}
-                onNavigateToSupport={() => {
-                  setSelectedOrderId(null);
-                  handleTabChange('support');
-                }}
-              />
-            ) : (
-              <OrdersArchive 
-                onSelectOrder={(id) => setSelectedOrderId(id)} 
-              />
-            )
-          )}
-          {activeTab === 'menu' && <MenuManager />}
-          {activeTab === 'hours' && <OperatingHoursManager />}
-          {activeTab === 'promotions' && <PromotionsPage />}
-          {activeTab === 'settlements' && <DriverSettlementsView />}
-          {activeTab === 'support' && <SupportCenter />}
-          {activeTab === 'analytics' && <AnalyticsDashboard />}
-          {activeTab === 'settings' && <SettingsPage />}
+          <Suspense fallback={<PageSkeleton />}>
+            {activeTab === 'orders' &&
+              (selectedOrderId ? (
+                <OrderDetailPage
+                  orderId={selectedOrderId}
+                  onBack={() => setSelectedOrderId(null)}
+                  onOrderStatusUpdated={upsertOrder}
+                  onNavigateToSupport={() => {
+                    setSelectedOrderId(null);
+                    handleTabChange('support');
+                  }}
+                />
+              ) : (
+                <KanbanBoard
+                  orders={orders}
+                  onNavigateToSupport={() => handleTabChange('support')}
+                  onSelectOrder={(id) => setSelectedOrderId(id)}
+                />
+              ))}
+            {activeTab === 'all_orders' &&
+              (selectedOrderId ? (
+                <OrderDetailPage
+                  orderId={selectedOrderId}
+                  onBack={() => setSelectedOrderId(null)}
+                  onOrderStatusUpdated={upsertOrder}
+                  onNavigateToSupport={() => {
+                    setSelectedOrderId(null);
+                    handleTabChange('support');
+                  }}
+                />
+              ) : (
+                <OrdersArchive onSelectOrder={(id) => setSelectedOrderId(id)} />
+              ))}
+            {activeTab === 'menu' && <MenuManager />}
+            {activeTab === 'hours' && <OperatingHoursManager />}
+            {activeTab === 'promotions' && <PromotionsPage />}
+            {activeTab === 'settlements' && <DriverSettlementsView />}
+            {activeTab === 'support' && <SupportCenter />}
+            {activeTab === 'analytics' && <AnalyticsDashboard />}
+            {activeTab === 'settings' && <SettingsPage />}
+          </Suspense>
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (Ultra-responsive for mobile screens) */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 px-1.5 py-1.5 flex items-center justify-around md:hidden shadow-lg">
+      {/* Mobile "More" Drawer */}
+      {isMoreDrawerOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex flex-col justify-end">
+          <div
+            className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm"
+            onClick={() => setIsMoreDrawerOpen(false)}
+          />
+          <div className="relative bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl p-5 pb-8 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="font-extrabold text-sm text-slate-800">أقسام لوحة التاجر</h3>
+              <button
+                type="button"
+                onClick={() => setIsMoreDrawerOpen(false)}
+                className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"
+                aria-label="إغلاق القائمة"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {MORE_TABS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    type="button"
+                    key={item.id}
+                    onClick={() => handleTabChange(item.id)}
+                    className={`min-h-[52px] px-3.5 py-3 rounded-2xl border text-right flex items-center gap-3 text-xs font-extrabold transition-all ${
+                      isActive
+                        ? 'bg-pink-50 border-primary text-primary'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Icon size={18} className="shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Primary Bottom Navigation Bar (5 comfortable >=44px touch targets) */}
+      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-5 gap-1 md:hidden shadow-lg">
         <button
+          type="button"
           onClick={() => handleTabChange('orders')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl transition-all relative ${
-            activeTab === 'orders' ? 'text-primary font-bold' : 'text-slate-500'
+          className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all relative ${
+            activeTab === 'orders' ? 'text-primary bg-pink-50/70 font-extrabold' : 'text-slate-500 font-bold'
           }`}
         >
-          <Package size={18} />
-          <span className="text-[9px]">الطلبات</span>
+          <Package size={20} />
+          <span className="text-[10px]">الطلبات</span>
           {activeOrdersCount > 0 && (
-            <span className="absolute -top-1 right-0.5 w-3.5 h-3.5 bg-primary text-white text-[9px] font-black rounded-full flex items-center justify-center animate-pulse">
+            <span className="absolute top-1 right-3 min-w-[16px] h-4 px-1 bg-primary text-white text-[9px] font-black rounded-full flex items-center justify-center">
               {activeOrdersCount}
             </span>
           )}
         </button>
 
         <button
+          type="button"
           onClick={() => handleTabChange('all_orders')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl transition-all ${
-            activeTab === 'all_orders' ? 'text-primary font-bold' : 'text-slate-500'
+          className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all ${
+            activeTab === 'all_orders' ? 'text-primary bg-pink-50/70 font-extrabold' : 'text-slate-500 font-bold'
           }`}
         >
-          <ClipboardList size={18} />
-          <span className="text-[9px]">السجل</span>
+          <ClipboardList size={20} />
+          <span className="text-[10px]">السجل</span>
         </button>
 
         <button
+          type="button"
           onClick={() => handleTabChange('menu')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl transition-all ${
-            activeTab === 'menu' ? 'text-primary font-bold' : 'text-slate-500'
+          className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all ${
+            activeTab === 'menu' ? 'text-primary bg-pink-50/70 font-extrabold' : 'text-slate-500 font-bold'
           }`}
         >
-          <ShoppingBag size={18} />
-          <span className="text-[9px]">المنتجات</span>
+          <ShoppingBag size={20} />
+          <span className="text-[10px]">المنتجات</span>
         </button>
 
         <button
-          onClick={() => handleTabChange('hours')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl transition-all ${
-            activeTab === 'hours' ? 'text-primary font-bold' : 'text-slate-500'
-          }`}
-        >
-          <Clock size={18} />
-          <span className="text-[9px]">المواعيد</span>
-        </button>
-
-        <button
-          onClick={() => handleTabChange('settlements')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl transition-all ${
-            activeTab === 'settlements' ? 'text-primary font-bold' : 'text-slate-500'
-          }`}
-        >
-          <Receipt size={18} />
-          <span className="text-[9px]">التسوية</span>
-        </button>
-
-        <button
-          onClick={() => handleTabChange('support')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl transition-all ${
-            activeTab === 'support' ? 'text-primary font-bold' : 'text-slate-500'
-          }`}
-        >
-          <Headphones size={18} />
-          <span className="text-[9px]">الدعم</span>
-        </button>
-
-        <button
+          type="button"
           onClick={() => handleTabChange('analytics')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl transition-all ${
-            activeTab === 'analytics' ? 'text-primary font-bold' : 'text-slate-500'
+          className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all ${
+            activeTab === 'analytics' ? 'text-primary bg-pink-50/70 font-extrabold' : 'text-slate-500 font-bold'
           }`}
         >
-          <BarChart3 size={18} />
-          <span className="text-[9px]">المبيعات</span>
+          <BarChart3 size={20} />
+          <span className="text-[10px]">المبيعات</span>
         </button>
 
         <button
-          onClick={() => handleTabChange('settings')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl transition-all ${
-            activeTab === 'settings' ? 'text-primary font-bold' : 'text-slate-500'
+          type="button"
+          onClick={() => setIsMoreDrawerOpen(true)}
+          className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all ${
+            isMoreTabActive || isMoreDrawerOpen
+              ? 'text-primary bg-pink-50/70 font-extrabold'
+              : 'text-slate-500 font-bold'
           }`}
         >
-          <Settings size={18} />
-          <span className="text-[9px]">الإعدادات</span>
+          <MoreHorizontal size={20} />
+          <span className="text-[10px]">المزيد</span>
         </button>
       </nav>
     </div>

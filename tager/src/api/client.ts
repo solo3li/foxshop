@@ -1,15 +1,62 @@
-import type { Restaurant, Order, MenuItem, MenuCategory, OperatingHour, SupportTicket, TicketMessage, Coupon } from '../types';
+import type {
+  Restaurant,
+  Order,
+  MenuItem,
+  MenuCategory,
+  OperatingHour,
+  SupportTicket,
+  TicketMessage,
+  Coupon,
+  ShiftSettlement,
+  UnsettledDriver,
+  PaginatedResponse,
+  MerchantAnalyticsResponse,
+} from '../types';
 
-const getApiBaseUrl = (): string => {
+const resolveApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && window.location) {
     const { protocol, hostname } = window.location;
     if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
       const apiHost = hostname.replace(/^(tager-foxshop|tager|merchant-foxshop)\./, 'api-foxshop.');
       return `https://${apiHost}`;
     }
+  }
+  const envUrl = import.meta.env.VITE_API_BASE_URL;
+  if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
+    const cleaned = envUrl.trim().replace(/\/+$/, '');
+    const isPageHttps = typeof window !== 'undefined' && window.location?.protocol === 'https:';
+    if (!(isPageHttps && cleaned.startsWith('http://'))) {
+      return cleaned;
+    }
+  }
+  if (typeof window !== 'undefined' && window.location) {
+    const { protocol, hostname } = window.location;
     return `${protocol}//${hostname}:8180`;
   }
-  return import.meta.env.VITE_API_BASE_URL || 'http://localhost:8180';
+  return 'http://localhost:8180';
+};
+
+export const API_BASE_URL = resolveApiBaseUrl();
+
+export const normalizeMediaUrl = (url: string | null | undefined): string => {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (/^(data:|blob:)/i.test(trimmed)) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    if (API_BASE_URL.startsWith('https://') && trimmed.startsWith('http://')) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.port === '8180' || parsed.hostname.startsWith('api-foxshop.')) {
+          return `${API_BASE_URL}${parsed.pathname}${parsed.search}${parsed.hash}`;
+        }
+      } catch {
+        // ignore URL parse failure
+      }
+    }
+    return trimmed;
+  }
+  return `${API_BASE_URL}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
 };
 
 class ApiClient {
@@ -18,7 +65,7 @@ class ApiClient {
   private isRefreshing = false;
   private failedQueue: Array<{
     resolve: (token: string) => void;
-    reject: (err: any) => void;
+    reject: (err: unknown) => void;
   }> = [];
 
   public setToken(token: string | null, refreshToken?: string | null) {
@@ -46,7 +93,7 @@ class ApiClient {
     return this.refreshToken || (typeof window !== 'undefined' ? localStorage.getItem('tager_refresh_token') : null);
   }
 
-  private processQueue(error: any, token: string | null = null) {
+  private processQueue(error: unknown, token: string | null = null) {
     this.failedQueue.forEach((prom) => {
       if (error) {
         prom.reject(error);
@@ -72,8 +119,7 @@ class ApiClient {
         return null;
       }
 
-      const baseUrl = getApiBaseUrl();
-      const res = await fetch(`${baseUrl}/api/v1/auth/token/refresh/`, {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/token/refresh/`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -107,9 +153,9 @@ class ApiClient {
   ): Promise<{ data: T | null; error: string | null; status: number }> {
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = {
-      'Accept': 'application/json',
+      Accept: 'application/json',
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(options.headers as Record<string, string> || {}),
+      ...((options.headers as Record<string, string>) || {}),
     };
 
     if (this.token) {
@@ -117,12 +163,11 @@ class ApiClient {
     }
 
     try {
-      const baseUrl = getApiBaseUrl();
-      const url = `${baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+      const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
       const res = await fetch(url, {
         ...options,
         cache: 'no-store',
-        headers
+        headers,
       });
 
       // 401 Unauthorized Interceptor with Mutex & Queue
@@ -195,8 +240,13 @@ class ApiClient {
       }
 
       return { data: json as T, error: null, status: res.status };
-    } catch (err: any) {
-      return { data: null, error: err.message || 'تعذر الاتصال بالخادم، يرجى التأكد من تشغيل الباك إند', status: 0 };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : '';
+      return {
+        data: null,
+        error: message || 'تعذر الاتصال بالخادم، يرجى التحقق من اتصالك بالإنترنت',
+        status: 0,
+      };
     }
   }
 
@@ -244,6 +294,13 @@ class ApiClient {
     );
   }
 
+  async updateRestaurantSettings(restaurantId: string, data: { store_type?: string; delivery_mode?: string }) {
+    return this.request<Restaurant>(`/api/v1/merchant/restaurants/${restaurantId}/`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
   // --- Operating Hours ---
   async getOperatingHours(restaurantId: string) {
     return this.request<OperatingHour[]>(`/api/v1/merchant/restaurants/${restaurantId}/operating-hours/`);
@@ -259,6 +316,11 @@ class ApiClient {
     );
   }
 
+  // --- Analytics ---
+  async getMerchantAnalytics(range: 'today' | 'week' | 'month') {
+    return this.request<MerchantAnalyticsResponse>(`/api/v1/merchant/analytics/?range=${range}`);
+  }
+
   // --- Live & All Orders ---
   async getLiveOrders() {
     return this.request<Order[]>('/api/v1/merchant/orders/live/');
@@ -270,6 +332,8 @@ class ApiClient {
     payment_method?: string;
     date_from?: string;
     date_to?: string;
+    page?: number;
+    page_size?: number;
   }) {
     const query = new URLSearchParams();
     if (params?.search) query.append('search', params.search);
@@ -277,16 +341,21 @@ class ApiClient {
     if (params?.payment_method && params.payment_method !== 'ALL') query.append('payment_method', params.payment_method);
     if (params?.date_from) query.append('date_from', params.date_from);
     if (params?.date_to) query.append('date_to', params.date_to);
+    if (params?.page) query.append('page', String(params.page));
+    if (params?.page_size) query.append('page_size', String(params.page_size));
 
     const qs = query.toString();
-    return this.request<Order[]>(`/api/v1/merchant/orders/${qs ? `?${qs}` : ''}`);
+    return this.request<Order[] | PaginatedResponse<Order>>(`/api/v1/merchant/orders/${qs ? `?${qs}` : ''}`);
   }
 
   async getOrderDetail(orderId: string) {
     return this.request<Order>(`/api/v1/merchant/orders/${orderId}/`);
   }
 
-  async updateOrderStatus(orderId: string, status: 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED') {
+  async updateOrderStatus(
+    orderId: string,
+    status: 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED'
+  ) {
     return this.request<{ message?: string; order?: Order } | Order>(`/api/v1/merchant/orders/${orderId}/status/`, {
       method: 'POST',
       body: JSON.stringify({ status }),
@@ -303,30 +372,23 @@ class ApiClient {
   // --- Driver Shift Settlements ---
   async getSettlements() {
     return this.request<{
-      settlements: import('../types').ShiftSettlement[];
-      unsettled_drivers: import('../types').UnsettledDriver[];
+      settlements: ShiftSettlement[];
+      unsettled_drivers: UnsettledDriver[];
     }>('/api/v1/merchant/settlements/');
   }
 
   async getPendingSettlements() {
-    return this.request<import('../types').ShiftSettlement[]>('/api/v1/merchant/settlements/pending/');
+    return this.request<ShiftSettlement[]>('/api/v1/merchant/settlements/pending/');
   }
 
   async createSettlementOTP(driverId: string) {
     return this.request<{
       message: string;
-      settlement: import('../types').ShiftSettlement;
+      settlement: ShiftSettlement;
       otp_code: string;
     }>('/api/v1/merchant/settlements/create/', {
       method: 'POST',
       body: JSON.stringify({ driver_id: driverId }),
-    });
-  }
-
-  async updateRestaurantSettings(restaurantId: string, data: { store_type?: string; delivery_mode?: string }) {
-    return this.request<import('../types').Restaurant>(`/api/v1/merchant/restaurants/${restaurantId}/`, {
-      method: 'PATCH',
-      body: JSON.stringify(data),
     });
   }
 
@@ -350,7 +412,7 @@ class ApiClient {
   }
 
   async deleteCategory(id: string) {
-    return this.request<any>(`/api/v1/merchant/menus/categories/${id}/`, {
+    return this.request<unknown>(`/api/v1/merchant/menus/categories/${id}/`, {
       method: 'DELETE',
     });
   }
@@ -387,7 +449,7 @@ class ApiClient {
   }
 
   async deleteMenuItem(id: string) {
-    return this.request<any>(`/api/v1/merchant/menus/items/${id}/`, {
+    return this.request<unknown>(`/api/v1/merchant/menus/items/${id}/`, {
       method: 'DELETE',
     });
   }
@@ -424,6 +486,12 @@ class ApiClient {
     return this.request<TicketMessage>(`/api/v1/support/tickets/${ticketId}/messages/`, {
       method: 'POST',
       body: isFormData ? formData : JSON.stringify(formData),
+    });
+  }
+
+  async markSupportTicketRead(ticketId: string) {
+    return this.request<{ status?: string }>(`/api/v1/support/tickets/${ticketId}/mark-read/`, {
+      method: 'POST',
     });
   }
 

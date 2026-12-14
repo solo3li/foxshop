@@ -1,3 +1,14 @@
+export type TagerTab =
+  | 'orders'
+  | 'all_orders'
+  | 'menu'
+  | 'hours'
+  | 'promotions'
+  | 'settlements'
+  | 'support'
+  | 'analytics'
+  | 'settings';
+
 export interface User {
   id: string;
   username: string;
@@ -80,7 +91,7 @@ export interface Order {
   id: string;
   order_number?: string;
   pickup_code?: string;
-  status: 'PENDING' | 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ASSIGNED' | 'OUT_FOR_DELIVERY' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED';
+  status: 'PENDING' | 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ASSIGNED' | 'PICKED_UP' | 'OUT_FOR_DELIVERY' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED';
   status_display?: string;
   customer_name: string;
   customer_phone?: string;
@@ -240,4 +251,52 @@ export interface Coupon {
   funded_by: 'PLATFORM' | 'MERCHANT';
   restaurant?: string;
   restaurant_name?: string;
+}
+
+export interface PaginatedResponse<T> {
+  count: number;
+  next?: string | null;
+  previous?: string | null;
+  results: T[];
+}
+
+export interface MerchantAnalyticsSeriesPoint {
+  label: string;
+  date?: string;
+  revenue: number;
+  orders: number;
+}
+
+export interface MerchantAnalyticsTopItem {
+  id?: string;
+  name: string;
+  image?: string | null;
+  quantity: number;
+  revenue: number;
+}
+
+export interface MerchantAnalyticsPeakHour {
+  hour: number;
+  label?: string;
+  orders: number;
+  revenue?: number;
+}
+
+export interface MerchantAnalyticsResponse {
+  range: 'today' | 'week' | 'month';
+  summary: {
+    total_revenue: number;
+    revenue_growth_pct: number | null;
+    completed_orders: number;
+    total_orders: number;
+    cancelled_orders: number;
+    active_orders?: number;
+    avg_order_value: number;
+    completion_rate: number;
+    rating?: number;
+    rating_count?: number;
+  };
+  series: MerchantAnalyticsSeriesPoint[];
+  top_items: MerchantAnalyticsTopItem[];
+  peak_hours: MerchantAnalyticsPeakHour[];
 }

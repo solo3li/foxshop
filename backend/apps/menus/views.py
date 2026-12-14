@@ -1,11 +1,15 @@
 import os
 import uuid
 import re
+from io import BytesIO
 from rest_framework import generics, viewsets, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.core.files.storage import default_storage
+from django.core.files.uploadedfile import InMemoryUploadedFile
+from django.db.models import Count
+from core.image_utils import build_imgproxy_url
 from .models import MenuCategory, MenuItem, ModifierGroup, Modifier
 from .serializers import MenuCategoryWithItemsSerializer, MenuItemSerializer, MenuCategorySerializer
 from rest_framework.exceptions import ValidationError
@@ -37,8 +41,10 @@ class MerchantMenuCategoryViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         if self.request.user.is_staff or getattr(self.request.user, 'role', '') == 'ADMIN':
-            return MenuCategory.objects.all().order_by('order', 'name')
-        return MenuCategory.objects.filter(restaurant__owner=self.request.user).order_by('order', 'name')
+            qs = MenuCategory.objects.all()
+        else:
+            qs = MenuCategory.objects.filter(restaurant__owner=self.request.user)
+        return qs.annotate(items_count=Count('items')).order_by('order', 'name')
 
     def perform_create(self, serializer):
         restaurant = serializer.validated_data.get('restaurant')
@@ -56,8 +62,14 @@ class MerchantMenuItemViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         if self.request.user.is_staff or getattr(self.request.user, 'role', '') == 'ADMIN':
-            return MenuItem.objects.all().order_by('name')
-        return MenuItem.objects.filter(category__restaurant__owner=self.request.user).order_by('name')
+            qs = MenuItem.objects.all()
+        else:
+            qs = MenuItem.objects.filter(category__restaurant__owner=self.request.user)
+        return (
+            qs.select_related('category__restaurant')
+            .prefetch_related('modifier_groups__modifiers')
+            .order_by('name')
+        )
 
     def perform_create(self, serializer):
         category = serializer.validated_data.get('category')
@@ -90,15 +102,50 @@ class MerchantMenuItemImageUploadView(APIView):
         if file_obj.size > 10 * 1024 * 1024:
             return Response({'error': 'حجم الصورة يتجاوز الحد الأقصى المسموح (10 ميجابايت)'}, status=status.HTTP_400_BAD_REQUEST)
 
-        clean_name = re.sub(r'[^a-zA-Z0-9_\.-]', '_', file_obj.name)
+        upload_file = file_obj
+        try:
+            from PIL import Image, ImageOps
+            if ext != '.gif':
+                if hasattr(file_obj, 'seek'):
+                    file_obj.seek(0)
+                with Image.open(file_obj) as img:
+                    img = ImageOps.exif_transpose(img)
+                    if img.mode in ('RGBA', 'LA', 'P'):
+                        img = img.convert('RGBA')
+                    elif img.mode != 'RGB':
+                        img = img.convert('RGB')
+                    img.thumbnail((800, 800), Image.Resampling.LANCZOS)
+                    output = BytesIO()
+                    img.save(output, format='WEBP', quality=78, method=4)
+                    size = output.tell()
+                    output.seek(0)
+                    base_name = os.path.splitext(re.sub(r'[^a-zA-Z0-9_\.-]', '_', file_obj.name))[0] or 'item'
+                    upload_file = InMemoryUploadedFile(
+                        file=output,
+                        field_name='image',
+                        name=f'{base_name}.webp',
+                        content_type='image/webp',
+                        size=size,
+                        charset=None,
+                    )
+        except Exception:
+            if hasattr(file_obj, 'seek'):
+                try:
+                    file_obj.seek(0)
+                except Exception:
+                    pass
+            upload_file = file_obj
+
+        clean_name = re.sub(r'[^a-zA-Z0-9_\.-]', '_', upload_file.name)
         filename = f"menu_items/{uuid.uuid4().hex[:10]}_{clean_name}"
-        saved_path = default_storage.save(filename, file_obj)
-        url = default_storage.url(saved_path)
+        saved_path = default_storage.save(filename, upload_file)
+        raw_url = default_storage.url(saved_path)
+        url = build_imgproxy_url(raw_url, request=request, width=500, height=500, quality=75) or raw_url
 
         return Response({
             'url': url,
             'path': saved_path,
-            'filename': file_obj.name,
+            'filename': upload_file.name,
             'message': 'تم رفع صورة الصنف بنجاح'
         }, status=status.HTTP_201_CREATED)
 

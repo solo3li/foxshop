@@ -20,15 +20,53 @@ function resolveApiBaseUrl(): string {
       return `https://${apiHost}`;
     }
   }
-  return (
-    import.meta.env.VITE_API_BASE_URL ||
-    (typeof window !== 'undefined'
-      ? `${window.location.protocol}//${window.location.hostname}:8180`
-      : 'http://localhost:8180')
-  );
+  const envUrl = import.meta.env.VITE_API_BASE_URL;
+  if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
+    const cleaned = envUrl.trim().replace(/\/+$/, '');
+    const isPageHttps = typeof window !== 'undefined' && window.location?.protocol === 'https:';
+    if (!(isPageHttps && cleaned.startsWith('http://'))) {
+      return cleaned;
+    }
+  }
+  if (typeof window !== 'undefined' && window.location) {
+    const { protocol, hostname } = window.location;
+    return `${protocol}//${hostname}:8180`;
+  }
+  return 'http://localhost:8180';
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
+
+const ALLOWED_SUPERVISOR_ROLES = new Set(['SUPERVISOR', 'OPS_MANAGER', 'ADMIN']);
+
+export function isAllowedSupervisorUser(user?: User | null): boolean {
+  if (!user) return false;
+  return ALLOWED_SUPERVISOR_ROLES.has(user.role) || Boolean(user.is_superuser || user.is_staff);
+}
+
+export function normalizeMediaUrl(url?: string | null): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('blob:') || trimmed.startsWith('data:')) {
+    return trimmed;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    if (API_BASE_URL.startsWith('https://') && trimmed.startsWith('http://')) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.port === '8180' || parsed.hostname.startsWith('api-foxshop.')) {
+          return `${API_BASE_URL}${parsed.pathname}${parsed.search}${parsed.hash}`;
+        }
+      } catch {
+        // ignore URL parse failure
+      }
+    }
+    return trimmed;
+  }
+  const base = API_BASE_URL.replace(/\/+$/, '');
+  return `${base}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+}
 
 class SupervisorApiClient {
   private token: string | null = typeof window !== 'undefined' ? localStorage.getItem('supervisor_token') : null;
@@ -68,7 +106,7 @@ class SupervisorApiClient {
       const stored = typeof window !== 'undefined' ? localStorage.getItem('supervisor_user') : null;
       if (!stored) return null;
       const parsed = JSON.parse(stored) as User;
-      if (parsed?.role !== 'SUPERVISOR') {
+      if (!isAllowedSupervisorUser(parsed)) {
         this.logout();
         return null;
       }
@@ -134,6 +172,8 @@ class SupervisorApiClient {
     retries: number = 2,
     isRetry: boolean = false
   ): Promise<{ data: T | null; error: string | null; status: number }> {
+    const method = (options.method || 'GET').toUpperCase();
+    const effectiveRetries = method === 'GET' || method === 'HEAD' ? retries : 0;
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -202,10 +242,10 @@ class SupervisorApiClient {
         }
       }
 
-      // If server is temporarily restarting (502/503/504), retry once or twice
-      if ((res.status === 502 || res.status === 503 || res.status === 504) && retries > 0) {
+      // If server is temporarily restarting (502/503/504), retry idempotent GET/HEAD only
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && effectiveRetries > 0) {
         await new Promise((r) => setTimeout(r, 600));
-        return this.request<T>(endpoint, options, retries - 1, isRetry);
+        return this.request<T>(endpoint, options, effectiveRetries - 1, isRetry);
       }
 
       const json = await res.json().catch(() => null);
@@ -226,25 +266,19 @@ class SupervisorApiClient {
 
       return { data: json as T, error: null, status: res.status };
     } catch (err: any) {
-      if (retries > 0) {
+      if (err?.name === 'AbortError') {
+        return { data: null, error: null, status: 0 };
+      }
+      if (effectiveRetries > 0) {
         await new Promise((r) => setTimeout(r, 600));
-        return this.request<T>(endpoint, options, retries - 1, isRetry);
+        return this.request<T>(endpoint, options, effectiveRetries - 1, isRetry);
       }
       return {
         data: null,
-        error: err.message || 'تعذر الاتصال بالخادم، يرجى التأكد من تشغيل الباك إند',
+        error: err.message || 'تعذر الاتصال بالخادم، يرجى التأكد من تشغيل الخادم',
         status: 0,
       };
     }
-  }
-
-  // App & Maps Config
-  async getConfig() {
-    return this.request<{
-      google_maps_client_key?: string;
-      default_search_radius_km?: number;
-      platform_commission_percent?: string;
-    }>('/api/v1/auth/config/');
   }
 
   // Auth
@@ -253,7 +287,7 @@ class SupervisorApiClient {
       method: 'POST',
       body: JSON.stringify({ ...credentials, portal: 'supervisor' }),
     });
-    if (res.data?.access && res.data?.user?.role === 'SUPERVISOR') {
+    if (res.data?.access && isAllowedSupervisorUser(res.data.user)) {
       this.setToken(res.data.access, res.data.refresh);
       localStorage.setItem('supervisor_user', JSON.stringify(res.data.user));
     }
@@ -286,11 +320,6 @@ class SupervisorApiClient {
     if (storeTypeFilter && storeTypeFilter !== 'ALL') params.set('store_type', storeTypeFilter);
     const qs = params.toString() ? `?${params.toString()}` : '';
     return this.request<{ count: number; orders: LiveOrderItem[] }>(`/api/v1/supervisor/dispatch/orders/${qs}`);
-  }
-
-  // Live Orders Dispatch alias
-  async fetchLiveOrders(statusFilter?: string, unassignedOnly: boolean = false, storeTypeFilter?: string) {
-    return this.getLiveOrders(statusFilter, unassignedOnly, storeTypeFilter);
   }
 
   // Manual Dispatch Action
@@ -371,7 +400,7 @@ class SupervisorApiClient {
     });
   }
 
-  //  Ops Manager Methods (Talabat Suite)
+  // Ops Manager Methods (Hatly Operations Suite)
 
   // Team of Supervisors
   async getSupervisors(roleFilter: string = 'all', search: string = '') {
@@ -428,15 +457,28 @@ class SupervisorApiClient {
   }
 
   // Audit Logs
-  async getAuditLogs(params?: { action_type?: string; actor_id?: string; search?: string; limit?: number }) {
+  async getAuditLogs(params?: {
+    action_type?: string;
+    actor_id?: string;
+    search?: string;
+    limit?: number;
+    page?: number;
+    page_size?: number;
+  }) {
     const qp = new URLSearchParams();
     if (params?.action_type && params.action_type !== 'ALL') qp.set('action_type', params.action_type);
     if (params?.actor_id) qp.set('actor_id', params.actor_id);
     if (params?.search) qp.set('search', params.search);
     if (params?.limit) qp.set('limit', String(params.limit));
+    if (params?.page) qp.set('page', String(params.page));
+    if (params?.page_size) qp.set('page_size', String(params.page_size));
     const qs = qp.toString() ? `?${qp.toString()}` : '';
     return this.request<{
       count: number;
+      total_count?: number;
+      page?: number;
+      page_size?: number;
+      has_next?: boolean;
       action_types: Array<{ value: string; label: string }>;
       logs: AuditLogEntry[];
     }>(`/api/v1/supervisor/ops/audit-log/${qs}`);

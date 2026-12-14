@@ -10,7 +10,9 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 2,
-      staleTime: 15_000,
+      staleTime: 30_000,
+      gcTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
       refetchOnReconnect: true,
     },
   },
@@ -21,7 +23,7 @@ createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <App />
-        <Toaster richColors position="top-center" dir="rtl" />
+        <Toaster position="top-center" dir="rtl" richColors />
       </QueryClientProvider>
     </ErrorBoundary>
   </StrictMode>

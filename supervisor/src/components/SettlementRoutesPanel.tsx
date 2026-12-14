@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Store, Navigation, RefreshCw, CheckCircle2, Clock, Bike } from 'lucide-react';
+import { Store, Navigation, RefreshCw, CheckCircle2, Clock, Bike, Check } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '../api/client';
+import { formatEGP, formatDateEG } from '../utils/format';
 
 interface SettlementRoutesPanelProps {
   onTrackDriverOnRadar: (driverId: string) => void;
@@ -22,6 +24,8 @@ export const SettlementRoutesPanel: React.FC<SettlementRoutesPanelProps> = ({
     if (res.data) {
       setActiveRoutes(res.data.active_routes || []);
       setRecentSettlements(res.data.recent_settlements || []);
+    } else if (res.error) {
+      toast.error(res.error || 'تعذر تحميل مسارات تصفية العهد');
     }
   }, []);
 
@@ -54,7 +58,7 @@ export const SettlementRoutesPanel: React.FC<SettlementRoutesPanelProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {activeRoutes.map((route) => (
-            <div key={route.driver_id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+            <div key={route.driver_id} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${route.is_settling_custody ? 'bg-orange-100 text-orange-600' : 'bg-slate-100 text-slate-600'}`}>
@@ -68,7 +72,7 @@ export const SettlementRoutesPanel: React.FC<SettlementRoutesPanelProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      العهدة: <strong className="text-slate-900">{route.cash_in_hand} ج.م</strong> • {route.stops_count} متاجر • {route.total_distance_km} كم (~{route.duration_mins} د)
+                      العهدة: <strong className="text-slate-900">{formatEGP(route.cash_in_hand)}</strong> • {route.stops_count} متاجر • {route.total_distance_km} كم (~{route.duration_mins} د)
                     </p>
                   </div>
                 </div>
@@ -85,14 +89,14 @@ export const SettlementRoutesPanel: React.FC<SettlementRoutesPanelProps> = ({
                 {(route.settled_stops || []).map((st: any) => (
                   <div key={`done-${st.restaurant_id}`} className="flex items-center justify-between bg-emerald-50/80 rounded-xl px-3 py-2 text-xs border border-emerald-200">
                     <div className="flex items-center gap-2">
-                      <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center">
-                        ✓
+                      <span className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center">
+                        <Check className="w-3 h-3" />
                       </span>
                       <Store className="w-3.5 h-3.5 text-emerald-600" />
                       <span className="font-bold text-emerald-900">{st.restaurant_name}</span>
                     </div>
                     <div className="text-emerald-700 font-bold">
-                      {st.total_goods_amount} ج.م (تمت التسوية)
+                      {formatEGP(st.total_goods_amount)} (تمت التسوية)
                     </div>
                   </div>
                 ))}
@@ -106,7 +110,7 @@ export const SettlementRoutesPanel: React.FC<SettlementRoutesPanelProps> = ({
                       <span className="font-bold text-slate-800">{st.restaurant_name}</span>
                     </div>
                     <div className="text-slate-600 font-bold">
-                      {st.total_goods_amount} ج.م ({st.orders_count} طلب)
+                      {formatEGP(st.total_goods_amount)} ({st.orders_count} طلب)
                     </div>
                   </div>
                 ))}
@@ -134,25 +138,33 @@ export const SettlementRoutesPanel: React.FC<SettlementRoutesPanelProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {recentSettlements.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-4 font-bold text-slate-900">{s.driver_name}</td>
-                  <td className="py-2.5 px-4 text-slate-700">{s.restaurant_name}</td>
-                  <td className="py-2.5 px-4">{s.orders_count}</td>
-                  <td className="py-2.5 px-4 font-bold">{s.total_goods_amount} ج.م</td>
-                  <td className="py-2.5 px-4">
-                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      s.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                    }`}>
-                      {s.status === 'COMPLETED' ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                      {s.status_display}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-4 text-slate-400">
-                    {new Date(s.settled_at || s.created_at).toLocaleString('ar-EG')}
+              {recentSettlements.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 px-4 text-center text-slate-400">
+                    لا توجد تسويات مسجلة مؤخراً
                   </td>
                 </tr>
-              ))}
+              ) : (
+                recentSettlements.map((s) => (
+                  <tr key={s.id} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-4 font-bold text-slate-900">{s.driver_name}</td>
+                    <td className="py-2.5 px-4 text-slate-700">{s.restaurant_name}</td>
+                    <td className="py-2.5 px-4">{s.orders_count}</td>
+                    <td className="py-2.5 px-4 font-bold">{formatEGP(s.total_goods_amount)}</td>
+                    <td className="py-2.5 px-4">
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        s.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                      }`}>
+                        {s.status === 'COMPLETED' ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                        {s.status_display}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 text-slate-400">
+                      {formatDateEG(s.settled_at || s.created_at)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

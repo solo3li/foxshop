@@ -27,13 +27,45 @@
 /* Pulse animation for new orders */
 @keyframes ring-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.4);
+    box-shadow: 0 0 0 0 rgba(215, 15, 100, 0.4);
   }
   50% {
-    box-shadow: 0 0 0 10px rgba(225, 29, 72, 0);
+    box-shadow: 0 0 0 10px rgba(215, 15, 100, 0);
   }
 }
 
 .animate-ring-pulse {
   animation: ring-pulse 2s infinite cubic-bezier(0.4, 0, 0.6, 1);
+}
+
+/* Clean Receipt / Invoice Print Styles */
+@media print {
+  aside,
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  body,
+  html,
+  #root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-main {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  main {
+    overflow: visible !important;
+  }
+
+  * {
+    box-shadow: none !important;
+  }
 }

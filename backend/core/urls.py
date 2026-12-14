@@ -7,6 +7,7 @@ from apps.restaurants.views import (
     CustomerSectorListView,
     CustomerZoneDetectView,
 )
+from apps.orders.views import MerchantAnalyticsView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -38,6 +39,7 @@ urlpatterns = [
     ])),
 
     path('api/v1/merchant/', include([
+        path('analytics/', MerchantAnalyticsView.as_view(), name='merchant-analytics-root'),
         path('restaurants/', include('apps.restaurants.urls_merchant')),
         path('menus/', include('apps.menus.urls_merchant')),
         path('orders/', include('apps.orders.urls_merchant')),

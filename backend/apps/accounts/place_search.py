@@ -15,11 +15,25 @@ PLACES_PFX_PREFIX = 'places:pfx:v1:'
 PLACES_SEEDED_KEY = 'places:seeded:v1'
 
 
+_search_redis_client = None
+
+
 def get_search_redis():
-    """Returns a decoded Redis client for the place prefix index."""
+    """Returns a module-level pooled decoded Redis client for the place prefix index."""
+    global _search_redis_client
+    if _search_redis_client is not None:
+        return _search_redis_client
     try:
         import redis
-        return redis.from_url(settings.REDIS_URL, decode_responses=True)
+        pool = redis.ConnectionPool.from_url(
+            settings.REDIS_URL,
+            decode_responses=True,
+            max_connections=20,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+        )
+        _search_redis_client = redis.Redis(connection_pool=pool)
+        return _search_redis_client
     except Exception as e:
         logger.warning(f"Redis place search unavailable: {e}")
         return None

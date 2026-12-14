@@ -1,43 +1,95 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { 
-  Search, 
-  Package, 
-  Plus, 
-  Pencil, 
-  Trash2, 
-  AlertCircle, 
-  CheckCircle2, 
-  XCircle, 
-  X, 
-  RefreshCw, 
-  Tag, 
-  Layers,
-  Sparkles,
+import {
+  Search,
+  Package,
+  Plus,
+  Pencil,
+  Trash2,
+  AlertCircle,
+  CheckCircle2,
+  XCircle,
+  X,
+  RefreshCw,
+  Tag,
   UploadCloud,
-  Image as ImageIcon,
-  Link as LinkIcon
+  Star,
+  Scale,
+  Boxes,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, normalizeMediaUrl } from '../api/client';
 import { useMenuStore } from '../store/menuStore';
+import { formatEGP } from '../utils/format';
 import type { MenuItem, MenuCategory } from '../types';
 
+const PRICING_UNITS: Array<{ value: string; label: string }> = [
+  { value: 'PIECE', label: 'بالقطعة / الوجبة' },
+  { value: 'KG', label: 'بالكيلوجرام (كجم)' },
+  { value: 'GRAM', label: 'بالجرام' },
+  { value: 'LITER', label: 'باللتر' },
+];
+
+const getUnitShortLabel = (unit?: string): string => {
+  switch (unit) {
+    case 'KG':
+      return 'كجم';
+    case 'GRAM':
+      return 'جرام';
+    case 'LITER':
+      return 'لتر';
+    default:
+      return 'قطعة';
+  }
+};
+
+const MenuItemThumb: React.FC<{ src: string | null; alt: string; isPopular?: boolean }> = ({
+  src,
+  alt,
+  isPopular,
+}) => {
+  const [failed, setFailed] = useState(false);
+  const url = normalizeMediaUrl(src);
+
+  return (
+    <div className="w-16 h-16 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center relative">
+      {url && !failed ? (
+        <img
+          src={url}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <Package size={24} className="text-slate-300" />
+      )}
+      {isPopular && (
+        <span
+          className="absolute top-1 right-1 bg-amber-500 text-white p-0.5 rounded shadow-sm flex items-center justify-center"
+          title="صنف مميز"
+        >
+          <Star size={10} className="fill-white" />
+        </span>
+      )}
+    </div>
+  );
+};
+
 export const MenuManager: React.FC = () => {
-  const {
-    categories,
-    items,
-    selectedCategoryId,
-    isLoading,
-    setSelectedCategoryId,
-    fetchCategories,
-    fetchMenuItems,
-    createCategory,
-    updateCategory,
-    deleteCategory,
-    createMenuItem,
-    updateMenuItem,
-    deleteMenuItem,
-    toggleAvailability
-  } = useMenuStore();
+  const categories = useMenuStore((s) => s.categories);
+  const items = useMenuStore((s) => s.items);
+  const selectedCategoryId = useMenuStore((s) => s.selectedCategoryId);
+  const isLoading = useMenuStore((s) => s.isLoading);
+  const setSelectedCategoryId = useMenuStore((s) => s.setSelectedCategoryId);
+  const fetchCategories = useMenuStore((s) => s.fetchCategories);
+  const fetchMenuItems = useMenuStore((s) => s.fetchMenuItems);
+  const createCategory = useMenuStore((s) => s.createCategory);
+  const updateCategory = useMenuStore((s) => s.updateCategory);
+  const deleteCategory = useMenuStore((s) => s.deleteCategory);
+  const createMenuItem = useMenuStore((s) => s.createMenuItem);
+  const updateMenuItem = useMenuStore((s) => s.updateMenuItem);
+  const deleteMenuItem = useMenuStore((s) => s.deleteMenuItem);
+  const toggleAvailability = useMenuStore((s) => s.toggleAvailability);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -57,11 +109,15 @@ export const MenuManager: React.FC = () => {
     description: '',
     base_price: '',
     category: '',
+    pricing_unit: 'PIECE',
+    is_stock_tracked: false,
+    stock_quantity: '0',
     image: '',
     is_available: true,
-    is_popular: false
+    is_popular: false,
   });
   const [itemSubmitting, setItemSubmitting] = useState(false);
+  const [previewImgError, setPreviewImgError] = useState(false);
 
   // Image Upload State
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -78,7 +134,7 @@ export const MenuManager: React.FC = () => {
   useEffect(() => {
     fetchCategories();
     fetchMenuItems();
-  }, []);
+  }, [fetchCategories, fetchMenuItems]);
 
   // --- Category Handlers ---
   const handleOpenAddCategory = () => {
@@ -103,7 +159,7 @@ export const MenuManager: React.FC = () => {
     setCategorySubmitting(true);
     let success = false;
     if (editingCategory) {
-      success = await updateCategory(editingCategory.id, categoryName.trim());
+      success = await updateCategory(editingCategory.id, categoryName.trim(), categoryOrder);
     } else {
       success = await createCategory(categoryName.trim(), categoryOrder);
     }
@@ -129,12 +185,16 @@ export const MenuManager: React.FC = () => {
       name: '',
       description: '',
       base_price: '',
-      category: selectedCategoryId || (categories[0]?.id || ''),
+      category: selectedCategoryId || categories[0]?.id || '',
+      pricing_unit: 'PIECE',
+      is_stock_tracked: false,
+      stock_quantity: '0',
       image: '',
       is_available: true,
-      is_popular: false
+      is_popular: false,
     });
     setImageUploadError(null);
+    setPreviewImgError(false);
     setIsUploadingImage(false);
     setUploadMode('file');
     setIsItemModalOpen(true);
@@ -147,13 +207,19 @@ export const MenuManager: React.FC = () => {
       description: item.description || '',
       base_price: String(item.base_price),
       category: (item.category || item.category_id || '') as string,
+      pricing_unit: item.pricing_unit || 'PIECE',
+      is_stock_tracked: Boolean(item.is_stock_tracked),
+      stock_quantity: String(item.stock_quantity ?? 0),
       image: item.image || '',
       is_available: item.is_available,
-      is_popular: item.is_popular
+      is_popular: item.is_popular,
     });
     setImageUploadError(null);
+    setPreviewImgError(false);
     setIsUploadingImage(false);
-    setUploadMode(item.image && item.image.startsWith('http') && !item.image.includes('/media/') ? 'url' : 'file');
+    setUploadMode(
+      item.image && item.image.startsWith('http') && !item.image.includes('/media/') ? 'url' : 'file'
+    );
     setIsItemModalOpen(true);
   };
 
@@ -172,13 +238,14 @@ export const MenuManager: React.FC = () => {
     }
 
     setImageUploadError(null);
+    setPreviewImgError(false);
     setIsUploadingImage(true);
 
     const res = await api.uploadMenuItemImage(file);
     setIsUploadingImage(false);
 
     if (res.data?.url) {
-      setItemForm(prev => ({ ...prev, image: res.data!.url }));
+      setItemForm((prev) => ({ ...prev, image: res.data!.url }));
     } else {
       setImageUploadError(res.error || 'تعذر رفع الصورة، يرجى المحاولة مرة أخرى.');
     }
@@ -203,8 +270,9 @@ export const MenuManager: React.FC = () => {
   };
 
   const handleRemoveImage = () => {
-    setItemForm(prev => ({ ...prev, image: '' }));
+    setItemForm((prev) => ({ ...prev, image: '' }));
     setImageUploadError(null);
+    setPreviewImgError(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -215,14 +283,18 @@ export const MenuManager: React.FC = () => {
     if (!itemForm.name.trim() || !itemForm.base_price || !itemForm.category) return;
 
     setItemSubmitting(true);
+    const parsedStock = parseInt(itemForm.stock_quantity, 10);
     const payload: Partial<MenuItem> = {
       name: itemForm.name.trim(),
       description: itemForm.description.trim(),
       base_price: itemForm.base_price,
       category: itemForm.category,
+      pricing_unit: itemForm.pricing_unit,
+      is_stock_tracked: itemForm.is_stock_tracked,
+      stock_quantity: itemForm.is_stock_tracked && Number.isFinite(parsedStock) ? Math.max(0, parsedStock) : 0,
       image: itemForm.image.trim() || null,
       is_available: itemForm.is_available,
-      is_popular: itemForm.is_popular
+      is_popular: itemForm.is_popular,
     };
 
     let success = false;
@@ -252,17 +324,18 @@ export const MenuManager: React.FC = () => {
     setTogglingId(null);
   };
 
-  // Filtered Items
-  const filteredItems = items.filter(item => {
-    const matchesSearch = 
-      item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.description?.toLowerCase().includes(searchQuery.toLowerCase());
+  const filteredItems = items.filter((item) => {
+    const q = searchQuery.toLowerCase();
+    const matchesSearch =
+      item.name.toLowerCase().includes(q) || (item.description || '').toLowerCase().includes(q);
 
     const itemCatId = (item.category || item.category_id) as string;
     const matchesCategory = selectedCategoryId ? itemCatId === selectedCategoryId : true;
 
     return matchesSearch && matchesCategory;
   });
+
+  const previewUrl = normalizeMediaUrl(itemForm.image);
 
   return (
     <div className="flex-1 p-4 md:p-6 overflow-y-auto space-y-6">
@@ -274,49 +347,57 @@ export const MenuManager: React.FC = () => {
             <span>كتالوج المنتجات والمخزون</span>
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            إدارة التصنيفات والمنتجات، والتحكم الفوري في توفر الأصناف (Item 86).
+            إدارة التصنيفات والمنتجات، والتحكم الفوري في توفر الأصناف والكميات.
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
           <button
+            type="button"
             onClick={handleOpenAddCategory}
-            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs"
+            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
           >
             <Plus size={16} className="text-primary" />
-            <span>+ تصنيف جديد</span>
+            <span>تصنيف جديد</span>
           </button>
 
           <button
+            type="button"
             onClick={handleOpenAddItem}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-primary to-secondary hover:opacity-95 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-md shadow-primary/20"
+            className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-md shadow-primary/20"
           >
             <Plus size={16} />
-            <span>+ إضافة منتج / صنف جديد</span>
+            <span>إضافة منتج جديد</span>
           </button>
         </div>
       </div>
 
       {/* Category Pills & Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">
-        {/* Category Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0 scrollbar-thin">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
           <button
+            type="button"
             onClick={() => setSelectedCategoryId(null)}
             className={`
               px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1.5
-              ${selectedCategoryId === null 
-                ? 'bg-primary text-white shadow-sm' 
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}
+              ${
+                selectedCategoryId === null
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }
             `}
           >
             <span>جميع الأصناف</span>
-            <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${selectedCategoryId === null ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'}`}>
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                selectedCategoryId === null ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+              }`}
+            >
               {items.length}
             </span>
           </button>
 
-          {categories.map(cat => {
+          {categories.map((cat) => {
             const isSelected = selectedCategoryId === cat.id;
             return (
               <div
@@ -324,31 +405,46 @@ export const MenuManager: React.FC = () => {
                 onClick={() => setSelectedCategoryId(cat.id)}
                 className={`
                   group px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2 cursor-pointer border
-                  ${isSelected 
-                    ? 'bg-primary text-white border-primary shadow-sm' 
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}
+                  ${
+                    isSelected
+                      ? 'bg-primary text-white border-primary shadow-sm'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }
                 `}
               >
                 <span>{cat.name}</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${isSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'}`}>
-                  {cat.items_count ?? items.filter(it => (it.category || it.category_id) === cat.id).length}
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  {cat.items_count ?? items.filter((it) => (it.category || it.category_id) === cat.id).length}
                 </span>
 
-                {/* Edit & Delete Quick Icons */}
-                <div className="flex items-center gap-1 opacity-70 group-hover:opacity-100">
+                <div className="flex items-center gap-1">
                   <button
+                    type="button"
                     onClick={(e) => handleOpenEditCategory(e, cat)}
-                    className="p-1 hover:bg-black/10 rounded transition-colors"
-                    title="تعديل اسم التصنيف"
+                    className={`p-1 rounded transition-colors ${
+                      isSelected
+                        ? 'text-white/80 hover:text-white hover:bg-white/20'
+                        : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200'
+                    }`}
+                    title="تعديل التصنيف"
                   >
                     <Pencil size={12} />
                   </button>
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       setCategoryToDelete(cat);
                     }}
-                    className="p-1 hover:bg-rose-500/20 rounded text-rose-300 hover:text-rose-100 transition-colors"
+                    className={`p-1 rounded transition-colors ${
+                      isSelected
+                        ? 'text-white/85 hover:text-white hover:bg-white/20'
+                        : 'text-rose-500 hover:text-rose-700 hover:bg-rose-50'
+                    }`}
                     title="حذف التصنيف"
                   >
                     <Trash2 size={12} />
@@ -380,40 +476,28 @@ export const MenuManager: React.FC = () => {
         </div>
       ) : filteredItems.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {filteredItems.map(item => {
-            const itemCat = categories.find(c => c.id === (item.category || item.category_id));
+          {filteredItems.map((item) => {
+            const itemCat = categories.find((c) => c.id === (item.category || item.category_id));
+            const isWeighted = Boolean(item.pricing_unit && item.pricing_unit !== 'PIECE');
 
             return (
               <div
                 key={item.id}
                 className={`
-                  bg-white rounded-2xl border p-4 shadow-xs transition-all flex flex-col justify-between gap-3 hover:shadow-md
+                  bg-white rounded-2xl border p-4 shadow-sm transition-all flex flex-col justify-between gap-3 hover:shadow-md
                   ${item.is_available ? 'border-slate-200' : 'border-rose-200 bg-rose-50/15'}
                 `}
               >
                 <div>
                   <div className="flex items-start gap-3">
-                    {/* Item Image */}
-                    <div className="w-16 h-16 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center relative">
-                      {item.image ? (
-                        <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
-                      ) : (
-                        <Package size={24} className="text-slate-300" />
-                      )}
-                      {item.is_popular && (
-                        <span className="absolute top-1 right-1 bg-amber-500 text-white text-[9px] font-black px-1 rounded shadow-xs">
-                          ★
-                        </span>
-                      )}
-                    </div>
+                    <MenuItemThumb src={item.image} alt={item.name} isPopular={item.is_popular} />
 
-                    {/* Info */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-1">
                         <h4 className="font-extrabold text-sm text-slate-800 truncate">{item.name}</h4>
-                        {/* Edit / Delete Buttons */}
                         <div className="flex items-center gap-1 shrink-0">
                           <button
+                            type="button"
                             onClick={() => handleOpenEditItem(item)}
                             className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
                             title="تعديل المنتج"
@@ -421,6 +505,7 @@ export const MenuManager: React.FC = () => {
                             <Pencil size={14} />
                           </button>
                           <button
+                            type="button"
                             onClick={() => setItemToDelete(item)}
                             className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                             title="حذف المنتج"
@@ -437,24 +522,49 @@ export const MenuManager: React.FC = () => {
                       )}
 
                       <p className="text-xs text-slate-500 line-clamp-2 mt-1">{item.description}</p>
-                      
-                      <div className="flex items-center justify-between mt-2">
+
+                      <div className="flex items-center justify-between flex-wrap gap-1.5 mt-2">
                         <span className="text-xs font-black text-primary">
-                          {item.base_price} ج.م
+                          {formatEGP(item.base_price)}
+                          {isWeighted && (
+                            <span className="text-[10px] font-bold text-slate-500">
+                              {' '}
+                              / {getUnitShortLabel(item.pricing_unit)}
+                            </span>
+                          )}
                         </span>
-                        {item.is_popular && (
-                          <span className="text-[10px] text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-bold">
-                            مميز
-                          </span>
-                        )}
+
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {isWeighted && (
+                            <span className="text-[10px] text-purple-700 bg-purple-50 border border-purple-200 px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5">
+                              <Scale size={10} />
+                              <span>{getUnitShortLabel(item.pricing_unit)}</span>
+                            </span>
+                          )}
+                          {item.is_stock_tracked && (
+                            <span className="text-[10px] text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5">
+                              <Boxes size={10} />
+                              <span>مخزون: {item.stock_quantity ?? 0}</span>
+                            </span>
+                          )}
+                          {item.is_popular && (
+                            <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-bold">
+                              مميز
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Availability Toggle Switch (Item 86) */}
+                {/* Accessible Availability Toggle Switch */}
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
-                  <span className={`text-xs font-bold flex items-center gap-1 ${item.is_available ? 'text-emerald-600' : 'text-rose-600'}`}>
+                  <span
+                    className={`text-xs font-bold flex items-center gap-1 ${
+                      item.is_available ? 'text-emerald-600' : 'text-rose-600'
+                    }`}
+                  >
                     {item.is_available ? (
                       <>
                         <CheckCircle2 size={14} />
@@ -463,12 +573,16 @@ export const MenuManager: React.FC = () => {
                     ) : (
                       <>
                         <XCircle size={14} />
-                        <span>غير متوفر (نافد)</span>
+                        <span>غير متوفر</span>
                       </>
                     )}
                   </span>
 
                   <button
+                    type="button"
+                    role="switch"
+                    aria-checked={item.is_available}
+                    aria-label={item.is_available ? `إيقاف توفر ${item.name}` : `تفعيل توفر ${item.name}`}
                     onClick={() => handleToggle(item.id)}
                     disabled={togglingId === item.id}
                     className={`
@@ -476,9 +590,8 @@ export const MenuManager: React.FC = () => {
                       ${item.is_available ? 'bg-emerald-500 justify-start' : 'bg-slate-300 justify-end'}
                       ${togglingId === item.id ? 'opacity-50 cursor-wait' : ''}
                     `}
-                    title={item.is_available ? 'إيقاف توفر المنتج' : 'إتاحة توفر المنتج'}
                   >
-                    <div className="bg-white w-4 h-4 rounded-full shadow-md transform transition-transform" />
+                    <span className="bg-white w-4 h-4 rounded-full shadow-md block transition-transform" />
                   </button>
                 </div>
               </div>
@@ -488,16 +601,18 @@ export const MenuManager: React.FC = () => {
       ) : (
         <div className="py-20 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
           <AlertCircle size={36} className="mx-auto mb-2 text-slate-300" />
-          <p className="font-bold text-sm text-slate-600">لم يتم العثور على أي منتجات تطابق البحث أو التصنيف</p>
-          <p className="text-xs text-slate-400 mt-1">يمكنك إضافة منتج جديد بالضغط على زر (+ إضافة منتج / صنف جديد)</p>
+          <p className="font-bold text-sm text-slate-600">
+            لم يتم العثور على أي منتجات تطابق البحث أو التصنيف
+          </p>
+          <p className="text-xs text-slate-400 mt-1">
+            يمكنك إضافة منتج جديد بالضغط على زر إضافة منتج جديد
+          </p>
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* Category Modal (Add / Edit)                              */}
-      {/* ======================================================== */}
+      {/* Category Modal (Add / Edit) */}
       {isCategoryModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
             <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
               <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
@@ -505,6 +620,7 @@ export const MenuManager: React.FC = () => {
                 <span>{editingCategory ? 'تعديل التصنيف' : 'إضافة تصنيف جديد'}</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setIsCategoryModalOpen(false)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
               >
@@ -520,7 +636,7 @@ export const MenuManager: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="مثال: بيتزا، برجر، مشروبات..."
+                  placeholder="مثال: مشويات، مخبوزات، مشروبات..."
                   value={categoryName}
                   onChange={(e) => setCategoryName(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
@@ -533,6 +649,7 @@ export const MenuManager: React.FC = () => {
                 </label>
                 <input
                   type="number"
+                  min={0}
                   value={categoryOrder}
                   onChange={(e) => setCategoryOrder(Number(e.target.value))}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
@@ -553,7 +670,7 @@ export const MenuManager: React.FC = () => {
                 <button
                   type="submit"
                   disabled={categorySubmitting}
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-pink-700 text-white text-xs font-bold transition-all disabled:opacity-50 flex items-center gap-1.5"
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition-all disabled:opacity-50 flex items-center gap-1.5"
                 >
                   {categorySubmitting && <RefreshCw size={14} className="animate-spin" />}
                   <span>{editingCategory ? 'حفظ التعديلات' : 'إضافة التصنيف'}</span>
@@ -564,11 +681,9 @@ export const MenuManager: React.FC = () => {
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* Item Modal (Add / Edit)                                  */}
-      {/* ======================================================== */}
+      {/* Item Modal (Add / Edit) */}
       {isItemModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden max-h-[90vh] flex flex-col">
             <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0">
               <h3 className="font-extrabold text-slate-800 text-sm flex items-center gap-2">
@@ -576,6 +691,7 @@ export const MenuManager: React.FC = () => {
                 <span>{editingItem ? 'تعديل المنتج' : 'إضافة منتج جديد للكتالوج'}</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setIsItemModalOpen(false)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
               >
@@ -584,22 +700,20 @@ export const MenuManager: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveItem} className="p-6 space-y-4 overflow-y-auto flex-1">
-              {/* Item Name */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  اسم المنتج / الصنف <span className="text-rose-500">*</span>
+                  اسم المنتج أو الصنف <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="مثال: اسم المنتج أو الصنف"
+                  placeholder="أدخل اسم المنتج أو الصنف"
                   value={itemForm.name}
                   onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
                 />
               </div>
 
-              {/* Category & Price Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -612,7 +726,7 @@ export const MenuManager: React.FC = () => {
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
                   >
                     <option value="">اختر التصنيف...</option>
-                    {categories.map(cat => (
+                    {categories.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.name}
                       </option>
@@ -626,7 +740,7 @@ export const MenuManager: React.FC = () => {
                   </label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="0.01"
                     min="0"
                     required
                     placeholder="0.00"
@@ -637,33 +751,66 @@ export const MenuManager: React.FC = () => {
                 </div>
               </div>
 
-              {/* Description */}
+              {/* Multi-vertical: Pricing Unit & Stock Tracking */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    وحدة التسعير
+                  </label>
+                  <select
+                    value={itemForm.pricing_unit}
+                    onChange={(e) => setItemForm({ ...itemForm, pricing_unit: e.target.value })}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                  >
+                    {PRICING_UNITS.map((u) => (
+                      <option key={u.value} value={u.value}>
+                        {u.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    الكمية بالمخزون
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      disabled={!itemForm.is_stock_tracked}
+                      value={itemForm.stock_quantity}
+                      onChange={(e) => setItemForm({ ...itemForm, stock_quantity: e.target.value })}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   الوصف والمكونات
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="مثال: تفاصيل المنتج، المواصفات أو المكونات"
+                  placeholder="تفاصيل المنتج، المواصفات أو المكونات"
                   value={itemForm.description}
                   onChange={(e) => setItemForm({ ...itemForm, description: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 resize-none"
                 />
               </div>
 
-              {/* Image Upload Component */}
+              {/* Image Upload */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
-                    صورة المنتج / الصنف
-                  </label>
+                  <label className="block text-xs font-bold text-slate-700">صورة المنتج</label>
                   <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold">
                     <button
                       type="button"
                       onClick={() => setUploadMode('file')}
                       className={`px-2 py-0.5 rounded-md transition-all ${
                         uploadMode === 'file'
-                          ? 'bg-white text-primary shadow-xs'
+                          ? 'bg-white text-primary shadow-sm'
                           : 'text-slate-500 hover:text-slate-700'
                       }`}
                     >
@@ -674,7 +821,7 @@ export const MenuManager: React.FC = () => {
                       onClick={() => setUploadMode('url')}
                       className={`px-2 py-0.5 rounded-md transition-all ${
                         uploadMode === 'url'
-                          ? 'bg-white text-primary shadow-xs'
+                          ? 'bg-white text-primary shadow-sm'
                           : 'text-slate-500 hover:text-slate-700'
                       }`}
                     >
@@ -686,26 +833,27 @@ export const MenuManager: React.FC = () => {
                 {uploadMode === 'file' ? (
                   <div>
                     {itemForm.image ? (
-                      /* Image Preview Card */
                       <div className="relative rounded-xl border border-slate-200 overflow-hidden bg-slate-50 p-2.5 flex items-center gap-3">
-                        <div className="w-20 h-20 rounded-lg overflow-hidden bg-slate-200 shrink-0 border border-slate-300">
-                          <img
-                            src={itemForm.image}
-                            alt="معاينة الصنف"
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              (e.target as HTMLElement).style.display = 'none';
-                            }}
-                          />
+                        <div className="w-20 h-20 rounded-lg overflow-hidden bg-slate-200 shrink-0 border border-slate-300 flex items-center justify-center">
+                          {previewUrl && !previewImgError ? (
+                            <img
+                              src={previewUrl}
+                              alt="معاينة الصنف"
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover"
+                              onError={() => setPreviewImgError(true)}
+                            />
+                          ) : (
+                            <Package size={24} className="text-slate-400" />
+                          )}
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 mb-1">
                             <CheckCircle2 size={14} />
                             <span>تم تجهيز الصورة بنجاح</span>
                           </div>
-                          <p className="text-[11px] text-slate-500 truncate mb-2">
-                            {itemForm.image}
-                          </p>
+                          <p className="text-[11px] text-slate-500 truncate mb-2">{itemForm.image}</p>
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
@@ -727,7 +875,6 @@ export const MenuManager: React.FC = () => {
                         </div>
                       </div>
                     ) : (
-                      /* Drag & Drop Upload Zone */
                       <div
                         onDragOver={handleDragOver}
                         onDragLeave={handleDragLeave}
@@ -751,7 +898,8 @@ export const MenuManager: React.FC = () => {
                               <UploadCloud size={24} />
                             </div>
                             <p className="text-xs font-bold text-slate-800">
-                              اضغط لاختيار صورة من جهازك <span className="text-slate-400 font-normal">أو اسحبها إلى هنا</span>
+                              اضغط لاختيار صورة من جهازك{' '}
+                              <span className="text-slate-400 font-normal">أو اسحبها إلى هنا</span>
                             </p>
                             <p className="text-[10px] text-slate-400 mt-1">
                               الصيغ المدعومة: JPG، PNG، WEBP (حجم أقصى 10 ميجابايت)
@@ -761,7 +909,6 @@ export const MenuManager: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Hidden Native File Input */}
                     <input
                       type="file"
                       ref={fileInputRef}
@@ -775,35 +922,37 @@ export const MenuManager: React.FC = () => {
                     />
                   </div>
                 ) : (
-                  /* URL Input Mode */
                   <div>
                     <div className="relative">
                       <input
                         type="url"
-                        placeholder="https://images.unsplash.com/..."
+                        placeholder="https://example.com/image.jpg"
                         value={itemForm.image}
-                        onChange={(e) => setItemForm({ ...itemForm, image: e.target.value })}
+                        onChange={(e) => {
+                          setPreviewImgError(false);
+                          setItemForm({ ...itemForm, image: e.target.value });
+                        }}
                         className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
                       />
                       {itemForm.image && (
                         <button
                           type="button"
-                          onClick={() => setItemForm({ ...itemForm, image: '' })}
+                          onClick={handleRemoveImage}
                           className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                         >
                           <X size={14} />
                         </button>
                       )}
                     </div>
-                    {itemForm.image && (
+                    {previewUrl && !previewImgError && (
                       <div className="mt-2 flex items-center gap-2 p-1.5 rounded-lg bg-slate-50 border border-slate-200">
                         <img
-                          src={itemForm.image}
+                          src={previewUrl}
                           alt="معاينة الرابط"
+                          loading="lazy"
+                          decoding="async"
                           className="w-10 h-10 rounded-md object-cover bg-slate-200"
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
-                          }}
+                          onError={() => setPreviewImgError(true)}
                         />
                         <span className="text-[11px] text-slate-500 truncate flex-1">
                           معاينة الرابط المباشر
@@ -821,8 +970,22 @@ export const MenuManager: React.FC = () => {
                 )}
               </div>
 
-              {/* Checkboxes */}
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+              {/* Flags */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={itemForm.is_stock_tracked}
+                    onChange={(e) =>
+                      setItemForm({ ...itemForm, is_stock_tracked: e.target.checked })
+                    }
+                    className="rounded text-primary focus:ring-primary h-4 w-4 border-slate-300"
+                  />
+                  <span className="text-xs font-bold text-slate-700">
+                    تتبع كمية المخزون المتبقية تلقائياً
+                  </span>
+                </label>
+
                 <label className="flex items-center gap-2 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -830,9 +993,7 @@ export const MenuManager: React.FC = () => {
                     onChange={(e) => setItemForm({ ...itemForm, is_available: e.target.checked })}
                     className="rounded text-primary focus:ring-primary h-4 w-4 border-slate-300"
                   />
-                  <span className="text-xs font-bold text-slate-700">
-                    المنتج متوفر للطلب الآن (Available)
-                  </span>
+                  <span className="text-xs font-bold text-slate-700">المنتج متوفر للطلب الآن</span>
                 </label>
 
                 <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -843,12 +1004,11 @@ export const MenuManager: React.FC = () => {
                     className="rounded text-amber-500 focus:ring-amber-400 h-4 w-4 border-slate-300"
                   />
                   <span className="text-xs font-bold text-slate-700">
-                    تمييز المنتج كصنف مفضل / شائع (Popular ★)
+                    تمييز المنتج كصنف مفضل وشائع
                   </span>
                 </label>
               </div>
 
-              {/* Actions */}
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2 shrink-0">
                 <button
                   type="button"
@@ -860,7 +1020,7 @@ export const MenuManager: React.FC = () => {
                 <button
                   type="submit"
                   disabled={itemSubmitting}
-                  className="px-5 py-2 rounded-xl bg-primary hover:bg-pink-700 text-white text-xs font-bold transition-all disabled:opacity-50 flex items-center gap-1.5"
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition-all disabled:opacity-50 flex items-center gap-1.5"
                 >
                   {itemSubmitting && <RefreshCw size={14} className="animate-spin" />}
                   <span>{editingItem ? 'حفظ التعديلات' : 'إضافة المنتج'}</span>
@@ -871,11 +1031,9 @@ export const MenuManager: React.FC = () => {
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* Delete Item Confirmation Modal                           */}
-      {/* ======================================================== */}
+      {/* Delete Item Confirmation Modal */}
       {itemToDelete && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm p-6 text-center space-y-4">
             <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 mx-auto flex items-center justify-center">
               <Trash2 size={24} />
@@ -888,12 +1046,14 @@ export const MenuManager: React.FC = () => {
             </div>
             <div className="flex items-center justify-center gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => setItemToDelete(null)}
                 className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
               >
                 تراجع
               </button>
               <button
+                type="button"
                 onClick={handleConfirmDeleteItem}
                 disabled={deletingId === itemToDelete.id}
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-all flex items-center gap-1.5"
@@ -906,11 +1066,9 @@ export const MenuManager: React.FC = () => {
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* Delete Category Confirmation Modal                       */}
-      {/* ======================================================== */}
+      {/* Delete Category Confirmation Modal */}
       {categoryToDelete && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm p-6 text-center space-y-4">
             <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 mx-auto flex items-center justify-center">
               <Trash2 size={24} />
@@ -923,12 +1081,14 @@ export const MenuManager: React.FC = () => {
             </div>
             <div className="flex items-center justify-center gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => setCategoryToDelete(null)}
                 className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
               >
                 تراجع
               </button>
               <button
+                type="button"
                 onClick={handleConfirmDeleteCategory}
                 disabled={deletingId === categoryToDelete.id}
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-all flex items-center gap-1.5"

@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework import permissions, status, parsers
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from core.image_utils import build_imgproxy_url
 
 from apps.accounts.models import User
 from apps.deliveries.models import DriverProfile
@@ -141,7 +142,7 @@ class SupportCreateReturnView(APIView):
             )
             send_fcm_push_notification(
                 user_id=driver_user.id,
-                title=f"مهمة إرجاع أوردر #{order.order_number} 🔄",
+                title=f"مهمة إرجاع أوردر #{order.order_number}",
                 body=f"استلام من العميل ← {order.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
                 data={
                     'event': 'RETURN_OFFER',
@@ -171,7 +172,20 @@ class SupervisorReturnsListView(APIView):
     def get(self, request):
         if not _is_support_or_supervisor(request.user):
             return Response({'error': 'غير مصرح'}, status=status.HTTP_403_FORBIDDEN)
-        qs = OrderReturn.objects.select_related('order', 'customer', 'restaurant', 'driver', 'ticket')[:50]
+        qs = OrderReturn.objects.select_related(
+            'order',
+            'order__delivery_address',
+            'customer',
+            'restaurant',
+            'restaurant__owner',
+            'driver',
+            'driver__driver_profile',
+            'ticket',
+        ).prefetch_related(
+            'order__items__menu_item',
+            'assistants__driver',
+            'assistance_requests',
+        )[:50]
         return Response({'returns': OrderReturnSerializer(qs, many=True, context={'request': request}).data})
 
 
@@ -219,7 +233,7 @@ class SupervisorAssignReturnDriverView(APIView):
         )
         send_fcm_push_notification(
             user_id=driver_user.id,
-            title=f"مهمة إرجاع أوردر #{ret.order.order_number} 🔄",
+            title=f"مهمة إرجاع أوردر #{ret.order.order_number}",
             body=f"استلام من العميل ← {ret.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
             data={
                 'event': 'RETURN_OFFER',
@@ -276,7 +290,7 @@ class CustomerConfirmReturnHandoverView(APIView):
             {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
         )
         return Response({
-            'message': 'تم تأكيد تسليم المرتجع للكابتن بنجاح ✅',
+            'message': 'تم تأكيد تسليم المرتجع للكابتن بنجاح',
             'return': OrderReturnSerializer(ret, context={'request': request}).data,
         })
 
@@ -343,7 +357,7 @@ class DriverReturnAcceptView(APIView):
             {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
         )
         return Response({
-            'message': 'تم قبول رحلة الإرجاع بنجاح ✅',
+            'message': 'تم قبول رحلة الإرجاع بنجاح',
             'return': OrderReturnSerializer(ret, context={'request': request}).data,
         })
 
@@ -456,7 +470,7 @@ class DriverReturnPickupPhotoView(APIView):
             return Response({'error': 'يرجى إرفاق صورة المرتجع'}, status=status.HTTP_400_BAD_REQUEST)
         ret.pickup_photo = photo
         ret.save(update_fields=['pickup_photo', 'updated_at'])
-        return Response({'message': 'تم حفظ صورة استلام المرتجع 📸', 'return': OrderReturnSerializer(ret, context={'request': request}).data})
+        return Response({'message': 'تم حفظ صورة استلام المرتجع', 'return': OrderReturnSerializer(ret, context={'request': request}).data})
 
 
 class DriverReturnCompleteStoreView(APIView):
@@ -525,7 +539,7 @@ class DriverReturnCompleteStoreView(APIView):
             {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
         )
         return Response({
-            'message': 'تم تسليم المرتجع للمتجر ورد المبلغ لمحفظة العميل بنجاح ✅',
+            'message': 'تم تسليم المرتجع للمتجر ورد المبلغ لمحفظة العميل بنجاح',
             'return': OrderReturnSerializer(ret, context={'request': request}).data,
         })
 
@@ -583,13 +597,38 @@ class SupervisorOrdersListView(APIView):
         if date_to:
             qs = qs.filter(created_at__date__lte=date_to)
 
-        orders = list(qs[:100])
+        total_count = qs.count()
+        page_param = request.query_params.get('page')
+        page_num = 1
+        page_size = 30
+        offset = 0
+        if page_param is not None:
+            try:
+                page_num = max(1, int(page_param))
+            except (ValueError, TypeError):
+                page_num = 1
+            try:
+                page_size = max(1, min(100, int(request.query_params.get('page_size', 30))))
+            except (ValueError, TypeError):
+                page_size = 30
+            offset = (page_num - 1) * page_size
+            orders = list(qs[offset:offset + page_size])
+        else:
+            orders = list(qs[:100])
+
         results = []
         for o in orders:
             cust = o.customer
             trip = getattr(o, 'delivery_trip', None)
             trip_driver = getattr(trip, 'driver', None) if trip else None
             latest_ret = o.returns.all()[0] if o.returns.all() else None
+            logo_url = None
+            if o.restaurant and o.restaurant.logo:
+                try:
+                    raw_logo = o.restaurant.logo.url
+                    logo_url = build_imgproxy_url(raw_logo, request=request, width=160, height=160, quality=75) or raw_logo
+                except Exception:
+                    logo_url = None
             results.append({
                 'id': str(o.id),
                 'order_number': o.order_number,
@@ -612,6 +651,7 @@ class SupervisorOrdersListView(APIView):
                 'restaurant': {
                     'id': str(o.restaurant.id),
                     'name': o.restaurant.name,
+                    'logo': logo_url,
                 } if o.restaurant else None,
                 'driver': {
                     'id': str(trip_driver.id),
@@ -628,7 +668,16 @@ class SupervisorOrdersListView(APIView):
                 } if latest_ret else None,
             })
 
-        return Response({'count': len(results), 'orders': results})
+        resp_data = {
+            'count': len(results),
+            'total_count': total_count,
+            'orders': results,
+        }
+        if page_param is not None:
+            resp_data['page'] = page_num
+            resp_data['page_size'] = page_size
+            resp_data['has_next'] = (offset + page_size) < total_count
+        return Response(resp_data)
 
 
 class SupervisorOrderDetailView(APIView):
@@ -766,7 +815,7 @@ class SupervisorOrderCreateReturnView(APIView):
             )
             send_fcm_push_notification(
                 user_id=driver_user.id,
-                title=f"مهمة إرجاع أوردر #{order.order_number} 🔄",
+                title=f"مهمة إرجاع أوردر #{order.order_number}",
                 body=f"استلام من العميل ← {order.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
                 data={
                     'event': 'RETURN_OFFER',
@@ -782,7 +831,7 @@ class SupervisorOrderCreateReturnView(APIView):
 
         return Response(
             {
-                'message': 'تم إنشاء رحلة الإرجاع وإرسال العرض للكابتن بنجاح ✅' if driver_user else 'تم إنشاء طلب الإرجاع بنجاح ✅',
+                'message': 'تم إنشاء رحلة الإرجاع وإرسال العرض للكابتن بنجاح' if driver_user else 'تم إنشاء طلب الإرجاع بنجاح',
                 'return': serialized,
             },
             status=status.HTTP_201_CREATED,
@@ -855,7 +904,7 @@ class DriverReturnRequestAssistanceView(APIView):
         publish_centrifugo_event("support_desk_updates", "NEW_TICKET", {'ticket_id': str(ticket.id)})
 
         return Response({
-            'message': 'تم إرسال طلب المساعدة للمشرف للمراجعة والموافقة ✅',
+            'message': 'تم إرسال طلب المساعدة للمشرف للمراجعة والموافقة',
             'ticket_id': str(ticket.id),
             'return': OrderReturnSerializer(ret, context={'request': request}).data,
         }, status=status.HTTP_201_CREATED)
@@ -941,4 +990,4 @@ class SupervisorReturnAssignTeamView(APIView):
 
         if ret.driver_id:
             publish_centrifugo_event(f"driver_{ret.driver_id}", "RETURN_UPDATED", {'return_id': str(ret.id)})
-        return Response({'message': 'تم تحديث فريق رحلة الإرجاع بنجاح ✅', 'return': OrderReturnSerializer(ret, context={'request': request}).data})
+        return Response({'message': 'تم تحديث فريق رحلة الإرجاع بنجاح', 'return': OrderReturnSerializer(ret, context={'request': request}).data})

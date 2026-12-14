@@ -7,6 +7,7 @@ export interface User {
   phone_number: string | null;
   role: 'ADMIN' | 'OPS_MANAGER' | 'SUPERVISOR' | 'DRIVER' | 'MERCHANT' | 'CUSTOMER';
   is_staff?: boolean;
+  is_superuser?: boolean;
 }
 
 export type StoreType =
@@ -17,21 +18,30 @@ export type StoreType =
   | 'FLOWERS_GIFTS'
   | 'GENERAL_RETAIL';
 
+export type SectorIconKey =
+  | 'globe'
+  | 'utensils'
+  | 'shopping-cart'
+  | 'pill'
+  | 'beef'
+  | 'gift'
+  | 'shopping-bag';
+
 export interface SectorMeta {
   id: StoreType | 'ALL';
   label: string;
-  emoji: string;
+  iconKey: SectorIconKey;
   badgeClass: string;
 }
 
 export const SECTOR_OPTIONS: readonly SectorMeta[] = [
-  { id: 'ALL', label: 'جميع القطاعات', emoji: '🌐', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' },
-  { id: 'RESTAURANT', label: 'مطاعم', emoji: '🍔', badgeClass: 'bg-orange-50 text-orange-700 border-orange-200' },
-  { id: 'SUPERMARKET', label: 'سوبرماركت', emoji: '🛒', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  { id: 'PHARMACY', label: 'صيدليات', emoji: '💊', badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
-  { id: 'BUTCHERY_VEG', label: 'لحوم وخضار', emoji: '🥩', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200' },
-  { id: 'FLOWERS_GIFTS', label: 'زهور وهدايا', emoji: '🎁', badgeClass: 'bg-pink-50 text-pink-700 border-pink-200' },
-  { id: 'GENERAL_RETAIL', label: 'تجزئة عامة', emoji: '🛍️', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+  { id: 'ALL', label: 'جميع القطاعات', iconKey: 'globe', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' },
+  { id: 'RESTAURANT', label: 'مطاعم', iconKey: 'utensils', badgeClass: 'bg-orange-50 text-orange-700 border-orange-200' },
+  { id: 'SUPERMARKET', label: 'سوبرماركت', iconKey: 'shopping-cart', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  { id: 'PHARMACY', label: 'صيدليات', iconKey: 'pill', badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
+  { id: 'BUTCHERY_VEG', label: 'لحوم وخضار', iconKey: 'beef', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200' },
+  { id: 'FLOWERS_GIFTS', label: 'زهور وهدايا', iconKey: 'gift', badgeClass: 'bg-pink-50 text-pink-700 border-pink-200' },
+  { id: 'GENERAL_RETAIL', label: 'تجزئة عامة', iconKey: 'shopping-bag', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
 ] as const;
 
 export interface FleetStats {
@@ -76,8 +86,6 @@ export interface DriverRadarItem {
     restaurant_name: string;
   } | null;
   active_return_order_number?: string | null;
-  is_settling_custody?: boolean;
-  work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
   active_return?: {
     id: string;
     order_id: string;
@@ -177,6 +185,7 @@ export interface LiveOrderItem {
   restaurant: {
     id: string;
     name: string;
+    logo?: string | null;
     store_type?: StoreType | string;
     store_type_display?: string;
     phone: string;
@@ -330,8 +339,6 @@ export interface DriverRosterItem {
     restaurant_name: string;
   } | null;
   active_return_order_number?: string | null;
-  is_settling_custody?: boolean;
-  work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
   active_return?: {
     id: string;
     order_id: string;

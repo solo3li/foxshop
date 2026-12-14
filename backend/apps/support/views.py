@@ -1,8 +1,10 @@
 import mimetypes
 from django.core.files.storage import default_storage
+from django.db.models import Prefetch
 from django.http import FileResponse, Http404
 from rest_framework import viewsets, permissions, status, parsers
 from rest_framework.decorators import action
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from apps.support.models import SupportTicket, TicketMessage
@@ -14,14 +16,47 @@ from apps.support.serializers import (
     TicketMessageSerializer
 )
 
+
+SUPPORT_STAFF_ROLES = ('ADMIN', 'SUPERVISOR', 'OPS_MANAGER')
+
+
+class SupportTicketPagination(PageNumberPagination):
+    page_size = 30
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
 class SupportTicketViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
+    @staticmethod
+    def _is_support_staff(user):
+        return bool(
+            user
+            and user.is_authenticated
+            and (user.is_superuser or user.is_staff or getattr(user, 'role', '') in SUPPORT_STAFF_ROLES)
+        )
+
     def get_queryset(self):
         user = self.request.user
-        if user.is_staff or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR']:
-            qs = SupportTicket.objects.all()
+        base_qs = SupportTicket.objects.select_related(
+            'user',
+            'assigned_agent',
+            'order',
+            'order__restaurant',
+            'order__delivery_trip',
+            'assistance_request',
+            'assistance_request__trip__order',
+            'assistance_request__order_return__order',
+        ).prefetch_related(
+            Prefetch(
+                'messages',
+                queryset=TicketMessage.objects.select_related('sender', 'seen_by').order_by('created_at'),
+            )
+        )
+        if self._is_support_staff(user):
+            qs = base_qs
             category = self.request.query_params.get('category')
             ticket_status = self.request.query_params.get('status')
             priority = self.request.query_params.get('priority')
@@ -31,8 +66,19 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(status=ticket_status)
             if priority:
                 qs = qs.filter(priority=priority)
-            return qs.select_related('user', 'assigned_agent', 'order')
-        return SupportTicket.objects.filter(user=user).select_related('user', 'assigned_agent', 'order')
+            return qs
+        return base_qs.filter(user=user)
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        if 'page' in request.query_params:
+            paginator = SupportTicketPagination()
+            page = paginator.paginate_queryset(queryset, request, view=self)
+            if page is not None:
+                serializer = self.get_serializer(page, many=True)
+                return paginator.get_paginated_response(serializer.data)
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
 
     def get_serializer_class(self):
         if self.action == 'create':
@@ -74,7 +120,7 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
         ticket = self.get_object()
 
         # Check if user has permission
-        if not (request.user == ticket.user or request.user.is_staff or getattr(request.user, 'role', '') in ['ADMIN', 'SUPERVISOR']):
+        if not (request.user == ticket.user or self._is_support_staff(request.user)):
             return Response({'detail': 'غير مصرح لك بإرسال رسالة في هذه التذكرة.'}, status=status.HTTP_403_FORBIDDEN)
 
         if ticket.status == SupportTicket.Status.CLOSED:
@@ -96,12 +142,12 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'حالة التذكرة غير صحيحة.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Non-staff users can only close their own ticket
-        if not (user.is_staff or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR']):
+        if not self._is_support_staff(user):
             if new_status != SupportTicket.Status.CLOSED:
                 return Response({'detail': 'يمكنك فقط إغلاق التذكرة الخاصة بك.'}, status=status.HTTP_403_FORBIDDEN)
 
         ticket.status = new_status
-        if 'assigned_agent_id' in request.data and (user.is_staff or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR']):
+        if 'assigned_agent_id' in request.data and self._is_support_staff(user):
             ticket.assigned_agent_id = request.data.get('assigned_agent_id')
         ticket.save()
 
@@ -126,6 +172,8 @@ class SupportMediaProxyView(APIView):
         clean_key = (key or '').lstrip('/')
         allowed_prefixes = (
             'support/',
+            'deliveries/',
+            'orders/',
             'settlement_receipts/',
             'avatars/',
             'restaurants/',

@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Users,
   Search,
   CheckCircle,
-  XCircle,
   Phone,
   Bike,
   Car,
@@ -13,152 +12,208 @@ import {
   Power,
   Clock,
   AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
-import type { DriverRosterItem } from '../types';
+import { toast } from 'sonner';
+import { api } from '../api/client';
+import type { DriverRosterItem, FleetStats } from '../types';
+import { formatEGP, formatVehicleType } from '../utils/format';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface DriversRosterProps {
-  drivers: DriverRosterItem[];
+  stats?: FleetStats | null;
   onDriverAction: (
     driver_id: string,
     action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy'
   ) => Promise<{ success: boolean; message: string }>;
-  onRefresh: () => void;
-  statusFilter: string;
-  onFilterChange: (status: string) => void;
-  searchQuery: string;
-  onSearchChange: (query: string) => void;
 }
 
-export const DriversRoster: React.FC<DriversRosterProps> = ({
-  drivers,
-  onDriverAction,
-  onRefresh,
-  statusFilter,
-  onFilterChange,
-  searchQuery,
-  onSearchChange,
-}) => {
+export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAction }) => {
+  const queryClient = useQueryClient();
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [loadingDriverId, setLoadingDriverId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ id: string; text: string; type: 'success' | 'error' } | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    driver: DriverRosterItem;
+    action: 'toggle_approve' | 'toggle_online';
+    title: string;
+    description: string;
+    confirmLabel: string;
+  } | null>(null);
 
-  const handleAction = async (
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const { data, isLoading, isFetching, refetch } = useQuery({
+    queryKey: ['supervisor', 'drivers', statusFilter, debouncedSearch],
+    queryFn: async () => {
+      const res = await api.getDriversRoster(statusFilter, debouncedSearch);
+      if (res.error) throw new Error(res.error);
+      return res.data?.drivers || [];
+    },
+  });
+
+  const drivers = data || [];
+  const totalCount = stats?.fleet.total_drivers ?? drivers.length;
+  const pendingCount = stats?.fleet.pending_approval ?? drivers.filter((d) => !d.is_active).length;
+
+  const executeAction = async (
     driverId: string,
     action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy'
   ) => {
     setLoadingDriverId(driverId);
-    setFeedback(null);
-
     const res = await onDriverAction(driverId, action);
     setLoadingDriverId(null);
+    setConfirmState(null);
 
     if (res.success) {
-      setFeedback({ id: driverId, text: res.message, type: 'success' });
-      setTimeout(() => setFeedback(null), 3000);
+      toast.success(res.message || 'تم تحديث حالة الكابتن بنجاح');
+      queryClient.invalidateQueries({ queryKey: ['supervisor', 'drivers'] });
     } else {
-      setFeedback({ id: driverId, text: res.message, type: 'error' });
+      toast.error(res.message || 'تعذر تنفيذ الإجراء');
     }
   };
 
-  const pendingCount = drivers.filter((d) => !d.is_active).length;
+  const requestAction = (
+    driver: DriverRosterItem,
+    action: 'approve' | 'toggle_approve' | 'toggle_online'
+  ) => {
+    if (action === 'toggle_approve' && driver.is_active) {
+      setConfirmState({
+        driver,
+        action: 'toggle_approve',
+        title: 'تعطيل حساب الكابتن',
+        description: `هل أنت متأكد من تعطيل حساب الكابتن (${driver.name})؟ لن يتمكن من استقبال أي طلبات جديدة حتى إعادة تفعيله.`,
+        confirmLabel: 'تأكيد التعطيل',
+      });
+      return;
+    }
+    if (action === 'toggle_online' && driver.is_online) {
+      setConfirmState({
+        driver,
+        action: 'toggle_online',
+        title: 'إيقاف وردية الكابتن',
+        description: `هل أنت متأكد من تحويل الكابتن (${driver.name}) إلى حالة غير متصل وإيقاف ورديته الحالية؟`,
+        confirmLabel: 'إيقاف الوردية',
+      });
+      return;
+    }
+    executeAction(driver.id, action);
+  };
 
   return (
     <div className="space-y-4">
-      {/* Top Filter and Search Bar */}
       <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
-          {/* Tabs */}
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => onFilterChange('all')}
+              type="button"
+              onClick={() => setStatusFilter('all')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
                 statusFilter === 'all'
                   ? 'bg-primary text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              جميع الكباتن ({drivers.length})
+              جميع الكباتن ({totalCount})
             </button>
 
             <button
-              onClick={() => onFilterChange('pending')}
+              type="button"
+              onClick={() => setStatusFilter('pending')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                 statusFilter === 'pending'
                   ? 'bg-amber-600 text-white shadow-sm'
                   : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
               }`}
             >
-              <Clock className="w-3.5 h-3.5 text-amber-600" />
+              <Clock className={`w-3.5 h-3.5 ${statusFilter === 'pending' ? 'text-white' : 'text-amber-600'}`} />
               <span>بانتظار الاعتماد</span>
               {pendingCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-amber-200 text-amber-900 font-extrabold text-[10px]">
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-200 text-amber-900 font-extrabold text-[10px]">
                   {pendingCount}
                 </span>
               )}
             </button>
 
             <button
-              onClick={() => onFilterChange('online')}
+              type="button"
+              onClick={() => setStatusFilter('online')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                 statusFilter === 'online'
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
               <span>متصل الآن</span>
             </button>
 
             <button
-              onClick={() => onFilterChange('busy')}
+              type="button"
+              onClick={() => setStatusFilter('busy')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                 statusFilter === 'busy'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+              <span className="w-2 h-2 rounded-full bg-blue-500" />
               <span>في مهمة توصيل</span>
             </button>
 
             <button
-              onClick={() => onFilterChange('returning')}
+              type="button"
+              onClick={() => setStatusFilter('returning')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                 statusFilter === 'returning'
                   ? 'bg-purple-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-purple-500"></span>
+              <span className="w-2 h-2 rounded-full bg-purple-500" />
               <span>إرجاع مرتجع</span>
             </button>
 
             <button
-              onClick={() => onFilterChange('settling')}
+              type="button"
+              onClick={() => setStatusFilter('settling')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                 statusFilter === 'settling'
                   ? 'bg-orange-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-orange-500"></span>
+              <span className="w-2 h-2 rounded-full bg-orange-500" />
               <span>تصفية عهد</span>
             </button>
           </div>
 
-          {/* Search box */}
-          <div className="relative">
-            <input
-              type="text"
-              placeholder="ابحث بالاسم، الهاتف أو اللوحة..."
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              className="pl-3 pr-9 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-primary w-full sm:w-72 shadow-sm"
-            />
-            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 sm:flex-initial">
+              <input
+                type="text"
+                placeholder="ابحث بالاسم، الهاتف أو اللوحة..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-3 pr-9 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-primary w-full sm:w-64 shadow-sm"
+              />
+              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
+            </div>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition"
+              title="تحديث السجل"
+            >
+              <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin text-primary' : ''}`} />
+            </button>
           </div>
         </div>
 
-        {/* Drivers Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-right text-xs">
             <thead>
@@ -173,7 +228,15 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {drivers.length === 0 ? (
+              {isLoading ? (
+                Array.from({ length: 5 }).map((_, idx) => (
+                  <tr key={idx} className="animate-pulse">
+                    <td colSpan={7} className="py-4 px-4">
+                      <div className="h-8 bg-slate-100 rounded-xl" />
+                    </td>
+                  </tr>
+                ))
+              ) : drivers.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
                     لا يوجد كباتن مطابقين للبحث أو الفلتر المختار
@@ -181,16 +244,14 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
                 </tr>
               ) : (
                 drivers.map((driver) => {
-                  const isLoading = loadingDriverId === driver.id;
-                  const isCurrentFeedback = feedback?.id === driver.id;
+                  const isRowLoading = loadingDriverId === driver.id;
 
                   return (
                     <tr key={driver.id} className="hover:bg-slate-50 transition">
-                      {/* Driver info */}
                       <td className="py-4 px-4">
                         <div className="flex items-center gap-3">
                           <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm ${
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
                               driver.is_active
                                 ? 'bg-primary-50 text-primary border border-primary-200'
                                 : 'bg-amber-50 text-amber-800 border border-amber-200'
@@ -206,22 +267,22 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
                             <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
                               <Phone className="w-3 h-3 text-sky-600" />
                               <a href={`tel:${driver.phone_number}`} className="hover:underline">
-                                {driver.phone_number || '-'}
+                                {driver.phone_number || '—'}
                               </a>
                             </div>
                           </div>
                         </div>
                       </td>
 
-                      {/* Vehicle & Plate */}
                       <td className="py-4 px-4">
-                        <div className="font-bold text-slate-800">{driver.vehicle_type_display}</div>
+                        <div className="font-bold text-slate-800">
+                          {formatVehicleType(driver.vehicle_type, driver.vehicle_type_display)}
+                        </div>
                         <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                           {driver.license_plate || 'بدون لوحة مسجلة'}
                         </div>
                       </td>
 
-                      {/* Account Approval Status */}
                       <td className="py-4 px-4">
                         {driver.is_active ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">
@@ -229,14 +290,13 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
                             <span>معتمد ومفعل</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold animate-pulse">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">
                             <ShieldAlert className="w-3.5 h-3.5" />
                             <span>بانتظار الموافقة</span>
                           </span>
                         )}
                       </td>
 
-                      {/* Shift status */}
                       <td className="py-4 px-4">
                         <div className="flex items-center gap-2">
                           {driver.work_mode === 'RETURNING_ORDER' ? (
@@ -261,10 +321,10 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
                             </span>
                           )}
 
-                          {/* Quick Shift toggle */}
                           <button
-                            onClick={() => handleAction(driver.id, 'toggle_online')}
-                            disabled={isLoading}
+                            type="button"
+                            onClick={() => requestAction(driver, 'toggle_online')}
+                            disabled={isRowLoading}
                             className={`p-1.5 rounded-lg border transition ${
                               driver.is_online
                                 ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
@@ -277,7 +337,6 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
                         </div>
                       </td>
 
-                      {/* Performance */}
                       <td className="py-4 px-4">
                         <div className="flex items-center gap-1 text-amber-600 font-bold">
                           <Star className="w-3.5 h-3.5 fill-current" />
@@ -288,14 +347,13 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
                         </div>
                       </td>
 
-                      {/* Cash in hand */}
                       <td className="py-4 px-4">
                         <div
                           className={`font-bold ${
                             driver.is_over_limit ? 'text-rose-600' : 'text-slate-800'
                           }`}
                         >
-                          {driver.cash_in_hand.toFixed(2)} ج.م
+                          {formatEGP(driver.cash_in_hand, { decimals: 2 })}
                         </div>
                         {driver.is_over_limit && (
                           <div className="text-[10px] text-rose-600 font-bold flex items-center gap-1 mt-0.5">
@@ -304,24 +362,25 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
                         )}
                       </td>
 
-                      {/* Approval Action Toggle */}
                       <td className="py-4 px-4 text-center">
                         {driver.is_active ? (
                           <button
-                            onClick={() => handleAction(driver.id, 'toggle_approve')}
-                            disabled={isLoading}
+                            type="button"
+                            onClick={() => requestAction(driver, 'toggle_approve')}
+                            disabled={isRowLoading}
                             className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 transition disabled:opacity-50"
                           >
-                            {isLoading ? 'جاري التحديث...' : 'تعطيل الحساب'}
+                            {isRowLoading ? 'جاري التحديث...' : 'تعطيل الحساب'}
                           </button>
                         ) : (
                           <button
-                            onClick={() => handleAction(driver.id, 'approve')}
-                            disabled={isLoading}
+                            type="button"
+                            onClick={() => requestAction(driver, 'approve')}
+                            disabled={isRowLoading}
                             className="px-4 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 flex items-center gap-1.5 mx-auto"
                           >
                             <CheckCircle className="w-3.5 h-3.5" />
-                            <span>{isLoading ? 'جاري الاعتماد...' : 'اعتماد وتفعيل فوري'}</span>
+                            <span>{isRowLoading ? 'جاري الاعتماد...' : 'اعتماد وتفعيل فوري'}</span>
                           </button>
                         )}
                       </td>
@@ -333,6 +392,19 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({
           </table>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmState !== null}
+        title={confirmState?.title || ''}
+        description={confirmState?.description || ''}
+        confirmLabel={confirmState?.confirmLabel || 'تأكيد'}
+        variant="danger"
+        isLoading={Boolean(confirmState && loadingDriverId === confirmState.driver.id)}
+        onConfirm={() => confirmState && executeAction(confirmState.driver.id, confirmState.action)}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 };
+
+export default DriversRoster;

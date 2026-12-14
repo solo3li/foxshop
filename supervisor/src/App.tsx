@@ -1,30 +1,19 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import {
   Radio,
   Send,
   DollarSign,
   Users,
-  Navigation,
-  RefreshCw,
-  AlertCircle,
-  AlertTriangle,
-  Clock,
-  Bell,
-  ShieldCheck,
-  LogOut,
-  LogIn,
-  Bike,
-  ChevronLeft,
-  ChevronRight,
-  X,
   Crown,
   FileText,
   CheckSquare,
   BarChart3,
-  Shield,
   Headphones,
   Route,
   Package,
+  Loader2,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -33,43 +22,66 @@ import type {
   DriverRadarItem,
   LiveOrderItem,
   CashReconciliationData,
-  DriverRosterItem,
 } from './types';
 import { StatsOverview } from './components/StatsOverview';
-import { RadarMap } from './components/RadarMap';
-import { DispatchBoard } from './components/DispatchBoard';
-import { CashManagement } from './components/CashManagement';
-import { DriversRoster } from './components/DriversRoster';
 import { LoginModal } from './components/LoginModal';
 import { Navbar } from './components/Navbar';
-import { SupervisorsManagement } from './components/SupervisorsManagement';
-import { AuditLogViewer } from './components/AuditLogViewer';
-import { PendingApprovals } from './components/PendingApprovals';
-import { OpsAnalytics } from './components/OpsAnalytics';
-import { SupportDesk } from './components/SupportDesk';
-import { SettlementRoutesPanel } from './components/SettlementRoutesPanel';
-import { OrdersManagement } from './components/OrdersManagement';
+import { Sidebar } from './components/Sidebar';
 import { centrifugo } from './api/centrifugo';
+
+const RadarMap = lazy(() => import('./components/RadarMap').then((m) => ({ default: m.RadarMap })));
+const DispatchBoard = lazy(() => import('./components/DispatchBoard').then((m) => ({ default: m.DispatchBoard })));
+const OrdersManagement = lazy(() => import('./components/OrdersManagement').then((m) => ({ default: m.OrdersManagement })));
+const DriversRoster = lazy(() => import('./components/DriversRoster').then((m) => ({ default: m.DriversRoster })));
+const CashManagement = lazy(() => import('./components/CashManagement').then((m) => ({ default: m.CashManagement })));
+const SettlementRoutesPanel = lazy(() => import('./components/SettlementRoutesPanel').then((m) => ({ default: m.SettlementRoutesPanel })));
+const SupportDesk = lazy(() => import('./components/SupportDesk').then((m) => ({ default: m.SupportDesk })));
+const PendingApprovals = lazy(() => import('./components/PendingApprovals').then((m) => ({ default: m.PendingApprovals })));
+const SupervisorsManagement = lazy(() => import('./components/SupervisorsManagement').then((m) => ({ default: m.SupervisorsManagement })));
+const AuditLogViewer = lazy(() => import('./components/AuditLogViewer').then((m) => ({ default: m.AuditLogViewer })));
+const OpsAnalytics = lazy(() => import('./components/OpsAnalytics').then((m) => ({ default: m.OpsAnalytics })));
 
 type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
+const TAB_SUBTITLES: Record<TabId, string> = {
+  radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
+  orders: 'البحث في جميع الطلبات وتفاصيلها وتعيين رحلات الإرجاع',
+  dispatch: 'تعيين وتوزيع الطلبات على الكباتن يدوياً وآلياً',
+  cash: 'مراقبة ومعالجة الكاش والتسويات المباشرة',
+  settlements: 'تتبع رحلات تصفية العهد للمتاجر لحظياً',
+  drivers: 'مراجعة وتفعيل حسابات الكباتن',
+  support: 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار',
+  approvals: 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف',
+  team: 'إدارة حسابات وصلاحيات فريق المشرفين والزونات',
+  audit: 'سجل الرقابة اللحظي والتدقيق لكافة الإجراءات',
+  analytics: 'مؤشرات الأداء التشغيلي ولوحة شرف المشرفين',
+};
+
+const notify = (msg: string, type: 'success' | 'error' | 'info' = 'info') => {
+  if (type === 'success') toast.success(msg);
+  else if (type === 'error') toast.error(msg);
+  else toast(msg);
+};
+
+const TabFallback = () => (
+  <div className="flex items-center justify-center py-24 text-slate-400">
+    <Loader2 className="w-6 h-6 animate-spin text-primary" />
+  </div>
+);
+
 export function App() {
+  const queryClient = useQueryClient();
   const [currentUser, setCurrentUser] = useState<User | null>(api.getCurrentUser());
-  const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>('radar');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [currentTime, setCurrentTime] = useState('');
+  const [wsConnected, setWsConnected] = useState(centrifugo.isConnected());
 
-  // App data state
   const [stats, setStats] = useState<FleetStats | null>(null);
   const [radarDrivers, setRadarDrivers] = useState<DriverRadarItem[]>([]);
   const [codCeiling, setCodCeiling] = useState<number>(500);
   const [liveOrders, setLiveOrders] = useState<LiveOrderItem[]>([]);
   const [cashData, setCashData] = useState<CashReconciliationData | null>(null);
-  const [rosterDrivers, setRosterDrivers] = useState<DriverRosterItem[]>([]);
-  const [rosterFilter, setRosterFilter] = useState('all');
-  const [rosterSearch, setRosterSearch] = useState('');
   const [openSupportTicketsCount, setOpenSupportTicketsCount] = useState(0);
   const [focusRadarDriverId, setFocusRadarDriverId] = useState<string | null>(null);
   const [settlementRefreshTrigger, setSettlementRefreshTrigger] = useState(0);
@@ -77,84 +89,97 @@ export function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
-  const loadFleetData = useCallback(async () => {
-    setIsLoading(true);
-    setErrorNotice(null);
-    try {
-      const [statsRes, radarRes, ordersRes, cashRes, rosterRes] = await Promise.all([
-        api.getStats(),
-        api.getRadar(),
-        api.getLiveOrders(),
-        api.getCashReconciliation(),
-        api.getDriversRoster(rosterFilter, rosterSearch),
-      ]);
-
-      if (statsRes.data) setStats(statsRes.data);
-      if (radarRes.data) {
-        setRadarDrivers(radarRes.data.drivers || []);
-        if (radarRes.data.cod_max_ceiling) setCodCeiling(radarRes.data.cod_max_ceiling);
-      }
-      if (ordersRes.data) setLiveOrders(ordersRes.data.orders || []);
-      if (cashRes.data) setCashData(cashRes.data);
-      if (rosterRes.data) setRosterDrivers(rosterRes.data.drivers || []);
-
-      if (statsRes.error || radarRes.error || ordersRes.error) {
-        const err = statsRes.error || radarRes.error || ordersRes.error;
-        if (statsRes.status === 401 || radarRes.status === 401 || ordersRes.status === 401) {
-          api.logout();
-          setCurrentUser(null);
-          setIsLoginOpen(true);
-        } else {
-          setErrorNotice(err);
-        }
-      }
-    } catch (err: any) {
-      setErrorNotice(err.message || 'خطأ أثناء تحديث بيانات الأسطول');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [rosterFilter, rosterSearch]);
-
-  // Live clock
+  const activeTabRef = useRef<TabId>(activeTab);
   useEffect(() => {
-    const updateClock = () => {
-      const now = new Date();
-      setCurrentTime(now.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-    };
-    updateClock();
-    const t = setInterval(updateClock, 1000);
-    return () => clearInterval(t);
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  const handleUnauthorized = useCallback(() => {
+    api.logout();
+    centrifugo.close();
+    setCurrentUser(null);
   }, []);
 
-  // Listen for unauthorized events triggered by 401 interceptor
+  // Loads KPI stats plus only the data the given tab needs.
+  const loadFleetData = useCallback(
+    async (tab: TabId = activeTabRef.current) => {
+      setIsLoading(true);
+      setErrorNotice(null);
+      try {
+        const needsRadar = tab === 'radar' || tab === 'dispatch' || tab === 'orders';
+        const needsOrders = tab === 'dispatch';
+        const needsCash = tab === 'cash' || tab === 'approvals';
+        const [statsRes, radarRes, ordersRes, cashRes] = await Promise.all([
+          api.getStats(),
+          needsRadar ? api.getRadar() : Promise.resolve(null),
+          needsOrders ? api.getLiveOrders() : Promise.resolve(null),
+          needsCash ? api.getCashReconciliation() : Promise.resolve(null),
+        ]);
+
+        if (statsRes.data) setStats(statsRes.data);
+        if (radarRes?.data) {
+          setRadarDrivers(radarRes.data.drivers || []);
+          if (radarRes.data.cod_max_ceiling) setCodCeiling(radarRes.data.cod_max_ceiling);
+        }
+        if (ordersRes?.data) setLiveOrders(ordersRes.data.orders || []);
+        if (cashRes?.data) setCashData(cashRes.data);
+        if (tab === 'drivers') {
+          queryClient.invalidateQueries({ queryKey: ['supervisor', 'drivers'] });
+        }
+
+        const results = [statsRes, radarRes, ordersRes, cashRes].filter(Boolean) as { error?: string; status?: number }[];
+        const failed = results.find((r) => r.error);
+        if (failed) {
+          if (results.some((r) => r.status === 401)) handleUnauthorized();
+          else setErrorNotice(failed.error || 'تعذر تحديث البيانات');
+        }
+      } catch (err: any) {
+        setErrorNotice(err.message || 'خطأ أثناء تحديث بيانات الأسطول');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [queryClient, handleUnauthorized]
+  );
+
+  const refreshSupportCount = useCallback(() => {
+    api.getSupportTickets().then((res) => {
+      if (res.data) {
+        setOpenSupportTicketsCount(res.data.filter((t: any) => t.status !== 'CLOSED' && t.status !== 'RESOLVED').length);
+      }
+    });
+  }, []);
+
   useEffect(() => {
-    const handleUnauthorized = () => {
-      api.logout();
-      setCurrentUser(null);
-      setIsLoginOpen(true);
-    };
     window.addEventListener('auth:unauthorized', handleUnauthorized);
     return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
-  }, []);
+  }, [handleUnauthorized]);
 
-  // Real-time Centrifugo operations updates + initial snapshot when authenticated (no polling)
+  const userId = currentUser?.id;
+
+  // Websocket lifecycle: depends ONLY on the authenticated user.
   useEffect(() => {
-    if (!currentUser || !api.getToken()) {
-      return;
-    }
-    loadFleetData();
+    if (!userId || !api.getToken()) return;
 
-    const unsubscribeOps = centrifugo.subscribe('supervisor:operations', () => {
-      loadFleetData();
-      setSettlementRefreshTrigger((n) => n + 1);
+    centrifugo.connect(String(userId));
+    const offConn = centrifugo.onConnectionChange(setWsConnected);
+
+    let opsTimer: ReturnType<typeof setTimeout> | null = null;
+    const offOps = centrifugo.subscribe('supervisor:operations', () => {
+      // Debounce bursts of events into a single scoped refresh.
+      if (opsTimer) clearTimeout(opsTimer);
+      opsTimer = setTimeout(() => {
+        loadFleetData();
+        setSettlementRefreshTrigger((n) => n + 1);
+      }, 400);
     });
 
-    const unsubscribeRadar = centrifugo.subscribe('supervisor:radar', (msg: any) => {
+    const offRadar = centrifugo.subscribe('supervisor:radar', (msg: any) => {
       const payload = msg?.data || msg;
       if (!payload?.driver_id || payload.latitude == null || payload.longitude == null) return;
-      setDrivers((prev) =>
+      setRadarDrivers((prev) =>
         prev.map((d) =>
-          d.id === String(payload.driver_id)
+          String(d.id) === String(payload.driver_id)
             ? {
                 ...d,
                 latitude: Number(payload.latitude),
@@ -167,26 +192,19 @@ export function App() {
       );
     });
 
-    const unsubscribeSupport = centrifugo.subscribe('support:inbox', (data) => {
+    const offSupport = centrifugo.subscribe('support:inbox', (data) => {
       if (data?.event === 'ticket_created') {
-        showToast(`تذكرة دعم جديدة: ${data.subject || ''}`, 'info');
-      } else if (data?.event === 'new_message' && data?.sender_id !== currentUser?.id) {
-        showToast(`رسالة دعم جديدة من ${data.sender_name || 'مستخدم'}`, 'info');
+        toast(`تذكرة دعم جديدة: ${data.subject || ''}`);
+      } else if (data?.event === 'new_message' && data?.sender_id !== userId) {
+        toast(`رسالة دعم جديدة من ${data.sender_name || 'مستخدم'}`);
       }
-      api.getSupportTickets().then((res) => {
-        if (res.data) {
-          setOpenSupportTicketsCount(res.data.filter((t) => t.status !== 'CLOSED' && t.status !== 'RESOLVED').length);
-        }
-      });
+      refreshSupportCount();
     });
 
-    api.getSupportTickets().then((res) => {
-      if (res.data) {
-        setOpenSupportTicketsCount(res.data.filter((t) => t.status !== 'CLOSED' && t.status !== 'RESOLVED').length);
-      }
-    });
+    refreshSupportCount();
 
     const radarRefreshInterval = setInterval(() => {
+      if (activeTabRef.current !== 'radar') return;
       api.getRadar().then((res) => {
         if (res.data) {
           setRadarDrivers(res.data.drivers || []);
@@ -196,13 +214,21 @@ export function App() {
     }, 120000);
 
     return () => {
+      if (opsTimer) clearTimeout(opsTimer);
       clearInterval(radarRefreshInterval);
-      unsubscribeOps();
-      unsubscribeRadar();
-      unsubscribeSupport();
+      offConn();
+      offOps();
+      offRadar();
+      offSupport();
       centrifugo.close();
     };
-  }, [currentUser, loadFleetData]);
+  }, [userId, loadFleetData, refreshSupportCount]);
+
+  // Initial load and reload whenever the tab changes (scoped to the tab).
+  useEffect(() => {
+    if (!userId || !api.getToken()) return;
+    loadFleetData(activeTab);
+  }, [userId, activeTab, loadFleetData]);
 
   const handleAssignOrder = async (data: { order_id: string; driver_id?: string; driver_ids?: string[]; mode: 'offer' | 'direct'; timeout_seconds?: number }) => {
     const res = await api.assignOrder(data);
@@ -226,7 +252,7 @@ export function App() {
     const res = await api.reviewPendingApproval(settlementId, action, reason);
     if (res.data) {
       await loadFleetData();
-      showToast(res.data.message, 'success');
+      toast.success(res.data.message);
       return { success: true, message: res.data.message };
     }
     return { success: false, message: res.error || 'فشل معالجة التوريد' };
@@ -236,16 +262,20 @@ export function App() {
     const res = await api.decidePayout(payoutId, action, reason);
     if (res.data) {
       await loadFleetData();
-      showToast(res.data.message, 'success');
+      toast.success(res.data.message);
       return { success: true, message: res.data.message };
     }
     return { success: false, message: res.error || 'فشل معالجة طلب السحب' };
   };
 
-  const handleLogout = () => { api.logout(); setCurrentUser(null); setIsLoginOpen(true); };
+  const handleLogout = () => {
+    api.logout();
+    centrifugo.close();
+    setCurrentUser(null);
+  };
 
-  const isOpsManager = currentUser && (currentUser.role === 'OPS_MANAGER' || currentUser.role === 'ADMIN');
-  const canApproveCash = currentUser && ['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'].includes(currentUser.role);
+  const isOpsManager = !!currentUser && (currentUser.role === 'OPS_MANAGER' || currentUser.role === 'ADMIN' || !!currentUser.is_superuser);
+  const canApproveCash = !!currentUser && (['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'].includes(currentUser.role) || !!currentUser.is_superuser || !!currentUser.is_staff);
   const pendingApprovalsCount = stats?.fleet.pending_approval || 0;
   const unassignedOrdersCount = stats?.orders.unassigned_orders || 0;
   const overCeilingCount = stats?.cash.drivers_over_ceiling || 0;
@@ -253,30 +283,15 @@ export function App() {
   const pendingPayoutsCount = cashData?.pending_payouts_count || 0;
   const totalCashActionsCount = overCeilingCount + pendingCashApprovalsCount + pendingPayoutsCount;
 
-  const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
-  const showToast = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
-    setToastMessage({ text, type });
-    setTimeout(() => setToastMessage(null), 4000);
-  };
-
   const navItems: { id: TabId; label: string; icon: React.ElementType; badge?: number; badgeColor?: string; managerOnly?: boolean }[] = [
-    {
-      id: 'radar',
-      label: 'رادار العمليات',
-      icon: Radio,
-      badge: radarDrivers.length > 0 ? radarDrivers.length : undefined,
-    },
-    {
-      id: 'orders',
-      label: 'الطلبات والمرتجعات',
-      icon: Package,
-    },
+    { id: 'radar', label: 'رادار العمليات', icon: Radio, badge: radarDrivers.length || undefined },
+    { id: 'orders', label: 'الطلبات والمرتجعات', icon: Package },
     {
       id: 'dispatch',
       label: 'توزيع الطلبات',
       icon: Send,
-      badge: unassignedOrdersCount > 0 ? unassignedOrdersCount : liveOrders.length,
-      badgeColor: unassignedOrdersCount > 0 ? 'bg-rose-500 text-white animate-pulse' : undefined,
+      badge: unassignedOrdersCount > 0 ? unassignedOrdersCount : undefined,
+      badgeColor: unassignedOrdersCount > 0 ? 'bg-rose-500 text-white' : undefined,
     },
     {
       id: 'cash',
@@ -285,11 +300,7 @@ export function App() {
       badge: totalCashActionsCount > 0 ? totalCashActionsCount : undefined,
       badgeColor: totalCashActionsCount > 0 ? 'bg-rose-500 text-white' : undefined,
     },
-    {
-      id: 'settlements',
-      label: 'تصفية العهد',
-      icon: Route,
-    },
+    { id: 'settlements', label: 'تصفية العهد', icon: Route },
     {
       id: 'drivers',
       label: 'سجل الكباتن',
@@ -304,383 +315,130 @@ export function App() {
       badge: openSupportTicketsCount > 0 ? openSupportTicketsCount : undefined,
       badgeColor: openSupportTicketsCount > 0 ? 'bg-primary text-white' : undefined,
     },
-    ...(canApproveCash ? [
-      {
-        id: 'approvals' as TabId,
-        label: 'صندوق الاعتمادات',
-        icon: CheckSquare,
-        badge: pendingCashApprovalsCount > 0 ? pendingCashApprovalsCount : undefined,
-        badgeColor: 'bg-rose-500 text-white animate-pulse',
-      },
-    ] : []),
-    ...(isOpsManager ? [
-      {
-        id: 'team' as TabId,
-        label: 'فريق المشرفين',
-        icon: Crown,
-        managerOnly: true,
-      },
-      {
-        id: 'audit' as TabId,
-        label: 'سجل الرقابة',
-        icon: FileText,
-        managerOnly: true,
-      },
-      {
-        id: 'analytics' as TabId,
-        label: 'مؤشرات العمليات',
-        icon: BarChart3,
-        managerOnly: true,
-      },
-    ] : []),
+    ...(canApproveCash
+      ? [{
+          id: 'approvals' as TabId,
+          label: 'صندوق الاعتمادات',
+          icon: CheckSquare,
+          badge: pendingCashApprovalsCount > 0 ? pendingCashApprovalsCount : undefined,
+          badgeColor: 'bg-rose-500 text-white',
+        }]
+      : []),
+    ...(isOpsManager
+      ? [
+          { id: 'team' as TabId, label: 'فريق المشرفين', icon: Crown, managerOnly: true },
+          { id: 'audit' as TabId, label: 'سجل الرقابة', icon: FileText, managerOnly: true },
+          { id: 'analytics' as TabId, label: 'مؤشرات العمليات', icon: BarChart3, managerOnly: true },
+        ]
+      : []),
   ];
 
-  const handleTabChange = (id: TabId) => {
-    setActiveTab(id);
+  const handleTabChange = (id: string) => {
+    setActiveTab(id as TabId);
     setMobileSidebarOpen(false);
   };
 
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4" dir="rtl">
         <LoginModal
           isOpen={true}
           canClose={false}
           onClose={() => {}}
-          onSuccess={(user) => {
-            setCurrentUser(user);
-            setIsLoginOpen(false);
-          }}
+          onSuccess={(user) => setCurrentUser(user)}
         />
       </div>
     );
   }
 
+  const activeNav = navItems.find((n) => n.id === activeTab);
+
   return (
     <div className="h-screen bg-slate-50 text-slate-900 flex font-sans overflow-hidden" dir="rtl">
-      {/* ── Mobile Overlay ── */}
-      {mobileSidebarOpen && (
-        <div
-          className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40 lg:hidden"
-          onClick={() => setMobileSidebarOpen(false)}
-        />
-      )}
+      <Sidebar
+        items={navItems}
+        activeId={activeTab}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        onSelect={handleTabChange}
+        onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+      />
 
-      {/* ══════════════════════════════════════════════════════
-          SIDEBAR
-      ══════════════════════════════════════════════════════ */}
-      <aside
-        className={`
-          flex-shrink-0 h-screen flex flex-col bg-white border-l border-slate-200 shadow-sm
-          transition-all duration-300 ease-in-out z-50
-          ${sidebarCollapsed ? 'w-16' : 'w-64'}
-          fixed top-0 right-0
-          ${mobileSidebarOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'}
-          lg:static lg:translate-x-0
-        `}
-      >
-        {/* Sidebar Header / Brand */}
-        <div className={`flex items-center border-b border-slate-100 ${sidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-4 py-4'}`}>
-          <div className="w-10 h-10 rounded-xl overflow-hidden shadow-md shadow-primary/20 shrink-0">
-            <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
-          </div>
-          {!sidebarCollapsed && (
-            <div className="overflow-hidden">
-              <div className="font-black text-base text-slate-900 tracking-tight whitespace-nowrap">هاتلي</div>
-              <div className="text-[11px] text-primary font-bold whitespace-nowrap">غرفة العمليات المركزية</div>
-            </div>
-          )}
-        </div>
-
-        {/* Collapse Toggle (desktop) */}
-        <button
-          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          className="hidden lg:flex absolute -left-3 top-16 w-6 h-6 bg-white border border-slate-200 rounded-full items-center justify-center shadow-sm text-slate-500 hover:text-slate-900 transition z-10"
-          title={sidebarCollapsed ? 'توسيع القائمة' : 'تصغير القائمة'}
-        >
-          {sidebarCollapsed ? <ChevronLeft className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-        </button>
-
-        {/* Live Status Badges */}
-        {!sidebarCollapsed && (
-          <div className="px-4 py-3 border-b border-slate-100 space-y-2">
-            <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-1.5">
-              <span className="relative flex h-2 w-2 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600" />
-              </span>
-              <Radio className="w-3 h-3 shrink-0" />
-              <span className="font-semibold">بث الرادار متصل لحظياً</span>
-            </div>
-            <div className="flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-mono">
-              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-              <span>{currentTime}</span>
-            </div>
-            {pendingApprovalsCount > 0 && (
-              <div className="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 animate-pulse">
-                <Bell className="w-3 h-3 text-amber-600 shrink-0" />
-                <span className="font-bold">{pendingApprovalsCount} طلب كابتن جديد</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Navigation Items */}
-        <nav className="flex-1 py-3 px-2 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => handleTabChange(item.id)}
-                title={sidebarCollapsed ? item.label : undefined}
-                className={`
-                  w-full flex items-center rounded-xl transition-all duration-150 group relative
-                  ${sidebarCollapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'}
-                  ${isActive
-                    ? 'bg-primary text-white shadow-md shadow-primary/25'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }
-                `}
-              >
-                <Icon className={`w-4.5 h-4.5 shrink-0 ${isActive ? 'text-white' : 'text-slate-500 group-hover:text-slate-700'}`} style={{ width: '18px', height: '18px' }} />
-                {!sidebarCollapsed && (
-                  <span className="flex-1 text-right text-sm font-semibold truncate">{item.label}</span>
-                )}
-                {item.badge !== undefined && item.badge > 0 && (
-                  <span
-                    className={`
-                      text-[10px] font-extrabold px-1.5 py-0.5 rounded-full min-w-[18px] text-center leading-none
-                      ${sidebarCollapsed ? 'absolute -top-1 -left-1' : ''}
-                      ${item.badgeColor || (isActive ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-700')}
-                    `}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Sidebar Footer: User & Actions */}
-        <div className="border-t border-slate-100 p-3 space-y-2">
-          {/* Refresh button */}
-          <button
-            onClick={loadFleetData}
-            disabled={isLoading}
-            className={`
-              w-full flex items-center rounded-xl transition text-xs font-semibold
-              ${sidebarCollapsed ? 'justify-center p-2.5' : 'gap-2 px-3 py-2'}
-              bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-50
-            `}
-            title="تحديث البيانات"
-          >
-            <RefreshCw className={`w-4 h-4 shrink-0 ${isLoading ? 'animate-spin text-primary' : 'text-slate-500'}`} />
-            {!sidebarCollapsed && <span>تحديث الآن</span>}
-          </button>
-
-          {/* User block */}
-          {currentUser ? (
-            <div className={`flex items-center rounded-xl bg-slate-50 border border-slate-200 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-2 px-3 py-2'}`}>
-              <div className="w-7 h-7 rounded-lg bg-emerald-100 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              </div>
-              {!sidebarCollapsed && (
-                <>
-                  <div className="flex-1 overflow-hidden">
-                    <div className="text-xs font-bold text-slate-900 truncate">{currentUser.username}</div>
-                    <div className="text-[10px] text-slate-500">مشرف العمليات</div>
-                  </div>
-                  <button
-                    onClick={handleLogout}
-                    className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition"
-                    title="تسجيل الخروج"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                  </button>
-                </>
-              )}
-            </div>
-          ) : (
-            <button
-              onClick={() => setIsLoginOpen(true)}
-              className={`w-full flex items-center rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition shadow-sm shadow-primary/20 ${sidebarCollapsed ? 'justify-center p-2.5' : 'gap-2 px-3 py-2'}`}
-            >
-              <LogIn className="w-4 h-4 shrink-0" />
-              {!sidebarCollapsed && <span>تسجيل دخول</span>}
-            </button>
-          )}
-        </div>
-      </aside>
-
-      {/* ══════════════════════════════════════════════════════
-          MAIN CONTENT
-      ══════════════════════════════════════════════════════ */}
-      <div
-        className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto transition-all duration-300"
-      >
-        {/* Top Header Bar */}
+      <div className="flex-1 flex flex-col min-w-0 h-screen">
         <Navbar
           user={currentUser}
-          onRefresh={loadFleetData}
+          tabTitle={activeNav?.label || ''}
+          tabSubtitle={TAB_SUBTITLES[activeTab]}
+          isManagerOnlyTab={!!activeNav?.managerOnly}
+          wsConnected={wsConnected}
+          onRefresh={() => loadFleetData()}
           isLoading={isLoading}
-          onOpenLogin={() => setIsLoginOpen(true)}
           onLogout={handleLogout}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           pendingApprovalsCount={pendingApprovalsCount}
           pendingCashApprovalsCount={pendingCashApprovalsCount}
+          onNavigateToDrivers={() => setActiveTab('drivers')}
           onNavigateToApprovals={() => setActiveTab('approvals')}
+          errorNotice={errorNotice}
+          onDismissError={() => setErrorNotice(null)}
         />
 
-        <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between sticky top-[61px] z-20 shadow-xs shrink-0">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
-            >
-              <Bike className="w-4 h-4" />
-            </button>
-
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <span>{navItems.find(n => n.id === activeTab)?.label}</span>
-                {navItems.find(n => n.id === activeTab)?.managerOnly && (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold border border-amber-200">
-                    خاص بمدير العمليات 
-                  </span>
-                )}
-              </h2>
-              <p className="text-xs text-slate-500 hidden sm:block">
-                {activeTab === 'radar' && 'متابعة الأسطول والمسارات الحية على الخريطة'}
-                {activeTab === 'orders' && 'البحث في جميع الطلبات وتفاصيلها وتعيين رحلات الإرجاع'}
-                {activeTab === 'dispatch' && 'تعيين وتوزيع الطلبات على الكباتن يدوياً وآلياً'}
-                {activeTab === 'cash' && 'مراقبة ومعالجة الكاش والتسويات المباشرة'}
-                {activeTab === 'settlements' && 'تتبع رحلات تصفية العهد للمتاجر لحظياً'}
-                {activeTab === 'drivers' && 'مراجعة وتفعيل حسابات الكباتن الجدد'}
-                {activeTab === 'support' && 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار'}
-                {activeTab === 'approvals' && 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف'}
-                {activeTab === 'team' && 'إدارة حسابات وصلاحيات فريق المشرفين والزونات'}
-                {activeTab === 'audit' && 'سجل الرقابة اللحظي والتدقيق لكافة الإجراءات'}
-                {activeTab === 'analytics' && 'مؤشرات الأداء التشغيلي ولوحة شرف المشرفين (Talabat Ops)'}
-              </p>
-            </div>
-          </div>
-
-          {/* Error indicator in header */}
-          {errorNotice && (
-            <div className="flex items-center gap-2 px-3 py-1.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline truncate max-w-48">{errorNotice}</span>
-              <button onClick={() => setErrorNotice(null)} className="hover:text-rose-900">
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Main Content */}
         <main className="flex-1 p-4 md:p-6 overflow-y-auto">
-          {/* KPI Stats Cards (only on core dispatch/radar tabs) */}
           {(activeTab === 'radar' || activeTab === 'dispatch' || activeTab === 'cash' || activeTab === 'drivers') && (
-            <StatsOverview stats={stats} onNavigateTab={(tab) => setActiveTab(tab as TabId)} />
+            <StatsOverview stats={stats} isLoading={isLoading && !stats} onNavigateTab={(tab) => setActiveTab(tab as TabId)} />
           )}
 
-          {/* Panel Views */}
-          {activeTab === 'radar' && (
-            <RadarMap
-              drivers={radarDrivers}
-              codCeiling={codCeiling}
-              focusDriverId={focusRadarDriverId}
-              onSelectDriverForDispatch={() => setActiveTab('dispatch')}
-            />
-          )}
-          {activeTab === 'orders' && <OrdersManagement />}
-          {activeTab === 'settlements' && (
-            <SettlementRoutesPanel
-              refreshTrigger={settlementRefreshTrigger}
-              onTrackDriverOnRadar={(driverId) => {
-                setFocusRadarDriverId(driverId);
-                setActiveTab('radar');
-              }}
-            />
-          )}
-          {activeTab === 'dispatch' && (
-            <DispatchBoard
-              orders={liveOrders}
-              drivers={radarDrivers}
-              onAssignOrder={handleAssignOrder}
-              onRefresh={loadFleetData}
-            />
-          )}
-          {activeTab === 'cash' && (
-            <CashManagement
-              data={cashData}
-              onSettle={handleSettleCash}
-              onDecideSettlement={handleDecideSettlement}
-              onDecidePayout={handleDecidePayout}
-              onRefresh={loadFleetData}
-            />
-          )}
-          {activeTab === 'drivers' && (
-            <DriversRoster
-              drivers={rosterDrivers}
-              onDriverAction={handleDriverAction}
-              onRefresh={loadFleetData}
-              statusFilter={rosterFilter}
-              onFilterChange={(s) => setRosterFilter(s)}
-              searchQuery={rosterSearch}
-              onSearchChange={(q) => setRosterSearch(q)}
-            />
-          )}
-
-          {activeTab === 'support' && (
-            <SupportDesk
-              currentUser={currentUser}
-              onOpenTicketsCountChange={setOpenSupportTicketsCount}
-            />
-          )}
-
-          {/* Approvals & Ops Manager Views */}
-          {activeTab === 'approvals' && canApproveCash && (
-            <PendingApprovals
-              onNotify={(msg, type) => showToast(msg, type)}
-              onRefreshBadge={loadFleetData}
-            />
-          )}
-          {activeTab === 'team' && isOpsManager && (
-            <SupervisorsManagement onNotify={(msg, type) => showToast(msg, type)} />
-          )}
-          {activeTab === 'audit' && isOpsManager && (
-            <AuditLogViewer />
-          )}
-          {activeTab === 'analytics' && isOpsManager && (
-            <OpsAnalytics onNotify={(msg, type) => showToast(msg, type)} />
-          )}
+          <Suspense fallback={<TabFallback />}>
+            {activeTab === 'radar' && (
+              <RadarMap
+                drivers={radarDrivers}
+                codCeiling={codCeiling}
+                focusDriverId={focusRadarDriverId}
+                onSelectDriverForDispatch={() => setActiveTab('dispatch')}
+              />
+            )}
+            {activeTab === 'orders' && <OrdersManagement radarDrivers={radarDrivers} />}
+            {activeTab === 'settlements' && (
+              <SettlementRoutesPanel
+                refreshTrigger={settlementRefreshTrigger}
+                onTrackDriverOnRadar={(driverId) => {
+                  setFocusRadarDriverId(driverId);
+                  setActiveTab('radar');
+                }}
+              />
+            )}
+            {activeTab === 'dispatch' && (
+              <DispatchBoard
+                orders={liveOrders}
+                drivers={radarDrivers}
+                onAssignOrder={handleAssignOrder}
+                onRefresh={() => loadFleetData('dispatch')}
+              />
+            )}
+            {activeTab === 'cash' && (
+              <CashManagement
+                data={cashData}
+                isLoading={isLoading && !cashData}
+                onSettle={handleSettleCash}
+                onDecideSettlement={handleDecideSettlement}
+                onDecidePayout={handleDecidePayout}
+                onRefresh={() => loadFleetData('cash')}
+              />
+            )}
+            {activeTab === 'drivers' && <DriversRoster stats={stats} onDriverAction={handleDriverAction} />}
+            {activeTab === 'support' && (
+              <SupportDesk currentUser={currentUser} onOpenTicketsCountChange={setOpenSupportTicketsCount} />
+            )}
+            {activeTab === 'approvals' && canApproveCash && (
+              <PendingApprovals onNotify={notify} onRefreshBadge={() => loadFleetData('approvals')} />
+            )}
+            {activeTab === 'team' && isOpsManager && <SupervisorsManagement onNotify={notify} />}
+            {activeTab === 'audit' && isOpsManager && <AuditLogViewer />}
+            {activeTab === 'analytics' && isOpsManager && <OpsAnalytics onNotify={notify} />}
+          </Suspense>
         </main>
       </div>
-
-      {/* Floating Toast Notification */}
-      {toastMessage && (
-        <div
-          className={`fixed bottom-5 left-5 z-50 px-4 py-3 rounded-2xl shadow-xl border flex items-center gap-2 text-xs font-bold transition-all ${
-            toastMessage.type === 'success'
-              ? 'bg-emerald-900 text-white border-emerald-700'
-              : toastMessage.type === 'error'
-              ? 'bg-rose-900 text-white border-rose-700'
-              : 'bg-slate-900 text-white border-slate-700'
-          }`}
-        >
-          <span>{toastMessage.text}</span>
-        </div>
-      )}
-
-      {/* Login Modal */}
-      <LoginModal
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        onSuccess={(user) => { setCurrentUser(user); }}
-      />
     </div>
   );
 }

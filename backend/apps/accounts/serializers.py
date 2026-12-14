@@ -35,12 +35,15 @@ class UserSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)
+        request = self.context.get('request')
         if getattr(instance, 'avatar', None):
-            from apps.support.services import build_support_attachment_url
-            ret['avatar'] = build_support_attachment_url(
-                instance.avatar,
-                request=self.context.get('request'),
-            )
+            avatar_url = ret.get('avatar') or instance.avatar.url
+            proxied = build_imgproxy_url(avatar_url, request=request, width=256, height=256, quality=78)
+            if proxied and '/imgproxy/' in proxied:
+                ret['avatar'] = proxied
+            else:
+                from apps.support.services import build_support_attachment_url
+                ret['avatar'] = build_support_attachment_url(instance.avatar, request=request) or proxied
         else:
             ret['avatar'] = None
         return ret
@@ -182,9 +185,10 @@ class LoginSerializer(serializers.Serializer):
         if not user.is_active:
             raise serializers.ValidationError("تم تعطيل هذا الحساب")
         
+        self.user = user
         refresh = RefreshToken.for_user(user)
         return {
-            'user': UserSerializer(user).data,
+            'user': UserSerializer(user, context=self.context).data,
             'access': str(refresh.access_token),
             'refresh': str(refresh),
         }

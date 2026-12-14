@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   DollarSign,
   AlertTriangle,
@@ -15,19 +15,35 @@ import {
   Eye,
   Clock,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import type { CashReconciliationData } from '../types';
 import { CashTransactionDetails, type CashDetailItem } from './CashTransactionDetails';
+import { formatDateEG, formatEGP, formatVehicleType } from '../utils/format';
 
 interface CashManagementProps {
   data: CashReconciliationData | null;
-  onSettle: (driver_id: string, amount?: number | string, notes?: string) => Promise<{ success: boolean; message: string }>;
-  onDecideSettlement?: (settlementId: string, action: 'approve' | 'reject', reason?: string) => Promise<{ success: boolean; message: string }>;
-  onDecidePayout?: (payoutId: string, action: 'approve' | 'reject', reason?: string) => Promise<{ success: boolean; message: string }>;
+  isLoading?: boolean;
+  onSettle: (
+    driver_id: string,
+    amount?: number | string,
+    notes?: string
+  ) => Promise<{ success: boolean; message: string }>;
+  onDecideSettlement?: (
+    settlementId: string,
+    action: 'approve' | 'reject',
+    reason?: string
+  ) => Promise<{ success: boolean; message: string }>;
+  onDecidePayout?: (
+    payoutId: string,
+    action: 'approve' | 'reject',
+    reason?: string
+  ) => Promise<{ success: boolean; message: string }>;
   onRefresh: () => void;
 }
 
 export const CashManagement: React.FC<CashManagementProps> = ({
   data,
+  isLoading = false,
   onSettle,
   onDecideSettlement,
   onDecidePayout,
@@ -39,13 +55,50 @@ export const CashManagement: React.FC<CashManagementProps> = ({
   const [selectedDetail, setSelectedDetail] = useState<CashDetailItem | null>(null);
 
   // Settle modal state
-  const [selectedDriver, setSelectedDriver] = useState<any | null>(null);
+  const [selectedDriver, setSelectedDriver] = useState<CashReconciliationData['drivers'][number] | null>(null);
   const [settleAmount, setSettleAmount] = useState<string>('');
   const [settleNotes, setSettleNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [actionMessage, setActionMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  if (!data) return null;
+  const filteredDrivers = useMemo(() => {
+    if (!data) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return data.drivers.filter((driver) => {
+      if (filterMode === 'over_debt' && !driver.is_over_limit) return false;
+      if (filterMode === 'has_cash' && driver.cash_in_hand <= 0) return false;
+      if (q) {
+        return (
+          driver.name.toLowerCase().includes(q) ||
+          driver.username.toLowerCase().includes(q) ||
+          (driver.phone_number || '').includes(q)
+        );
+      }
+      return true;
+    });
+  }, [data, filterMode, searchQuery]);
+
+  if (!data || isLoading) {
+    return (
+      <div className="space-y-6 animate-pulse">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+              <div className="h-3 w-32 bg-slate-200 rounded" />
+              <div className="h-8 w-28 bg-slate-200 rounded-lg" />
+              <div className="h-3 w-44 bg-slate-100 rounded" />
+            </div>
+          ))}
+        </div>
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-4">
+          <div className="h-9 w-80 max-w-full bg-slate-100 rounded-xl" />
+          {Array.from({ length: 5 }).map((_, idx) => (
+            <div key={idx} className="h-12 bg-slate-50 rounded-xl" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (selectedDetail) {
     return (
@@ -74,54 +127,48 @@ export const CashManagement: React.FC<CashManagementProps> = ({
     payout_requests = [],
   } = data;
 
-  const filteredDrivers = drivers.filter((driver) => {
-    if (filterMode === 'over_debt' && !driver.is_over_limit) return false;
-    if (filterMode === 'has_cash' && driver.cash_in_hand <= 0) return false;
-
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      return (
-        driver.name.toLowerCase().includes(q) ||
-        driver.username.toLowerCase().includes(q) ||
-        driver.phone_number.includes(q)
-      );
-    }
-    return true;
-  });
-
-  const openSettleModal = (driver: any) => {
+  const openSettleModal = (driver: CashReconciliationData['drivers'][number]) => {
     setSelectedDriver(driver);
     setSettleAmount(String(driver.cash_in_hand));
-    setSettleNotes(`توريد كاش نقدي - ${new Date().toLocaleDateString('ar-SA')}`);
-    setActionMessage(null);
+    setSettleNotes(`توريد كاش نقدي - ${new Date().toLocaleDateString('ar-EG')}`);
+    setActionError(null);
   };
 
   const closeSettleModal = () => {
     setSelectedDriver(null);
     setSettleAmount('');
     setSettleNotes('');
-    setActionMessage(null);
+    setActionError(null);
   };
 
+  const parsedSettleAmount = parseFloat(settleAmount);
+  const amountValidationError = selectedDriver
+    ? !settleAmount || Number.isNaN(parsedSettleAmount) || parsedSettleAmount <= 0
+      ? 'يرجى إدخال مبلغ صحيح أكبر من صفر'
+      : parsedSettleAmount > selectedDriver.cash_in_hand + 0.001
+      ? `لا يمكن أن يتجاوز المبلغ عهدة الكابتن الحالية (${formatEGP(selectedDriver.cash_in_hand)})`
+      : null
+    : null;
+
   const handleExecuteSettlement = async () => {
-    if (!selectedDriver) return;
+    if (!selectedDriver || amountValidationError) {
+      if (amountValidationError) setActionError(amountValidationError);
+      return;
+    }
 
     setIsSubmitting(true);
-    setActionMessage(null);
+    setActionError(null);
 
-    const amountNum = parseFloat(settleAmount);
-    const res = await onSettle(selectedDriver.id, isNaN(amountNum) ? 'all' : amountNum, settleNotes);
+    const res = await onSettle(selectedDriver.id, parsedSettleAmount, settleNotes);
 
     setIsSubmitting(false);
 
     if (res.success) {
-      setActionMessage({ text: res.message, type: 'success' });
-      setTimeout(() => {
-        closeSettleModal();
-        onRefresh();
-      }, 1200);
+      toast.success(res.message || 'تم تسجيل التوريد النقدي بنجاح');
+      closeSettleModal();
     } else {
-      setActionMessage({ text: res.message, type: 'error' });
+      setActionError(res.message);
+      toast.error(res.message);
     }
   };
 
@@ -129,7 +176,6 @@ export const CashManagement: React.FC<CashManagementProps> = ({
     <div className="space-y-6">
       {/* Overview Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* Total Cash */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-500">إجمالي كاش السوق المحصل</span>
@@ -139,7 +185,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-amber-600">
-              {total_market_cash.toLocaleString('ar-SA')}
+              {formatEGP(total_market_cash, { showCurrency: false })}
             </span>
             <span className="text-sm font-bold text-slate-500">ج.م</span>
           </div>
@@ -148,16 +194,15 @@ export const CashManagement: React.FC<CashManagementProps> = ({
           </p>
         </div>
 
-        {/* Pending Approvals & Payouts */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-500">عمليات بانتظار المراجعة</span>
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
+            <div className="w-9 h-9 rounded-xl bg-primary-50 text-primary flex items-center justify-center border border-primary-100">
               <Clock className="w-5 h-5" />
             </div>
           </div>
           <div className="flex items-baseline gap-3">
-            <span className="text-3xl font-extrabold text-indigo-600">
+            <span className="text-3xl font-extrabold text-primary">
               {pending_approvals_count + pending_payouts_count}
             </span>
             <span className="text-xs font-bold text-slate-500">
@@ -165,11 +210,10 @@ export const CashManagement: React.FC<CashManagementProps> = ({
             </span>
           </div>
           <p className="text-[11px] text-slate-500 mt-2">
-            إجمالي سحوبات معلقة: {pending_payouts_amount.toFixed(2)} ج.م | محافظ الكباتن: {total_wallet_balances.toFixed(2)} ج.م
+            سحوبات معلقة: {formatEGP(pending_payouts_amount)} | محافظ الكباتن: {formatEGP(total_wallet_balances)}
           </p>
         </div>
 
-        {/* Debt Ceiling */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-500">سقف المديونية المسموح به</span>
@@ -179,7 +223,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-slate-900">
-              {cod_max_ceiling.toLocaleString('ar-SA')}
+              {formatEGP(cod_max_ceiling, { showCurrency: false })}
             </span>
             <span className="text-sm font-bold text-slate-500">ج.م / كابتن</span>
           </div>
@@ -188,14 +232,13 @@ export const CashManagement: React.FC<CashManagementProps> = ({
           </p>
         </div>
 
-        {/* Over Ceiling Warning */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-500">تجاوزات سقف المديونية</span>
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center border ${
                 over_limit_count > 0
-                  ? 'bg-rose-50 text-rose-600 border-rose-200 animate-pulse'
+                  ? 'bg-rose-50 text-rose-600 border-rose-200'
                   : 'bg-emerald-50 text-emerald-600 border-emerald-200'
               }`}
             >
@@ -222,11 +265,12 @@ export const CashManagement: React.FC<CashManagementProps> = ({
 
       {/* Main Sub-tabs & Controls */}
       <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5 border-b border-slate-100 pb-4">
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={() => setActiveTab('drivers')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 whitespace-nowrap ${
                 activeTab === 'drivers'
                   ? 'bg-primary text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -237,8 +281,9 @@ export const CashManagement: React.FC<CashManagementProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('history')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 whitespace-nowrap ${
                 activeTab === 'history'
                   ? 'bg-primary text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -254,8 +299,9 @@ export const CashManagement: React.FC<CashManagementProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('payouts')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 whitespace-nowrap ${
                 activeTab === 'payouts'
                   ? 'bg-primary text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -264,7 +310,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
               <ArrowUpRight className="w-4 h-4" />
               <span>طلبات السحب ({payout_requests.length})</span>
               {pending_payouts_count > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-indigo-600 text-white font-extrabold">
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-primary-dark text-white font-extrabold">
                   {pending_payouts_count}
                 </span>
               )}
@@ -286,6 +332,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
 
               <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
                 <button
+                  type="button"
                   onClick={() => setFilterMode('all')}
                   className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
                     filterMode === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
@@ -294,6 +341,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                   الكل
                 </button>
                 <button
+                  type="button"
                   onClick={() => setFilterMode('over_debt')}
                   className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
                     filterMode === 'over_debt' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600 hover:text-rose-600'
@@ -302,6 +350,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                   متجاوزين للسقف
                 </button>
                 <button
+                  type="button"
                   onClick={() => setFilterMode('has_cash')}
                   className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
                     filterMode === 'has_cash' ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-600 hover:text-amber-600'
@@ -346,12 +395,12 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                           <div className="font-bold text-slate-900 text-sm">{driver.name}</div>
                           <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
                             <Phone className="w-3 h-3 text-sky-600" />
-                            <span>{driver.phone_number || '-'}</span>
+                            <span>{driver.phone_number || '—'}</span>
                           </div>
                         </td>
 
-                        <td className="py-3.5 px-3 text-slate-700">
-                          {driver.vehicle_type}
+                        <td className="py-3.5 px-3 text-slate-700 font-medium">
+                          {formatVehicleType(driver.vehicle_type)}
                         </td>
 
                         <td className="py-3.5 px-3">
@@ -364,11 +413,11 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                                 : 'text-emerald-600'
                             }`}
                           >
-                            {driver.cash_in_hand.toFixed(2)} ج.م
+                            {formatEGP(driver.cash_in_hand, { decimals: 2 })}
                           </div>
                           {driver.is_over_limit && (
                             <span className="text-[10px] text-rose-600 font-bold flex items-center gap-1 mt-0.5">
-                              <AlertTriangle className="w-3 h-3" /> تجاوز سقف {cod_max_ceiling} ج.م
+                              <AlertTriangle className="w-3 h-3" /> تجاوز سقف {formatEGP(cod_max_ceiling)}
                             </span>
                           )}
                           {(driver.pending_deposits_count ?? 0) > 0 && (
@@ -379,12 +428,12 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                         </td>
 
                         <td className="py-3.5 px-3">
-                          <div className="text-sm font-extrabold text-indigo-600 flex items-center gap-1">
-                            <Wallet className="w-3.5 h-3.5 text-indigo-400" />
-                            <span>{(driver.wallet_balance ?? 0).toFixed(2)} ج.م</span>
+                          <div className="text-sm font-extrabold text-primary flex items-center gap-1">
+                            <Wallet className="w-3.5 h-3.5 text-primary/70" />
+                            <span>{formatEGP(driver.wallet_balance ?? 0, { decimals: 2 })}</span>
                           </div>
                           {(driver.pending_payouts_count ?? 0) > 0 && (
-                            <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                            <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-primary-50 text-primary border border-primary-200 text-[10px] font-bold">
                               {driver.pending_payouts_count} طلب سحب معلق
                             </span>
                           )}
@@ -393,7 +442,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                         <td className="py-3.5 px-3">
                           <div className="flex items-center justify-between text-[11px] mb-1 font-mono">
                             <span className="text-slate-600 font-bold">{driver.limit_percent}%</span>
-                            <span className="text-slate-400">من {cod_max_ceiling} ج.م</span>
+                            <span className="text-slate-400">من {formatEGP(cod_max_ceiling)}</span>
                           </div>
                           <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                             <div
@@ -417,9 +466,11 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                           {driver.last_settlement ? (
                             <div>
                               <div className="text-slate-800 font-bold">
-                                {driver.last_settlement.amount} ج.م
+                                {formatEGP(driver.last_settlement.amount)}
                               </div>
-                              <div className="text-[10px] text-slate-400">{driver.last_settlement.date}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {formatDateEG(driver.last_settlement.date)}
+                              </div>
                             </div>
                           ) : (
                             <span className="text-slate-400">لا يوجد سابقاً</span>
@@ -428,13 +479,14 @@ export const CashManagement: React.FC<CashManagementProps> = ({
 
                         <td className="py-3.5 px-3 text-center">
                           <button
+                            type="button"
                             onClick={() => openSettleModal(driver)}
                             disabled={driver.cash_in_hand <= 0}
                             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 mx-auto ${
                               driver.is_over_limit
                                 ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-sm'
                                 : driver.cash_in_hand > 0
-                                ? 'bg-primary hover:bg-primary-dark text-white shadow-sm shadow-primary/20'
+                                ? 'bg-primary hover:bg-primary-dark text-white shadow-sm'
                                 : 'bg-slate-100 text-slate-400 cursor-not-allowed opacity-50'
                             }`}
                           >
@@ -482,7 +534,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                         className="hover:bg-slate-50 transition cursor-pointer"
                       >
                         <td className="py-3 px-3 text-slate-500 font-mono">
-                          {record.created_at}
+                          {formatDateEG(record.created_at)}
                         </td>
 
                         <td className="py-3 px-3">
@@ -491,7 +543,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                         </td>
 
                         <td className="py-3 px-3 font-extrabold text-emerald-600 text-sm">
-                          +{record.amount.toFixed(2)} ج.م
+                          +{formatEGP(record.amount, { decimals: 2 })}
                         </td>
 
                         <td className="py-3 px-3">
@@ -509,20 +561,20 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                         </td>
 
                         <td className="py-3 px-3 text-slate-600 font-mono text-[11px]">
-                          {record.balance_before.toFixed(2)} ←{' '}
+                          {formatEGP(record.balance_before, { decimals: 2, showCurrency: false })} ←{' '}
                           <span className="font-bold text-slate-900">
-                            {record.balance_after.toFixed(2)}
-                          </span>{' '}
-                          ج.م
+                            {formatEGP(record.balance_after, { decimals: 2 })}
+                          </span>
                         </td>
 
                         <td className="py-3 px-3 text-slate-500 text-[11px] max-w-[200px] truncate">
                           {record.reference_number ? `[${record.reference_number}] ` : ''}
-                          {record.notes || '-'}
+                          {record.notes || '—'}
                         </td>
 
                         <td className="py-3 px-3 text-center">
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedDetail({ kind: 'settlement', record });
@@ -576,15 +628,15 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                         onClick={() => setSelectedDetail({ kind: 'payout', record: pr })}
                         className="hover:bg-slate-50 transition cursor-pointer"
                       >
-                        <td className="py-3 px-3 text-slate-500 font-mono">{pr.created_at}</td>
+                        <td className="py-3 px-3 text-slate-500 font-mono">{formatDateEG(pr.created_at)}</td>
 
                         <td className="py-3 px-3">
                           <div className="font-bold text-slate-900">{pr.driver_name}</div>
                           <div className="text-[10px] text-slate-400">{pr.driver_phone}</div>
                         </td>
 
-                        <td className="py-3 px-3 font-extrabold text-indigo-600 text-sm">
-                          -{pr.amount.toFixed(2)} ج.م
+                        <td className="py-3 px-3 font-extrabold text-primary text-sm">
+                          -{formatEGP(pr.amount, { decimals: 2 })}
                         </td>
 
                         <td className="py-3 px-3">
@@ -611,13 +663,14 @@ export const CashManagement: React.FC<CashManagementProps> = ({
 
                         <td className="py-3 px-3 text-center">
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedDetail({ kind: 'payout', record: pr });
                             }}
                             className={`px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 transition ${
                               isPending
-                                ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
+                                ? 'bg-primary hover:bg-primary-dark text-white shadow-sm'
                                 : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                             }`}
                           >
@@ -637,9 +690,14 @@ export const CashManagement: React.FC<CashManagementProps> = ({
 
       {/* Settle Cash Modal */}
       {selectedDriver && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-            {/* Header */}
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={closeSettleModal}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl transition-all"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between p-5 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-primary-50 text-primary flex items-center justify-center border border-primary-100">
@@ -651,6 +709,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                 </div>
               </div>
               <button
+                type="button"
                 onClick={closeSettleModal}
                 className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition"
               >
@@ -658,23 +717,20 @@ export const CashManagement: React.FC<CashManagementProps> = ({
               </button>
             </div>
 
-            {/* Body */}
             <div className="p-5 space-y-4">
-              {/* Balance Card */}
               <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between">
                 <div>
                   <div className="text-xs text-slate-500">المديونية الحالية بعهدة الكابتن</div>
                   <div className="text-xl font-extrabold text-amber-600 mt-0.5">
-                    {selectedDriver.cash_in_hand.toFixed(2)} ج.م
+                    {formatEGP(selectedDriver.cash_in_hand, { decimals: 2 })}
                   </div>
                 </div>
                 <div className="text-left text-xs">
                   <span className="text-slate-400">سقف المديونية: </span>
-                  <span className="font-bold text-slate-800">{cod_max_ceiling} ج.م</span>
+                  <span className="font-bold text-slate-800">{formatEGP(cod_max_ceiling)}</span>
                 </div>
               </div>
 
-              {/* Amount input */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   المبلغ المراد تحصيله وتوريده (ج.م):
@@ -686,34 +742,41 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                     min="0"
                     max={selectedDriver.cash_in_hand}
                     value={settleAmount}
-                    onChange={(e) => setSettleAmount(e.target.value)}
+                    onChange={(e) => {
+                      setSettleAmount(e.target.value);
+                      setActionError(null);
+                    }}
                     className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-extrabold text-slate-900 focus:outline-none focus:border-primary shadow-sm transition"
                   />
                   <span className="absolute left-3 top-3 text-xs text-slate-400 font-bold">ج.م</span>
                 </div>
 
-                {/* Quick Presets */}
                 <div className="flex items-center gap-2 mt-2">
                   <button
                     type="button"
-                    onClick={() => setSettleAmount(String(selectedDriver.cash_in_hand))}
+                    onClick={() => {
+                      setSettleAmount(String(selectedDriver.cash_in_hand));
+                      setActionError(null);
+                    }}
                     className="px-2.5 py-1 rounded-lg bg-primary-50 hover:bg-primary-100 text-[11px] font-bold text-primary border border-primary-200 transition"
                   >
-                    كامل الرصيد ({selectedDriver.cash_in_hand} ج.م)
+                    كامل الرصيد ({formatEGP(selectedDriver.cash_in_hand)})
                   </button>
                   {selectedDriver.cash_in_hand >= 100 && (
                     <button
                       type="button"
-                      onClick={() => setSettleAmount(String(Math.floor(selectedDriver.cash_in_hand / 2)))}
+                      onClick={() => {
+                        setSettleAmount(String(Math.floor(selectedDriver.cash_in_hand / 2)));
+                        setActionError(null);
+                      }}
                       className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 border border-slate-200 transition"
                     >
-                      النصف ({Math.floor(selectedDriver.cash_in_hand / 2)} ج.م)
+                      النصف ({formatEGP(Math.floor(selectedDriver.cash_in_hand / 2))})
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Notes input */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   رقم السند / ملاحظات التوريد:
@@ -727,21 +790,13 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                 />
               </div>
 
-              {/* Action Feedback */}
-              {actionMessage && (
-                <div
-                  className={`p-3 rounded-xl text-xs font-bold ${
-                    actionMessage.type === 'success'
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : 'bg-rose-50 text-rose-800 border border-rose-200'
-                  }`}
-                >
-                  {actionMessage.text}
+              {(actionError || amountValidationError) && (
+                <div className="p-3 rounded-xl text-xs font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                  {actionError || amountValidationError}
                 </div>
               )}
             </div>
 
-            {/* Footer */}
             <div className="flex items-center justify-end gap-3 p-5 border-t border-slate-100 bg-slate-50/50">
               <button
                 type="button"
@@ -753,7 +808,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
               <button
                 type="button"
                 onClick={handleExecuteSettlement}
-                disabled={isSubmitting || !settleAmount || parseFloat(settleAmount) <= 0}
+                disabled={isSubmitting || Boolean(amountValidationError)}
                 className="px-6 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white transition flex items-center gap-2 shadow-sm"
               >
                 <CheckCircle2 className="w-4 h-4" />
@@ -766,3 +821,5 @@ export const CashManagement: React.FC<CashManagementProps> = ({
     </div>
   );
 };
+
+export default CashManagement;

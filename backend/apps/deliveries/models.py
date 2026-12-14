@@ -47,6 +47,8 @@ class DriverProfile(models.Model):
         indexes = [
             models.Index(fields=['is_online', 'is_busy'], name='drv_prof_online_busy_idx'),
             models.Index(fields=['zone', 'is_online', 'is_busy'], name='drv_prof_zone_avail_idx'),
+            models.Index(fields=['cash_in_hand'], name='drv_prof_cash_idx'),
+            models.Index(fields=['is_settling_custody'], name='drv_prof_settling_idx'),
         ]
 
     def __str__(self):
@@ -57,7 +59,7 @@ class PendingDriver(DriverProfile):
     class Meta:
         proxy = True
         verbose_name = "طلب انضمام كابتن جديد"
-        verbose_name_plural = "طلبات انضمام الكباتن الجدد ⏳"
+        verbose_name_plural = "طلبات انضمام الكباتن الجدد"
 
 
 class DeliveryTrip(models.Model):
@@ -166,12 +168,12 @@ class DeliveryOffer(models.Model):
         ASSISTANT = 'ASSISTANT', 'مساعد رحلة'
 
     class Status(models.TextChoices):
-        PENDING = 'PENDING', 'بانتظار استجابة الكابتن ⏳'
-        ACCEPTED = 'ACCEPTED', 'تم القبول من الكابتن ✅'
-        REJECTED = 'REJECTED', 'تم الرفض يدوياً ❌'
-        TIMED_OUT = 'TIMED_OUT', 'انتهت مهلة الرد ⏱️'
-        EXPIRED = 'EXPIRED', 'سبقه كابتن آخر 💨'
-        REVOKED = 'REVOKED', 'ملغي / مسحوب 🚫'
+        PENDING = 'PENDING', 'بانتظار استجابة الكابتن'
+        ACCEPTED = 'ACCEPTED', 'تم القبول من الكابتن'
+        REJECTED = 'REJECTED', 'تم الرفض يدوياً'
+        TIMED_OUT = 'TIMED_OUT', 'انتهت مهلة الرد'
+        EXPIRED = 'EXPIRED', 'سبقه كابتن آخر'
+        REVOKED = 'REVOKED', 'ملغي / مسحوب'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='delivery_offers', verbose_name="الطلب")
@@ -193,7 +195,7 @@ class DeliveryOffer(models.Model):
 
     class Meta:
         verbose_name = "عرض توصيل لكابتن"
-        verbose_name_plural = "عروض التوصيل للكباتن 🎯"
+        verbose_name_plural = "عروض التوصيل للكباتن"
         ordering = ['-offered_at']
         indexes = [
             models.Index(fields=['driver', 'status', 'expires_at'], name='offer_drv_stat_exp_idx'),
@@ -227,8 +229,13 @@ class DriverCashSettlement(models.Model):
 
     class Meta:
         verbose_name = "سند توريد كاش"
-        verbose_name_plural = "سندات توريد الكاش للكباتن "
+        verbose_name_plural = "سندات توريد الكاش للكباتن"
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at'], name='cash_settle_stat_crt_idx'),
+            models.Index(fields=['driver', 'status', '-created_at'], name='cash_settle_drv_stat_idx'),
+            models.Index(fields=['supervisor', 'status', 'created_at'], name='cash_settle_sup_stat_idx'),
+        ]
 
     def __str__(self):
         return f"توريد {self.amount} ج.م من {self.driver.username} [{self.get_status_display()}] ({self.created_at.strftime('%Y-%m-%d %H:%M')})"
@@ -255,8 +262,12 @@ class DriverPayoutRequest(models.Model):
 
     class Meta:
         verbose_name = "طلب سحب أرباح"
-        verbose_name_plural = "طلبات سحب أرباح الكباتن 💸"
+        verbose_name_plural = "طلبات سحب أرباح الكباتن"
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at'], name='payout_req_stat_crt_idx'),
+            models.Index(fields=['driver', 'status'], name='payout_req_drv_stat_idx'),
+        ]
 
     def __str__(self):
         return f"سحب {self.amount} ج.م - {self.driver.username} [{self.get_status_display()}]"
@@ -287,7 +298,7 @@ class DeliveryZone(models.Model):
 
     class Meta:
         verbose_name = "منطقة تشغيل / زون"
-        verbose_name_plural = "مناطق التشغيل والزونات 📍"
+        verbose_name_plural = "مناطق التشغيل والزونات"
         ordering = ['city', 'name']
 
     def __str__(self):
@@ -342,8 +353,13 @@ class SupervisorActionLog(models.Model):
 
     class Meta:
         verbose_name = "سجل رقابة العمليات"
-        verbose_name_plural = "سجلات رقابة وتدقيق المشرفين 📋"
+        verbose_name_plural = "سجلات رقابة وتدقيق المشرفين"
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['-created_at'], name='sup_log_created_idx'),
+            models.Index(fields=['action_type', '-created_at'], name='sup_log_type_crt_idx'),
+            models.Index(fields=['actor', 'action_type', 'created_at'], name='sup_log_actor_type_idx'),
+        ]
 
     def __str__(self):
         actor_name = self.actor.username if self.actor else "مجهول"
@@ -414,6 +430,9 @@ class DeliveryTripAssistant(models.Model):
         ordering = ['accepted_at']
         verbose_name = "مساعد رحلة"
         verbose_name_plural = "مساعدو الرحلات"
+        indexes = [
+            models.Index(fields=['driver', 'status'], name='trip_asst_drv_stat_idx'),
+        ]
 
     def mark_delivered(self):
         if self.status == self.Status.DELIVERED:

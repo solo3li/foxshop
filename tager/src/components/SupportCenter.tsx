@@ -1,8 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { 
   Headphones, 
-  Phone, 
-  MessageCircle, 
   Plus, 
   Search, 
   Send, 
@@ -23,20 +21,15 @@ import {
   LifeBuoy
 } from 'lucide-react';
 import { useSupportStore } from '../store/supportStore';
-import { api } from '../api/client';
+import { toast } from 'sonner';
+import { api, normalizeMediaUrl } from '../api/client';
+import { formatTimeOnlyEG } from '../utils/format';
 import { useAuthStore } from '../store/authStore';
 import { centrifugo } from '../api/centrifugo';
 import { soundNotifier } from '../utils/sound';
 import { NewTicketModal } from './NewTicketModal';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
 import type { SupportTicket, TicketMessage } from '../types';
-
-const normalizeMediaUrl = (url: string) => {
-  if (!url) return '';
-  if (url.startsWith('http')) return url;
-  const base = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-  return `${base}${url.startsWith('/') ? url : `/${url}`}`;
-};
 
 const MediaAttachmentView: React.FC<{
   attachment: string;
@@ -61,7 +54,7 @@ const MediaAttachmentView: React.FC<{
   if (isVideo) {
     return (
       <div className="mt-2.5 pt-2 border-t border-black/10">
-        <video controls src={normalizedUrl} className="max-h-56 rounded-xl w-full" />
+        <video controls preload="metadata" src={normalizedUrl} className="max-h-56 rounded-xl w-full" />
       </div>
     );
   }
@@ -73,6 +66,8 @@ const MediaAttachmentView: React.FC<{
           <img 
             src={normalizedUrl} 
             alt="مرفق" 
+            loading="lazy"
+            decoding="async"
             onError={() => setImgError(true)}
             className="max-h-56 max-w-full object-cover rounded-xl hover:opacity-95 transition-opacity" 
           />
@@ -125,6 +120,10 @@ export const SupportCenter: React.FC = () => {
   const [isNewTicketModalOpen, setIsNewTicketModalOpen] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const activeTicketIdRef = useRef<string | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  activeTicketIdRef.current = activeTicket?.id ?? null;
 
   // Voice recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -179,7 +178,7 @@ export const SupportCenter: React.FC = () => {
         addIncomingMessage(ticketId, incomingMsg);
         if (data.sender_id && data.sender_id !== user?.id) {
           soundNotifier.playNewOrderAlert();
-          api.request(`/api/v1/support/tickets/${ticketId}/mark-read/`, { method: 'POST' }).catch(() => {});
+          api.markSupportTicketRead(ticketId).catch(() => {});
         }
       }
     });
@@ -202,19 +201,45 @@ export const SupportCenter: React.FC = () => {
     const textToSend = messageText.trim();
     const fileToSend = selectedFile;
 
-    setMessageText('');
-    setSelectedFile(null);
-
-    await sendMessage(activeTicket.id, textToSend, fileToSend || undefined);
+    const ok = await sendMessage(activeTicket.id, textToSend, fileToSend || undefined);
+    if (ok) {
+      setMessageText('');
+      setSelectedFile(null);
+    }
   };
+
+  const releaseRecording = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recordingStreamRef.current = null;
+  };
+
+  // Stop mic + timers on unmount without sending anything
+  useEffect(() => {
+    return () => {
+      const rec = mediaRecorderRef.current;
+      if (rec) {
+        rec.onstop = null;
+        if (rec.state !== 'inactive') {
+          try { rec.stop(); } catch { /* noop */ }
+        }
+      }
+      releaseRecording();
+    };
+  }, []);
 
   // Handle Voice Recording
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordingStreamRef.current = stream;
       const mediaRecorder = new MediaRecorder(stream);
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
+      const ticketIdAtStart = activeTicketIdRef.current;
 
       mediaRecorder.ondataavailable = (event) => {
         if (event.data.size > 0) {
@@ -223,13 +248,13 @@ export const SupportCenter: React.FC = () => {
       };
 
       mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        const audioFile = new File([audioBlob], `voice_note_${Date.now()}.webm`, { type: 'audio/webm' });
-        if (activeTicket) {
-          await sendMessage(activeTicket.id, 'تسجيل صوتي 🎙️', audioFile);
-        }
-        // Stop all tracks
-        stream.getTracks().forEach(track => track.stop());
+        releaseRecording();
+        const ticketId = activeTicketIdRef.current || ticketIdAtStart;
+        if (!ticketId || audioChunksRef.current.length === 0) return;
+        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
+        const audioFile = new File([audioBlob], `voice_note_${Date.now()}.webm`, { type: audioBlob.type });
+        audioChunksRef.current = [];
+        await sendMessage(ticketId, 'تسجيل صوتي', audioFile);
       };
 
       mediaRecorder.start();
@@ -237,29 +262,38 @@ export const SupportCenter: React.FC = () => {
       setRecordingSeconds(0);
 
       recordingTimerRef.current = setInterval(() => {
-        setRecordingSeconds(prev => prev + 1);
+        setRecordingSeconds((prev) => prev + 1);
       }, 1000);
-    } catch (err) {
-      alert('تعذر الوصول إلى الميكروفون. يرجى التأكد من منح الإذن للمتصفح.');
+    } catch {
+      releaseRecording();
+      toast.error('تعذر الوصول إلى الميكروفون. يرجى التأكد من منح الإذن للمتصفح.');
     }
   };
 
   const stopRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      rec.stop();
+    }
+    setIsRecording(false);
+    if (recordingTimerRef.current) {
       clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
     }
   };
 
   const cancelRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      // Clear chunks so it doesn't send
-      audioChunksRef.current = [];
-      mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop());
-      setIsRecording(false);
-      clearInterval(recordingTimerRef.current);
+    const rec = mediaRecorderRef.current;
+    if (rec) {
+      // Detach handler so cancelled audio is never sent
+      rec.onstop = null;
+      if (rec.state !== 'inactive') {
+        try { rec.stop(); } catch { /* noop */ }
+      }
     }
+    audioChunksRef.current = [];
+    releaseRecording();
+    setIsRecording(false);
   };
 
   // Filter tickets
@@ -287,15 +321,15 @@ export const SupportCenter: React.FC = () => {
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'OPEN':
-        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-600 border border-blue-200">جديدة 🔵</span>;
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-600 border border-blue-200">جديدة</span>;
       case 'IN_PROGRESS':
-        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-600 border border-amber-200">قيد المعالجة 🟡</span>;
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-600 border border-amber-200">قيد المعالجة</span>;
       case 'WAITING_USER':
-        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-600 border border-purple-200">بانتظار ردك 🟣</span>;
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-600 border border-purple-200">بانتظار ردك</span>;
       case 'RESOLVED':
-        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-200">تم الحل 🟢</span>;
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-200">تم الحل</span>;
       case 'CLOSED':
-        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">مغلقة ⚪</span>;
+        return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">مغلقة</span>;
       default:
         return null;
     }
@@ -328,41 +362,19 @@ export const SupportCenter: React.FC = () => {
 
         {/* Quick Contact & Action Buttons */}
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Hotline */}
-          <a
-            href="tel:920000000"
-            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 border border-slate-200"
-            title="الاتصال بالخط الساخن المباشر"
-          >
-            <Phone size={15} className="text-emerald-600" />
-            <span>الخط الساخن 9200</span>
-          </a>
-
-          {/* WhatsApp */}
-          <a
-            href="https://wa.me/966500000000"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold transition-all flex items-center gap-1.5 border border-emerald-200"
-            title="محادثة واتساب سريعة"
-          >
-            <MessageCircle size={15} className="text-emerald-600" />
-            <span>واتساب الدعم</span>
-          </a>
-
           {/* New Ticket */}
           <button
             onClick={() => setIsNewTicketModalOpen(true)}
             className="px-4 py-2 rounded-xl bg-primary hover:bg-pink-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-md shadow-primary/20"
           >
             <Plus size={16} />
-            <span>+ فتح تذكرة جديدة</span>
+            <span>فتح تذكرة جديدة</span>
           </button>
         </div>
       </div>
 
       {/* Main Split-View Area */}
-      <div className="flex-1 flex bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden min-h-0">
+      <div className="flex-1 flex bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-h-0">
         {/* Right Column: Ticket List */}
         <div className={`
           w-full md:w-80 lg:w-96 border-l border-slate-200 flex flex-col shrink-0 bg-slate-50/50
@@ -387,7 +399,7 @@ export const SupportCenter: React.FC = () => {
               <button
                 onClick={() => setActiveFilter('ALL')}
                 className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  activeFilter === 'ALL' ? 'bg-primary text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                  activeFilter === 'ALL' ? 'bg-primary text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 الكل ({tickets.length})
@@ -395,7 +407,7 @@ export const SupportCenter: React.FC = () => {
               <button
                 onClick={() => setActiveFilter('OPEN')}
                 className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  activeFilter === 'OPEN' ? 'bg-primary text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                  activeFilter === 'OPEN' ? 'bg-primary text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 النشطة ({openCount})
@@ -403,7 +415,7 @@ export const SupportCenter: React.FC = () => {
               <button
                 onClick={() => setActiveFilter('CLOSED')}
                 className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  activeFilter === 'CLOSED' ? 'bg-primary text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                  activeFilter === 'CLOSED' ? 'bg-primary text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 المغلقة ({resolvedCount})
@@ -452,7 +464,7 @@ export const SupportCenter: React.FC = () => {
                       <span className="truncate max-w-[150px]">
                         {t.last_message?.message_text || t.category_display || 'تذكرة دعم'}
                       </span>
-                      <span>{new Date(t.updated_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+                      <span>{formatTimeOnlyEG(t.updated_at)}</span>
                     </div>
                   </div>
                 );
@@ -502,7 +514,7 @@ export const SupportCenter: React.FC = () => {
                 {/* Close ticket action */}
                 {activeTicket.status !== 'CLOSED' && (
                   <button
-                    onClick={() => closeTicket(activeTicket.id)}
+                    onClick={() => setConfirmClose(true)}
                     className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold transition-all shrink-0"
                     title="إغلاق التذكرة بعد انتهاء المشكلة"
                   >
@@ -518,27 +530,27 @@ export const SupportCenter: React.FC = () => {
               >
                 {activeTicket.messages && activeTicket.messages.length > 0 ? (
                   activeTicket.messages.map((msg) => {
-                    const isMerchant = msg.sender_role === 'MERCHANT' || msg.sender_name.includes('merchant');
+                    const isMerchant = msg.sender_role === 'MERCHANT' || (msg.sender_name || '').toLowerCase().includes('merchant');
                     const hasAudio = msg.attachment_type === 'audio' || (msg.attachment && (msg.attachment.includes('voice_') || msg.attachment.match(/\.(webm|weba|mp3|ogg|wav|m4a)$/i)));
-                    const isVoiceNoteOnly = hasAudio && msg.message_text.includes('تسجيل صوتي');
+                    const isVoiceNoteOnly = hasAudio && (msg.message_text || '').includes('تسجيل صوتي');
 
                     return (
                       <div
                         key={msg.id}
-                        className={`flex flex-col ${isMerchant ? 'items-end' : 'items-start'}`}
+                        className={`flex flex-col ${isMerchant ? 'items-start' : 'items-end'}`}
                       >
                         <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mb-1 px-1">
                           <span className="font-bold">{isMerchant ? 'أنت (التاجر)' : (msg.sender_name || 'خدمة العملاء')}</span>
                           <span>•</span>
-                          <span>{new Date(msg.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+                          <span>{formatTimeOnlyEG(msg.created_at)}</span>
                         </div>
 
                         <div className={`
-                          max-w-[85%] sm:max-w-[75%] rounded-2xl p-3.5 text-xs shadow-xs
+                          max-w-[85%] sm:max-w-[75%] rounded-2xl p-3.5 text-xs shadow-sm
                           ${hasAudio || msg.attachment ? 'min-w-[280px] sm:min-w-[320px]' : ''}
                           ${isMerchant 
-                            ? 'bg-primary text-white rounded-br-none' 
-                            : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none'}
+                            ? 'bg-primary text-white rounded-tr-none' 
+                            : 'bg-white border border-slate-200 text-slate-800 rounded-tl-none'}
                         `}>
                           {/* Message Text */}
                           {(!isVoiceNoteOnly || !hasAudio) && (
@@ -570,7 +582,7 @@ export const SupportCenter: React.FC = () => {
                   {/* Selected file preview */}
                   {selectedFile && (
                     <div className="mb-2 p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
-                      <span className="truncate font-bold text-slate-700">📎 {selectedFile.name}</span>
+                      <span className="truncate font-bold text-slate-700 flex items-center gap-1.5"><Paperclip size={13} className="shrink-0" />{selectedFile.name}</span>
                       <button 
                         onClick={() => setSelectedFile(null)}
                         className="text-rose-500 hover:text-rose-700 p-1"
@@ -667,6 +679,38 @@ export const SupportCenter: React.FC = () => {
           )}
         </div>
       </div>
+
+      {confirmClose && activeTicket && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm p-6 space-y-4 text-center">
+            <div className="w-12 h-12 mx-auto rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
+              <AlertTriangle size={24} />
+            </div>
+            <h3 className="font-black text-slate-800 text-sm">إغلاق التذكرة {activeTicket.ticket_number}؟</h3>
+            <p className="text-xs text-slate-500">بعد الإغلاق لن تتمكن من إرسال رسائل جديدة في هذه التذكرة.</p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClose(false)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
+              >
+                تراجع
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const id = activeTicket.id;
+                  setConfirmClose(false);
+                  await closeTicket(id);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+              >
+                نعم، أغلق التذكرة
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* New Ticket Modal */}
       <NewTicketModal

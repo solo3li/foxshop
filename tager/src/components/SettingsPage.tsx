@@ -15,15 +15,22 @@ import {
   Save 
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
-import { api } from '../api/client';
+import { formatEGP } from '../utils/format';
+import { toast } from 'sonner';
+import { api, normalizeMediaUrl } from '../api/client';
 
 export const SettingsPage: React.FC = () => {
   const { restaurant, updateRestaurantInfo } = useAuthStore();
   const [storeType, setStoreType] = useState<string>(restaurant?.store_type || 'RESTAURANT');
   const [deliveryMode, setDeliveryMode] = useState<string>(restaurant?.delivery_mode || 'PLATFORM_MANAGED');
   const [isSavingConfig, setIsSavingConfig] = useState(false);
-  const [configSuccess, setConfigSuccess] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const [dynamicSectors, setDynamicSectors] = useState<Array<{ code: string; name: string; short_title?: string }>>([]);
+
+  useEffect(() => {
+    if (restaurant?.store_type) setStoreType(restaurant.store_type);
+    if (restaurant?.delivery_mode) setDeliveryMode(restaurant.delivery_mode);
+  }, [restaurant?.store_type, restaurant?.delivery_mode]);
 
   useEffect(() => {
     api.client
@@ -44,9 +51,11 @@ export const SettingsPage: React.FC = () => {
     );
   }
 
+  const currentStatus: 'OPEN' | 'BUSY' | 'CLOSED' =
+    restaurant.status || (restaurant.is_active === false ? 'CLOSED' : restaurant.is_busy ? 'BUSY' : 'OPEN');
+
   const handleSaveSettings = async () => {
     setIsSavingConfig(true);
-    setConfigSuccess(false);
     const res = await api.updateRestaurantSettings(restaurant.id, {
       store_type: storeType,
       delivery_mode: deliveryMode,
@@ -56,10 +65,9 @@ export const SettingsPage: React.FC = () => {
         store_type: res.data.store_type,
         delivery_mode: res.data.delivery_mode,
       });
-      setConfigSuccess(true);
-      setTimeout(() => setConfigSuccess(false), 3000);
+      toast.success('تم حفظ إعدادات المتجر بنجاح');
     } else {
-      alert(res.error || 'تعذر تحديث إعدادات المتجر');
+      toast.error(res.error || 'تعذر تحديث إعدادات المتجر');
     }
     setIsSavingConfig(false);
   };
@@ -88,7 +96,7 @@ export const SettingsPage: React.FC = () => {
   const deliveryModesList = [
     {
       id: 'PLATFORM_MANAGED',
-      label: 'كباتن منصة هاتلي (Platform Managed)',
+      label: 'كباتن منصة هاتلي',
       icon: Bike,
       desc: 'إسناد وتوجيه آلي لكباتن المنصة عبر نظام الرادار المباشر، ومتابعة كاملة من مشرفي التوصيل.',
       badge: 'توصيل المنصة الموصى به',
@@ -96,7 +104,7 @@ export const SettingsPage: React.FC = () => {
     },
     {
       id: 'STORE_OWN_FLEET',
-      label: 'أسطول المتجر الخاص (Store Own Fleet)',
+      label: 'أسطول المتجر الخاص',
       icon: Truck,
       desc: 'التوصيل يتم بالكامل بواسطة سائقي المتجر الخاصين. تحتسب المنصة العمولة النظامية فقط بدون إشراك كباتن المنصة.',
       badge: 'أسطول خاص',
@@ -117,11 +125,11 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {/* Store Profile Card */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
         <div className="flex items-center gap-4 pb-6 border-b border-slate-100">
           <div className="w-16 h-16 rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
-            {restaurant.logo ? (
-              <img src={restaurant.logo} alt={restaurant.name} className="w-full h-full object-cover" />
+            {restaurant.logo && !logoError ? (
+              <img src={normalizeMediaUrl(restaurant.logo)} alt={restaurant.name} loading="lazy" decoding="async" onError={() => setLogoError(true)} className="w-full h-full object-cover" />
             ) : (
               <Store size={32} className="text-slate-400" />
             )}
@@ -164,7 +172,7 @@ export const SettingsPage: React.FC = () => {
             >
               <CheckCircle2 size={20} className="text-emerald-600 mt-0.5 shrink-0" />
               <div>
-                <span className="font-bold text-xs text-slate-800 block">🟢 مفتوح للطلبات</span>
+                <span className="font-bold text-xs text-slate-800 block">مفتوح للطلبات</span>
                 <span className="text-[11px] text-slate-400 block mt-0.5">يستقبل طلبات العملاء كالمعتاد</span>
               </div>
             </button>
@@ -180,7 +188,7 @@ export const SettingsPage: React.FC = () => {
             >
               <Flame size={20} className="text-amber-500 mt-0.5 shrink-0" />
               <div>
-                <span className="font-bold text-xs text-slate-800 block">🟡 مشغول مؤقتاً</span>
+                <span className="font-bold text-xs text-slate-800 block">مشغول مؤقتاً</span>
                 <span className="text-[11px] text-slate-400 block mt-0.5">تنبيه العملاء باحتمال تأخر الطلبات</span>
               </div>
             </button>
@@ -198,7 +206,7 @@ export const SettingsPage: React.FC = () => {
                 <span className="w-2.5 h-0.5 bg-rose-500 rounded" />
               </div>
               <div>
-                <span className="font-bold text-xs text-slate-800 block">🔴 مغلق حالياً</span>
+                <span className="font-bold text-xs text-slate-800 block">مغلق حالياً</span>
                 <span className="text-[11px] text-slate-400 block mt-0.5">إيقاف استقبال طلبات جديدة فوراً</span>
               </div>
             </button>
@@ -210,7 +218,7 @@ export const SettingsPage: React.FC = () => {
           <div>
             <h4 className="font-extrabold text-sm text-slate-800 flex items-center gap-2">
               <Layers size={18} className="text-primary" />
-              <span>قطاع ونشاط المتجر (Multi-Vertical Stores)</span>
+              <span>قطاع ونشاط المتجر</span>
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
               حدد التصنيف التجاري لمتجرك لتفعيل الخصائص المخصصة (مثل الأوزان المتغيرة للملاحم والخضار، أو أرقام الباركود للسوبرماركت).
@@ -229,7 +237,7 @@ export const SettingsPage: React.FC = () => {
                   className={`
                     p-3.5 rounded-xl border text-right transition-all flex items-start gap-3
                     ${isSelected 
-                      ? 'bg-pink-50/60 border-primary ring-2 ring-primary/20 shadow-xs' 
+                      ? 'bg-pink-50/60 border-primary ring-2 ring-primary/20 shadow-sm' 
                       : 'bg-slate-50 border-slate-200 hover:border-slate-300'}
                   `}
                 >
@@ -251,7 +259,7 @@ export const SettingsPage: React.FC = () => {
           <div>
             <h4 className="font-extrabold text-sm text-slate-800 flex items-center gap-2">
               <Truck size={18} className="text-indigo-600" />
-              <span>نموذج التوصيل والأسطول (Hybrid Fleet)</span>
+              <span>نموذج التوصيل والأسطول</span>
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
               اختر ما إذا كان التوصيل يعتمد على كباتن منصة هاتلي أو يتم عبر أسطول المتجر الداخلي.
@@ -270,7 +278,7 @@ export const SettingsPage: React.FC = () => {
                   className={`
                     p-4 rounded-xl border text-right transition-all flex flex-col justify-between gap-3
                     ${isSelected 
-                      ? 'bg-indigo-50/50 border-indigo-500 ring-2 ring-indigo-200 shadow-xs' 
+                      ? 'bg-indigo-50/50 border-indigo-500 ring-2 ring-indigo-200 shadow-sm' 
                       : 'bg-slate-50 border-slate-200 hover:border-slate-300'}
                   `}
                 >
@@ -295,18 +303,12 @@ export const SettingsPage: React.FC = () => {
         {/* Save Settings Action Bar */}
         <div className="pt-2 flex items-center justify-between border-t border-slate-100">
           <div>
-            {configSuccess && (
-              <span className="text-xs font-black text-emerald-600 flex items-center gap-1">
-                <CheckCircle2 size={16} />
-                تم حفظ التعديلات بنجاح!
-              </span>
-            )}
           </div>
           <button
             type="button"
             onClick={handleSaveSettings}
             disabled={isSavingConfig}
-            className="px-6 py-2.5 rounded-xl bg-primary hover:bg-pink-700 text-white text-xs font-black transition-all flex items-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+            className="px-6 py-2.5 rounded-xl bg-primary hover:bg-pink-700 text-white text-xs font-black transition-all flex items-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
           >
             <Save size={16} />
             <span>{isSavingConfig ? 'جاري الحفظ...' : 'حفظ إعدادات المتجر والأسطول'}</span>
@@ -327,15 +329,15 @@ export const SettingsPage: React.FC = () => {
             <Bike size={20} className="text-slate-400" />
             <div>
               <span className="font-bold text-slate-500 block">رسوم التوصيل الأساسية</span>
-              <span className="font-black text-slate-800 text-sm mt-0.5 block">{restaurant.delivery_fee} ج.م</span>
+              <span className="font-black text-slate-800 text-sm mt-0.5 block">{formatEGP(restaurant.delivery_fee)}</span>
             </div>
           </div>
 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 flex items-center gap-3">
             <ShieldCheck size={20} className="text-emerald-500" />
             <div>
-              <span className="font-bold text-slate-500 block">حالة الحساب</span>
-              <span className="font-black text-emerald-600 text-sm mt-0.5 block">موثق ونشط ✅</span>
+              <span className="font-bold text-slate-500 block">حالة المتجر الحالية</span>
+              <span className="font-black text-emerald-600 text-sm mt-0.5 block">{currentStatus === 'CLOSED' ? 'مغلق حالياً' : currentStatus === 'BUSY' ? 'مشغول مؤقتاً' : 'مفتوح للطلبات'}</span>
             </div>
           </div>
         </div>

@@ -390,7 +390,7 @@ def build_driver_settlement_route(driver_user, profile, cur_lat=None, cur_lng=No
             payment_method=Order.PaymentMethod.COD,
             is_settled_with_merchant=False,
         )
-        .select_related('restaurant')
+        .select_related('restaurant', 'restaurant__owner')
     )
 
     by_store = {}
@@ -404,7 +404,7 @@ def build_driver_settlement_route(driver_user, profile, cur_lat=None, cur_lng=No
                 'restaurant_id': sid,
                 'restaurant_name': r.name,
                 'address_text': getattr(r, 'address_text', '') or '',
-                'phone': getattr(r, 'phone', '') or '',
+                'phone': getattr(getattr(r, 'owner', None), 'phone_number', '') or '',
                 'latitude': float(r.latitude) if r.latitude else None,
                 'longitude': float(r.longitude) if r.longitude else None,
                 'orders_count': 0,
@@ -520,3 +520,51 @@ def build_driver_settlement_route(driver_user, profile, cur_lat=None, cur_lng=No
         'total_distance_km': route_res['distance_km'] if route_res else fallback_distance_km,
         'duration_mins': route_res['duration_mins'] if route_res else fallback_duration_mins,
     }
+
+
+def get_cached_driver_settlement_route(
+    driver_user,
+    profile,
+    cur_lat=None,
+    cur_lng=None,
+    include_polyline=True,
+    ttl=20,
+    prefer_cached_polyline=False,
+):
+    """
+    Returns cached driver settlement route from Redis (default 20s TTL),
+    keyed identically to DriverSettlementRouteView so Radar, Settlement Routes,
+    and the Driver App share the same OSRM/DB cache.
+    """
+    route_ver = cache.get(f"settlement_route_v:{driver_user.id}") or 0
+    eff_lat = (
+        cur_lat
+        if cur_lat is not None
+        else (float(profile.current_latitude) if profile and profile.current_latitude is not None else None)
+    )
+    eff_lng = (
+        cur_lng
+        if cur_lng is not None
+        else (float(profile.current_longitude) if profile and profile.current_longitude is not None else None)
+    )
+    lat_grid = f"{eff_lat:.3f}" if eff_lat is not None else "none"
+    lng_grid = f"{eff_lng:.3f}" if eff_lng is not None else "none"
+
+    if prefer_cached_polyline and not include_polyline:
+        poly_key = f"settlement_route:{driver_user.id}:v{route_ver}:{lat_grid}:{lng_grid}:1"
+        cached_poly = cache.get(poly_key)
+        if cached_poly is not None:
+            return cached_poly
+
+    cache_key = f"settlement_route:{driver_user.id}:v{route_ver}:{lat_grid}:{lng_grid}:{int(include_polyline)}"
+    route_data = cache.get(cache_key)
+    if route_data is None:
+        route_data = build_driver_settlement_route(
+            driver_user,
+            profile,
+            cur_lat=cur_lat,
+            cur_lng=cur_lng,
+            include_polyline=include_polyline,
+        )
+        cache.set(cache_key, route_data, timeout=ttl)
+    return route_data

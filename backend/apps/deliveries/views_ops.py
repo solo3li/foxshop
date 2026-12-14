@@ -1,5 +1,7 @@
 import logging
+from datetime import timedelta
 from decimal import Decimal
+from django.core.cache import cache
 from django.utils import timezone
 from django.db import transaction
 from django.db.models import Sum, Q, Count
@@ -7,6 +9,7 @@ from rest_framework import permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 
+from core.image_utils import build_imgproxy_url
 from apps.accounts.models import User, PlatformSetting
 from apps.deliveries.models import (
     DriverProfile,
@@ -19,6 +22,21 @@ from apps.deliveries.models import (
 from apps.notifications.services import publish_centrifugo_event
 
 logger = logging.getLogger(__name__)
+
+
+def _build_receipt_url(receipt_field, request=None):
+    """Build a clean absolute URL for settlement receipt screenshots."""
+    if not receipt_field:
+        return None
+    try:
+        url = receipt_field.url
+    except Exception:
+        return None
+    if not url:
+        return None
+    if request and not url.startswith(('http://', 'https://')):
+        url = request.build_absolute_uri(url)
+    return build_imgproxy_url(url, request=request, width=900, height=900, quality=80) or url
 
 
 class IsOpsManagerOrAdmin(permissions.BasePermission):
@@ -35,12 +53,21 @@ class IsOpsManagerOrAdmin(permissions.BasePermission):
 
 
 class IsSupervisorOrAbove(permissions.BasePermission):
-    """Allows access strictly to authenticated users with role SUPERVISOR."""
+    """Allows access to authenticated SUPERVISOR, OPS_MANAGER, ADMIN, staff, or superusers."""
     def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
         return bool(
-            request.user and
-            request.user.is_authenticated and
-            getattr(request.user, 'role', '') == User.Roles.SUPERVISOR
+            user and
+            user.is_authenticated and
+            (
+                user.is_superuser or
+                user.is_staff or
+                getattr(user, 'role', '') in (
+                    User.Roles.SUPERVISOR,
+                    User.Roles.OPS_MANAGER,
+                    User.Roles.ADMIN,
+                )
+            )
         )
 
 
@@ -99,19 +126,24 @@ class SupervisorTeamView(APIView):
 
         today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
 
+        qs = qs.annotate(
+            dispatches_today=Count(
+                'supervisor_action_logs',
+                filter=Q(
+                    supervisor_action_logs__action_type=SupervisorActionLog.ActionType.MANUAL_DISPATCH,
+                    supervisor_action_logs__created_at__gte=today_start,
+                ),
+                distinct=True,
+            ),
+            settlements_today=Count(
+                'supervised_settlements',
+                filter=Q(supervised_settlements__created_at__gte=today_start),
+                distinct=True,
+            ),
+        )
+
         members = []
         for u in qs:
-            dispatched_today = SupervisorActionLog.objects.filter(
-                actor=u,
-                action_type=SupervisorActionLog.ActionType.MANUAL_DISPATCH,
-                created_at__gte=today_start
-            ).count()
-
-            settlements_today = DriverCashSettlement.objects.filter(
-                supervisor=u,
-                created_at__gte=today_start
-            ).count()
-
             zones = [
                 {'id': str(z.id), 'name': z.name, 'code': z.code, 'city': z.city}
                 for z in u.assigned_zones.all()
@@ -131,8 +163,8 @@ class SupervisorTeamView(APIView):
                 'date_joined': u.date_joined.strftime('%Y-%m-%d'),
                 'assigned_zones': zones,
                 'metrics': {
-                    'dispatches_today': dispatched_today,
-                    'settlements_today': settlements_today,
+                    'dispatches_today': u.dispatches_today or 0,
+                    'settlements_today': u.settlements_today or 0,
                 }
             })
 
@@ -191,7 +223,7 @@ class SupervisorTeamView(APIView):
         )
 
         return Response({
-            'message': f"تم إنشاء حساب ({user.get_full_name() or user.username}) بنجاح 🎉",
+            'message': f"تم إنشاء حساب ({user.get_full_name() or user.username}) بنجاح",
             'id': str(user.id),
             'username': user.username,
             'role': user.role,
@@ -258,7 +290,7 @@ class SupervisorTeamMemberDetailView(APIView):
         )
 
         return Response({
-            'message': f"تم تحديث بيانات الحساب ({target_user.username}) بنجاح ✅",
+            'message': f"تم تحديث بيانات الحساب ({target_user.username}) بنجاح",
             'id': str(target_user.id),
             'is_active': target_user.is_active,
             'role': target_user.role
@@ -287,14 +319,17 @@ class SupervisorTeamMemberDetailView(APIView):
 
 
 class SupervisorAuditLogView(APIView):
-    """Streamlined Talabat-style Audit Log for Operations."""
+    """Operations Audit Log with filtering and optional pagination."""
     permission_classes = [IsOpsManagerOrAdmin]
 
     def get(self, request):
         action_type = request.query_params.get('action_type', '').strip()
         actor_id = request.query_params.get('actor_id', '').strip()
         search_query = request.query_params.get('search', '').strip()
-        limit = min(int(request.query_params.get('limit', 60)), 200)
+        try:
+            limit = max(1, min(int(request.query_params.get('limit', 60)), 200))
+        except (ValueError, TypeError):
+            limit = 60
 
         qs = SupervisorActionLog.objects.select_related('actor').order_by('-created_at')
 
@@ -309,8 +344,31 @@ class SupervisorAuditLogView(APIView):
                 Q(target_id__icontains=search_query)
             )
 
+        page_param = request.query_params.get('page')
+        page_size_param = request.query_params.get('page_size')
+        use_pagination = page_param is not None or page_size_param is not None
+        total_count = None
+        page = 1
+        page_size = limit
+
+        if use_pagination:
+            try:
+                page = max(1, int(page_param or 1))
+            except (ValueError, TypeError):
+                page = 1
+            try:
+                page_size = max(1, min(int(page_size_param or limit), 200))
+            except (ValueError, TypeError):
+                page_size = limit
+            total_count = qs.count()
+            offset = (page - 1) * page_size
+            sliced_qs = qs[offset:offset + page_size]
+        else:
+            offset = 0
+            sliced_qs = qs[:limit]
+
         logs = []
-        for l in qs[:limit]:
+        for l in sliced_qs:
             logs.append({
                 'id': str(l.id),
                 'action_type': l.action_type,
@@ -326,14 +384,20 @@ class SupervisorAuditLogView(APIView):
                 'created_at': l.created_at.strftime('%Y-%m-%d %H:%M:%S'),
             })
 
-        return Response({
+        resp = {
             'count': len(logs),
             'action_types': [
                 {'value': choice[0], 'label': choice[1]}
                 for choice in SupervisorActionLog.ActionType.choices
             ],
-            'logs': logs
-        })
+            'logs': logs,
+        }
+        if use_pagination:
+            resp['total_count'] = total_count
+            resp['page'] = page
+            resp['page_size'] = page_size
+            resp['has_next'] = (offset + len(logs)) < total_count
+        return Response(resp)
 
 
 class SupervisorPendingApprovalsView(APIView):
@@ -345,7 +409,6 @@ class SupervisorPendingApprovalsView(APIView):
             status=DriverCashSettlement.Status.PENDING_APPROVAL
         ).select_related('driver', 'supervisor').order_by('-created_at')
 
-        from apps.support.services import build_support_attachment_url
         results = []
         for s in pending_qs:
             results.append({
@@ -359,7 +422,7 @@ class SupervisorPendingApprovalsView(APIView):
                 'balance_before': float(s.balance_before),
                 'balance_after': float(s.balance_after),
                 'reference_number': s.reference_number or '',
-                'receipt_screenshot_url': build_support_attachment_url(s.receipt_screenshot, request=request) if s.receipt_screenshot else None,
+                'receipt_screenshot_url': _build_receipt_url(s.receipt_screenshot, request=request),
                 'notes': s.notes or '',
                 'created_at': s.created_at.strftime('%Y-%m-%d %H:%M:%S'),
             })
@@ -438,8 +501,14 @@ class SupervisorPendingApprovalsView(APIView):
                     details={'amount': float(settlement.amount), 'driver_id': str(settlement.driver.id)}
                 )
 
+                cache.delete_many([
+                    'supervisor_cash_reconciliation:v1',
+                    'supervisor_stats:v1',
+                    'supervisor_settlement_routes:v1',
+                ])
+
                 return Response({
-                    'message': f"تم اعتماد توريد مبلغ {settlement.amount} ج.م بنجاح وتحديث مديونية الكابتن ✅",
+                    'message': f"تم اعتماد توريد مبلغ {settlement.amount} ج.م بنجاح وتحديث مديونية الكابتن",
                     'settlement_id': str(settlement.id),
                     'status': settlement.status,
                     'balance_after': float(balance_after)
@@ -461,8 +530,14 @@ class SupervisorPendingApprovalsView(APIView):
                     details={'reason': settlement.rejection_reason}
                 )
 
+                cache.delete_many([
+                    'supervisor_cash_reconciliation:v1',
+                    'supervisor_stats:v1',
+                    'supervisor_settlement_routes:v1',
+                ])
+
                 return Response({
-                    'message': f"تم رفض سند التوريد ({settlement.rejection_reason}) ❌",
+                    'message': f"تم رفض سند التوريد ({settlement.rejection_reason})",
                     'settlement_id': str(settlement.id),
                     'status': settlement.status
                 })
@@ -473,39 +548,92 @@ class SupervisorOpsAnalyticsView(APIView):
     permission_classes = [IsOpsManagerOrAdmin]
 
     def get(self, request):
-        today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        try:
+            days = max(1, min(int(request.query_params.get('days', 1)), 90))
+        except (ValueError, TypeError):
+            days = 1
 
-        # Team metrics
+        cache_key = f"supervisor_ops_analytics:{days}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
+        today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        period_start = today_start if days == 1 else today_start - timedelta(days=days - 1)
+
+        # Team metrics (single conditional aggregate)
         supervisors_qs = User.objects.filter(
             Q(role__in=[User.Roles.SUPERVISOR, User.Roles.OPS_MANAGER]) | Q(is_staff=True)
         )
-        total_supervisors = supervisors_qs.count()
-        active_supervisors = supervisors_qs.filter(is_active=True).count()
+        team_agg = supervisors_qs.aggregate(
+            total_supervisors=Count('id'),
+            active_supervisors=Count('id', filter=Q(is_active=True)),
+        )
+        total_supervisors = team_agg['total_supervisors'] or 0
+        active_supervisors = team_agg['active_supervisors'] or 0
 
-        # Audit activity today
-        today_audits = SupervisorActionLog.objects.filter(created_at__gte=today_start)
-        actions_today_count = today_audits.count()
-        manual_dispatches_today = today_audits.filter(
-            action_type=SupervisorActionLog.ActionType.MANUAL_DISPATCH
-        ).count()
+        # Audit activity (single conditional aggregate)
+        period_audits = SupervisorActionLog.objects.filter(created_at__gte=period_start)
+        audit_agg = period_audits.aggregate(
+            actions_today_count=Count('id'),
+            manual_dispatches_today=Count(
+                'id',
+                filter=Q(action_type=SupervisorActionLog.ActionType.MANUAL_DISPATCH),
+            ),
+        )
+        actions_today_count = audit_agg['actions_today_count'] or 0
+        manual_dispatches_today = audit_agg['manual_dispatches_today'] or 0
 
-        # Approvals
-        pending_approvals_count = DriverCashSettlement.objects.filter(
-            status=DriverCashSettlement.Status.PENDING_APPROVAL
-        ).count()
+        # Approvals & settlements (single conditional aggregate)
+        cash_agg = DriverCashSettlement.objects.aggregate(
+            pending_approvals_count=Count(
+                'id',
+                filter=Q(status=DriverCashSettlement.Status.PENDING_APPROVAL),
+            ),
+            approved_settlements_today=Sum(
+                'amount',
+                filter=Q(
+                    status=DriverCashSettlement.Status.APPROVED,
+                    created_at__gte=period_start,
+                ),
+            ),
+        )
+        pending_approvals_count = cash_agg['pending_approvals_count'] or 0
+        approved_settlements_today = cash_agg['approved_settlements_today'] or Decimal('0.00')
 
-        approved_settlements_today = DriverCashSettlement.objects.filter(
-            status=DriverCashSettlement.Status.APPROVED,
-            created_at__gte=today_start
-        ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-
-        # Leaderboard of supervisors today
+        # Leaderboard of supervisors (annotated SQL query, zero per-supervisor queries)
+        leaderboard_qs = (
+            supervisors_qs.filter(is_active=True)
+            .annotate(
+                sup_dispatches=Count(
+                    'supervisor_action_logs',
+                    filter=Q(
+                        supervisor_action_logs__action_type=SupervisorActionLog.ActionType.MANUAL_DISPATCH,
+                        supervisor_action_logs__created_at__gte=period_start,
+                    ),
+                    distinct=True,
+                ),
+                sup_approved_drivers=Count(
+                    'supervisor_action_logs',
+                    filter=Q(
+                        supervisor_action_logs__action_type=SupervisorActionLog.ActionType.DRIVER_APPROVED,
+                        supervisor_action_logs__created_at__gte=period_start,
+                    ),
+                    distinct=True,
+                ),
+                sup_settlements=Count(
+                    'supervised_settlements',
+                    filter=Q(supervised_settlements__created_at__gte=period_start),
+                    distinct=True,
+                ),
+            )
+            [:10]
+        )
         leaderboard_data = []
-        for sup in supervisors_qs.filter(is_active=True)[:10]:
-            sup_dispatches = today_audits.filter(actor=sup, action_type=SupervisorActionLog.ActionType.MANUAL_DISPATCH).count()
-            sup_settlements = DriverCashSettlement.objects.filter(supervisor=sup, created_at__gte=today_start).count()
-            sup_approved_drivers = today_audits.filter(actor=sup, action_type=SupervisorActionLog.ActionType.DRIVER_APPROVED).count()
-
+        for sup in leaderboard_qs:
+            sup_dispatches = sup.sup_dispatches or 0
+            sup_settlements = sup.sup_settlements or 0
+            sup_approved_drivers = sup.sup_approved_drivers or 0
             leaderboard_data.append({
                 'id': str(sup.id),
                 'name': sup.get_full_name() or sup.username,
@@ -517,31 +645,37 @@ class SupervisorOpsAnalyticsView(APIView):
             })
         leaderboard_data.sort(key=lambda x: x['total_actions'], reverse=True)
 
-        # Zones overview
-        zones_overview = []
-        for z in DeliveryZone.objects.filter(is_active=True):
-            zones_overview.append({
+        # Zones overview (annotated SQL query, zero per-zone queries)
+        zones_qs = DeliveryZone.objects.filter(is_active=True).annotate(
+            drivers_count=Count('drivers', distinct=True),
+            supervisors_count=Count('supervisors', distinct=True),
+        )
+        zones_overview = [
+            {
                 'id': str(z.id),
                 'name': z.name,
                 'code': z.code,
                 'city': z.city,
                 'radius_km': z.radius_km,
-                'drivers_count': z.drivers.count(),
-                'supervisors_count': z.supervisors.count()
-            })
+                'drivers_count': z.drivers_count,
+                'supervisors_count': z.supervisors_count,
+            }
+            for z in zones_qs
+        ]
 
         # Recent 10 critical events
-        recent_events = []
-        for ev in today_audits.select_related('actor')[:10]:
-            recent_events.append({
+        recent_events = [
+            {
                 'id': str(ev.id),
                 'action_label': ev.get_action_type_display(),
                 'actor_name': ev.actor.get_full_name() or ev.actor.username if ev.actor else 'النظام',
                 'target_name': ev.target_name,
                 'created_at': ev.created_at.strftime('%H:%M:%S')
-            })
+            }
+            for ev in period_audits.select_related('actor')[:10]
+        ]
 
-        return Response({
+        payload = {
             'team': {
                 'total_supervisors': total_supervisors,
                 'active_supervisors': active_supervisors,
@@ -557,15 +691,21 @@ class SupervisorOpsAnalyticsView(APIView):
             'leaderboard': leaderboard_data,
             'zones': zones_overview,
             'recent_events': recent_events
-        })
+        }
+        cache.set(cache_key, payload, timeout=45)
+        return Response(payload)
 
 
 class SupervisorDeliveryZonesView(APIView):
-    """Operational Zones Management (Talabat Cluster Model)."""
+    """Operational Zones Management (Operational Cluster Model)."""
     permission_classes = [IsSupervisorOrAbove]
 
     def get(self, request):
-        zones = DeliveryZone.objects.prefetch_related('supervisors', 'drivers').all()
+        zones = (
+            DeliveryZone.objects.annotate(drivers_count=Count('drivers', distinct=True))
+            .prefetch_related('supervisors')
+            .all()
+        )
         results = []
         for z in zones:
             results.append({
@@ -577,7 +717,7 @@ class SupervisorDeliveryZonesView(APIView):
                 'center_longitude': float(z.center_longitude),
                 'radius_km': z.radius_km,
                 'is_active': z.is_active,
-                'drivers_count': z.drivers.count(),
+                'drivers_count': z.drivers_count,
                 'supervisors': [
                     {'id': str(s.id), 'name': s.get_full_name() or s.username}
                     for s in z.supervisors.all()
@@ -628,7 +768,7 @@ class SupervisorDeliveryZonesView(APIView):
         )
 
         return Response({
-            'message': f"تم إنشاء منطقة التشغيل ({zone.name}) بنجاح 📍",
+            'message': f"تم إنشاء منطقة التشغيل ({zone.name}) بنجاح",
             'id': str(zone.id),
             'name': zone.name,
             'code': zone.code

@@ -48,6 +48,12 @@ class SupportTicket(models.Model):
         verbose_name = "تذكرة دعم فني"
         verbose_name_plural = "تذاكر الدعم الفني"
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['category', 'status']),
+            models.Index(fields=['priority']),
+            models.Index(fields=['user', '-created_at']),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.ticket_number:
@@ -83,6 +89,10 @@ class TicketMessage(models.Model):
         verbose_name = "رسالة شات الدعم"
         verbose_name_plural = "رسائل شات الدعم"
         ordering = ['created_at']
+        indexes = [
+            models.Index(fields=['ticket', 'is_internal_note', 'created_at']),
+            models.Index(fields=['ticket', 'seen_at']),
+        ]
 
     def save(self, *args, **kwargs):
         from core.image_utils import compress_model_images

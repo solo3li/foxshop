@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { 
   X, 
   Send, 
   Paperclip, 
   Headphones, 
   RefreshCw,
-  CheckCircle2
+  CheckCircle2,
+  AlertCircle
 } from 'lucide-react';
 import { useSupportStore } from '../store/supportStore';
 
@@ -24,12 +25,30 @@ const CATEGORIES = [
 
 export const NewTicketModal: React.FC<NewTicketModalProps> = ({ isOpen, onClose }) => {
   const { createTicket, isSending } = useSupportStore();
+  const error = useSupportStore((s) => s.error);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState(CATEGORIES[0].value);
   const [priority, setPriority] = useState<'LOW' | 'MEDIUM' | 'HIGH'>('MEDIUM');
   const [initialMessage, setInitialMessage] = useState('');
   const [attachment, setAttachment] = useState<File | null>(null);
   const [success, setSuccess] = useState(false);
+
+  const resetForm = () => {
+    setSubject('');
+    setCategory(CATEGORIES[0].value);
+    setPriority('MEDIUM');
+    setInitialMessage('');
+    setAttachment(null);
+    setSuccess(false);
+  };
+
+  useEffect(() => {
+    if (!isOpen) resetForm();
+    return () => {
+      if (closeTimer.current) clearTimeout(closeTimer.current);
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -49,15 +68,15 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({ isOpen, onClose 
     const res = await createTicket(formData);
     if (res) {
       setSuccess(true);
-      setTimeout(() => {
-        setSuccess(false);
+      closeTimer.current = setTimeout(() => {
+        resetForm();
         onClose();
       }, 1000);
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in">
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden flex flex-col">
         {/* Header */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
@@ -65,7 +84,7 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({ isOpen, onClose 
             <Headphones size={20} className="text-primary" />
             <span>فتح تذكرة دعم فني جديدة</span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+          <button type="button" aria-label="إغلاق" onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
             <X size={18} />
           </button>
         </div>
@@ -76,11 +95,18 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({ isOpen, onClose 
             <div className="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
               <CheckCircle2 size={32} />
             </div>
-            <h3 className="text-base font-extrabold text-slate-800">تم إنشاء التذكرة بنجاح!</h3>
+            <h3 className="text-base font-extrabold text-slate-800">تم إنشاء التذكرة بنجاح</h3>
             <p className="text-xs text-slate-500">فريق الدعم الفني سيتولى مراجعتها والرد عليك في أقرب وقت.</p>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            {error && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2">
+                <AlertCircle size={15} className="text-rose-600 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 عنوان التذكرة / المشكلة <span className="text-rose-500">*</span>

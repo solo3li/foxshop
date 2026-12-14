@@ -14,7 +14,11 @@ import {
   UserCheck,
   Hash,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import type { SettlementRecord, PayoutRequestRecord } from '../types';
+import { normalizeMediaUrl } from '../api/client';
+import { formatDateEG, formatEGP } from '../utils/format';
+import { ConfirmDialog } from './ConfirmDialog';
 
 export type CashDetailItem =
   | { kind: 'settlement'; record: SettlementRecord }
@@ -43,8 +47,8 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
 }) => {
   const [reason, setReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [zoomImage, setZoomImage] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<'approve' | 'reject' | null>(null);
 
   const isSettlement = item.kind === 'settlement';
   const rec = item.record;
@@ -52,9 +56,12 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
   const isPending = isSettlement ? status === 'PENDING_APPROVAL' : status === 'PENDING';
   const isApproved = status === 'APPROVED';
 
-  const handleAction = async (action: 'approve' | 'reject') => {
+  const receiptUrl = isSettlement
+    ? normalizeMediaUrl((rec as SettlementRecord).receipt_screenshot_url)
+    : '';
+
+  const executeAction = async (action: 'approve' | 'reject') => {
     setIsSubmitting(true);
-    setFeedback(null);
 
     let res: { success: boolean; message: string } = {
       success: false,
@@ -68,14 +75,13 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
     }
 
     setIsSubmitting(false);
+    setPendingAction(null);
 
     if (res.success) {
-      setFeedback({ text: res.message, type: 'success' });
-      setTimeout(() => {
-        onBack();
-      }, 900);
+      toast.success(res.message || 'تم تنفيذ الإجراء بنجاح');
+      onBack();
     } else {
-      setFeedback({ text: res.message, type: 'error' });
+      toast.error(res.message || 'تعذر تنفيذ الإجراء');
     }
   };
 
@@ -85,6 +91,7 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
         <div className="flex items-center gap-3">
           <button
+            type="button"
             onClick={onBack}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition"
           >
@@ -99,14 +106,10 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
               className={`w-9 h-9 rounded-xl flex items-center justify-center border ${
                 isSettlement
                   ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
-                  : 'bg-indigo-50 text-indigo-600 border-indigo-200'
+                  : 'bg-primary-50 text-primary border-primary-200'
               }`}
             >
-              {isSettlement ? (
-                <ArrowDownLeft className="w-5 h-5" />
-              ) : (
-                <ArrowUpRight className="w-5 h-5" />
-              )}
+              {isSettlement ? <ArrowDownLeft className="w-5 h-5" /> : <ArrowUpRight className="w-5 h-5" />}
             </div>
             <div>
               <h2 className="text-base font-extrabold text-slate-900">
@@ -117,7 +120,6 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
           </div>
         </div>
 
-        {/* Status Badge */}
         <span
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold border ${
             isPending
@@ -140,9 +142,7 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
 
       {/* Main Details Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Right Column (2 cols): Financial & Metadata */}
         <div className="lg:col-span-2 space-y-5">
-          {/* Amount & Balances Card */}
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-5">
               <div>
@@ -152,11 +152,11 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
                 <div className="flex items-baseline gap-2">
                   <span
                     className={`text-3xl font-black ${
-                      isSettlement ? 'text-emerald-600' : 'text-indigo-600'
+                      isSettlement ? 'text-emerald-600' : 'text-primary'
                     }`}
                   >
                     {isSettlement ? '+' : '-'}
-                    {rec.amount.toFixed(2)}
+                    {formatEGP(rec.amount, { decimals: 2, showCurrency: false })}
                   </span>
                   <span className="text-sm font-bold text-slate-500">ج.م</span>
                 </div>
@@ -164,7 +164,7 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
 
               <div className="text-left">
                 <p className="text-xs font-bold text-slate-500 mb-1">تاريخ الإنشاء</p>
-                <p className="text-sm font-mono font-bold text-slate-800">{rec.created_at}</p>
+                <p className="text-sm font-mono font-bold text-slate-800">{formatDateEG(rec.created_at)}</p>
               </div>
             </div>
 
@@ -174,7 +174,7 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
                   {isSettlement ? 'العهدة قبل التوريد' : 'رصيد المحفظة قبل'}
                 </p>
                 <p className="text-base font-extrabold font-mono text-slate-800">
-                  {rec.balance_before.toFixed(2)} ج.م
+                  {formatEGP(rec.balance_before, { decimals: 2 })}
                 </p>
               </div>
               <div className="bg-slate-50 border border-slate-100 rounded-xl p-3.5">
@@ -182,7 +182,7 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
                   {isSettlement ? 'العهدة بعد التوريد' : 'رصيد المحفظة بعد'}
                 </p>
                 <p className="text-base font-extrabold font-mono text-slate-800">
-                  {rec.balance_after.toFixed(2)} ج.م
+                  {formatEGP(rec.balance_after, { decimals: 2 })}
                 </p>
               </div>
               <div className="bg-slate-50 border border-slate-100 rounded-xl p-3.5">
@@ -196,7 +196,6 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
               </div>
             </div>
 
-            {/* Driver & Reviewer Info */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
               <div className="border border-slate-200 rounded-xl p-4 space-y-1.5">
                 <p className="text-[11px] font-bold text-slate-500">بيانات الكابتن</p>
@@ -220,23 +219,22 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
                     {(rec as SettlementRecord).approved_by_name && (
                       <p className="text-xs text-emerald-700 font-bold">
                         المعتمد: {(rec as SettlementRecord).approved_by_name} (
-                        {(rec as SettlementRecord).approved_at})
+                        {formatDateEG((rec as SettlementRecord).approved_at)})
                       </p>
                     )}
                   </>
                 ) : (
                   <p className="text-xs text-slate-700 font-bold">
                     {(rec as PayoutRequestRecord).reviewed_by_name
-                      ? `المراجع: ${(rec as PayoutRequestRecord).reviewed_by_name} (${
+                      ? `المراجع: ${(rec as PayoutRequestRecord).reviewed_by_name} (${formatDateEG(
                           (rec as PayoutRequestRecord).reviewed_at
-                        })`
+                        )})`
                       : 'بانتظار مراجعة المشرف'}
                   </p>
                 )}
               </div>
             </div>
 
-            {/* Notes / Rejection reason */}
             <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-2">
               <p className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                 <FileText className="w-4 h-4 text-slate-400" />
@@ -253,13 +251,10 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
             </div>
           </div>
 
-          {/* Decision Box (if pending) */}
           {isPending && (
             <div className="bg-white border-2 border-amber-200 rounded-2xl p-6 shadow-sm space-y-4">
               <div>
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  اتخاذ قرار بشأن هذه العملية
-                </h3>
+                <h3 className="text-sm font-extrabold text-slate-900">اتخاذ قرار بشأن هذه العملية</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {isSettlement
                     ? 'عند الموافقة سيتم خصم المبلغ من عهدة الكابتن وتحديث رصيده فوراً.'
@@ -280,21 +275,10 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
                 />
               </div>
 
-              {feedback && (
-                <div
-                  className={`p-3 rounded-xl text-xs font-bold border ${
-                    feedback.type === 'success'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-rose-50 text-rose-700 border-rose-200'
-                  }`}
-                >
-                  {feedback.text}
-                </div>
-              )}
-
               <div className="flex flex-wrap gap-3">
                 <button
-                  onClick={() => handleAction('approve')}
+                  type="button"
+                  onClick={() => setPendingAction('approve')}
                   disabled={isSubmitting}
                   className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold transition flex items-center justify-center gap-2 disabled:opacity-50"
                 >
@@ -303,7 +287,8 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
                 </button>
 
                 <button
-                  onClick={() => handleAction('reject')}
+                  type="button"
+                  onClick={() => setPendingAction('reject')}
                   disabled={isSubmitting}
                   className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-extrabold transition flex items-center justify-center gap-2 disabled:opacity-50"
                 >
@@ -315,7 +300,7 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
           )}
         </div>
 
-        {/* Left Column: Receipt Screenshot (for settlements) */}
+        {/* Receipt Screenshot */}
         <div className="space-y-5">
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
             <h3 className="text-sm font-extrabold text-slate-900 mb-3 flex items-center gap-2">
@@ -323,16 +308,14 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
               <span>صورة الإيصال / المرفق</span>
             </h3>
 
-            {isSettlement && (rec as SettlementRecord).receipt_screenshot_url ? (
+            {receiptUrl ? (
               <div className="space-y-2">
                 <div
-                  onClick={() =>
-                    setZoomImage((rec as SettlementRecord).receipt_screenshot_url || null)
-                  }
+                  onClick={() => setZoomImage(receiptUrl)}
                   className="relative group cursor-pointer rounded-xl overflow-hidden border border-slate-200 bg-slate-50"
                 >
                   <img
-                    src={(rec as SettlementRecord).receipt_screenshot_url || ''}
+                    src={receiptUrl}
                     alt="إيصال التوريد"
                     className="w-full max-h-80 object-contain"
                   />
@@ -358,6 +341,30 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
         </div>
       </div>
 
+      {/* Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={pendingAction !== null}
+        title={
+          pendingAction === 'approve'
+            ? isSettlement
+              ? 'تأكيد اعتماد التوريد النقدي'
+              : 'تأكيد الموافقة على طلب السحب'
+            : isSettlement
+            ? 'تأكيد رفض التوريد النقدي'
+            : 'تأكيد رفض طلب السحب'
+        }
+        description={
+          pendingAction === 'approve'
+            ? `هل أنت متأكد من اعتماد مبلغ ${formatEGP(rec.amount, { decimals: 2 })} للكابتن (${rec.driver_name})؟`
+            : `هل أنت متأكد من رفض هذه العملية بمبلغ ${formatEGP(rec.amount, { decimals: 2 })} للكابتن (${rec.driver_name})؟`
+        }
+        confirmLabel={pendingAction === 'approve' ? 'تأكيد الاعتماد' : 'تأكيد الرفض'}
+        variant={pendingAction === 'approve' ? 'success' : 'danger'}
+        isLoading={isSubmitting}
+        onConfirm={() => pendingAction && executeAction(pendingAction)}
+        onCancel={() => setPendingAction(null)}
+      />
+
       {/* Lightbox Modal */}
       {zoomImage && (
         <div
@@ -365,6 +372,7 @@ export const CashTransactionDetails: React.FC<CashTransactionDetailsProps> = ({
           onClick={() => setZoomImage(null)}
         >
           <button
+            type="button"
             onClick={() => setZoomImage(null)}
             className="absolute top-4 left-4 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
           >

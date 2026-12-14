@@ -19,8 +19,12 @@ import {
   User,
   Bike,
   Store,
+  ArrowRight,
+  Handshake,
+  Camera,
 } from 'lucide-react';
-import { api, API_BASE_URL } from '../api/client';
+import { toast } from 'sonner';
+import { api, normalizeMediaUrl } from '../api/client';
 import { centrifugo } from '../api/centrifugo';
 import type { User as UserType } from '../types';
 
@@ -98,20 +102,15 @@ interface SupportDeskProps {
   onOpenTicketsCountChange?: (count: number) => void;
 }
 
-const normalizeMediaUrl = (url?: string | null) => {
-  if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:') || url.startsWith('data:')) {
-    return url;
-  }
-  const base = API_BASE_URL.replace(/\/+$/, '');
-  return `${base}${url.startsWith('/') ? url : `/${url}`}`;
-};
+let sharedAudioCtx: AudioContext | null = null;
 
 const playChime = () => {
   try {
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') sharedAudioCtx = new AudioCtx();
+    const ctx = sharedAudioCtx as AudioContext;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -127,6 +126,8 @@ const playChime = () => {
     // ignore autoplay restriction
   }
 };
+
+const VOICE_LABEL = 'تسجيل صوتي';
 
 const MediaAttachment: React.FC<{ attachment: string; type?: string | null; isMine: boolean }> = ({
   attachment,
@@ -215,6 +216,32 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recordedUrlRef = useRef<string | null>(null);
+
+  activeIdRef.current = activeTicket?.id ?? null;
+  recordedUrlRef.current = recordedAudioUrl;
+
+  // Release mic, timers, preview audio and blob URLs on unmount.
+  useEffect(() => {
+    return () => {
+      isCancelledRef.current = true;
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') mediaRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current = null;
+      }
+      if (recordedUrlRef.current) URL.revokeObjectURL(recordedUrlRef.current);
+    };
+  }, []);
 
   const fetchTickets = async () => {
     setIsLoading(true);
@@ -227,12 +254,22 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
     }
   };
 
-  const selectTicket = async (ticket: SupportTicket) => {
-    setActiveTicket(ticket);
-    const res = await api.getSupportTicketDetail(ticket.id);
+  const refreshActiveTicket = async (id: string) => {
+    const res = await api.getSupportTicketDetail(id);
+    if (activeIdRef.current !== id) return; // user switched tickets meanwhile
     if (res.data) {
       setActiveTicket(res.data);
+    } else if (res.error) {
+      toast.error(res.error);
     }
+  };
+
+  const selectTicket = async (ticket: SupportTicket) => {
+    activeIdRef.current = ticket.id;
+    setActiveTicket(ticket);
+    setShowReturnForm(false);
+    api.markSupportTicketRead(ticket.id).catch(() => {});
+    await refreshActiveTicket(ticket.id);
   };
 
   useEffect(() => {
@@ -241,7 +278,6 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
 
   // Subscribe to global support inbox via Centrifugo (Redis engine)
   useEffect(() => {
-    centrifugo.connect();
     const unsubInbox = centrifugo.subscribe('support:inbox', (data) => {
       if (data?.sender_id && data.sender_id !== currentUser?.id) {
         playChime();
@@ -257,12 +293,9 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
   useEffect(() => {
     const ticketId = activeTicket?.id;
     if (!ticketId) return;
-    centrifugo.connect();
     const unsubTicket = centrifugo.subscribe(`support:ticket_${ticketId}`, (data) => {
       if (data?.event === 'ticket_messages_seen' && data?.ticket_id === ticketId) {
-        api.getSupportTicketDetail(ticketId).then((res) => {
-          if (res.data) setActiveTicket(res.data);
-        });
+        refreshActiveTicket(ticketId);
         return;
       }
       if (data?.event === 'ticket_status_changed' && data?.ticket_id === ticketId) {
@@ -338,12 +371,15 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
       payload = { message_text: messageText.trim() };
     }
 
+    const res = await api.sendSupportMessage(activeTicket.id, payload);
+    setIsSending(false);
+    if (res.error || !res.data) {
+      toast.error(res.error || 'تعذر إرسال الرسالة');
+      return;
+    }
     setMessageText('');
     setSelectedFile(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
-
-    const res = await api.sendSupportMessage(activeTicket.id, payload);
-    setIsSending(false);
     if (res.data) {
       setActiveTicket((prev) => {
         if (!prev || prev.id !== activeTicket.id) return prev;
@@ -359,6 +395,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
     isCancelledRef.current = false;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
       const mr = new MediaRecorder(stream);
       mediaRecorderRef.current = mr;
       audioChunksRef.current = [];
@@ -383,7 +420,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
         setRecordingSeconds(recordedSecondsRef.current);
       }, 1000);
     } catch {
-      alert('تعذر الوصول للميكروفون');
+      toast.error('تعذر الوصول للميكروفون');
     }
   };
 
@@ -424,13 +461,17 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
   const sendRecordedAudio = async () => {
     if (!activeTicket || !recordedAudioFile || isSending) return;
     const file = recordedAudioFile;
-    clearAudioPreview();
     setIsSending(true);
     const fd = new FormData();
-    fd.append('message_text', 'تسجيل صوتي 🎙️');
+    fd.append('message_text', VOICE_LABEL);
     fd.append('attachment', file);
     const res = await api.sendSupportMessage(activeTicket.id, fd);
     setIsSending(false);
+    if (res.error || !res.data) {
+      toast.error(res.error || 'تعذر إرسال التسجيل الصوتي');
+      return;
+    }
+    clearAudioPreview();
     if (res.data) {
       setActiveTicket((prev) => {
         if (!prev || prev.id !== activeTicket.id) return prev;
@@ -447,6 +488,8 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
     if (res.data) {
       setActiveTicket(res.data);
       fetchTickets();
+    } else if (res.error) {
+      toast.error(res.error);
     }
   };
 
@@ -476,7 +519,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
   return (
     <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[640px]">
       {/* Tickets List Sidebar */}
-      <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-l border-slate-200 flex flex-col bg-slate-50/50">
+      <div className={`lg:col-span-4 border-b lg:border-b-0 lg:border-l border-slate-200 flex-col bg-slate-50/50 ${activeTicket ? 'hidden lg:flex' : 'flex'}`}>
         <div className="p-4 border-b border-slate-200 bg-white space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -597,18 +640,26 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
       </div>
 
       {/* Chat Area */}
-      <div className="lg:col-span-8 flex flex-col bg-white">
+      <div className={`lg:col-span-8 flex-col bg-white ${activeTicket ? 'flex' : 'hidden lg:flex'}`}>
         {!activeTicket ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
             <Headphones className="w-12 h-12 text-slate-300 mb-3" />
             <p className="text-sm font-bold text-slate-600">اختر تذكرة من القائمة للبدء في الرد الفوري</p>
-            <p className="text-xs mt-1">جميع الرسائل والمرفقات الصوتية والمستندات تصل لحظياً عبر Redis و Centrifugo</p>
+            <p className="text-xs mt-1">جميع الرسائل والمرفقات الصوتية والمستندات تصل لحظياً</p>
           </div>
         ) : (
           <>
             {/* Chat Header */}
             <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
               <div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTicket(null)}
+                  className="lg:hidden mb-2 flex items-center gap-1 text-xs font-bold text-primary"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  رجوع إلى القائمة
+                </button>
                 <div className="flex items-center gap-2">
                   <h4 className="font-black text-slate-900 text-sm">{activeTicket.subject}</h4>
                   <span className="text-[11px] font-mono text-slate-500">#{activeTicket.ticket_number}</span>
@@ -626,8 +677,8 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
                       setReturnAmount(activeTicket.order_evidence?.total_amount || '');
                       setShowReturnForm((prev) => !prev);
                       if (driversList.length === 0) {
-                        api.getDriversRoster().then((res: any) => {
-                          const rows = res?.drivers || res || [];
+                        api.getDriversRoster().then((res) => {
+                          const rows = res?.data?.drivers || [];
                           if (Array.isArray(rows)) {
                             setDriversList(rows.map((d: any) => ({ id: String(d.user_id || d.id), username: d.username || d.name || '', full_name: d.name })));
                           }
@@ -673,7 +724,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
               <div className="px-4 py-3 border-b border-blue-200 bg-blue-50/70 space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="font-extrabold text-blue-900">🤝 طلب مساعدة كابتن</span>
+                    <span className="font-extrabold text-blue-900 flex items-center gap-1"><Handshake className="w-4 h-4" /> طلب مساعدة كابتن</span>
                     <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white border border-blue-200 text-blue-800">
                       {activeTicket.assistance_request.status_display}
                     </span>
@@ -688,7 +739,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
                       rel="noreferrer"
                       className="text-blue-700 font-bold underline"
                     >
-                      عرض صورة الشحنة 📸
+                      <span className="inline-flex items-center gap-1"><Camera className="w-3.5 h-3.5" /> عرض صورة الشحنة</span>
                     </a>
                   )}
                 </div>
@@ -719,33 +770,37 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
                       disabled={isReviewingAssist}
                       onClick={async () => {
                         setIsReviewingAssist(true);
-                        await api.reviewAssistanceRequest(activeTicket.assistance_request!.id, {
+                        const r = await api.reviewAssistanceRequest(activeTicket.assistance_request!.id, {
                           action: 'APPROVE',
                           approved_count: assistApprovedCount,
                           review_note: assistReviewNote,
                         });
                         setIsReviewingAssist(false);
-                        await fetchTicketDetail(activeTicket.id);
+                        if (r.error) toast.error(r.error);
+                        else toast.success('تمت الموافقة على طلب المساعدة');
+                        await refreshActiveTicket(activeTicket.id);
                       }}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
                     >
-                      ✅ موافقة وإرسال العروض
+                      موافقة وإرسال العروض
                     </button>
                     <button
                       type="button"
                       disabled={isReviewingAssist}
                       onClick={async () => {
                         setIsReviewingAssist(true);
-                        await api.reviewAssistanceRequest(activeTicket.assistance_request!.id, {
+                        const r = await api.reviewAssistanceRequest(activeTicket.assistance_request!.id, {
                           action: 'REJECT',
                           review_note: assistReviewNote,
                         });
                         setIsReviewingAssist(false);
-                        await fetchTicketDetail(activeTicket.id);
+                        if (r.error) toast.error(r.error);
+                        else toast.success('تم رفض طلب المساعدة');
+                        await refreshActiveTicket(activeTicket.id);
                       }}
                       className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
                     >
-                      ❌ رفض
+                      رفض
                     </button>
                   </div>
                 )}
@@ -849,19 +904,23 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
                     onClick={async () => {
                       setIsCreatingReturn(true);
                       try {
-                        await api.createTicketReturn(activeTicket.id, {
+                        const cr = await api.createTicketReturn(activeTicket.id, {
                           return_type: returnType,
                           liability: returnLiability,
                           refund_amount: returnAmount || activeTicket.order_evidence?.total_amount || 0,
                           reason: returnReason,
                           driver_id: returnDriverId || undefined,
                         });
-                        setShowReturnForm(false);
-                        setReturnReason('');
-                        const refreshed = await api.getSupportTicketDetail(activeTicket.id);
-                        if (refreshed) setActiveTicket(refreshed);
+                        if (cr.error) {
+                          toast.error(cr.error);
+                        } else {
+                          toast.success('تم إنشاء طلب الإرجاع');
+                          setShowReturnForm(false);
+                          setReturnReason('');
+                          await refreshActiveTicket(activeTicket.id);
+                        }
                       } catch (err: any) {
-                        alert(err?.message || 'تعذر إنشاء طلب الإرجاع');
+                        toast.error(err?.message || 'تعذر إنشاء طلب الإرجاع');
                       } finally {
                         setIsCreatingReturn(false);
                       }
@@ -890,7 +949,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTic
                       <p className={`text-[11px] font-bold mb-1 ${isMine ? 'text-white/90' : 'text-primary'}`}>
                         {msg.sender_name} ({msg.sender_role === 'ADMIN' || msg.sender_role === 'SUPERVISOR' ? 'الدعم' : msg.sender_role === 'DRIVER' ? 'كابتن' : msg.sender_role === 'MERCHANT' ? 'تاجر' : 'عميل'})
                       </p>
-                      {msg.message_text && msg.message_text !== 'تسجيل صوتي 🎙️' && (
+                      {msg.message_text && msg.message_text !== VOICE_LABEL && !msg.message_text.startsWith(VOICE_LABEL) && (
                         <p className="text-xs leading-relaxed whitespace-pre-wrap">{msg.message_text}</p>
                       )}
                       {msg.attachment && (

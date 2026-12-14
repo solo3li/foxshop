@@ -12,9 +12,7 @@ const HATLY_OFFER_FOREGROUND_SERVICE_KT = `package ${OFFER_PACKAGE_NAME}
 
 import android.app.ActivityManager
 import android.app.Notification
-import android.app.ActivityManager
 import android.app.NotificationChannel
-import android.app.ActivityManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -392,7 +390,6 @@ class HatlyOfferForegroundService : Service() {
 
 const HATLY_OFFER_ACTION_RECEIVER_KT = `package ${OFFER_PACKAGE_NAME}
 
-import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context

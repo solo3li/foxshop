@@ -1,4 +1,5 @@
-import React, { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface Props {
   children: ReactNode;
@@ -34,27 +35,39 @@ export class ErrorBoundary extends Component<Props, State> {
         return this.props.fallback;
       }
       return (
-        <div style={{ padding: '40px', textAlign: 'center', fontFamily: 'sans-serif', backgroundColor: '#0f172a', color: '#f8fafc', minHeight: '100vh' }}>
-          <h2 style={{ fontSize: '24px', color: '#ef4444', marginBottom: '12px' }}>
-            حدث خطأ غير متوقع في لوحة العمليات
-          </h2>
-          <p style={{ color: '#94a3b8', marginBottom: '24px' }}>
-            {this.state.error?.message || 'نعتذر عن حدوث هذا الخطأ في نظام المراقبة. يمكنك إعادة المحاولة أو تحديث الصفحة.'}
-          </p>
-          <button
-            onClick={this.handleRetry}
-            style={{
-              backgroundColor: '#6366f1',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '8px',
-              padding: '10px 24px',
-              cursor: 'pointer',
-              fontSize: '16px',
-            }}
-          >
-            إعادة المحاولة
-          </button>
+        <div
+          dir="rtl"
+          className="min-h-screen bg-slate-50 text-slate-900 font-tajawal flex items-center justify-center p-6"
+        >
+          <div className="bg-white border border-slate-200 rounded-3xl shadow-sm max-w-md w-full p-8 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-7 h-7" />
+            </div>
+            <h2 className="text-xl font-extrabold text-slate-900">
+              حدث خطأ غير متوقع في لوحة العمليات
+            </h2>
+            <p className="text-sm text-slate-500 leading-relaxed">
+              {this.state.error?.message ||
+                'نعتذر عن حدوث هذا الخطأ في نظام المراقبة. يمكنك إعادة المحاولة أو تحديث الصفحة.'}
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={this.handleRetry}
+                className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-sm font-bold transition shadow-sm inline-flex items-center gap-2"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>إعادة المحاولة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition"
+              >
+                تحديث الصفحة
+              </button>
+            </div>
+          </div>
         </div>
       );
     }

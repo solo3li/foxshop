@@ -1,26 +1,27 @@
-import React from 'react';
-import { 
-  Package, 
+import React, { useState } from 'react';
+import {
+  Package,
   ClipboardList,
-  ShoppingBag, 
+  ShoppingBag,
   Clock,
   Headphones,
-  BarChart3, 
-  Settings, 
-  LogOut, 
-  Store, 
+  BarChart3,
+  Settings,
+  LogOut,
+  Store,
   ChevronRight,
   ChevronLeft,
-  Bell,
   Receipt,
-  Tag
+  Tag,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useOrderStore } from '../store/orderStore';
+import { normalizeMediaUrl } from '../api/client';
+import type { TagerTab } from '../types';
 
 interface SidebarProps {
-  activeTab: 'orders' | 'all_orders' | 'menu' | 'hours' | 'promotions' | 'settlements' | 'support' | 'analytics' | 'settings';
-  setActiveTab: (tab: 'orders' | 'all_orders' | 'menu' | 'hours' | 'promotions' | 'settlements' | 'support' | 'analytics' | 'settings') => void;
+  activeTab: TagerTab;
+  setActiveTab: (tab: TagerTab) => void;
   isCollapsed: boolean;
   setIsCollapsed: (collapsed: boolean) => void;
   isMobileOpen: boolean;
@@ -33,84 +34,103 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isCollapsed,
   setIsCollapsed,
   isMobileOpen,
-  setIsMobileOpen
+  setIsMobileOpen,
 }) => {
-  const { restaurant, logout } = useAuthStore();
-  const orders = useOrderStore(state => state.orders);
+  const restaurant = useAuthStore((s) => s.restaurant);
+  const logout = useAuthStore((s) => s.logout);
+  const orders = useOrderStore((s) => s.orders);
+  const [logoError, setLogoError] = useState(false);
 
   const activeOrdersCount = orders.filter(
-    o => o.status === 'CONFIRMED' || o.status === 'PREPARING'
+    (o) => o.status === 'PENDING' || o.status === 'CONFIRMED' || o.status === 'PREPARING'
   ).length;
 
-  const navItems = [
+  const currentStatus: 'OPEN' | 'BUSY' | 'CLOSED' =
+    restaurant?.status ||
+    (restaurant?.is_active === false ? 'CLOSED' : restaurant?.is_busy ? 'BUSY' : 'OPEN');
+
+  const statusDisplay =
+    currentStatus === 'CLOSED'
+      ? { dot: 'bg-rose-500', text: 'text-rose-600', label: 'مغلق حالياً' }
+      : currentStatus === 'BUSY'
+      ? { dot: 'bg-amber-500', text: 'text-amber-600', label: 'مشغول مؤقتاً' }
+      : { dot: 'bg-emerald-500', text: 'text-emerald-600', label: 'متاح للطلبات' };
+
+  const navItems: Array<{
+    id: TagerTab;
+    label: string;
+    icon: React.ComponentType<{ size?: number; className?: string }>;
+    badge: number | null;
+    badgeColor?: string;
+  }> = [
     {
-      id: 'orders' as const,
+      id: 'orders',
       label: 'الطلبات الحية',
       icon: Package,
       badge: activeOrdersCount > 0 ? activeOrdersCount : null,
-      badgeColor: 'bg-primary text-white animate-pulse',
+      badgeColor: 'bg-primary text-white',
     },
     {
-      id: 'all_orders' as const,
-      label: 'سجل الطلبات (الأرشيف)',
+      id: 'all_orders',
+      label: 'سجل الطلبات',
       icon: ClipboardList,
       badge: null,
     },
     {
-      id: 'menu' as const,
+      id: 'menu',
       label: 'كتالوج المنتجات والأصناف',
       icon: ShoppingBag,
       badge: null,
     },
     {
-      id: 'hours' as const,
+      id: 'hours',
       label: 'ساعات العمل',
       icon: Clock,
       badge: null,
     },
     {
-      id: 'promotions' as const,
+      id: 'promotions',
       label: 'العروض والكوبونات',
       icon: Tag,
       badge: null,
     },
     {
-      id: 'settlements' as const,
-      label: 'تسوية الكباتن (OTP)',
+      id: 'settlements',
+      label: 'تسوية الكباتن',
       icon: Receipt,
       badge: null,
     },
     {
-      id: 'support' as const,
+      id: 'support',
       label: 'الدعم الفني والمساعدة',
       icon: Headphones,
       badge: null,
     },
     {
-      id: 'analytics' as const,
+      id: 'analytics',
       label: 'المبيعات والإحصائيات',
       icon: BarChart3,
       badge: null,
     },
     {
-      id: 'settings' as const,
+      id: 'settings',
       label: 'إعدادات المتجر',
       icon: Settings,
       badge: null,
     },
   ];
 
+  const logoSrc = normalizeMediaUrl(restaurant?.logo);
+
   return (
     <>
-      {/* Mobile Backdrop */}
       {isMobileOpen && (
-        <div 
+        <div
           className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 md:hidden"
           onClick={() => setIsMobileOpen(false)}
         />
       )}
 
-      {/* Sidebar Container */}
       <aside
         className={`
           fixed top-0 bottom-0 right-0 z-50 bg-white border-l border-slate-200 flex flex-col transition-all duration-300 ease-in-out
@@ -132,8 +152,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          {/* Desktop Collapse Toggle */}
           <button
+            type="button"
             onClick={() => setIsCollapsed(!isCollapsed)}
             className="hidden md:flex w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 items-center justify-center transition-colors"
             title={isCollapsed ? 'توسيع القائمة' : 'طي القائمة'}
@@ -146,19 +166,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {restaurant && (!isCollapsed || isMobileOpen) && (
           <div className="p-3 mx-3 my-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-white border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
-              {restaurant.logo ? (
-                <img src={restaurant.logo} alt={restaurant.name} className="w-full h-full object-cover" />
+              {logoSrc && !logoError ? (
+                <img
+                  src={logoSrc}
+                  alt={restaurant.name}
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setLogoError(true)}
+                  className="w-full h-full object-cover"
+                />
               ) : (
                 <Store size={20} className="text-slate-400" />
               )}
             </div>
             <div className="flex-1 truncate">
               <h4 className="font-bold text-sm text-slate-800 truncate">{restaurant.name}</h4>
-              <div className="flex items-center gap-1 text-xs font-semibold">
-                <span className={`inline-block w-2 h-2 rounded-full ${restaurant.is_busy ? 'bg-amber-500' : 'bg-emerald-500'}`} />
-                <span className={restaurant.is_busy ? 'text-amber-600' : 'text-emerald-600'}>
-                  {restaurant.is_busy ? 'مشغول مؤقتاً' : 'متاح للطلبات'}
-                </span>
+              <div className="flex items-center gap-1.5 text-xs font-semibold mt-0.5">
+                <span className={`inline-block w-2 h-2 rounded-full ${statusDisplay.dot}`} />
+                <span className={statusDisplay.text}>{statusDisplay.label}</span>
               </div>
             </div>
           </div>
@@ -171,6 +196,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const isActive = activeTab === item.id;
             return (
               <button
+                type="button"
                 key={item.id}
                 onClick={() => {
                   setActiveTab(item.id);
@@ -178,16 +204,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }}
                 className={`
                   w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold transition-all relative
-                  ${isActive 
-                    ? 'bg-primary text-white shadow-md shadow-primary/25' 
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}
+                  ${
+                    isActive
+                      ? 'bg-primary text-white shadow-md shadow-primary/25'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }
                   ${isCollapsed && !isMobileOpen ? 'justify-center' : ''}
                 `}
                 title={item.label}
               >
                 <Icon size={20} className="shrink-0" />
                 {(!isCollapsed || isMobileOpen) && (
-                  <span className="flex-1 text-right">{item.label}</span>
+                  <span className="flex-1 text-right truncate">{item.label}</span>
                 )}
                 {item.badge !== null && (
                   <span
@@ -208,6 +236,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Footer: Logout */}
         <div className="p-3 border-t border-slate-100">
           <button
+            type="button"
             onClick={logout}
             className={`
               w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-rose-600 hover:bg-rose-50 transition-colors

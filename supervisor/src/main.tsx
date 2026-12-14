@@ -11,6 +11,8 @@ const queryClient = new QueryClient({
     queries: {
       retry: 2,
       staleTime: 15_000,
+      gcTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
       refetchOnReconnect: true,
     },
   },

@@ -13,7 +13,7 @@ class User(AbstractUser):
         ADMIN = 'ADMIN', 'مدير نظام'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    role = models.CharField(max_length=20, choices=Roles.choices, default=Roles.CUSTOMER)
+    role = models.CharField(max_length=20, choices=Roles.choices, default=Roles.CUSTOMER, db_index=True)
     phone_number = models.CharField(max_length=20, unique=True, null=True, blank=True)
     avatar = models.ImageField(upload_to='avatars/', null=True, blank=True)
 

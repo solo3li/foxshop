@@ -1,14 +1,58 @@
 from rest_framework import generics, permissions, status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from django.core.cache import cache
+from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import Q
-from datetime import datetime
+from django.db.models import Count, Q, Sum
+from django.db.models.functions import Coalesce, TruncDate, TruncHour
+from django.utils import timezone
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from core.image_utils import build_imgproxy_url
 from .models import Order, OrderItem
 from .serializers import OrderDetailSerializer, OrderCreateSerializer
 from apps.notifications.services import publish_centrifugo_event
 from apps.payments.models import Wallet, Transaction
+
+ACTIVE_ORDER_STATUSES = [
+    Order.Status.PENDING,
+    Order.Status.CONFIRMED,
+    Order.Status.PREPARING,
+    Order.Status.READY_FOR_PICKUP,
+    Order.Status.ON_THE_WAY,
+    'READY',
+    'ASSIGNED',
+    'PICKED_UP',
+    'OUT_FOR_DELIVERY',
+]
+
+ARABIC_WEEKDAYS = [
+    'الإثنين',
+    'الثلاثاء',
+    'الأربعاء',
+    'الخميس',
+    'الجمعة',
+    'السبت',
+    'الأحد',
+]
+
+
+class MerchantOrdersPagination(PageNumberPagination):
+    page_size = 30
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
+def _format_arabic_hour(hour: int) -> str:
+    if hour == 0:
+        return "12:00 ص"
+    if hour < 12:
+        return f"{hour}:00 ص"
+    if hour == 12:
+        return "12:00 م"
+    return f"{hour - 12}:00 م"
 
 class CustomerOrderCreateView(generics.CreateAPIView):
     serializer_class = OrderCreateSerializer
@@ -26,7 +70,7 @@ class CustomerOrderCreateView(generics.CreateAPIView):
             data={'order_id': str(order.id), 'order_number': order.order_number, 'total': str(order.total_amount)}
         )
 
-        return Response(OrderDetailSerializer(order).data, status=status.HTTP_201_CREATED)
+        return Response(OrderDetailSerializer(order, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
 
 class CustomerOrderListView(generics.ListAPIView):
@@ -109,18 +153,41 @@ class CustomerCancelOrderView(APIView):
             event_type="ORDER_CANCELLED",
             data={'order_id': str(order.id), 'status': Order.Status.CANCELLED}
         )
-        return Response({'message': 'تم إلغاء الطلب بنجاح', 'order': OrderDetailSerializer(order).data})
+        return Response({'message': 'تم إلغاء الطلب بنجاح', 'order': OrderDetailSerializer(order, context={'request': request}).data})
 
 
 class MerchantOrderListView(generics.ListAPIView):
     serializer_class = OrderDetailSerializer
     permission_classes = [permissions.IsAuthenticated]
+    live_only = False
 
     def get_queryset(self):
         user = self.request.user
         qs = Order.objects.filter(restaurant__owner=user).select_related(
-            'customer', 'restaurant', 'delivery_trip__driver'
-        ).prefetch_related('items__modifiers', 'status_history').order_by('-created_at')
+            'customer',
+            'restaurant',
+            'restaurant__owner',
+            'delivery_address',
+            'delivery_trip',
+            'delivery_trip__driver',
+            'delivery_trip__driver__driver_profile',
+        ).prefetch_related(
+            'items__modifiers',
+            'items__menu_item',
+            'status_history',
+            'returns',
+            'returns__driver',
+            'returns__driver__driver_profile',
+            'returns__customer',
+            'returns__restaurant',
+            'returns__restaurant__owner',
+            'delivery_trip__assistants__driver',
+        ).order_by('-created_at')
+
+        # Live / active-only filter
+        live_param = str(self.request.query_params.get('live_only', '')).strip().lower()
+        if self.live_only or live_param in ('1', 'true', 'yes'):
+            qs = qs.filter(status__in=ACTIVE_ORDER_STATUSES)
 
         # Status filter
         status_filter = self.request.query_params.get('status')
@@ -162,6 +229,17 @@ class MerchantOrderListView(generics.ListAPIView):
 
         return qs
 
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        if 'page' in request.query_params:
+            paginator = MerchantOrdersPagination()
+            page = paginator.paginate_queryset(queryset, request, view=self)
+            if page is not None:
+                serializer = self.get_serializer(page, many=True)
+                return paginator.get_paginated_response(serializer.data)
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
+
 
 class MerchantOrderDetailView(generics.RetrieveAPIView):
     serializer_class = OrderDetailSerializer
@@ -172,8 +250,25 @@ class MerchantOrderDetailView(generics.RetrieveAPIView):
         return Order.objects.filter(
             restaurant__owner=self.request.user
         ).select_related(
-            'customer', 'restaurant', 'delivery_trip__driver'
-        ).prefetch_related('items__modifiers', 'status_history')
+            'customer',
+            'restaurant',
+            'restaurant__owner',
+            'delivery_address',
+            'delivery_trip',
+            'delivery_trip__driver',
+            'delivery_trip__driver__driver_profile',
+        ).prefetch_related(
+            'items__modifiers',
+            'items__menu_item',
+            'status_history',
+            'returns',
+            'returns__driver',
+            'returns__driver__driver_profile',
+            'returns__customer',
+            'returns__restaurant',
+            'returns__restaurant__owner',
+            'delivery_trip__assistants__driver',
+        )
 
 
 class MerchantUpdateOrderStatusView(APIView):
@@ -320,7 +415,7 @@ class MerchantUpdateOrderStatusView(APIView):
             data={'order_id': str(order.id), 'status': order.status, 'status_display': order.get_status_display()}
         )
 
-        return Response({'message': 'تم تحديث حالة الطلب', 'order': OrderDetailSerializer(order).data})
+        return Response({'message': 'تم تحديث حالة الطلب', 'order': OrderDetailSerializer(order, context={'request': request}).data})
 
 
 class MerchantConfirmWeightsView(APIView):
@@ -492,6 +587,218 @@ class MerchantConfirmWeightsView(APIView):
             'message': 'تم تأكيد الوزن الفعلي وإعادة احتساب إجمالي الفاتورة بنجاح',
             'captured_amount': float(captured_amount),
             'released_hold': float(released_hold),
-            'order': OrderDetailSerializer(order).data
+            'order': OrderDetailSerializer(order, context={'request': request}).data
         }, status=status.HTTP_200_OK)
+
+
+class MerchantAnalyticsView(APIView):
+    """
+    GET /api/v1/merchant/orders/analytics/?range=today|week|month
+    (and /api/v1/merchant/analytics/?range=today|week|month)
+    Real aggregated merchant sales, trends, top items, and peak hours cached in Redis (TTL 30s).
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        range_key = str(request.query_params.get('range', 'week') or 'week').strip().lower()
+        if range_key not in ('today', 'week', 'month'):
+            range_key = 'week'
+
+        cache_key = f"merchant_analytics:{user.id}:{range_key}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached, status=status.HTTP_200_OK)
+
+        from apps.restaurants.models import Restaurant
+
+        if user.is_staff or user.is_superuser or getattr(user, 'role', '') == 'ADMIN':
+            restaurants_qs = Restaurant.objects.all()
+            base_orders = Order.objects.all()
+        else:
+            restaurants_qs = Restaurant.objects.filter(owner=user)
+            base_orders = Order.objects.filter(restaurant__owner=user)
+
+        restaurant = restaurants_qs.first()
+        restaurant_rating = float(restaurant.rating) if (restaurant and restaurant.rating is not None) else 0.0
+
+        now = timezone.localtime(timezone.now())
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        if range_key == 'today':
+            current_start = today_start
+            prev_start = today_start - timedelta(days=1)
+            prev_end = today_start
+        elif range_key == 'month':
+            current_start = today_start - timedelta(days=29)
+            prev_start = current_start - timedelta(days=30)
+            prev_end = current_start
+        else:  # week
+            current_start = today_start - timedelta(days=6)
+            prev_start = current_start - timedelta(days=7)
+            prev_end = current_start
+
+        window_orders = base_orders.filter(created_at__gte=current_start, created_at__lte=now)
+        delivered_qs = window_orders.filter(status=Order.Status.DELIVERED)
+
+        total_revenue = float(
+            delivered_qs.aggregate(total=Coalesce(Sum('total_amount'), Decimal('0.00')))['total'] or 0.0
+        )
+        previous_revenue = float(
+            base_orders.filter(
+                status=Order.Status.DELIVERED,
+                created_at__gte=prev_start,
+                created_at__lt=prev_end,
+            ).aggregate(total=Coalesce(Sum('total_amount'), Decimal('0.00')))['total']
+            or 0.0
+        )
+
+        if previous_revenue > 0:
+            revenue_trend_pct = round(((total_revenue - previous_revenue) / previous_revenue) * 100.0, 1)
+        elif total_revenue > 0:
+            revenue_trend_pct = 100.0
+        else:
+            revenue_trend_pct = 0.0
+
+        completed_orders = delivered_qs.count()
+        cancelled_orders = window_orders.filter(status=Order.Status.CANCELLED).count()
+        active_orders = base_orders.filter(status__in=ACTIVE_ORDER_STATUSES).count()
+        avg_order_value = round(total_revenue / completed_orders, 2) if completed_orders > 0 else 0.0
+        total_finalized = completed_orders + cancelled_orders
+        completion_rate_pct = (
+            round((completed_orders / total_finalized) * 100.0, 1) if total_finalized > 0 else 0.0
+        )
+
+        # Time-series buckets
+        series = []
+        if range_key == 'today':
+            hourly_rows = (
+                delivered_qs.annotate(bucket=TruncHour('created_at'))
+                .values('bucket')
+                .annotate(
+                    revenue=Coalesce(Sum('total_amount'), Decimal('0.00')),
+                    orders=Count('id'),
+                )
+            )
+            by_hour = {}
+            for row in hourly_rows:
+                b = row['bucket']
+                if b is None:
+                    continue
+                hr = timezone.localtime(b).hour if timezone.is_aware(b) else b.hour
+                prev_rev, prev_cnt = by_hour.get(hr, (0.0, 0))
+                by_hour[hr] = (prev_rev + float(row['revenue'] or 0.0), prev_cnt + int(row['orders'] or 0))
+
+            for hr in range(24):
+                rev, cnt = by_hour.get(hr, (0.0, 0))
+                series.append({
+                    'label': f'{hr:02d}:00',
+                    'revenue': round(rev, 2),
+                    'orders': cnt,
+                })
+        else:
+            daily_rows = (
+                delivered_qs.annotate(bucket=TruncDate('created_at'))
+                .values('bucket')
+                .annotate(
+                    revenue=Coalesce(Sum('total_amount'), Decimal('0.00')),
+                    orders=Count('id'),
+                )
+            )
+            by_date = {}
+            for row in daily_rows:
+                b = row['bucket']
+                if b is None:
+                    continue
+                by_date[b] = (float(row['revenue'] or 0.0), int(row['orders'] or 0))
+
+            num_days = 7 if range_key == 'week' else 30
+            start_day = current_start.date()
+            for offset in range(num_days):
+                day_dt = start_day + timedelta(days=offset)
+                rev, cnt = by_date.get(day_dt, (0.0, 0))
+                label = (
+                    ARABIC_WEEKDAYS[day_dt.weekday()]
+                    if range_key == 'week'
+                    else f'{day_dt.day:02d}/{day_dt.month:02d}'
+                )
+                series.append({
+                    'label': label,
+                    'revenue': round(rev, 2),
+                    'orders': cnt,
+                })
+
+        # Top 5 items by quantity
+        top_items_rows = (
+            OrderItem.objects.filter(order__in=delivered_qs)
+            .values('menu_item_id', 'item_name', 'menu_item__image')
+            .annotate(
+                total_qty=Coalesce(Sum('quantity'), 0),
+                total_rev=Coalesce(Sum('total_price'), Decimal('0.00')),
+            )
+            .order_by('-total_qty', '-total_rev')[:5]
+        )
+        top_items = []
+        for row in top_items_rows:
+            img_path = row.get('menu_item__image')
+            img_url = None
+            if img_path:
+                try:
+                    raw_url = str(img_path) if str(img_path).startswith(('http://', 'https://')) else default_storage.url(img_path)
+                    img_url = build_imgproxy_url(raw_url, request=request, width=160, height=160, quality=75) or raw_url
+                except Exception:
+                    img_url = None
+            top_items.append({
+                'id': str(row['menu_item_id']) if row['menu_item_id'] else row['item_name'],
+                'name': row['item_name'],
+                'quantity': int(row['total_qty'] or 0),
+                'revenue': round(float(row['total_rev'] or 0.0), 2),
+                'image': img_url,
+            })
+
+        # Top 3 peak hours by completed order count
+        peak_hour_rows = (
+            delivered_qs.annotate(bucket=TruncHour('created_at'))
+            .values('bucket')
+            .annotate(orders=Count('id'))
+        )
+        hour_totals: dict[int, int] = {}
+        for row in peak_hour_rows:
+            b = row['bucket']
+            if b is None:
+                continue
+            hr = timezone.localtime(b).hour if timezone.is_aware(b) else b.hour
+            hour_totals[hr] = hour_totals.get(hr, 0) + int(row['orders'] or 0)
+
+        sorted_hours = sorted(hour_totals.items(), key=lambda item: (-item[1], item[0]))[:3]
+        peak_hours = [
+            {
+                'hour': int(hr),
+                'label': _format_arabic_hour(int(hr)),
+                'orders': int(cnt),
+            }
+            for hr, cnt in sorted_hours
+            if cnt > 0
+        ]
+
+        payload = {
+            'range': range_key,
+            'restaurant_rating': round(restaurant_rating, 2),
+            'summary': {
+                'total_revenue': round(total_revenue, 2),
+                'previous_revenue': round(previous_revenue, 2),
+                'revenue_trend_pct': revenue_trend_pct,
+                'completed_orders': completed_orders,
+                'cancelled_orders': cancelled_orders,
+                'active_orders': active_orders,
+                'avg_order_value': avg_order_value,
+                'completion_rate_pct': completion_rate_pct,
+            },
+            'series': series,
+            'top_items': top_items,
+            'peak_hours': peak_hours,
+        }
+
+        cache.set(cache_key, payload, timeout=30)
+        return Response(payload, status=status.HTTP_200_OK)
 
