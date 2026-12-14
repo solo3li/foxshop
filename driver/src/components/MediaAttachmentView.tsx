@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, Modal, Platform } from 'react-native';
-import { FileText, Download, X, Film } from 'lucide-react-native';
+import React, { useState, useMemo, useCallback } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Platform, Linking } from 'react-native';
+import { Image } from 'expo-image';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FileText, Download, X, Film, ExternalLink } from 'lucide-react-native';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
 import { normalizeMediaUrl } from '../utils/media';
 import { useThemeStore } from '../store/themeStore';
@@ -12,115 +14,181 @@ interface MediaAttachmentViewProps {
   isDriver?: boolean;
 }
 
-export const MediaAttachmentView: React.FC<MediaAttachmentViewProps> = ({
-  attachment,
-  type,
-  isDriver = false,
-}) => {
-  const { colors } = useThemeStore();
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const normalizedUrl = normalizeMediaUrl(attachment);
+export const MediaAttachmentView = React.memo<MediaAttachmentViewProps>(
+  ({ attachment, type, isDriver = false }) => {
+    const colors = useThemeStore((s) => s.colors);
+    const insets = useSafeAreaInsets();
+    const [isViewerOpen, setIsViewerOpen] = useState(false);
 
-  const lower = attachment.toLowerCase();
-  const isAudio = type === 'audio' || lower.match(/\.(webm|weba|mp3|ogg|wav|m4a)$/) || lower.includes('voice_');
-  const isVideo = type === 'video' || lower.match(/\.(mp4|mov|mkv|webm)$/);
-  const isImage = !isAudio && !isVideo && (type === 'image' || lower.match(/\.(png|jpg|jpeg|gif|webp|svg)$/));
+    const normalizedUrl = useMemo(() => normalizeMediaUrl(attachment), [attachment]);
 
-  if (isAudio) {
-    return (
-      <View style={styles.audioWrapper}>
-        <VoiceNotePlayer src={normalizedUrl} isDriver={isDriver} />
-      </View>
-    );
-  }
-
-  if (isVideo) {
-    return (
-      <View style={styles.videoWrapper}>
-        {Platform.OS === 'web' ? (
-          <video
-            src={normalizedUrl}
-            controls
-            style={{
-              maxHeight: 220,
-              width: '100%',
-              borderRadius: 12,
-              backgroundColor: '#000000',
-            }}
-          />
-        ) : (
-          <View style={[styles.videoFallback, { backgroundColor: colors.surface }]}>
-            <Film size={28} color={colors.primary} />
-            <Text style={[styles.fileName, { color: colors.text, fontFamily: Fonts.medium }]}>
-              مقطع فيديو مرفق
-            </Text>
-          </View>
-        )}
-      </View>
-    );
-  }
-
-  if (isImage) {
-    return (
-      <>
-        <TouchableOpacity
-          onPress={() => setIsModalOpen(true)}
-          activeOpacity={0.85}
-          style={styles.imageContainer}
-        >
-          <Image source={{ uri: normalizedUrl }} style={styles.thumbnail} resizeMode="cover" />
-        </TouchableOpacity>
-
-        {/* Fullscreen Image Modal */}
-        <Modal visible={isModalOpen} transparent animationType="fade" onRequestClose={() => setIsModalOpen(false)}>
-          <View style={styles.fullscreenBackdrop}>
-            <TouchableOpacity
-              onPress={() => setIsModalOpen(false)}
-              style={styles.closeModalBtn}
-              activeOpacity={0.8}
-            >
-              <X size={26} color="#FFFFFF" />
-            </TouchableOpacity>
-            <Image source={{ uri: normalizedUrl }} style={styles.fullscreenImage} resizeMode="contain" />
-          </View>
-        </Modal>
-      </>
-    );
-  }
-
-  // Generic document or unknown file
-  const fileName = attachment.split('/').pop() || 'مستند مرفق';
-  return (
-    <TouchableOpacity
-      onPress={() => {
-        if (Platform.OS === 'web') {
-          window.open(normalizedUrl, '_blank');
+    const openExternalUrl = useCallback(() => {
+      if (!normalizedUrl) return;
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined') {
+          window.open(normalizedUrl, '_blank', 'noopener,noreferrer');
         }
-      }}
-      style={[
-        styles.fileBox,
-        {
-          backgroundColor: isDriver ? 'rgba(255, 255, 255, 0.2)' : colors.surface,
-        },
-      ]}
-    >
-      <FileText size={18} color={isDriver ? '#FFFFFF' : colors.primary} />
-      <Text
-        numberOfLines={1}
+      } else {
+        Linking.openURL(normalizedUrl).catch(() => {});
+      }
+    }, [normalizedUrl]);
+
+    const lowerClean = useMemo(() => attachment.toLowerCase().split(/[?#]/)[0], [attachment]);
+
+    // Check explicit video before audio so `.webm` videos with type==='video' are never misclassified as audio
+    const isVideo =
+      type === 'video' ||
+      (type !== 'audio' && !lowerClean.includes('voice_') && /\.(mp4|mov|mkv)$/.test(lowerClean));
+
+    const isAudio =
+      !isVideo &&
+      (type === 'audio' ||
+        /\.(webm|weba|mp3|ogg|wav|m4a)$/.test(lowerClean) ||
+        lowerClean.includes('voice_'));
+
+    const isImage =
+      !isAudio &&
+      !isVideo &&
+      (type === 'image' || /\.(png|jpg|jpeg|gif|webp|svg)$/.test(lowerClean));
+
+    if (isAudio) {
+      return (
+        <View style={styles.audioWrapper}>
+          <VoiceNotePlayer src={normalizedUrl} isDriver={isDriver} />
+        </View>
+      );
+    }
+
+    if (isVideo) {
+      return (
+        <View style={styles.videoWrapper}>
+          {Platform.OS === 'web' ? (
+            <video
+              src={normalizedUrl}
+              controls
+              style={{
+                maxHeight: 220,
+                width: '100%',
+                borderRadius: 12,
+                backgroundColor: colors.black,
+              }}
+            />
+          ) : (
+            <TouchableOpacity
+              onPress={openExternalUrl}
+              activeOpacity={0.8}
+              style={[
+                styles.videoFallback,
+                {
+                  backgroundColor: isDriver ? 'rgba(255, 255, 255, 0.2)' : colors.surface,
+                },
+              ]}
+            >
+              <Film size={28} color={isDriver ? colors.white : colors.primary} />
+              <Text
+                style={[
+                  styles.videoFallbackLabel,
+                  { color: isDriver ? colors.white : colors.text, fontFamily: Fonts.bold },
+                ]}
+              >
+                تشغيل مقطع الفيديو
+              </Text>
+              <View style={styles.videoHintRow}>
+                <ExternalLink size={12} color={isDriver ? 'rgba(255, 255, 255, 0.85)' : colors.textSecondary} />
+                <Text
+                  style={[
+                    styles.videoHintText,
+                    {
+                      color: isDriver ? 'rgba(255, 255, 255, 0.85)' : colors.textSecondary,
+                      fontFamily: Fonts.regular,
+                    },
+                  ]}
+                >
+                  فتح في المشغل الخارجي
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+        </View>
+      );
+    }
+
+    if (isImage) {
+      return (
+        <>
+          <TouchableOpacity
+            onPress={() => setIsViewerOpen(true)}
+            activeOpacity={0.85}
+            style={styles.imageContainer}
+          >
+            <Image
+              source={{ uri: normalizedUrl }}
+              style={styles.thumbnail}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={150}
+            />
+          </TouchableOpacity>
+
+          {isViewerOpen ? (
+            <Modal
+              visible
+              transparent
+              animationType="fade"
+              onRequestClose={() => setIsViewerOpen(false)}
+            >
+              <View style={styles.fullscreenBackdrop}>
+                <TouchableOpacity
+                  onPress={() => setIsViewerOpen(false)}
+                  style={[styles.closeModalBtn, { top: Math.max(insets.top + 12, 20) }]}
+                  activeOpacity={0.8}
+                >
+                  <X size={26} color={colors.white} />
+                </TouchableOpacity>
+                <Image
+                  source={{ uri: normalizedUrl }}
+                  style={styles.fullscreenImage}
+                  contentFit="contain"
+                  cachePolicy="memory-disk"
+                />
+              </View>
+            </Modal>
+          ) : null}
+        </>
+      );
+    }
+
+    // Generic document or unknown file
+    const fileName = lowerClean.split('/').pop() || 'مستند مرفق';
+    return (
+      <TouchableOpacity
+        onPress={openExternalUrl}
+        activeOpacity={0.8}
         style={[
-          styles.fileName,
+          styles.fileBox,
           {
-            color: isDriver ? '#FFFFFF' : colors.text,
-            fontFamily: Fonts.medium,
+            backgroundColor: isDriver ? 'rgba(255, 255, 255, 0.2)' : colors.surface,
           },
         ]}
       >
-        {fileName}
-      </Text>
-      <Download size={14} color={isDriver ? '#FFFFFF' : colors.textSecondary} />
-    </TouchableOpacity>
-  );
-};
+        <FileText size={18} color={isDriver ? colors.white : colors.primary} />
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.fileName,
+            {
+              color: isDriver ? colors.white : colors.text,
+              fontFamily: Fonts.medium,
+            },
+          ]}
+        >
+          {fileName}
+        </Text>
+        <Download size={14} color={isDriver ? colors.white : colors.textSecondary} />
+      </TouchableOpacity>
+    );
+  }
+);
 
 const styles = StyleSheet.create({
   audioWrapper: {
@@ -133,10 +201,23 @@ const styles = StyleSheet.create({
     maxWidth: 280,
   },
   videoFallback: {
-    padding: Spacing.md,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
     borderRadius: Radius.lg,
     alignItems: 'center',
     gap: 6,
+    minWidth: 200,
+  },
+  videoFallbackLabel: {
+    fontSize: 13,
+  },
+  videoHintRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 4,
+  },
+  videoHintText: {
+    fontSize: 11,
   },
   imageContainer: {
     marginTop: 6,
@@ -158,7 +239,6 @@ const styles = StyleSheet.create({
   },
   closeModalBtn: {
     position: 'absolute',
-    top: 40,
     right: 20,
     width: 44,
     height: 44,

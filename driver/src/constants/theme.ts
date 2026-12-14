@@ -13,6 +13,14 @@ export const Colors = {
     warningLight: '#FEF3C7',
     danger: '#EF4444', // Red (Offline/Reject)
     dangerLight: '#FEE2E2',
+    info: '#2563EB',
+    infoLight: '#EFF6FF',
+    infoBorder: '#BFDBFE',
+    custody: '#EA580C',
+    custodyLight: '#FFF7ED',
+    custodyBorder: '#FDBA74',
+    inputBg: '#F8FAFC',
+    switchTrackOff: '#CBD5E1',
     background: '#F5F7FA',
     card: '#FFFFFF',
     surface: '#EEF2F6',
@@ -38,6 +46,14 @@ export const Colors = {
     warningLight: '#78350F',
     danger: '#EF4444',
     dangerLight: '#7F1D1D',
+    info: '#60A5FA',
+    infoLight: '#1E3A5F',
+    infoBorder: '#1D4ED8',
+    custody: '#FB923C',
+    custodyLight: '#431407',
+    custodyBorder: '#9A3412',
+    inputBg: '#0F172A',
+    switchTrackOff: '#475569',
     background: '#0B1120',
     card: '#1E293B',
     surface: '#273549',
@@ -45,7 +61,7 @@ export const Colors = {
     textSecondary: '#94A3B8',
     textMuted: '#64748B',
     border: '#334155',
-    borderLight: '#1E293B',
+    borderLight: '#293548',
     white: '#FFFFFF',
     black: '#000000',
     overlay: 'rgba(0, 0, 0, 0.7)',
@@ -62,6 +78,16 @@ export const Fonts = {
   bold: 'Tajawal_700Bold',
   extraBold: 'Tajawal_800ExtraBold',
 };
+
+export const Typography = {
+  xs: 11,
+  sm: 12,
+  md: 14,
+  lg: 16,
+  xl: 18,
+  xxl: 22,
+  hero: 30,
+} as const;
 
 export const Spacing = {
   xs: 4,

@@ -1,23 +1,25 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
   Platform,
   Alert,
   KeyboardAvoidingView,
+  Animated,
 } from 'react-native';
+import { FlashList, FlashListRef } from '@shopify/flash-list';
+import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSupportStore, TicketMessage } from '../../store/supportStore';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
-import { Fonts, Radius, Spacing } from '../../constants/theme';
+import { ColorPalette, Fonts, Radius, Spacing } from '../../constants/theme';
 import {
   ArrowRight,
   Send,
@@ -25,9 +27,7 @@ import {
   Mic,
   Square,
   X,
-  Clock,
   CheckCheck,
-  Check,
   AlertCircle,
   Play,
   Pause,
@@ -45,112 +45,205 @@ import {
   RecordingPresets,
 } from 'expo-audio';
 
-export default function TicketChatScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
-  const { colors } = useThemeStore();
-  const { user } = useAuthStore();
-  const {
-    activeTicket,
-    isLoading,
-    isSending,
-    fetchTicketDetail,
-    sendMessage,
-    closeTicket,
-    addIncomingMessage,
-    applyTicketEvent,
-  } = useSupportStore();
+const VOICE_NOTE_PLACEHOLDERS = new Set(['تسجيل صوتي', 'تسجيل صوتي 🎙️']);
+
+function showAlert(title: string, message: string) {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined') {
+      window.alert(message);
+    }
+  } else {
+    Alert.alert(title, message);
+  }
+}
+
+function formatSeconds(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+interface MessageBubbleProps {
+  message: TicketMessage;
+  isMe: boolean;
+  colors: ColorPalette;
+}
+
+const MessageBubble = React.memo<MessageBubbleProps>(({ message, isMe, colors }) => {
+  const trimmedText = (message.message_text || '').trim();
+  const showMessageText = Boolean(trimmedText) && !VOICE_NOTE_PLACEHOLDERS.has(trimmedText);
+
+  const formattedTime = useMemo(
+    () =>
+      new Date(message.created_at).toLocaleTimeString('ar-EG', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    [message.created_at]
+  );
+
+  return (
+    <View style={[styles.messageRow, isMe ? styles.messageRowMe : styles.messageRowOther]}>
+      <View
+        style={[
+          styles.bubble,
+          isMe
+            ? [styles.bubbleMe, { backgroundColor: colors.primary }]
+            : [styles.bubbleOther, { backgroundColor: colors.card, borderColor: colors.border }],
+        ]}
+      >
+        {!isMe ? (
+          <Text style={[styles.senderName, { color: colors.primary, fontFamily: Fonts.bold }]}>
+            {message.sender_name || 'فريق الدعم'}
+          </Text>
+        ) : null}
+
+        {showMessageText ? (
+          <Text
+            style={[
+              styles.messageText,
+              {
+                color: isMe ? colors.white : colors.text,
+                fontFamily: Fonts.regular,
+              },
+            ]}
+          >
+            {trimmedText}
+          </Text>
+        ) : null}
+
+        {message.attachment ? (
+          <MediaAttachmentView
+            attachment={message.attachment}
+            type={message.attachment_type}
+            isDriver={isMe}
+          />
+        ) : null}
+
+        <View style={styles.bubbleFooter}>
+          <Text
+            style={[
+              styles.bubbleTime,
+              {
+                color: isMe ? 'rgba(255, 255, 255, 0.75)' : colors.textMuted,
+                fontFamily: Fonts.regular,
+              },
+            ]}
+          >
+            {formattedTime}
+          </Text>
+          {isMe ? <CheckCheck size={13} color="rgba(255, 255, 255, 0.75)" /> : null}
+        </View>
+      </View>
+    </View>
+  );
+});
+
+const BlinkingDot = React.memo<{ color: string }>(({ color }) => {
+  const opacity = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, { toValue: 0.25, duration: 550, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 1, duration: 550, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
+  }, [opacity]);
+
+  return <Animated.View style={[styles.blinkingDot, { backgroundColor: color, opacity }]} />;
+});
+
+interface ChatComposerProps {
+  ticketId: string | undefined;
+  isClosed: boolean;
+  onMessageSent: () => void;
+}
+
+const ChatComposer = React.memo<ChatComposerProps>(({ ticketId, isClosed, onMessageSent }) => {
+  const colors = useThemeStore((s) => s.colors);
+  const isSending = useSupportStore((s) => s.isSending);
+  const sendMessage = useSupportStore((s) => s.sendMessage);
 
   const [messageText, setMessageText] = useState('');
   const [selectedFile, setSelectedFile] = useState<any>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
 
-  // Audio recording & pre-send preview state
+  // Audio recording & pre-send preview state (isolated here so ticks never re-render chat bubbles)
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recordedAudioFile, setRecordedAudioFile] = useState<any>(null);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
   const [recordedDuration, setRecordedDuration] = useState(0);
-  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
-  const [previewPositionSec, setPreviewPositionSec] = useState(0);
 
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const previewPlayer = useAudioPlayer(recordedAudioUrl || null);
   const previewStatus = useAudioPlayerStatus(previewPlayer);
 
-  const recordingTimerRef = useRef<any>(null);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordedSecondsRef = useRef(0);
+  const isRecordingRef = useRef(false);
+  const recordedAudioUrlRef = useRef<string | null>(null);
+  recordedAudioUrlRef.current = recordedAudioUrl;
 
-  const scrollViewRef = useRef<ScrollView | null>(null);
+  const isPreviewPlaying = Boolean(previewStatus.playing);
+  const previewPositionSec = Math.floor(previewStatus.currentTime || 0);
+  const effectiveDuration =
+    previewStatus.duration && isFinite(previewStatus.duration) && previewStatus.duration > 0
+      ? Math.max(1, Math.round(previewStatus.duration))
+      : recordedDuration;
 
+  const clearAudioPreview = useCallback(() => {
+    try {
+      previewPlayer.pause();
+    } catch {}
+    const currentUrl = recordedAudioUrlRef.current;
+    if (currentUrl && Platform.OS === 'web' && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+      try {
+        URL.revokeObjectURL(currentUrl);
+      } catch {}
+    }
+    setRecordedAudioUrl(null);
+    setRecordedAudioFile(null);
+    setRecordedDuration(0);
+  }, [previewPlayer]);
+
+  // Clean up recorder, timer, preview player, and web object URL on unmount
   useEffect(() => {
-    setIsPreviewPlaying(Boolean(previewStatus.playing));
-    if (previewStatus.currentTime !== undefined) {
-      setPreviewPositionSec(Math.floor(previewStatus.currentTime || 0));
-    }
-    if (previewStatus.duration && isFinite(previewStatus.duration) && previewStatus.duration > 0) {
-      setRecordedDuration(Math.max(1, Math.round(previewStatus.duration)));
-    }
-  }, [previewStatus.playing, previewStatus.currentTime, previewStatus.duration]);
-
-  useEffect(() => {
-    if (id) {
-      fetchTicketDetail(id);
-    }
-  }, [id]);
-
-  // Centrifugo realtime subscription
-  useEffect(() => {
-    if (!id) return;
-
-    if (user?.id) {
-      centrifugo.connect(user.id);
-    }
-
-    const channel = `support:ticket_${id}`;
-    const unsubscribe = centrifugo.subscribe(channel, (data) => {
-      if (data?.event === 'ticket_status_changed' && data?.ticket_id === id) {
-        applyTicketEvent(data);
-        return;
-      }
-      if (data?.message_id && data?.ticket_id === id) {
-        const incomingMsg: TicketMessage = {
-          id: data.message_id,
-          ticket: data.ticket_id,
-          sender: data.sender_id,
-          sender_name: data.sender_name || 'خدمة العملاء',
-          sender_role: data.sender_role || 'STAFF',
-          message_text: data.message_text || '',
-          attachment: data.attachment || null,
-          attachment_type: data.attachment_type || null,
-          is_internal_note: !!data.is_internal_note,
-          created_at: data.created_at || new Date().toISOString(),
-        };
-        addIncomingMessage(id, incomingMsg);
-        if (data.sender_id && data.sender_id !== user?.id) {
-          api.post(`/api/v1/support/tickets/${id}/mark-read/`, {}).catch(() => {});
-        }
-        setTimeout(() => {
-          scrollViewRef.current?.scrollToEnd({ animated: true });
-        }, 100);
-      }
-    });
-
     return () => {
-      unsubscribe();
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      if (isRecordingRef.current) {
+        isRecordingRef.current = false;
+        try {
+          void audioRecorder.stop();
+        } catch {}
+      }
+      try {
+        previewPlayer.pause();
+      } catch {}
+      const currentUrl = recordedAudioUrlRef.current;
+      if (currentUrl && Platform.OS === 'web' && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+        try {
+          URL.revokeObjectURL(currentUrl);
+        } catch {}
+      }
     };
-  }, [id, user?.id]);
+  }, [audioRecorder, previewPlayer]);
 
-  // Auto scroll on messages change
-  useEffect(() => {
-    if (activeTicket?.messages && activeTicket.messages.length > 0) {
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: true });
-      }, 200);
-    }
-  }, [activeTicket?.messages?.length]);
+  const clearSelectedFile = useCallback(() => {
+    setSelectedFile(null);
+    setFilePreview(null);
+  }, []);
 
-  const handlePickFile = async () => {
+  const handlePickFile = useCallback(async () => {
     const applyPicked = (picked: any) => {
       setSelectedFile(picked);
       if (picked.type?.startsWith('image/')) {
@@ -183,69 +276,33 @@ export default function TicketChatScreen() {
       },
       { text: 'إلغاء', style: 'cancel' },
     ]);
-  };
+  }, []);
 
-  const clearSelectedFile = () => {
-    setSelectedFile(null);
-    setFilePreview(null);
-  };
-
-  const handleSend = async () => {
-    if (!id) return;
+  const handleSend = useCallback(async () => {
+    if (!ticketId) return;
     if (!messageText.trim() && !selectedFile) return;
 
     const textToSend = messageText.trim();
     const fileToSend = selectedFile;
 
-    const ok = await sendMessage(id, textToSend, fileToSend);
+    const ok = await sendMessage(ticketId, textToSend, fileToSend);
     if (ok) {
       setMessageText('');
       clearSelectedFile();
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: true });
-      }, 150);
+      onMessageSent();
     } else {
       const errMsg = useSupportStore.getState().error || 'تعذر إرسال الرسالة أو المرفق. حاول مرة أخرى.';
-      if (Platform.OS === 'web') window.alert(errMsg);
-      else Alert.alert('فشل الإرسال', errMsg);
+      showAlert('فشل الإرسال', errMsg);
     }
-  };
+  }, [ticketId, messageText, selectedFile, sendMessage, clearSelectedFile, onMessageSent]);
 
-  const clearAudioPreview = () => {
-    try {
-      previewPlayer.pause();
-    } catch {}
-    if (recordedAudioUrl && Platform.OS === 'web' && typeof URL !== 'undefined' && URL.revokeObjectURL) {
-      try {
-        URL.revokeObjectURL(recordedAudioUrl);
-      } catch {}
-    }
-    setIsPreviewPlaying(false);
-    setPreviewPositionSec(0);
-    setRecordedAudioUrl(null);
-    setRecordedAudioFile(null);
-    setRecordedDuration(0);
-  };
-
-  useEffect(() => {
-    return () => {
-      clearInterval(recordingTimerRef.current);
-      if (recordedAudioUrl && Platform.OS === 'web' && typeof URL !== 'undefined' && URL.revokeObjectURL) {
-        try {
-          URL.revokeObjectURL(recordedAudioUrl);
-        } catch {}
-      }
-    };
-  }, [recordedAudioUrl]);
-
-  // Cross-platform voice recording (Android, iOS, Web)
-  const startRecording = async () => {
+  const startRecording = useCallback(async () => {
     clearAudioPreview();
 
     try {
       const perm = await requestRecordingPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert('تنبيه', 'يرجى السماح بصلاحية الميكروفون لتسجيل رسالة صوتية.');
+        showAlert('تنبيه', 'يرجى السماح بصلاحية الميكروفون لتسجيل رسالة صوتية.');
         return;
       }
 
@@ -257,23 +314,29 @@ export default function TicketChatScreen() {
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
 
+      isRecordingRef.current = true;
       setIsRecording(true);
       recordedSecondsRef.current = 0;
       setRecordingSeconds(0);
 
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = setInterval(() => {
         recordedSecondsRef.current += 1;
         setRecordingSeconds(recordedSecondsRef.current);
       }, 1000);
     } catch {
-      Alert.alert('خطأ', 'تعذر الوصول إلى الميكروفون. يرجى التأكد من منح الإذن للتطبيق.');
+      showAlert('خطأ', 'تعذر الوصول إلى الميكروفون. يرجى التأكد من منح الإذن للتطبيق.');
     }
-  };
+  }, [audioRecorder, clearAudioPreview]);
 
-  const stopForPreview = async () => {
-    if (!isRecording) return;
+  const stopForPreview = useCallback(async () => {
+    if (!isRecordingRef.current) return;
+    isRecordingRef.current = false;
     setIsRecording(false);
-    clearInterval(recordingTimerRef.current);
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
 
     try {
       await audioRecorder.stop();
@@ -288,27 +351,29 @@ export default function TicketChatScreen() {
         });
         setRecordedAudioUrl(uri);
         setRecordedDuration(Math.max(1, recordedSecondsRef.current));
-        setPreviewPositionSec(0);
-        setIsPreviewPlaying(false);
       } else {
-        Alert.alert('تنبيه', 'لم يتم العثور على ملف التسجيل الصوتي.');
+        showAlert('تنبيه', 'لم يتم العثور على ملف التسجيل الصوتي.');
       }
     } catch {
-      Alert.alert('خطأ', 'تعذر حفظ التسجيل الصوتي.');
+      showAlert('خطأ', 'تعذر حفظ التسجيل الصوتي.');
     }
-  };
+  }, [audioRecorder]);
 
-  const cancelRecording = async () => {
-    if (!isRecording) return;
+  const cancelRecording = useCallback(async () => {
+    if (!isRecordingRef.current) return;
+    isRecordingRef.current = false;
     setIsRecording(false);
-    clearInterval(recordingTimerRef.current);
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
     try {
       await audioRecorder.stop();
     } catch {}
     clearAudioPreview();
-  };
+  }, [audioRecorder, clearAudioPreview]);
 
-  const togglePreviewPlayback = () => {
+  const togglePreviewPlayback = useCallback(() => {
     if (!recordedAudioUrl) return;
     try {
       if (previewStatus.playing) {
@@ -320,55 +385,346 @@ export default function TicketChatScreen() {
         previewPlayer.play();
       }
     } catch {}
-  };
+  }, [recordedAudioUrl, previewStatus.playing, previewStatus.didJustFinish, previewPlayer]);
 
-  const sendRecordedAudio = async () => {
-    if (!id || !recordedAudioFile || isSending) return;
+  const sendRecordedAudio = useCallback(async () => {
+    if (!ticketId || !recordedAudioFile || isSending) return;
     try {
       previewPlayer.pause();
     } catch {}
-    setIsPreviewPlaying(false);
     const fileToSend = recordedAudioFile;
-    const ok = await sendMessage(id, 'تسجيل صوتي', fileToSend);
+    const ok = await sendMessage(ticketId, 'تسجيل صوتي', fileToSend);
     if (ok) {
       clearAudioPreview();
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: true });
-      }, 150);
+      onMessageSent();
     } else {
       const errMsg = useSupportStore.getState().error || 'تعذر إرسال التسجيل الصوتي. حاول مرة أخرى.';
-      if (Platform.OS === 'web') window.alert(errMsg);
-      else Alert.alert('فشل الإرسال', errMsg);
+      showAlert('فشل الإرسال', errMsg);
     }
-  };
+  }, [ticketId, recordedAudioFile, isSending, previewPlayer, sendMessage, clearAudioPreview, onMessageSent]);
 
-  const handleCloseTicket = () => {
+  if (isClosed) {
+    return (
+      <View style={[styles.closedBanner, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+        <AlertCircle size={18} color={colors.textSecondary} />
+        <Text style={[styles.closedBannerText, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+          هذه التذكرة تم إغلاقها وحلها بنجاح.
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <>
+      {/* Selected Media File Preview Bar */}
+      {selectedFile ? (
+        <View style={[styles.previewBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+          <TouchableOpacity onPress={clearSelectedFile} style={styles.clearFileBtn}>
+            <X size={16} color={colors.textSecondary} />
+          </TouchableOpacity>
+          {filePreview ? (
+            <Image
+              source={{ uri: filePreview }}
+              style={[styles.previewThumb, { borderColor: colors.border }]}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+            />
+          ) : null}
+          <Text
+            numberOfLines={1}
+            style={[styles.previewFileName, { color: colors.text, fontFamily: Fonts.medium }]}
+          >
+            مرفق جاهز: {selectedFile.name}
+          </Text>
+        </View>
+      ) : null}
+
+      {/* Active Audio Recording Bar */}
+      {isRecording ? (
+        <View style={[styles.recordingBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+          <TouchableOpacity
+            onPress={cancelRecording}
+            style={[styles.cancelRecordBtn, { backgroundColor: colors.surface }]}
+          >
+            <Trash2 size={18} color={colors.danger} />
+          </TouchableOpacity>
+
+          <View style={styles.recordingCenter}>
+            <BlinkingDot color={colors.danger} />
+            <Text style={[styles.recordingTimer, { color: colors.danger, fontFamily: Fonts.bold }]}>
+              جاري التسجيل: {formatSeconds(recordingSeconds)}
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            onPress={stopForPreview}
+            style={[styles.sendRecordBtn, { backgroundColor: colors.primary }]}
+          >
+            <Square size={16} color={colors.white} fill={colors.white} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {/* Audio Pre-Send Preview Bar */}
+      {!isRecording && recordedAudioUrl ? (
+        <View style={[styles.recordingBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+          <TouchableOpacity
+            onPress={clearAudioPreview}
+            style={[styles.cancelRecordBtn, { backgroundColor: colors.surface }]}
+          >
+            <Trash2 size={18} color={colors.danger} />
+          </TouchableOpacity>
+
+          <View
+            style={[
+              styles.audioPreviewPill,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <TouchableOpacity
+              onPress={togglePreviewPlayback}
+              style={[styles.audioPreviewPlayBtn, { backgroundColor: colors.primary }]}
+            >
+              {isPreviewPlaying ? (
+                <Pause size={15} color={colors.white} fill={colors.white} />
+              ) : (
+                <Play size={15} color={colors.white} fill={colors.white} />
+              )}
+            </TouchableOpacity>
+
+            <View style={styles.audioPreviewTrackWrap}>
+              <View style={[styles.audioPreviewTrack, { backgroundColor: colors.border }]}>
+                <View
+                  style={[
+                    styles.audioPreviewFill,
+                    {
+                      backgroundColor: colors.primary,
+                      width: `${
+                        effectiveDuration > 0
+                          ? Math.min(100, Math.round((previewPositionSec / effectiveDuration) * 100))
+                          : 0
+                      }%`,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
+            <Text style={[styles.audioPreviewDuration, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+              {formatSeconds(isPreviewPlaying ? previewPositionSec : effectiveDuration)}
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            onPress={sendRecordedAudio}
+            disabled={isSending}
+            style={[styles.sendRecordBtn, { backgroundColor: colors.primary }]}
+          >
+            {isSending ? (
+              <ActivityIndicator size="small" color={colors.white} />
+            ) : (
+              <Send size={17} color={colors.white} />
+            )}
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {/* Standard Text Input Bar */}
+      {!isRecording && !recordedAudioUrl ? (
+        <View style={[styles.inputBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+          <TouchableOpacity
+            onPress={handlePickFile}
+            activeOpacity={0.7}
+            style={[styles.actionIconBtn, { backgroundColor: colors.surface }]}
+          >
+            <Paperclip size={20} color={colors.textSecondary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={startRecording}
+            activeOpacity={0.7}
+            style={[styles.actionIconBtn, { backgroundColor: colors.surface }]}
+          >
+            <Mic size={20} color={colors.primary} />
+          </TouchableOpacity>
+
+          <TextInput
+            value={messageText}
+            onChangeText={setMessageText}
+            placeholder="اكتب رسالتك للدعم..."
+            placeholderTextColor={colors.textMuted}
+            multiline
+            style={[
+              styles.chatInput,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                color: colors.text,
+                fontFamily: Fonts.regular,
+              },
+            ]}
+          />
+
+          <TouchableOpacity
+            onPress={handleSend}
+            disabled={isSending || (!messageText.trim() && !selectedFile)}
+            activeOpacity={0.8}
+            style={[
+              styles.sendBtn,
+              {
+                backgroundColor: !messageText.trim() && !selectedFile ? colors.border : colors.primary,
+              },
+            ]}
+          >
+            {isSending ? (
+              <ActivityIndicator size="small" color={colors.white} />
+            ) : (
+              <Send size={18} color={colors.white} />
+            )}
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </>
+  );
+});
+
+export default function TicketChatScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const colors = useThemeStore((s) => s.colors);
+  const userId = useAuthStore((s) => s.user?.id);
+  const activeTicket = useSupportStore((s) => s.activeTicket);
+  const isLoading = useSupportStore((s) => s.isLoading);
+  const fetchTicketDetail = useSupportStore((s) => s.fetchTicketDetail);
+  const closeTicket = useSupportStore((s) => s.closeTicket);
+  const addIncomingMessage = useSupportStore((s) => s.addIncomingMessage);
+  const applyTicketEvent = useSupportStore((s) => s.applyTicketEvent);
+  const clearActiveTicket = useSupportStore((s) => s.clearActiveTicket);
+
+  const listRef = useRef<FlashListRef<TicketMessage> | null>(null);
+  const scrollTimeoutsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const scheduleScrollToEnd = useCallback((delayMs = 150) => {
+    const timer = setTimeout(() => {
+      scrollTimeoutsRef.current.delete(timer);
+      listRef.current?.scrollToEnd({ animated: true });
+    }, delayMs);
+    scrollTimeoutsRef.current.add(timer);
+  }, []);
+
+  // Clear stale ticket on mount/id-change and on unmount so ticket A never flashes when opening ticket B
+  useEffect(() => {
+    clearActiveTicket();
+    if (id) {
+      void fetchTicketDetail(id);
+    }
+    return () => {
+      clearActiveTicket();
+      scrollTimeoutsRef.current.forEach((t) => clearTimeout(t));
+      scrollTimeoutsRef.current.clear();
+    };
+  }, [id, clearActiveTicket, fetchTicketDetail]);
+
+  // Centrifugo realtime subscription
+  useEffect(() => {
+    if (!id) return;
+
+    if (userId) {
+      centrifugo.connect(userId);
+    }
+
+    const channel = `support:ticket_${id}`;
+    const unsubscribe = centrifugo.subscribe(channel, (data) => {
+      if (data?.event === 'ticket_status_changed' && data?.ticket_id === id) {
+        applyTicketEvent(data);
+        return;
+      }
+      if (data?.message_id && data?.ticket_id === id) {
+        const incomingMsg: TicketMessage = {
+          id: data.message_id,
+          ticket: data.ticket_id,
+          sender: data.sender_id,
+          sender_name: data.sender_name || 'خدمة العملاء',
+          sender_role: data.sender_role || 'STAFF',
+          message_text: data.message_text || '',
+          attachment: data.attachment || null,
+          attachment_type: data.attachment_type || null,
+          is_internal_note: !!data.is_internal_note,
+          created_at: data.created_at || new Date().toISOString(),
+        };
+        addIncomingMessage(id, incomingMsg);
+        if (data.sender_id && data.sender_id !== userId) {
+          api.post(`/api/v1/support/tickets/${id}/mark-read/`, {}).catch(() => {});
+        }
+        scheduleScrollToEnd(100);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [id, userId, addIncomingMessage, applyTicketEvent, scheduleScrollToEnd]);
+
+  const messages = useMemo(
+    () => (activeTicket?.id === id ? activeTicket?.messages || [] : []),
+    [activeTicket, id]
+  );
+
+  // Auto scroll when messages count grows
+  useEffect(() => {
+    if (messages.length > 0) {
+      scheduleScrollToEnd(200);
+    }
+  }, [messages.length, scheduleScrollToEnd]);
+
+  const handleBack = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/support' as any);
+    }
+  }, [router]);
+
+  const handleCloseTicket = useCallback(() => {
+    if (!id) return;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm('هل تود بالتأكيد إغلاق هذه التذكرة وحلها؟')) {
+        void closeTicket(id);
+      }
+      return;
+    }
+
     Alert.alert('إغلاق التذكرة', 'هل تود بالتأكيد إغلاق هذه التذكرة وحلها؟', [
       { text: 'إلغاء', style: 'cancel' },
       {
         text: 'نعم، إغلاق',
         style: 'destructive',
         onPress: async () => {
-          if (id) await closeTicket(id);
+          await closeTicket(id);
         },
       },
     ]);
-  };
+  }, [id, closeTicket]);
 
-  const formatSeconds = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${m}:${s < 10 ? '0' : ''}${s}`;
-  };
+  const renderMessage = useCallback(
+    ({ item }: { item: TicketMessage }) => {
+      const isMe = item.sender === userId || item.sender_role === 'DRIVER';
+      return <MessageBubble message={item} isMe={isMe} colors={colors} />;
+    },
+    [userId, colors]
+  );
 
-  const isClosed = activeTicket?.status === 'CLOSED';
+  const keyExtractor = useCallback((item: TicketMessage) => item.id, []);
+
+  const currentTicket = activeTicket?.id === id ? activeTicket : null;
+  const isClosed = currentTicket?.status === 'CLOSED';
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={handleBack}
           style={[styles.backBtn, { backgroundColor: colors.surface }]}
         >
           <ArrowRight size={20} color={colors.text} />
@@ -376,11 +732,11 @@ export default function TicketChatScreen() {
 
         <View style={styles.headerInfo}>
           <Text numberOfLines={1} style={[styles.ticketTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
-            {activeTicket?.subject || 'جاري تحميل التذكرة...'}
+            {currentTicket?.subject || 'جاري تحميل التذكرة...'}
           </Text>
           <View style={styles.ticketSubRow}>
             <Text style={[styles.ticketNumText, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-              #{activeTicket?.ticket_number || ''}
+              #{currentTicket?.ticket_number || ''}
             </Text>
             <Text style={[styles.dot, { color: colors.border }]}>•</Text>
             <Text
@@ -392,12 +748,12 @@ export default function TicketChatScreen() {
                 },
               ]}
             >
-              {activeTicket?.status_display || (isClosed ? 'مغلقة' : 'نشطة')}
+              {currentTicket?.status_display || (isClosed ? 'مغلقة' : 'نشطة')}
             </Text>
           </View>
         </View>
 
-        {!isClosed && (
+        {!isClosed && currentTicket ? (
           <TouchableOpacity
             onPress={handleCloseTicket}
             style={[styles.closeActionBtn, { backgroundColor: colors.surface }]}
@@ -406,289 +762,36 @@ export default function TicketChatScreen() {
               إغلاق
             </Text>
           </TouchableOpacity>
+        ) : (
+          <View style={styles.headerSpacer} />
         )}
       </View>
 
-      {/* Messages Scroll Area */}
+      {/* Messages & Composer Area */}
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView
-          ref={scrollViewRef}
-          contentContainerStyle={styles.messagesContainer}
-          showsVerticalScrollIndicator={false}
-        >
-          {isLoading && !activeTicket && (
-            <View style={styles.loadingBox}>
-              <ActivityIndicator color={colors.primary} size="large" />
-            </View>
-          )}
-
-          {/* Messages List */}
-          {(activeTicket?.messages || []).map((msg) => {
-            const isMe = msg.sender === user?.id || msg.sender_role === 'DRIVER';
-
-            return (
-              <View
-                key={msg.id}
-                style={[
-                  styles.messageRow,
-                  isMe ? styles.messageRowMe : styles.messageRowOther,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.bubble,
-                    isMe
-                      ? [styles.bubbleMe, { backgroundColor: colors.primary }]
-                      : [styles.bubbleOther, { backgroundColor: colors.card, borderColor: colors.border }],
-                  ]}
-                >
-                  {/* Sender Name if Support */}
-                  {!isMe && (
-                    <Text style={[styles.senderName, { color: colors.primary, fontFamily: Fonts.bold }]}>
-                      {msg.sender_name || 'فريق الدعم'} 🎧
-                    </Text>
-                  )}
-
-                  {/* Message Text */}
-                  {msg.message_text && msg.message_text.trim() && msg.message_text !== 'تسجيل صوتي 🎙️' ? (
-                    <Text
-                      style={[
-                        styles.messageText,
-                        {
-                          color: isMe ? '#FFFFFF' : colors.text,
-                          fontFamily: Fonts.regular,
-                        },
-                      ]}
-                    >
-                      {msg.message_text}
-                    </Text>
-                  ) : null}
-
-                  {/* Attachment if any */}
-                  {msg.attachment ? (
-                    <MediaAttachmentView
-                      attachment={msg.attachment}
-                      type={msg.attachment_type}
-                      isDriver={isMe}
-                    />
-                  ) : null}
-
-                  {/* Timestamp & check */}
-                  <View style={styles.bubbleFooter}>
-                    <Text
-                      style={[
-                        styles.bubbleTime,
-                        {
-                          color: isMe ? 'rgba(255, 255, 255, 0.75)' : colors.textMuted,
-                          fontFamily: Fonts.regular,
-                        },
-                      ]}
-                    >
-                      {new Date(msg.created_at).toLocaleTimeString('ar-EG', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </Text>
-                    {isMe && <CheckCheck size={13} color="rgba(255, 255, 255, 0.75)" />}
-                  </View>
-                </View>
-              </View>
-            );
-          })}
-        </ScrollView>
-
-        {/* Selected Media File Preview Bar */}
-        {selectedFile && (
-          <View style={[styles.previewBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
-            <TouchableOpacity onPress={clearSelectedFile} style={styles.clearFileBtn}>
-              <X size={16} color={colors.textSecondary} />
-            </TouchableOpacity>
-            <Text
-              numberOfLines={1}
-              style={[styles.previewFileName, { color: colors.text, fontFamily: Fonts.medium }]}
-            >
-              مرفق جاهز: {selectedFile.name}
-            </Text>
-          </View>
-        )}
-
-        {/* Active Audio Recording Bar */}
-        {isRecording && (
-          <View
-            style={[
-              styles.recordingBar,
-              { backgroundColor: colors.card, borderTopColor: colors.border },
-            ]}
-          >
-            <TouchableOpacity
-              onPress={cancelRecording}
-              style={[styles.cancelRecordBtn, { backgroundColor: colors.surface }]}
-            >
-              <Trash2 size={18} color={colors.danger} />
-            </TouchableOpacity>
-
-            <View style={styles.recordingCenter}>
-              <View style={styles.blinkingDot} />
-              <Text style={[styles.recordingTimer, { color: colors.danger, fontFamily: Fonts.bold }]}>
-                جاري التسجيل: {formatSeconds(recordingSeconds)}
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              onPress={stopForPreview}
-              style={[styles.sendRecordBtn, { backgroundColor: colors.primary }]}
-            >
-              <Square size={16} color="#FFFFFF" fill="#FFFFFF" />
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* Audio Pre-Send Preview Bar */}
-        {!isRecording && recordedAudioUrl && !isClosed && (
-          <View
-            style={[
-              styles.recordingBar,
-              { backgroundColor: colors.card, borderTopColor: colors.border },
-            ]}
-          >
-            <TouchableOpacity
-              onPress={clearAudioPreview}
-              style={[styles.cancelRecordBtn, { backgroundColor: colors.surface }]}
-            >
-              <Trash2 size={18} color={colors.danger} />
-            </TouchableOpacity>
-
-            <View
-              style={[
-                styles.audioPreviewPill,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <TouchableOpacity
-                onPress={togglePreviewPlayback}
-                style={[styles.audioPreviewPlayBtn, { backgroundColor: colors.primary }]}
-              >
-                {isPreviewPlaying ? (
-                  <Pause size={15} color="#FFFFFF" fill="#FFFFFF" />
-                ) : (
-                  <Play size={15} color="#FFFFFF" fill="#FFFFFF" />
-                )}
-              </TouchableOpacity>
-
-              <View style={styles.audioPreviewTrackWrap}>
-                <View style={[styles.audioPreviewTrack, { backgroundColor: colors.border }]}>
-                  <View
-                    style={[
-                      styles.audioPreviewFill,
-                      {
-                        backgroundColor: colors.primary,
-                        width: `${
-                          recordedDuration > 0
-                            ? Math.min(100, Math.round((previewPositionSec / recordedDuration) * 100))
-                            : 0
-                        }%`,
-                      },
-                    ]}
-                  />
-                </View>
-              </View>
-
-              <Text style={[styles.audioPreviewDuration, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                {formatSeconds(isPreviewPlaying ? previewPositionSec : recordedDuration)}
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              onPress={sendRecordedAudio}
-              disabled={isSending}
-              style={[styles.sendRecordBtn, { backgroundColor: colors.primary }]}
-            >
-              {isSending ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Send size={17} color="#FFFFFF" />
-              )}
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* Footer Input Bar */}
-        {isClosed ? (
-          <View style={[styles.closedBanner, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
-            <AlertCircle size={18} color={colors.textSecondary} />
-            <Text style={[styles.closedBannerText, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-              هذه التذكرة تم إغلاقها وحلها بنجاح.
-            </Text>
+        {isLoading && !currentTicket ? (
+          <View style={styles.loadingBox}>
+            <ActivityIndicator color={colors.primary} size="large" />
           </View>
         ) : (
-          !isRecording && !recordedAudioUrl && (
-            <View
-              style={[
-                styles.inputBar,
-                { backgroundColor: colors.card, borderTopColor: colors.border },
-              ]}
-            >
-              {/* Media Attach Button */}
-              <TouchableOpacity
-                onPress={handlePickFile}
-                activeOpacity={0.7}
-                style={[styles.actionIconBtn, { backgroundColor: colors.surface }]}
-              >
-                <Paperclip size={20} color={colors.textSecondary} />
-              </TouchableOpacity>
-
-              {/* Voice Record Button */}
-              <TouchableOpacity
-                onPress={startRecording}
-                activeOpacity={0.7}
-                style={[styles.actionIconBtn, { backgroundColor: colors.surface }]}
-              >
-                <Mic size={20} color={colors.primary} />
-              </TouchableOpacity>
-
-              {/* Text Input */}
-              <TextInput
-                value={messageText}
-                onChangeText={setMessageText}
-                placeholder="اكتب رسالتك للدعم..."
-                placeholderTextColor={colors.textMuted}
-                multiline
-                style={[
-                  styles.chatInput,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                    color: colors.text,
-                    fontFamily: Fonts.regular,
-                  },
-                ]}
-              />
-
-              {/* Send Button */}
-              <TouchableOpacity
-                onPress={handleSend}
-                disabled={isSending || (!messageText.trim() && !selectedFile)}
-                activeOpacity={0.8}
-                style={[
-                  styles.sendBtn,
-                  {
-                    backgroundColor:
-                      !messageText.trim() && !selectedFile ? colors.border : colors.primary,
-                  },
-                ]}
-              >
-                {isSending ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Send size={18} color="#FFFFFF" />
-                )}
-              </TouchableOpacity>
-            </View>
-          )
+          <FlashList
+            ref={listRef}
+            data={messages}
+            renderItem={renderMessage}
+            keyExtractor={keyExtractor}
+            contentContainerStyle={styles.messagesContainer}
+            showsVerticalScrollIndicator={false}
+          />
         )}
+
+        <ChatComposer
+          ticketId={id}
+          isClosed={isClosed}
+          onMessageSent={() => scheduleScrollToEnd(150)}
+        />
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -696,6 +799,9 @@ export default function TicketChatScreen() {
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
+  },
+  flex: {
     flex: 1,
   },
   header: {
@@ -712,6 +818,9 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  headerSpacer: {
+    width: 36,
   },
   headerInfo: {
     flex: 1,
@@ -745,15 +854,16 @@ const styles = StyleSheet.create({
   },
   messagesContainer: {
     padding: Spacing.md,
-    gap: Spacing.sm,
+    paddingBottom: Spacing.lg,
   },
   loadingBox: {
-    paddingVertical: Spacing.xl,
+    flex: 1,
+    justifyContent: 'center',
     alignItems: 'center',
   },
   messageRow: {
     flexDirection: 'row',
-    marginVertical: 3,
+    marginVertical: 4,
   },
   messageRowMe: {
     justifyContent: 'flex-end',
@@ -802,6 +912,12 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     gap: 8,
   },
+  previewThumb: {
+    width: 40,
+    height: 40,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+  },
   clearFileBtn: {
     padding: 4,
   },
@@ -834,7 +950,6 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#EF4444',
   },
   recordingTimer: {
     fontSize: 14,

@@ -23,6 +23,7 @@ const getBaseUrl = () => {
 };
 
 export const API_BASE_URL = getBaseUrl();
+const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
 
 interface ApiResponse<T = any> {
   data?: T;
@@ -33,6 +34,7 @@ interface ApiResponse<T = any> {
 class ApiService {
   private baseUrl: string = API_BASE_URL;
   private isRefreshing = false;
+  private cachedAccessToken: string | null | undefined = undefined;
   private unauthorizedListeners: (() => void)[] = [];
   private failedQueue: Array<{
     resolve: (token: string) => void;
@@ -46,12 +48,54 @@ class ApiService {
     };
   }
 
+  public setCachedToken(token: string | null) {
+    this.cachedAccessToken = token || null;
+  }
+
   setBaseUrl(url: string) {
     this.baseUrl = url;
   }
 
   getBaseUrl() {
     return this.baseUrl;
+  }
+
+  private async fetchWithTimeout(
+    url: string,
+    options: RequestInit = {},
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
+  ): Promise<Response> {
+    if (typeof AbortController === 'undefined') {
+      return fetch(url, options);
+    }
+
+    const controller = new AbortController();
+    const externalSignal = options.signal;
+    const onExternalAbort = () => controller.abort();
+
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
+
+    try {
+      return await fetch(url, {
+        ...options,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
   }
 
   private processQueue(error: any, token: string | null = null) {
@@ -81,7 +125,7 @@ class ApiService {
         return null;
       }
 
-      const res = await fetch(`${this.baseUrl}/api/v1/auth/token/refresh/`, {
+      const res = await this.fetchWithTimeout(`${this.baseUrl}/api/v1/auth/token/refresh/`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -96,6 +140,7 @@ class ApiService {
 
       const json = await res.json().catch(() => null);
       if (json?.access) {
+        this.cachedAccessToken = json.access;
         await storage.setItem('foxshop_driver_access_token', json.access);
         if (json.refresh) {
           await storage.setItem('foxshop_driver_refresh_token', json.refresh);
@@ -117,9 +162,12 @@ class ApiService {
   }
 
   private async clearAuthSession() {
-    await storage.removeItem('foxshop_driver_access_token');
-    await storage.removeItem('foxshop_driver_refresh_token');
-    await storage.removeItem('foxshop_driver_user');
+    this.cachedAccessToken = null;
+    await Promise.all([
+      storage.removeItem('foxshop_driver_access_token'),
+      storage.removeItem('foxshop_driver_refresh_token'),
+      storage.removeItem('foxshop_driver_user'),
+    ]);
     this.unauthorizedListeners.forEach((cb) => {
       try {
         cb();
@@ -134,14 +182,16 @@ class ApiService {
 
   private async getHeaders(contentType = 'application/json'): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
-      'Accept': 'application/json',
+      Accept: 'application/json',
     };
     if (contentType) {
       headers['Content-Type'] = contentType;
     }
-    const token = await storage.getItem('foxshop_driver_access_token');
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    if (this.cachedAccessToken === undefined) {
+      this.cachedAccessToken = await storage.getItem('foxshop_driver_access_token');
+    }
+    if (this.cachedAccessToken) {
+      headers['Authorization'] = `Bearer ${this.cachedAccessToken}`;
     }
     return headers;
   }
@@ -179,7 +229,8 @@ class ApiService {
   async request<T = any>(
     endpoint: string,
     options: RequestInit = {},
-    isRetry = false
+    isRetry = false,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
   ): Promise<ApiResponse<T>> {
     const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
@@ -193,10 +244,14 @@ class ApiService {
       const response: any =
         isFormData && Platform.OS !== 'web'
           ? await this.sendMultipartXhr(url, options.method || 'POST', options.body as FormData, mergedHeaders)
-          : await fetch(url, {
-              ...options,
-              headers: mergedHeaders,
-            });
+          : await this.fetchWithTimeout(
+              url,
+              {
+                ...options,
+                headers: mergedHeaders,
+              },
+              isFormData ? 45000 : timeoutMs
+            );
 
       // 401 Unauthorized Interceptor with Mutex & Queue
       if (response.status === 401 && !this.isAuthEndpoint(endpoint) && !isRetry) {
@@ -210,7 +265,7 @@ class ApiService {
               ...(options.headers as Record<string, string>),
               Authorization: `Bearer ${newToken}`,
             };
-            return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true);
+            return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true, timeoutMs);
           } catch {
             return {
               error: 'انتهت صلاحية الجلسة، يرجى إعادة تسجيل الدخول',
@@ -238,7 +293,7 @@ class ApiService {
             ...(options.headers as Record<string, string>),
             Authorization: `Bearer ${newAccessToken}`,
           };
-          return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true);
+          return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true, timeoutMs);
         } else {
           await this.clearAuthSession();
           return {
@@ -279,8 +334,14 @@ class ApiService {
         status: response.status,
       };
     } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return {
+          error: 'انتهت مهلة الاتصال بالخادم. تحقق من شبكة الإنترنت.',
+          status: 0,
+        };
+      }
       return {
-        error: err.message || 'تعذر الاتصال بالخادم. تحقق من شبكة الإنترنت.',
+        error: err?.message || 'تعذر الاتصال بالخادم. تحقق من شبكة الإنترنت.',
         status: 0,
       };
     }

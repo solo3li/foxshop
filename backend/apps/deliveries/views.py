@@ -1,16 +1,34 @@
+from decimal import Decimal
+from django.db.models import Count, Q, Sum
 from rest_framework import generics, permissions, status, parsers
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
 from django.core.cache import cache
-from .models import DriverProfile, DeliveryTrip, DeliveryOffer, DeliveryTripAssistant
+from .models import (
+    DriverProfile, DeliveryTrip, DeliveryOffer, DeliveryTripAssistant,
+    haversine_distance_km,
+)
 from .serializers import (
-    DriverProfileSerializer, DeliveryTripDetailSerializer,
-    DeliveryOfferDetailSerializer, UpdateGPSInputSerializer, VerifyOTPInputSerializer
+    DriverProfileSerializer, DeliveryTripDetailSerializer, DeliveryTripListSerializer,
+    DeliveryOfferDetailSerializer, UpdateGPSInputSerializer, VerifyOTPInputSerializer,
+    build_restaurant_logo,
 )
 from .services import update_driver_gps
 from apps.orders.models import Order
 from apps.notifications.services import publish_centrifugo_event
+
+
+def _invalidate_driver_analytics(user_id):
+    if user_id:
+        cache.delete(f"driver_analytics:{user_id}")
+
+
+class DriverTripsPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = 'page_size'
+    max_page_size = 50
 
 class DriverProfileView(generics.RetrieveUpdateAPIView):
     serializer_class = DriverProfileSerializer
@@ -20,6 +38,10 @@ class DriverProfileView(generics.RetrieveUpdateAPIView):
         profile, _ = DriverProfile.objects.get_or_create(user=self.request.user)
         return profile
 
+    def perform_update(self, serializer):
+        serializer.save()
+        _invalidate_driver_analytics(self.request.user.id)
+
 
 class DriverToggleOnlineView(APIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -28,6 +50,7 @@ class DriverToggleOnlineView(APIView):
         profile, _ = DriverProfile.objects.get_or_create(user=request.user)
         profile.is_online = not profile.is_online
         profile.save(update_fields=['is_online'])
+        _invalidate_driver_analytics(request.user.id)
         return Response({
             'is_online': profile.is_online,
             'message': f"الكابتن الآن {'متصل ومستعد لاستقبال الطلبات' if profile.is_online else 'غير متصل'}"
@@ -55,16 +78,30 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_object(self):
-        return DeliveryTrip.objects.filter(
-            driver=self.request.user,
-            status__in=[
-                DeliveryTrip.Status.OFFERED,
-                DeliveryTrip.Status.ACCEPTED,
-                DeliveryTrip.Status.ARRIVED_AT_STORE,
-                DeliveryTrip.Status.PICKED_UP,
-                DeliveryTrip.Status.ARRIVED_AT_CUSTOMER
-            ]
-        ).first()
+        return (
+            DeliveryTrip.objects.filter(
+                driver=self.request.user,
+                status__in=[
+                    DeliveryTrip.Status.OFFERED,
+                    DeliveryTrip.Status.ACCEPTED,
+                    DeliveryTrip.Status.ARRIVED_AT_STORE,
+                    DeliveryTrip.Status.PICKED_UP,
+                    DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+                ],
+            )
+            .select_related(
+                'order__restaurant',
+                'order__customer',
+                'order__delivery_address',
+                'driver__driver_profile',
+            )
+            .prefetch_related(
+                'order__items__modifiers',
+                'assistants__driver__driver_profile',
+                'assistance_requests',
+            )
+            .first()
+        )
 
     def retrieve(self, request, *args, **kwargs):
         trip = self.get_object()
@@ -73,20 +110,37 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
             return Response(serializer.data)
 
         # Check if user is an active ASSISTANT on a large-order trip
-        asst = DeliveryTripAssistant.objects.filter(
-            driver=request.user,
-            status__in=[
-                DeliveryTripAssistant.Status.ACCEPTED,
-                DeliveryTripAssistant.Status.ARRIVED_AT_STORE,
-                DeliveryTripAssistant.Status.PICKED_UP,
-            ],
-            trip__status__in=[
-                DeliveryTrip.Status.ACCEPTED,
-                DeliveryTrip.Status.ARRIVED_AT_STORE,
-                DeliveryTrip.Status.PICKED_UP,
-                DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
-            ],
-        ).select_related('trip', 'trip__order', 'trip__order__restaurant', 'trip__order__customer', 'trip__driver').first()
+        asst = (
+            DeliveryTripAssistant.objects.filter(
+                driver=request.user,
+                status__in=[
+                    DeliveryTripAssistant.Status.ACCEPTED,
+                    DeliveryTripAssistant.Status.ARRIVED_AT_STORE,
+                    DeliveryTripAssistant.Status.PICKED_UP,
+                ],
+                trip__status__in=[
+                    DeliveryTrip.Status.ACCEPTED,
+                    DeliveryTrip.Status.ARRIVED_AT_STORE,
+                    DeliveryTrip.Status.PICKED_UP,
+                    DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+                ],
+            )
+            .select_related(
+                'trip',
+                'trip__order',
+                'trip__order__restaurant',
+                'trip__order__customer',
+                'trip__order__delivery_address',
+                'trip__driver',
+                'trip__driver__driver_profile',
+            )
+            .prefetch_related(
+                'trip__order__items__modifiers',
+                'trip__assistants__driver__driver_profile',
+                'trip__assistance_requests',
+            )
+            .first()
+        )
         if asst:
             serializer = DeliveryTripDetailSerializer(asst.trip, context={'request': request, 'assistant_assignment': asst})
             return Response(serializer.data)
@@ -101,6 +155,8 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
 
         if offer:
             leader_name = (offer.trip.driver.get_full_name() or offer.trip.driver.username) if offer.trip and offer.trip.driver else None
+            restaurant_logo = build_restaurant_logo(offer.order.restaurant, request=request)
+            restaurant_phone = getattr(offer.order.restaurant, 'phone', '') or ''
             offer_data = {
                 'id': str(offer.id),
                 'trip_id': str(offer.trip_id) if offer.trip_id else None,
@@ -117,7 +173,9 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
                     'restaurant': {
                         'id': str(offer.order.restaurant.id),
                         'name': offer.order.restaurant.name,
+                        'phone_number': restaurant_phone,
                         'address_text': offer.order.restaurant.address_text or '',
+                        'logo': restaurant_logo,
                         'latitude': float(offer.order.restaurant.latitude or 0),
                         'longitude': float(offer.order.restaurant.longitude or 0),
                     },
@@ -127,7 +185,9 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
                 'restaurant': {
                     'id': str(offer.order.restaurant.id),
                     'name': offer.order.restaurant.name,
+                    'phone_number': restaurant_phone,
                     'address_text': offer.order.restaurant.address_text or '',
+                    'logo': restaurant_logo,
                 },
                 'status': 'OFFERED',
                 'driver_earnings': str(offer.driver_earnings),
@@ -147,11 +207,22 @@ class DriverOffersListView(generics.ListAPIView):
 
     def get_queryset(self):
         now = timezone.now()
-        return DeliveryOffer.objects.filter(
-            driver=self.request.user,
-            status=DeliveryOffer.Status.PENDING,
-            expires_at__gt=now
-        ).select_related('order', 'order__restaurant', 'order__customer').order_by('-offered_at')
+        return (
+            DeliveryOffer.objects.filter(
+                driver=self.request.user,
+                status=DeliveryOffer.Status.PENDING,
+                expires_at__gt=now,
+            )
+            .select_related(
+                'order',
+                'order__restaurant',
+                'order__customer',
+                'trip',
+                'trip__driver',
+            )
+            .annotate(items_count=Count('order__items'))
+            .order_by('-offered_at')
+        )
 
 
 class DriverAcceptOfferView(APIView):
@@ -163,13 +234,14 @@ class DriverAcceptOfferView(APIView):
         success, result = accept_delivery_offer(offer_id=id, driver_user=request.user)
         if not success:
             return Response({'error': result}, status=status.HTTP_409_CONFLICT)
+        _invalidate_driver_analytics(request.user.id)
         if isinstance(result, DeliveryTripAssistant):
             return Response({
-                'message': 'تم قبول طلب المساعدة والانضمام لفريق التوصيل 🤝',
+                'message': 'تم قبول طلب المساعدة والانضمام لفريق التوصيل',
                 'trip': DeliveryTripDetailSerializer(result.trip, context={'request': request, 'assistant_assignment': result}).data
             })
         return Response({
-            'message': 'تم قبول العرض بنجاح وبدء مهمة التوصيل 🚀',
+            'message': 'تم قبول العرض بنجاح وبدء مهمة التوصيل',
             'trip': DeliveryTripDetailSerializer(result, context={'request': request}).data
         })
 
@@ -196,10 +268,10 @@ class DriverAcceptTripView(APIView):
             success, result = accept_delivery_offer(offer_id=id, driver_user=request.user)
             if not success:
                 return Response({'error': result}, status=status.HTTP_409_CONFLICT)
-            return Response({'message': 'تم قبول العرض بنجاح وبدء الرحلة 🚀', 'trip': DeliveryTripDetailSerializer(result).data})
+            _invalidate_driver_analytics(request.user.id)
+            return Response({'message': 'تم قبول العرض بنجاح وبدء الرحلة', 'trip': DeliveryTripDetailSerializer(result, context={'request': request}).data})
 
         # 2. Existing trip check
-        from django.db.models import Q
         trip = DeliveryTrip.objects.filter(
             Q(id=id) & (Q(driver=request.user) | Q(last_offered_to=request.user)),
             status=DeliveryTrip.Status.OFFERED
@@ -217,6 +289,7 @@ class DriverAcceptTripView(APIView):
             profile = request.user.driver_profile
             profile.is_busy = True
             profile.save(update_fields=['is_busy'])
+        _invalidate_driver_analytics(request.user.id)
 
         # Notify Customer, Restaurant, and Supervisor
         assign_payload = {
@@ -232,7 +305,7 @@ class DriverAcceptTripView(APIView):
             publish_centrifugo_event(f"orders:merchant_{trip.order.restaurant.owner_id}", "DRIVER_ASSIGNED", assign_payload)
         publish_centrifugo_event("supervisor:operations", "DRIVER_ASSIGNED", assign_payload)
 
-        return Response({'message': 'تم قبول الطلب بنجاح', 'trip': DeliveryTripDetailSerializer(trip).data})
+        return Response({'message': 'تم قبول الطلب بنجاح', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
 
 
 class DriverRejectTripView(APIView):
@@ -284,6 +357,7 @@ class DriverPickupOrderView(APIView):
         trip.save(update_fields=['status', 'picked_up_at', 'pickup_photo'])
 
         trip.order.transition_to(Order.Status.ON_THE_WAY, note="استلم الكابتن الطلب وهو في الطريق للعميل")
+        _invalidate_driver_analytics(request.user.id)
 
         # Real-time event
         publish_centrifugo_event(
@@ -375,7 +449,8 @@ class DriverVerifyOTPAndCompleteView(APIView):
                 event_type="ORDER_DELIVERED",
                 data={'status': Order.Status.DELIVERED}
             )
-            return Response({'message': 'تم إثبات التسليم بالصورة وإكمال الطلب بنجاح 📸✅', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
+            _invalidate_driver_analytics(request.user.id)
+            return Response({'message': 'تم إثبات التسليم بالصورة وإكمال الطلب بنجاح', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
 
         if not pod_photo or not (hasattr(pod_photo, 'read') or hasattr(pod_photo, 'name')):
             return Response({'error': 'يجب تصوير الطلب عند التسليم للعميل قبل تأكيد الإنهاء'}, status=status.HTTP_400_BAD_REQUEST)
@@ -398,8 +473,9 @@ class DriverVerifyOTPAndCompleteView(APIView):
             event_type="ORDER_DELIVERED",
             data={'status': Order.Status.DELIVERED}
         )
+        _invalidate_driver_analytics(request.user.id)
 
-        return Response({'message': 'تم إثبات التسليم بالصورة ورمز التحقق وإكمال الطلب بنجاح 📸✅', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
+        return Response({'message': 'تم إثبات التسليم بالصورة ورمز التحقق وإكمال الطلب بنجاح', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
 
 
 class DriverShiftView(APIView):
@@ -430,18 +506,19 @@ class DriverShiftView(APIView):
 
         if status_val == 'ONLINE':
             profile.is_online = True
-            msg = "الكابتن الآن متصل ومستعد للعمل 🟢"
+            msg = "الكابتن الآن متصل ومستعد للعمل"
         elif status_val == 'BREAK':
             profile.is_online = False
-            msg = "الكابتن الآن في استراحة مؤقتة 🟡"
+            msg = "الكابتن الآن في استراحة مؤقتة"
         elif status_val == 'OFFLINE':
             profile.is_online = False
-            msg = "تم إنهاء الوردية، الكابتن غير متصل 🔴"
+            msg = "تم إنهاء الوردية، الكابتن غير متصل"
         else:
             profile.is_online = not profile.is_online
             msg = f"الكابتن الآن {'متصل' if profile.is_online else 'غير متصل'}"
 
         profile.save(update_fields=['is_online'])
+        _invalidate_driver_analytics(request.user.id)
         return Response({
             'is_online': profile.is_online,
             'status': 'ONLINE' if profile.is_online else ('BREAK' if status_val == 'BREAK' else 'OFFLINE'),
@@ -450,14 +527,21 @@ class DriverShiftView(APIView):
 
 
 class DriverTripsListView(generics.ListAPIView):
-    serializer_class = DeliveryTripDetailSerializer
+    serializer_class = DeliveryTripListSerializer
+    pagination_class = DriverTripsPagination
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
         status_filter = self.request.query_params.get('status')
-        qs = DeliveryTrip.objects.filter(driver=self.request.user).select_related(
-            'order__restaurant', 'order__customer'
-        ).prefetch_related('order__items__modifiers').order_by('-offered_at')
+        qs = (
+            DeliveryTrip.objects.filter(driver=self.request.user)
+            .select_related(
+                'order__restaurant',
+                'order__customer',
+                'order__delivery_address',
+            )
+            .order_by('-offered_at')
+        )
 
         if status_filter and status_filter.upper() != 'ALL':
             if status_filter.upper() == 'COMPLETED':
@@ -483,9 +567,20 @@ class DriverTripDetailView(generics.RetrieveAPIView):
     lookup_field = 'id'
 
     def get_queryset(self):
-        return DeliveryTrip.objects.filter(driver=self.request.user).select_related(
-            'order__restaurant', 'order__customer'
-        ).prefetch_related('order__items__modifiers')
+        return (
+            DeliveryTrip.objects.filter(driver=self.request.user)
+            .select_related(
+                'order__restaurant',
+                'order__customer',
+                'order__delivery_address',
+                'driver__driver_profile',
+            )
+            .prefetch_related(
+                'order__items__modifiers',
+                'assistants__driver__driver_profile',
+                'assistance_requests',
+            )
+        )
 
 
 class DriverRouteView(APIView):
@@ -628,8 +723,12 @@ class DriverAnalyticsView(APIView):
 
     def get(self, request):
         from apps.accounts.models import PlatformSetting
-        from django.db.models import Sum
         from datetime import timedelta
+
+        cache_key = f"driver_analytics:{request.user.id}"
+        cached_payload = cache.get(cache_key)
+        if cached_payload is not None:
+            return Response(cached_payload)
 
         profile = getattr(request.user, 'driver_profile', None)
         if not profile:
@@ -640,25 +739,29 @@ class DriverAnalyticsView(APIView):
         week_start = today_start - timedelta(days=7)
         month_start = today_start.replace(day=1)
 
-        completed_trips = DeliveryTrip.objects.filter(
+        agg = DeliveryTrip.objects.filter(
             driver=request.user,
-            status=DeliveryTrip.Status.COMPLETED
+            status=DeliveryTrip.Status.COMPLETED,
+        ).aggregate(
+            earnings_today=Sum('driver_earnings', filter=Q(completed_at__gte=today_start)),
+            earnings_week=Sum('driver_earnings', filter=Q(completed_at__gte=week_start)),
+            earnings_month=Sum('driver_earnings', filter=Q(completed_at__gte=month_start)),
+            trips_today_count=Count('id', filter=Q(completed_at__gte=today_start)),
+            trips_week_count=Count('id', filter=Q(completed_at__gte=week_start)),
+            distance_total=Sum('distance_km'),
         )
 
-        today_trips = completed_trips.filter(completed_at__gte=today_start)
-        week_trips = completed_trips.filter(completed_at__gte=week_start)
-        month_trips = completed_trips.filter(completed_at__gte=month_start)
+        earnings_today = agg['earnings_today'] or 0
+        earnings_week = agg['earnings_week'] or 0
+        earnings_month = agg['earnings_month'] or 0
+        trips_today_count = agg['trips_today_count'] or 0
+        trips_week_count = agg['trips_week_count'] or 0
+        distance_total = agg['distance_total'] or 0
 
-        earnings_today = today_trips.aggregate(total=Sum('driver_earnings'))['total'] or 0
-        earnings_week = week_trips.aggregate(total=Sum('driver_earnings'))['total'] or 0
-        earnings_month = month_trips.aggregate(total=Sum('driver_earnings'))['total'] or 0
+        platform_settings = PlatformSetting.get_settings()
+        cod_ceiling = platform_settings.cod_max_ceiling
 
-        distance_total = completed_trips.aggregate(total=Sum('distance_km'))['total'] or 0
-
-        settings = PlatformSetting.get_settings()
-        cod_ceiling = settings.cod_max_ceiling
-
-        return Response({
+        payload = {
             'total_delivered': profile.total_delivered_orders,
             'rating': profile.rating,
             'cash_in_hand': str(profile.cash_in_hand),
@@ -666,15 +769,18 @@ class DriverAnalyticsView(APIView):
             'earnings_today': str(earnings_today),
             'earnings_week': str(earnings_week),
             'earnings_month': str(earnings_month),
-            'trips_today_count': today_trips.count(),
-            'trips_week_count': week_trips.count(),
+            'trips_today_count': trips_today_count,
+            'trips_week_count': trips_week_count,
             'total_distance_km': round(float(distance_total), 1),
             'vehicle_type': profile.get_vehicle_type_display(),
+            'vehicle_type_code': profile.vehicle_type,
             'license_plate': profile.license_plate,
             'is_online': profile.is_online,
-            'current_latitude': float(profile.current_latitude) if profile.current_latitude else 24.713600,
-            'current_longitude': float(profile.current_longitude) if profile.current_longitude else 46.675300,
-        })
+            'current_latitude': float(profile.current_latitude) if profile.current_latitude else 30.1200,
+            'current_longitude': float(profile.current_longitude) if profile.current_longitude else 31.6100,
+        }
+        cache.set(cache_key, payload, timeout=30)
+        return Response(payload)
 
 
 class DriverWalletPayoutRequestView(APIView):
@@ -778,12 +884,20 @@ class DriverWalletTransactionsView(APIView):
         from apps.support.services import build_support_attachment_url
 
         wallet, _ = Wallet.objects.get_or_create(user=request.user)
-        txs = Transaction.objects.filter(wallet=wallet).order_by('-created_at')[:50]
-        payouts_by_ref = {
-            pr.reference_number: pr
-            for pr in DriverPayoutRequest.objects.filter(driver=request.user).select_related('reviewed_by')
-            if pr.reference_number
-        }
+        txs = list(Transaction.objects.filter(wallet=wallet).order_by('-created_at')[:50])
+        tx_refs = [t.reference_id for t in txs if t.reference_id]
+        payouts_by_ref = (
+            {
+                pr.reference_number: pr
+                for pr in DriverPayoutRequest.objects.filter(
+                    driver=request.user,
+                    reference_number__in=tx_refs,
+                ).select_related('reviewed_by')
+                if pr.reference_number
+            }
+            if tx_refs
+            else {}
+        )
 
         settlements = list(
             DriverCashSettlement.objects.filter(driver=request.user)
@@ -919,7 +1033,7 @@ class DriverRequestAssistanceView(APIView):
         publish_centrifugo_event("support_desk_updates", "NEW_TICKET", {'ticket_id': str(ticket.id)})
 
         return Response({
-            'message': 'تم إرسال طلب المساعدة للمشرف للمراجعة والموافقة ✅',
+            'message': 'تم إرسال طلب المساعدة للمشرف للمراجعة والموافقة',
             'assistance_request': {
                 'id': str(ar.id),
                 'status': ar.status,
@@ -966,6 +1080,7 @@ class DriverAssistantStatusUpdateView(APIView):
                 asst.save(update_fields=['status'])
 
         broadcast_team_updated(asst.trip)
+        _invalidate_driver_analytics(request.user.id)
         return Response({
             'message': 'تم تحديث حالة المساعد بنجاح',
             'trip': DeliveryTripDetailSerializer(asst.trip, context={'request': request, 'assistant_assignment': asst}).data,

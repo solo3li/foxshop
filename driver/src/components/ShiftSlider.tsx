@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -12,46 +12,53 @@ import {
 import { useShiftStore, ShiftStatus } from '../store/shiftStore';
 import { useTripStore } from '../store/tripStore';
 import { useThemeStore } from '../store/themeStore';
-import { Fonts, Radius, Spacing } from '../constants/theme';
+import { Fonts, Radius, Shadows, Spacing } from '../constants/theme';
 import { Power, Coffee, PowerOff, AlertTriangle } from 'lucide-react-native';
 
-export const ShiftSlider: React.FC = () => {
-  const { colors } = useThemeStore();
-  const { status, isUpdating, setShiftStatus } = useShiftStore();
-  const activeTrip = useTripStore((state) => state.activeTrip);
+export const ShiftSlider: React.FC = React.memo(() => {
+  const colors = useThemeStore((s) => s.colors);
+  const status = useShiftStore((s) => s.status);
+  const isUpdating = useShiftStore((s) => s.isUpdating);
+  const setShiftStatus = useShiftStore((s) => s.setShiftStatus);
+  const activeTrip = useTripStore((s) => s.activeTrip);
 
   const [pendingStatus, setPendingStatus] = useState<ShiftStatus | null>(null);
   const [blockedMessage, setBlockedMessage] = useState<string | null>(null);
 
-  const options: Array<{
-    key: ShiftStatus;
-    label: string;
-    color: string;
-    icon: any;
-    confirmText: string;
-  }> = [
-    {
-      key: 'ONLINE',
-      label: 'متصل للعمل',
-      color: colors.success,
-      icon: Power,
-      confirmText: 'هل أنت متأكد من تفعيل حالة (متصل للعمل) لبدء استقبال الطلبات؟',
-    },
-    {
-      key: 'BREAK',
-      label: 'استراحة',
-      color: colors.warning,
-      icon: Coffee,
-      confirmText: 'هل أنت متأكد من الدخول في (استراحة) مؤقتة؟ لن تصلك طلبات جديدة خلال الاستراحة.',
-    },
-    {
-      key: 'OFFLINE',
-      label: 'غير متصل',
-      color: colors.danger,
-      icon: PowerOff,
-      confirmText: 'هل أنت متأكد من التحويل إلى (غير متصل) وإيقاف استقبال الطلبات؟',
-    },
-  ];
+  const options = useMemo<
+    Array<{
+      key: ShiftStatus;
+      label: string;
+      color: string;
+      icon: any;
+      confirmText: string;
+    }>
+  >(
+    () => [
+      {
+        key: 'ONLINE',
+        label: 'متصل للعمل',
+        color: colors.success,
+        icon: Power,
+        confirmText: 'هل أنت متأكد من تفعيل حالة (متصل للعمل) لبدء استقبال الطلبات؟',
+      },
+      {
+        key: 'BREAK',
+        label: 'استراحة',
+        color: colors.warning,
+        icon: Coffee,
+        confirmText: 'هل أنت متأكد من الدخول في (استراحة) مؤقتة؟ لن تصلك طلبات جديدة خلال الاستراحة.',
+      },
+      {
+        key: 'OFFLINE',
+        label: 'غير متصل',
+        color: colors.danger,
+        icon: PowerOff,
+        confirmText: 'هل أنت متأكد من التحويل إلى (غير متصل) وإيقاف استقبال الطلبات؟',
+      },
+    ],
+    [colors.success, colors.warning, colors.danger]
+  );
 
   const handlePressOption = (nextKey: ShiftStatus) => {
     if (isUpdating || nextKey === status) return;
@@ -76,7 +83,8 @@ export const ShiftSlider: React.FC = () => {
 
     const ok = await setShiftStatus(target);
     if (!ok) {
-      const err = useShiftStore.getState().shiftError || 'تعذر تغيير حالة العمل، يرجى المحاولة مرة أخرى.';
+      const err =
+        useShiftStore.getState().shiftError || 'تعذر تغيير حالة العمل، يرجى المحاولة مرة أخرى.';
       if (Platform.OS === 'web') {
         setBlockedMessage(err);
       } else {
@@ -103,30 +111,25 @@ export const ShiftSlider: React.FC = () => {
               activeOpacity={0.8}
               style={[
                 styles.optionButton,
-                isActive && {
-                  backgroundColor: opt.color,
-                  shadowColor: opt.color,
-                  shadowOffset: { width: 0, height: 2 },
-                  shadowOpacity: 0.35,
-                  shadowRadius: 4,
-                  elevation: 3,
-                },
+                isActive && Shadows.soft,
+                isActive && { backgroundColor: opt.color },
               ]}
             >
               {isUpdating && isActive ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={colors.white} />
               ) : (
                 <View style={styles.buttonContent}>
                   <IconComponent
                     size={16}
-                    color={isActive ? '#FFFFFF' : colors.textSecondary}
+                    color={isActive ? colors.white : colors.textSecondary}
                     strokeWidth={2.2}
                   />
                   <Text
+                    numberOfLines={1}
                     style={[
                       styles.optionLabel,
                       {
-                        color: isActive ? '#FFFFFF' : colors.textSecondary,
+                        color: isActive ? colors.white : colors.textSecondary,
                         fontFamily: isActive ? Fonts.bold : Fonts.medium,
                       },
                     ]}
@@ -147,7 +150,7 @@ export const ShiftSlider: React.FC = () => {
         animationType="fade"
         onRequestClose={() => setPendingStatus(null)}
       >
-        <View style={styles.modalBackdrop}>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
           <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View
               style={[
@@ -178,7 +181,7 @@ export const ShiftSlider: React.FC = () => {
                 activeOpacity={0.85}
                 style={[styles.modalBtn, { backgroundColor: pendingOption?.color || colors.primary }]}
               >
-                <Text style={[styles.modalBtnText, { color: '#FFFFFF', fontFamily: Fonts.bold }]}>
+                <Text style={[styles.modalBtnText, { color: colors.white, fontFamily: Fonts.bold }]}>
                   موافق
                 </Text>
               </TouchableOpacity>
@@ -194,9 +197,9 @@ export const ShiftSlider: React.FC = () => {
         animationType="fade"
         onRequestClose={() => setBlockedMessage(null)}
       >
-        <View style={styles.modalBackdrop}>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
           <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <View style={[styles.modalIconCircle, { backgroundColor: colors.warning + '20' }]}>
+            <View style={[styles.modalIconCircle, { backgroundColor: colors.warningLight }]}>
               <AlertTriangle size={26} color={colors.warning} />
             </View>
             <Text style={[styles.modalTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
@@ -210,7 +213,7 @@ export const ShiftSlider: React.FC = () => {
               activeOpacity={0.85}
               style={[styles.modalBtn, { backgroundColor: colors.primary, width: '100%', flex: 0 }]}
             >
-              <Text style={[styles.modalBtnText, { color: '#FFFFFF', fontFamily: Fonts.bold }]}>
+              <Text style={[styles.modalBtnText, { color: colors.white, fontFamily: Fonts.bold }]}>
                 حسناً
               </Text>
             </TouchableOpacity>
@@ -219,7 +222,8 @@ export const ShiftSlider: React.FC = () => {
       </Modal>
     </>
   );
-};
+});
+ShiftSlider.displayName = 'ShiftSlider';
 
 const styles = StyleSheet.create({
   container: {
@@ -235,6 +239,7 @@ const styles = StyleSheet.create({
   optionButton: {
     flex: 1,
     paddingVertical: 10,
+    paddingHorizontal: 6,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -243,14 +248,14 @@ const styles = StyleSheet.create({
   buttonContent: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   optionLabel: {
     fontSize: 13,
+    flexShrink: 1,
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,

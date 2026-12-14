@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
 import { storage } from '../services/storage';
+import { calculateDistanceKm, LatLng } from '../utils/navigationUtils';
 import { startBackgroundLocationTracking, stopBackgroundLocationTracking } from '../services/locationService';
 import {
   startIndependentOfferService,
@@ -26,8 +27,41 @@ interface ShiftState {
   syncStatus: () => Promise<void>;
 }
 
-const DEFAULT_LAT = 30.0444;
-const DEFAULT_LON = 31.2357;
+// Default Cairo / El Shorouk operating area center
+const DEFAULT_LAT = 30.1200;
+const DEFAULT_LON = 31.6100;
+
+const ACTIVE_TRIP_GPS_MIN_INTERVAL_MS = 4000;
+const IDLE_GPS_MIN_INTERVAL_MS = 15000;
+const IDLE_GPS_MOVE_THRESHOLD_METERS = 25;
+const STORAGE_PERSIST_INTERVAL_MS = 30000;
+
+let lastGpsPostAt = 0;
+let lastGpsPostCoords: LatLng | null = null;
+let lastLocationPersistAt = 0;
+let syncInFlight: Promise<void> | null = null;
+
+// Registered by tripStore to avoid circular imports while sharing analytics & active-trip state
+let onAnalyticsReceived: ((data: any) => void) | null = null;
+let checkHasActiveTrip: (() => boolean) | null = null;
+
+export function bindTripStoreToShift(hooks: {
+  onAnalytics: (data: any) => void;
+  hasActiveTrip: () => boolean;
+}) {
+  onAnalyticsReceived = hooks.onAnalytics;
+  checkHasActiveTrip = hooks.hasActiveTrip;
+}
+
+function persistLocationThrottled(lat: number, lon: number) {
+  const now = Date.now();
+  if (now - lastLocationPersistAt < STORAGE_PERSIST_INTERVAL_MS) {
+    return;
+  }
+  lastLocationPersistAt = now;
+  void storage.setItem('driver_last_latitude', String(lat));
+  void storage.setItem('driver_last_longitude', String(lon));
+}
 
 export const useShiftStore = create<ShiftState>((set, get) => ({
   isOnline: false,
@@ -78,8 +112,7 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
     const lon = Number(longitude.toFixed(6));
     const hdg = Number(heading.toFixed(1));
     set({ lastLatitude: lat, lastLongitude: lon, lastHeading: hdg });
-    storage.setItem('driver_last_latitude', String(lat));
-    storage.setItem('driver_last_longitude', String(lon));
+    persistLocationThrottled(lat, lon);
   },
 
   updateLocation: async (latitude: number, longitude: number, heading = 0, speed = 0) => {
@@ -87,52 +120,97 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
     const lon = Number(longitude.toFixed(6));
     const hdg = Number(heading.toFixed(1));
     const spd = Number(speed.toFixed(1));
+
     set({ lastLatitude: lat, lastLongitude: lon, lastHeading: hdg, lastSpeed: spd });
-    storage.setItem('driver_last_latitude', String(lat));
-    storage.setItem('driver_last_longitude', String(lon));
+    persistLocationThrottled(lat, lon);
+
+    const now = Date.now();
+    const elapsedMs = now - lastGpsPostAt;
+    const hasActiveTrip = checkHasActiveTrip?.() ?? false;
+
+    if (hasActiveTrip) {
+      if (elapsedMs < ACTIVE_TRIP_GPS_MIN_INTERVAL_MS) {
+        return;
+      }
+    } else {
+      if (elapsedMs < ACTIVE_TRIP_GPS_MIN_INTERVAL_MS) {
+        return;
+      }
+      if (elapsedMs < IDLE_GPS_MIN_INTERVAL_MS && lastGpsPostCoords) {
+        const movedMeters =
+          calculateDistanceKm(lastGpsPostCoords, { latitude: lat, longitude: lon }) * 1000;
+        if (movedMeters <= IDLE_GPS_MOVE_THRESHOLD_METERS) {
+          return;
+        }
+      }
+    }
+
+    lastGpsPostAt = now;
+    lastGpsPostCoords = { latitude: lat, longitude: lon };
+
     try {
-      await api.post('/api/v1/driver/gps/', { latitude: lat, longitude: lon, heading: hdg, speed: spd });
-    } catch (e) {
+      await api.post('/api/v1/driver/gps/', {
+        latitude: lat,
+        longitude: lon,
+        heading: hdg,
+        speed: spd,
+      });
+    } catch {
       // Background GPS update error ignored
     }
   },
 
   syncStatus: async () => {
-    try {
-      const res = await api.get('/api/v1/driver/analytics/');
-      if (res.data) {
-        const isOnline = !!res.data.is_online;
-        const curLat = res.data.current_latitude != null ? Number(res.data.current_latitude) : null;
-        const curLon = res.data.current_longitude != null ? Number(res.data.current_longitude) : null;
+    if (syncInFlight) {
+      return syncInFlight;
+    }
 
-        let finalLat = curLat ?? get().lastLatitude;
-        let finalLon = curLon ?? get().lastLongitude;
+    syncInFlight = (async () => {
+      try {
+        const res = await api.get('/api/v1/driver/analytics/');
+        if (res.data) {
+          // Share analytics payload with tripStore to prevent duplicate startup requests
+          onAnalyticsReceived?.(res.data);
 
-        if (finalLat === null || finalLon === null) {
-          const cachedLat = await storage.getItem('driver_last_latitude');
-          const cachedLon = await storage.getItem('driver_last_longitude');
-          if (cachedLat && cachedLon) {
-            finalLat = Number(cachedLat);
-            finalLon = Number(cachedLon);
-          } else {
-            finalLat = DEFAULT_LAT;
-            finalLon = DEFAULT_LON;
+          const isOnline = !!res.data.is_online;
+          const curLat = res.data.current_latitude != null ? Number(res.data.current_latitude) : null;
+          const curLon = res.data.current_longitude != null ? Number(res.data.current_longitude) : null;
+
+          let finalLat = curLat ?? get().lastLatitude;
+          let finalLon = curLon ?? get().lastLongitude;
+
+          if (finalLat === null || finalLon === null) {
+            const [cachedLat, cachedLon] = await Promise.all([
+              storage.getItem('driver_last_latitude'),
+              storage.getItem('driver_last_longitude'),
+            ]);
+            if (cachedLat && cachedLon) {
+              finalLat = Number(cachedLat);
+              finalLon = Number(cachedLon);
+            } else {
+              finalLat = DEFAULT_LAT;
+              finalLon = DEFAULT_LON;
+            }
+          }
+
+          set({
+            isOnline,
+            status: isOnline ? 'ONLINE' : 'OFFLINE',
+            lastLatitude: finalLat,
+            lastLongitude: finalLon,
+          });
+          syncIndependentOfferService(isOnline);
+          if (isOnline) {
+            startBackgroundLocationTracking();
           }
         }
-
-        set({
-          isOnline,
-          status: isOnline ? 'ONLINE' : 'OFFLINE',
-          lastLatitude: finalLat,
-          lastLongitude: finalLon,
-        });
-        syncIndependentOfferService(isOnline);
-        if (isOnline) {
-          startBackgroundLocationTracking();
-        }
+      } catch (e) {
+        console.warn('Sync status error:', e);
+      } finally {
+        syncInFlight = null;
       }
-    } catch (e) {
-      console.warn('Sync status error:', e);
-    }
+    })();
+
+    return syncInFlight;
   },
 }));

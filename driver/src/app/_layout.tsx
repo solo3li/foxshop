@@ -1,9 +1,18 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AppState, Platform, I18nManager, View, ActivityIndicator, StyleSheet } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { useFonts, Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold, Tajawal_800ExtraBold } from '@expo-google-fonts/tajawal';
+import * as SplashScreen from 'expo-splash-screen';
+import {
+  useFonts,
+  Tajawal_400Regular,
+  Tajawal_500Medium,
+  Tajawal_700Bold,
+  Tajawal_800ExtraBold,
+} from '@expo-google-fonts/tajawal';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 import { centrifugo } from '../services/centrifugo';
@@ -17,41 +26,35 @@ import {
 import { useTripStore } from '../store/tripStore';
 import { useShiftStore } from '../store/shiftStore';
 import ErrorBoundary from '../components/ErrorBoundary';
+import { initMonitoring, queryClient } from '../services/monitoring';
+import { OfflineBanner } from '../components/OfflineBanner';
+import { Fonts } from '../constants/theme';
 
 // Configure RTL layout before RootLayout
 I18nManager.allowRTL(true);
 I18nManager.forceRTL(true);
 
-// Filter non-fatal web deprecation warnings to keep browser console clean
-if (typeof window !== 'undefined') {
-  const originalWarn = console.warn;
-  console.warn = (...args: any[]) => {
-    const msg = typeof args[0] === 'string' ? args[0] : '';
-    if (
-      msg.includes('"shadow*" style props are deprecated') ||
-      msg.includes('props.pointerEvents is deprecated') ||
-      msg.includes('google.maps.DirectionsService is deprecated') ||
-      msg.includes('google.maps.DirectionsRenderer is deprecated') ||
-      msg.includes('google.maps.Marker is deprecated')
-    ) {
-      return;
-    }
-    originalWarn(...args);
-  };
+try {
+  SplashScreen.preventAutoHideAsync().catch(() => {});
+} catch {
+  // Ignore on platforms where splash screen is unavailable
 }
-
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { initMonitoring, queryClient } from '../services/monitoring';
-import { OfflineBanner } from '../components/OfflineBanner';
 
 initMonitoring();
 
 export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
-  const { isAuthenticated, isPendingApproval, isInitialized, loadStoredAuth, user } = useAuthStore();
-  const { mode, colors, loadTheme } = useThemeStore();
+
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isPendingApproval = useAuthStore((s) => s.isPendingApproval);
+  const isInitialized = useAuthStore((s) => s.isInitialized);
+  const loadStoredAuth = useAuthStore((s) => s.loadStoredAuth);
+  const userId = useAuthStore((s) => s.user?.id);
+
+  const mode = useThemeStore((s) => s.mode);
+  const colors = useThemeStore((s) => s.colors);
+  const loadTheme = useThemeStore((s) => s.loadTheme);
 
   const [fontsLoaded] = useFonts({
     Tajawal_400Regular,
@@ -63,16 +66,26 @@ export default function RootLayout() {
   useEffect(() => {
     loadStoredAuth();
     loadTheme();
-  }, []);
+  }, [loadStoredAuth, loadTheme]);
 
   useEffect(() => {
-    if (isAuthenticated && user?.id) {
-      centrifugo.connect(user.id);
+    if (fontsLoaded && isInitialized) {
+      try {
+        SplashScreen.hideAsync().catch(() => {});
+      } catch {
+        // Ignore splash hide errors
+      }
+    }
+  }, [fontsLoaded, isInitialized]);
+
+  useEffect(() => {
+    if (isAuthenticated && userId) {
+      centrifugo.connect(userId);
       registerDriverPushToken();
-      const stopRealtimeListener = startOfferRealtimeListener(user.id);
+      const stopRealtimeListener = startOfferRealtimeListener(userId);
       const appStateSub = AppState.addEventListener('change', (nextState) => {
         if (nextState === 'active') {
-          centrifugo.connect(user.id);
+          centrifugo.connect(userId);
           useShiftStore.getState().syncStatus();
           useTripStore.getState().fetchCurrentTrip();
         }
@@ -84,7 +97,7 @@ export default function RootLayout() {
     } else {
       centrifugo.disconnect();
     }
-  }, [isAuthenticated, user?.id]);
+  }, [isAuthenticated, userId]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !isAuthenticated) return;
@@ -102,7 +115,7 @@ export default function RootLayout() {
       }
     });
     return () => sub.remove();
-  }, [isAuthenticated]);
+  }, [isAuthenticated, router]);
 
   useEffect(() => {
     if (!fontsLoaded || !isInitialized) return;
@@ -116,7 +129,15 @@ export default function RootLayout() {
     } else if (isAuthenticated && inAuthGroup) {
       router.replace('/(tabs)');
     }
-  }, [isAuthenticated, isPendingApproval, isInitialized, fontsLoaded, segments]);
+  }, [isAuthenticated, isPendingApproval, isInitialized, fontsLoaded, segments, router]);
+
+  const handleReconnect = useCallback(() => {
+    if (isAuthenticated && userId) {
+      centrifugo.connect(userId);
+      useShiftStore.getState().syncStatus();
+      useTripStore.getState().fetchCurrentTrip();
+    }
+  }, [isAuthenticated, userId]);
 
   if (!fontsLoaded || !isInitialized) {
     return (
@@ -131,33 +152,22 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <SafeAreaProvider>
           <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-          <OfflineBanner
-            onReconnect={() => {
-              if (isAuthenticated && user?.id) {
-                centrifugo.connect(user.id);
-                useShiftStore.getState().syncStatus();
-                useTripStore.getState().fetchCurrentTrip();
-              }
+          <OfflineBanner onReconnect={handleReconnect} />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.background },
+              headerTitleStyle: { fontFamily: Fonts.bold },
             }}
-          />
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="auth/login" />
-          <Stack.Screen name="auth/register" />
-          <Stack.Screen name="auth/pending" />
-          <Stack.Screen name="notifications" />
-          <Stack.Screen name="edit-profile" />
-          <Stack.Screen name="wallet/transaction/[id]" />
-          <Stack.Screen
-            name="trip/[id]"
-            options={{
-              headerShown: true,
-              title: 'تفاصيل الرحلة',
-              headerStyle: { backgroundColor: colors.card },
-              headerTintColor: colors.text,
-              headerTitleStyle: { fontFamily: 'Tajawal_700Bold' },
-            }}
-          />
+          >
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="auth/login" />
+            <Stack.Screen name="auth/register" />
+            <Stack.Screen name="auth/pending" />
+            <Stack.Screen name="notifications" />
+            <Stack.Screen name="edit-profile" />
+            <Stack.Screen name="wallet/transaction/[id]" />
+            <Stack.Screen name="trip/[id]" options={{ headerShown: false }} />
           </Stack>
         </SafeAreaProvider>
       </QueryClientProvider>

@@ -25,16 +25,16 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   },
 
   setTheme: async (mode: ThemeMode) => {
-    await storage.setItem('foxshop_driver_theme', mode);
     set({
       mode,
       colors: Colors[mode],
     });
+    await storage.setItem('foxshop_driver_theme', mode);
   },
 
   setMapEngine: async (mapEngine: MapEngine) => {
-    await storage.setItem('foxshop_driver_map_engine', mapEngine);
     set({ mapEngine });
+    await storage.setItem('foxshop_driver_map_engine', mapEngine);
   },
 
   loadTheme: async () => {

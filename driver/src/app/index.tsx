@@ -2,14 +2,18 @@ import React from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { Redirect } from 'expo-router';
 import { useAuthStore } from '../store/authStore';
+import { useThemeStore } from '../store/themeStore';
 
 export default function RootIndex() {
-  const { isAuthenticated, isPendingApproval, isInitialized } = useAuthStore();
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isPendingApproval = useAuthStore((s) => s.isPendingApproval);
+  const isInitialized = useAuthStore((s) => s.isInitialized);
+  const colors = useThemeStore((s) => s.colors);
 
   if (!isInitialized) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#FF6600" />
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
@@ -30,6 +34,5 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#0F172A',
   },
 });

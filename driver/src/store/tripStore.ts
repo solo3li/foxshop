@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
+import { storage } from '../services/storage';
 import { appendMediaToFormData, PickedMedia } from '../utils/mediaPicker';
-import { useShiftStore } from './shiftStore';
+import { bindTripStoreToShift, useShiftStore } from './shiftStore';
+
+const TRIPS_CACHE_KEY = 'foxshop_driver_trips_cache_v1';
+const ANALYTICS_CACHE_KEY = 'foxshop_driver_analytics_cache_v1';
 
 export interface TripTeamLeader {
   id: string;
@@ -58,7 +62,7 @@ export interface DeliveryTrip {
   restaurant: {
     id: string;
     name: string;
-    logo?: string;
+    logo?: string | null;
     phone_number?: string;
     latitude: number;
     longitude: number;
@@ -120,6 +124,8 @@ export interface DeliveryTrip {
   leader_name?: string | null;
 }
 
+export type DeliveryOffer = DeliveryTrip;
+
 export interface NavigationStep {
   instruction: string;
   distance_text: string;
@@ -159,18 +165,27 @@ export interface DriverAnalytics {
 
 interface TripState {
   activeTrip: DeliveryTrip | null;
-  incomingOffer: DeliveryTrip | null;
+  incomingOffer: DeliveryOffer | null;
   currentRoute: RouteInfo | null;
   tripsHistory: DeliveryTrip[];
   analytics: DriverAnalytics | null;
   isLoading: boolean;
+  isLoadingTrip: boolean;
+  isLoadingHistory: boolean;
+  isLoadingMoreHistory: boolean;
+  hasMoreHistory: boolean;
+  historyPage: number;
+  historyStatusFilter: string;
   isActionLoading: boolean;
   error: string | null;
 
-  setIncomingOffer: (offer: DeliveryTrip | null) => void;
+  setIncomingOffer: (offer: DeliveryOffer | null) => void;
+  setAnalytics: (analytics: DriverAnalytics | null) => void;
+  hydrateFromCache: () => Promise<void>;
   fetchCurrentTrip: () => Promise<DeliveryTrip | null>;
   fetchRoute: (tripId: string, lat?: number, lon?: number, forceRefresh?: boolean) => Promise<RouteInfo | null>;
   fetchTripsHistory: (statusFilter?: string) => Promise<void>;
+  loadMoreTripsHistory: () => Promise<void>;
   fetchAnalytics: () => Promise<void>;
   acceptTrip: (tripId: string) => Promise<boolean>;
   rejectTrip: (tripId: string) => Promise<boolean>;
@@ -184,6 +199,9 @@ interface TripState {
   updateAssistantStatus: (assistantId: string, status: 'ARRIVED_AT_STORE' | 'PICKED_UP' | 'DELIVERED') => Promise<{ success: boolean; error?: string }>;
 }
 
+let cacheHydrated = false;
+let analyticsInFlight: Promise<void> | null = null;
+
 export const useTripStore = create<TripState>((set, get) => ({
   activeTrip: null,
   incomingOffer: null,
@@ -191,27 +209,85 @@ export const useTripStore = create<TripState>((set, get) => ({
   tripsHistory: [],
   analytics: null,
   isLoading: false,
+  isLoadingTrip: false,
+  isLoadingHistory: false,
+  isLoadingMoreHistory: false,
+  hasMoreHistory: false,
+  historyPage: 1,
+  historyStatusFilter: 'ALL',
   isActionLoading: false,
   error: null,
 
   setIncomingOffer: (offer) => set({ incomingOffer: offer }),
 
+  setAnalytics: (analytics) => {
+    set({ analytics });
+    if (analytics) {
+      void storage.setItem(ANALYTICS_CACHE_KEY, JSON.stringify(analytics));
+    }
+  },
+
+  hydrateFromCache: async () => {
+    if (cacheHydrated) return;
+    cacheHydrated = true;
+    try {
+      const [cachedTripsRaw, cachedAnalyticsRaw] = await Promise.all([
+        storage.getItem(TRIPS_CACHE_KEY),
+        storage.getItem(ANALYTICS_CACHE_KEY),
+      ]);
+      const updates: Partial<TripState> = {};
+      if (cachedTripsRaw && get().tripsHistory.length === 0) {
+        const parsedTrips = JSON.parse(cachedTripsRaw);
+        if (Array.isArray(parsedTrips)) {
+          updates.tripsHistory = parsedTrips;
+        }
+      }
+      if (cachedAnalyticsRaw && !get().analytics) {
+        const parsedAnalytics = JSON.parse(cachedAnalyticsRaw);
+        if (parsedAnalytics && typeof parsedAnalytics === 'object') {
+          updates.analytics = parsedAnalytics;
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        set(updates);
+      }
+    } catch {
+      // Ignore corrupt cache entries
+    }
+  },
+
   fetchCurrentTrip: async () => {
-    set({ isLoading: true });
+    set((s) => ({ isLoadingTrip: true, isLoading: true || s.isLoadingHistory }));
     const res = await api.get('/api/v1/driver/current-trip/');
     // DRF RetrieveAPIView returns the object directly (not nested under 'trip')
     const trip: DeliveryTrip | null = res.data?.trip ?? (res.data?.id ? res.data : null);
     if (trip) {
       if (trip.status === 'OFFERED') {
-        set({ incomingOffer: trip, activeTrip: null, isLoading: false });
+        set((s) => ({
+          incomingOffer: trip,
+          activeTrip: null,
+          isLoadingTrip: false,
+          isLoading: s.isLoadingHistory,
+        }));
       } else {
-        set({ activeTrip: trip, incomingOffer: null, isLoading: false });
+        set((s) => ({
+          activeTrip: trip,
+          incomingOffer: null,
+          isLoadingTrip: false,
+          isLoading: s.isLoadingHistory,
+        }));
         // Auto fetch route for active trip
         get().fetchRoute(trip.id);
       }
       return trip;
     } else {
-      set({ activeTrip: null, incomingOffer: null, currentRoute: null, isLoading: false });
+      set((s) => ({
+        activeTrip: null,
+        incomingOffer: null,
+        currentRoute: null,
+        isLoadingTrip: false,
+        isLoading: s.isLoadingHistory,
+      }));
       return null;
     }
   },
@@ -245,21 +321,118 @@ export const useTripStore = create<TripState>((set, get) => ({
   },
 
   fetchTripsHistory: async (statusFilter = 'ALL') => {
-    set({ isLoading: true });
-    const query = statusFilter !== 'ALL' ? `?status=${statusFilter}` : '';
+    if (!cacheHydrated) {
+      await get().hydrateFromCache();
+    }
+
+    const prevState = get();
+    const hasCachedForFilter =
+      prevState.tripsHistory.length > 0 && prevState.historyStatusFilter === statusFilter;
+
+    if (!hasCachedForFilter) {
+      set((s) => ({
+        isLoadingHistory: true,
+        isLoading: s.isLoadingTrip || true,
+        historyStatusFilter: statusFilter,
+      }));
+    } else {
+      set({ historyStatusFilter: statusFilter });
+    }
+
+    const query = statusFilter !== 'ALL' ? `?status=${encodeURIComponent(statusFilter)}` : '';
     const res = await api.get(`/api/v1/driver/trips/${query}`);
     if (res.data) {
-      set({ tripsHistory: Array.isArray(res.data) ? res.data : (res.data.results || []), isLoading: false });
+      const items: DeliveryTrip[] = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data.results)
+        ? res.data.results
+        : [];
+      const hasMore = !Array.isArray(res.data) && Boolean(res.data.next);
+
+      set((s) => ({
+        tripsHistory: items,
+        hasMoreHistory: hasMore,
+        historyPage: 1,
+        historyStatusFilter: statusFilter,
+        isLoadingHistory: false,
+        isLoading: s.isLoadingTrip,
+      }));
+
+      if (statusFilter === 'ALL') {
+        void storage.setItem(TRIPS_CACHE_KEY, JSON.stringify(items.slice(0, 50)));
+      }
     } else {
-      set({ tripsHistory: [], isLoading: false });
+      set((s) => ({
+        isLoadingHistory: false,
+        isLoading: s.isLoadingTrip,
+      }));
+    }
+  },
+
+  loadMoreTripsHistory: async () => {
+    const state = get();
+    if (!state.hasMoreHistory || state.isLoadingMoreHistory || state.isLoadingHistory) {
+      return;
+    }
+
+    const nextPage = state.historyPage + 1;
+    const statusFilter = state.historyStatusFilter || 'ALL';
+    set({ isLoadingMoreHistory: true });
+
+    const params = new URLSearchParams();
+    if (statusFilter !== 'ALL') {
+      params.set('status', statusFilter);
+    }
+    params.set('page', String(nextPage));
+
+    const res = await api.get(`/api/v1/driver/trips/?${params.toString()}`);
+    if (res.data) {
+      const incoming: DeliveryTrip[] = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data.results)
+        ? res.data.results
+        : [];
+      const hasMore = !Array.isArray(res.data) && Boolean(res.data.next);
+
+      set((s) => {
+        const seen = new Set(s.tripsHistory.map((t) => String(t.id)));
+        const merged = [...s.tripsHistory];
+        for (const item of incoming) {
+          if (!seen.has(String(item.id))) {
+            seen.add(String(item.id));
+            merged.push(item);
+          }
+        }
+        return {
+          tripsHistory: merged,
+          hasMoreHistory: hasMore,
+          historyPage: nextPage,
+          isLoadingMoreHistory: false,
+        };
+      });
+    } else {
+      set({ isLoadingMoreHistory: false });
     }
   },
 
   fetchAnalytics: async () => {
-    const res = await api.get('/api/v1/driver/analytics/');
-    if (res.data) {
-      set({ analytics: res.data });
+    if (!cacheHydrated) {
+      await get().hydrateFromCache();
     }
+    if (analyticsInFlight) {
+      return analyticsInFlight;
+    }
+    analyticsInFlight = (async () => {
+      try {
+        const res = await api.get('/api/v1/driver/analytics/');
+        if (res.data) {
+          get().setAnalytics(res.data);
+        }
+      } finally {
+        analyticsInFlight = null;
+      }
+    })();
+    return analyticsInFlight;
   },
 
   acceptTrip: async (tripId: string) => {
@@ -385,3 +558,14 @@ export const useTripStore = create<TripState>((set, get) => ({
     return { success: false, error: res.error || 'تعذر تحديث حالة المساعد' };
   },
 }));
+
+// Register hooks with shiftStore (zero circular imports)
+bindTripStoreToShift({
+  onAnalytics: (data: DriverAnalytics) => {
+    useTripStore.getState().setAnalytics(data);
+  },
+  hasActiveTrip: () => Boolean(useTripStore.getState().activeTrip),
+});
+
+// Pre-warm SWR cache in background for instant screen launch
+void useTripStore.getState().hydrateFromCache();

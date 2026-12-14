@@ -1,16 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Linking } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
-import { Fonts, Radius, Spacing } from '../../constants/theme';
-import { Clock, CheckCircle2, MessageSquare, RefreshCw, Sparkles } from 'lucide-react-native';
+import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
+import { Clock, CheckCircle2, MessageSquare, RefreshCw } from 'lucide-react-native';
 import { centrifugo } from '../../services/centrifugo';
 
 export default function DriverPendingApprovalScreen() {
   const router = useRouter();
-  const { colors } = useThemeStore();
-  const { user, logout, checkApprovalStatus, setApproved } = useAuthStore();
+  const colors = useThemeStore((s) => s.colors);
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const checkApprovalStatus = useAuthStore((s) => s.checkApprovalStatus);
+  const setApproved = useAuthStore((s) => s.setApproved);
+
   const [isChecking, setIsChecking] = useState(false);
   const [checkMessage, setCheckMessage] = useState<string | null>(null);
 
@@ -30,7 +35,7 @@ export default function DriverPendingApprovalScreen() {
     return () => {
       unsubscribe();
     };
-  }, [user?.id]);
+  }, [user?.id, setApproved, router]);
 
   const handleManualCheck = async () => {
     setIsChecking(true);
@@ -46,7 +51,7 @@ export default function DriverPendingApprovalScreen() {
   };
 
   const handleSupportContact = () => {
-    Linking.openURL('https://wa.me/201000000000?text=مرحباً، أود الاستفسار عن تفعيل حساب الكابتن في هاتلي');
+    router.push('/support' as any);
   };
 
   const handleBackToLogin = async () => {
@@ -55,97 +60,109 @@ export default function DriverPendingApprovalScreen() {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        {/* Animated Icon Container */}
-        <View style={[styles.iconContainer, { backgroundColor: colors.warningLight }]}>
-          <Clock size={52} color={colors.warning} strokeWidth={2.2} />
-        </View>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View
+          style={[
+            styles.card,
+            Shadows.soft,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <View style={[styles.iconContainer, { backgroundColor: colors.warningLight }]}>
+            <Clock size={52} color={colors.warning} strokeWidth={2.2} />
+          </View>
 
-        <Text style={[styles.title, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-          طلبك قيد المراجعة والتدقيق
-        </Text>
-
-        <Text style={[styles.description, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-          مرحباً كابتن {user?.first_name || ''}! يقوم فريق الإدارة حالياً بمراجعة بياناتك ووسيلة التوصيل.
-        </Text>
-
-        <View style={[styles.infoBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <CheckCircle2 size={20} color={colors.primary} />
-          <Text style={[styles.infoText, { color: colors.text, fontFamily: Fonts.medium }]}>
-            يتم فحص الطلبات بسرعة، وسيتم تفعيل حسابك ونقلك لشاشة العمل تلقائياً فور موافقة الإدارة.
+          <Text style={[styles.title, { color: colors.text, fontFamily: Fonts.extraBold }]}>
+            طلبك قيد المراجعة والتدقيق
           </Text>
-        </View>
 
-        {checkMessage && (
-          <View style={[styles.checkBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <Text style={[styles.checkBannerText, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-              {checkMessage}
+          <Text style={[styles.description, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+            مرحباً كابتن {user?.first_name || ''}! يقوم فريق الإدارة حالياً بمراجعة بياناتك ووسيلة التوصيل.
+          </Text>
+
+          <View style={[styles.infoBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <CheckCircle2 size={20} color={colors.primary} />
+            <Text style={[styles.infoText, { color: colors.text, fontFamily: Fonts.medium }]}>
+              يتم فحص الطلبات بسرعة، وسيتم تفعيل حسابك ونقلك لشاشة العمل تلقائياً فور موافقة الإدارة.
             </Text>
           </View>
-        )}
 
-        {/* Check Status Button */}
-        <TouchableOpacity
-          onPress={handleManualCheck}
-          disabled={isChecking}
-          activeOpacity={0.85}
-          style={[styles.actionBtn, { backgroundColor: colors.primary }]}
-        >
-          {isChecking ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <>
-              <RefreshCw size={18} color="#FFFFFF" />
-              <Text style={[styles.actionBtnText, { fontFamily: Fonts.bold }]}>
-                التحقق من تفعيل الحساب الآن
+          {checkMessage ? (
+            <View style={[styles.checkBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={[styles.checkBannerText, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                {checkMessage}
               </Text>
-            </>
-          )}
-        </TouchableOpacity>
+            </View>
+          ) : null}
 
-        {/* WhatsApp Support Button */}
-        <TouchableOpacity
-          onPress={handleSupportContact}
-          activeOpacity={0.85}
-          style={[styles.actionBtn, { backgroundColor: colors.success }]}
-        >
-          <MessageSquare size={18} color="#FFFFFF" />
-          <Text style={[styles.actionBtnText, { fontFamily: Fonts.bold }]}>
-            تواصل مع خدمة الكباتن عبر واتساب
-          </Text>
-        </TouchableOpacity>
+          {/* Check Status Button */}
+          <TouchableOpacity
+            onPress={handleManualCheck}
+            disabled={isChecking}
+            activeOpacity={0.85}
+            style={[styles.actionBtn, { backgroundColor: colors.primary }]}
+          >
+            {isChecking ? (
+              <ActivityIndicator color={colors.white} />
+            ) : (
+              <>
+                <RefreshCw size={18} color={colors.white} />
+                <Text style={[styles.actionBtnText, { color: colors.white, fontFamily: Fonts.bold }]}>
+                  التحقق من تفعيل الحساب الآن
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
 
-        {/* Return to Login */}
-        <TouchableOpacity
-          onPress={handleBackToLogin}
-          style={[styles.returnBtn, { borderColor: colors.border }]}
-        >
-          <Text style={[styles.returnBtnText, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-            العودة لصفحة تسجيل الدخول
-          </Text>
-        </TouchableOpacity>
-      </View>
-    </View>
+          {/* In-App Support Button */}
+          <TouchableOpacity
+            onPress={handleSupportContact}
+            activeOpacity={0.85}
+            style={[styles.actionBtn, { backgroundColor: colors.success }]}
+          >
+            <MessageSquare size={18} color={colors.white} />
+            <Text style={[styles.actionBtnText, { color: colors.white, fontFamily: Fonts.bold }]}>
+              تواصل مع مركز الدعم والمساعدة
+            </Text>
+          </TouchableOpacity>
+
+          {/* Return to Login */}
+          <TouchableOpacity
+            onPress={handleBackToLogin}
+            activeOpacity={0.8}
+            style={[styles.returnBtn, { borderColor: colors.border, backgroundColor: colors.surface }]}
+          >
+            <Text style={[styles.returnBtnText, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+              العودة لصفحة تسجيل الدخول
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  safeArea: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: Spacing.xl,
+    maxWidth: 460,
+    width: '100%',
+    alignSelf: 'center',
   },
   card: {
     borderRadius: Radius.xl,
     borderWidth: 1,
     padding: Spacing.xl,
     alignItems: 'center',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
     gap: Spacing.md,
   },
   iconContainer: {
@@ -201,11 +218,16 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   actionBtnText: {
-    color: '#FFFFFF',
     fontSize: 15,
   },
   returnBtn: {
-    paddingVertical: 10,
+    width: '100%',
+    paddingVertical: 12,
+    paddingHorizontal: Spacing.md,
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginTop: Spacing.xs,
   },
   returnBtnText: {

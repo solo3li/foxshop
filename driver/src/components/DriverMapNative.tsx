@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import {
   Map,
   Camera,
@@ -8,6 +9,7 @@ import {
   ViewAnnotation,
   type CameraRef,
 } from '@maplibre/maplibre-react-native';
+import { Colors, Fonts } from '../constants/theme';
 import { API_BASE_URL } from '../services/api';
 import type { SettlementMapStop } from './DriverMap';
 import {
@@ -19,7 +21,7 @@ import {
   computeLeadAndTailLines,
 } from './MapLibreMarkers';
 
-interface DriverMapNativeProps {
+export interface DriverMapNativeProps {
   isDark: boolean;
   cameraMode: 'overview' | 'driving' | 'free';
   cameraToggleSeq: number;
@@ -39,12 +41,18 @@ interface DriverMapNativeProps {
   remainingCoords: [number, number][];
 }
 
-function buildOsmStyle() {
+const OPENFREEMAP_DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
+
+function buildMapStyle(isDark: boolean) {
+  if (isDark) {
+    return OPENFREEMAP_DARK_STYLE;
+  }
+
   const tileUrl = `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
   return {
     version: 8 as const,
     sources: {
-      osm: {
+      basemap: {
         type: 'raster' as const,
         tiles: [tileUrl],
         tileSize: 256,
@@ -52,9 +60,16 @@ function buildOsmStyle() {
     },
     layers: [
       {
-        id: 'osm-tiles',
+        id: 'map-bg',
+        type: 'background' as const,
+        paint: {
+          'background-color': '#F5F7FA',
+        },
+      },
+      {
+        id: 'basemap-tiles',
         type: 'raster' as const,
-        source: 'osm',
+        source: 'basemap',
         minzoom: 0,
         maxzoom: 19,
       },
@@ -95,7 +110,8 @@ function getBoundsFromLatLngs(pts: [number, number][]): [number, number, number,
   return [minLng, minLat, maxLng, maxLat];
 }
 
-export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
+export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
+  isDark,
   cameraMode,
   cameraToggleSeq,
   hasActiveTrip,
@@ -113,12 +129,13 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
   coveredCoords,
   remainingCoords,
 }) => {
+  const colors = isDark ? Colors.dark : Colors.light;
   const cameraRef = useRef<CameraRef>(null);
-  const mapStyle = useMemo(() => buildOsmStyle(), []);
+  const mapStyle = useMemo(() => buildMapStyle(isDark), [isDark]);
 
   const hasFittedRef = useRef(false);
   const hasFittedRouteRef = useRef(false);
-  const lastRemKeyRef = useRef('');
+  const lastFitSigRef = useRef('');
   const lastToggleSeqRef = useRef(0);
   const [selectedStop, setSelectedStop] = useState<SettlementMapStop | null>(null);
 
@@ -194,39 +211,62 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
     return pts;
   }, [driverLocation, hasActiveTrip, restPin, custPin, settlementStops, coveredCoords, remainingCoords]);
 
-  // Initial & route-change fitBounds (mirrors Leaflet __updateDriverMap exactly)
+  // Keep latest geometry in refs so camera effects do not re-trigger on every GPS tick
+  const allPtsRef = useRef(allPtsLatLng);
+  allPtsRef.current = allPtsLatLng;
+  const driverLngLatRef = useRef(driverLngLat);
+  driverLngLatRef.current = driverLngLat;
+
+  const hasDriverFix = Boolean(driverLocation?.latitude && driverLocation?.longitude);
+  const hasRouteNow = Boolean(hasActiveTrip && (remainingCoords.length > 1 || coveredCoords.length > 1));
+  const routeEndPt = remainingCoords.length > 0
+    ? remainingCoords[remainingCoords.length - 1]
+    : coveredCoords.length > 0
+      ? coveredCoords[coveredCoords.length - 1]
+      : null;
+  const routeTailKey = routeEndPt ? `${routeEndPt[0].toFixed(5)},${routeEndPt[1].toFixed(5)}` : '';
+  const stopsSig = useMemo(
+    () =>
+      settlementStops
+        .map((s) => `${s.restaurant_id}:${s.stop_order}:${s.settled ? 1 : 0}`)
+        .join('|'),
+    [settlementStops]
+  );
+  const pinsSig = `${restPin?.latitude?.toFixed(5) ?? ''},${restPin?.longitude?.toFixed(5) ?? ''}|${custPin?.latitude?.toFixed(5) ?? ''},${custPin?.longitude?.toFixed(5) ?? ''}`;
+
+  // Initial & trip/stops/route-change fitBounds (never re-fires on routine GPS ticks)
   useEffect(() => {
     if (!cameraRef.current) return;
     if (!hasActiveTrip) {
       hasFittedRouteRef.current = false;
-      lastRemKeyRef.current = '';
+      lastFitSigRef.current = '';
     }
-    const remKey =
-      settlementStops.length > 0 && remainingCoords.length > 0
-        ? `${remainingCoords.length}:${remainingCoords[0][0]},${remainingCoords[remainingCoords.length - 1][0]}`
-        : '';
-    const routeChanged = !!(remKey && remKey !== lastRemKeyRef.current);
-    const hasRouteNow = !!(hasActiveTrip && (remainingCoords.length > 1 || coveredCoords.length > 1));
 
-    if (!hasFittedRef.current || (hasRouteNow && !hasFittedRouteRef.current) || routeChanged) {
-      if (allPtsLatLng.length > 1) {
-        cameraRef.current.fitBounds(getBoundsFromLatLngs(allPtsLatLng), {
+    const activeFitSig = hasActiveTrip
+      ? `${hasRouteNow ? 1 : 0}|${routeTailKey}|${stopsSig}|${pinsSig}`
+      : '';
+    const structureChanged = Boolean(activeFitSig && activeFitSig !== lastFitSigRef.current);
+    const pts = allPtsRef.current;
+
+    if (!hasFittedRef.current || (hasRouteNow && !hasFittedRouteRef.current) || structureChanged) {
+      if (pts.length > 1) {
+        cameraRef.current.fitBounds(getBoundsFromLatLngs(pts), {
           padding: { top: 55, bottom: 55, left: 55, right: 55 },
           duration: 500,
         });
         hasFittedRef.current = true;
         if (hasRouteNow) hasFittedRouteRef.current = true;
-        if (remKey) lastRemKeyRef.current = remKey;
-      } else if (allPtsLatLng.length === 1 && !hasFittedRef.current) {
+        if (activeFitSig) lastFitSigRef.current = activeFitSig;
+      } else if (pts.length === 1 && !hasFittedRef.current) {
         cameraRef.current.easeTo({
-          center: [allPtsLatLng[0][1], allPtsLatLng[0][0]],
+          center: [pts[0][1], pts[0][0]],
           zoom: 15,
           duration: 450,
         });
         hasFittedRef.current = true;
       }
     }
-  }, [hasActiveTrip, settlementStops.length, remainingCoords, coveredCoords, allPtsLatLng]);
+  }, [hasActiveTrip, hasDriverFix, hasRouteNow, routeTailKey, stopsSig, pinsSig]);
 
   // Driving auto-follow when cameraMode === 'driving'
   useEffect(() => {
@@ -244,31 +284,34 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
     lastToggleSeqRef.current = cameraToggleSeq;
     if (!cameraRef.current) return;
 
-    if (cameraMode === 'driving' && driverLngLat) {
+    const currentDriver = driverLngLatRef.current;
+    const currentPts = allPtsRef.current;
+
+    if (cameraMode === 'driving' && currentDriver) {
       cameraRef.current.easeTo({
-        center: driverLngLat,
+        center: currentDriver,
         zoom: 17,
         duration: 500,
       });
-    } else if (allPtsLatLng.length > 1) {
-      cameraRef.current.fitBounds(getBoundsFromLatLngs(allPtsLatLng), {
+    } else if (currentPts.length > 1) {
+      cameraRef.current.fitBounds(getBoundsFromLatLngs(currentPts), {
         padding: { top: 55, bottom: 55, left: 55, right: 55 },
         duration: 550,
       });
-    } else if (driverLngLat) {
+    } else if (currentDriver) {
       cameraRef.current.easeTo({
-        center: driverLngLat,
+        center: currentDriver,
         zoom: 14,
         duration: 450,
       });
     }
-  }, [cameraToggleSeq, cameraMode, driverLngLat, allPtsLatLng]);
+  }, [cameraToggleSeq, cameraMode]);
 
   const initialCenter: [number, number] = driverLngLat || [31.2357, 30.0444];
   const isMoving = (driverLocation?.speed || 0) > 0.5;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: isDark ? '#0B1120' : colors.background }]}>
       <Map
         style={styles.map}
         mapStyle={mapStyle}
@@ -338,7 +381,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
             paint={{
               'line-color': '#EA580C',
               'line-width': 8,
-              'line-opacity': 0.2,
+              'line-opacity': isDark ? 0.28 : 0.2,
             }}
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
           />
@@ -364,7 +407,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
             lngLat={[a.lng, a.lat]}
             anchor="center"
           >
-            <RouteArrowPin deg={a.deg} />
+            <RouteArrowPin deg={a.deg} isDark={isDark} />
           </ViewAnnotation>
         ))}
 
@@ -378,6 +421,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
               color="#D70F64"
               label={restaurantName || destinationName || 'المتجر'}
               kind="restaurant"
+              isDark={isDark}
             />
           </ViewAnnotation>
         ) : null}
@@ -392,6 +436,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
               color="#10B981"
               label={customerName || destinationName || 'العميل'}
               kind="customer"
+              isDark={isDark}
             />
           </ViewAnnotation>
         ) : null}
@@ -412,7 +457,20 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
                     { backgroundColor: stop.settled ? '#10B981' : '#EA580C' },
                   ]}
                 >
-                  <Text style={styles.stopNum}>{stop.settled ? '✓' : stop.stop_order}</Text>
+                  {stop.settled ? (
+                    <Svg width={9} height={9} viewBox="0 0 12 12">
+                      <Path
+                        d="M2.2 6.2 L5 9 L9.8 3.2"
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </Svg>
+                  ) : (
+                    <Text style={styles.stopNum}>{stop.stop_order}</Text>
+                  )}
                 </View>
                 <View
                   style={[
@@ -438,6 +496,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
                 role={tm.role}
                 headingDeg={tm.heading || 0}
                 isMoving={Number(tm.speed || 0) > 0.5}
+                idPrefix={`tm_${tm.id}`}
               />
             </ViewAnnotation>
           ) : null
@@ -449,37 +508,43 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = ({
             lngLat={driverLngLat}
             anchor="center"
           >
-            <ScooterPinSvg headingDeg={driverLocation?.heading || 0} isMoving={isMoving} />
+            <ScooterPinSvg
+              headingDeg={driverLocation?.heading || 0}
+              isMoving={isMoving}
+              idPrefix="drv_primary"
+            />
           </ViewAnnotation>
         ) : null}
       </Map>
 
       {selectedStop ? (
-        <View style={styles.stopPopup}>
-          <Text style={styles.stopPopupTitle}>{selectedStop.restaurant_name}</Text>
-          <Text style={styles.stopPopupAmount}>{Math.round(selectedStop.total_goods_amount)} ج.م</Text>
+        <View
+          style={[
+            styles.stopPopup,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              shadowColor: colors.shadow,
+            },
+          ]}
+        >
+          <Text style={[styles.stopPopupTitle, { color: colors.text }]}>
+            {selectedStop.restaurant_name}
+          </Text>
+          <Text style={[styles.stopPopupAmount, { color: colors.secondary }]}>
+            {Math.round(selectedStop.total_goods_amount)} ج.م
+          </Text>
         </View>
       ) : null}
     </View>
   );
-};
+});
+DriverMapNative.displayName = 'DriverMapNative';
 
 const styles = StyleSheet.create({
   container: { flex: 1, width: '100%', height: '100%' },
   map: { flex: 1, width: '100%', height: '100%' },
   stopPinWrap: { width: 20, height: 26, alignItems: 'center', justifyContent: 'flex-end' },
-  teamBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-  },
-  teamBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '800',
-  },
   stopCircle: {
     width: 16,
     height: 16,
@@ -489,20 +554,34 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stopNum: { color: '#FFFFFF', fontSize: 9, fontWeight: '800', lineHeight: 11 },
+  stopNum: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontFamily: Fonts.extraBold,
+    lineHeight: 11,
+  },
   stopStem: { width: 1.5, height: 9, borderRadius: 1 },
   stopPopup: {
     position: 'absolute',
     top: 88,
     alignSelf: 'center',
-    backgroundColor: 'rgba(255,255,255,0.96)',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#EA580C',
     alignItems: 'center',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 6,
   },
-  stopPopupTitle: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
-  stopPopupAmount: { fontSize: 12, fontWeight: '800', color: '#EA580C' },
+  stopPopupTitle: {
+    fontSize: 12,
+    fontFamily: Fonts.bold,
+  },
+  stopPopupAmount: {
+    fontSize: 12,
+    fontFamily: Fonts.extraBold,
+    marginTop: 2,
+  },
 });

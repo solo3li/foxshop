@@ -19,6 +19,7 @@ function readInitialBool(key: string, fallback: boolean): boolean {
 interface SoundState {
   radarSoundEnabled: boolean;
   orderSoundEnabled: boolean;
+  isLoaded: boolean;
   setRadarSoundEnabled: (enabled: boolean) => Promise<void>;
   setOrderSoundEnabled: (enabled: boolean) => Promise<void>;
   loadSoundSettings: () => Promise<void>;
@@ -27,6 +28,7 @@ interface SoundState {
 export const useSoundStore = create<SoundState>((set) => ({
   radarSoundEnabled: readInitialBool(RADAR_SOUND_KEY, true),
   orderSoundEnabled: readInitialBool(ORDER_SOUND_KEY, true),
+  isLoaded: Platform.OS === 'web',
 
   setRadarSoundEnabled: async (enabled: boolean) => {
     set({ radarSoundEnabled: enabled });
@@ -47,9 +49,10 @@ export const useSoundStore = create<SoundState>((set) => ({
       set({
         radarSoundEnabled: radarVal === null ? true : radarVal !== 'false',
         orderSoundEnabled: orderVal === null ? true : orderVal !== 'false',
+        isLoaded: true,
       });
     } catch {
-      // keep defaults
+      set({ isLoaded: true });
     }
   },
 }));

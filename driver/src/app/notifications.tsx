@@ -1,21 +1,25 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
-  ActivityIndicator,
   RefreshControl,
+  Alert,
+  Platform,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useThemeStore } from '../store/themeStore';
-import { Fonts, Radius, Spacing } from '../constants/theme';
+import { ColorPalette, Fonts, Radius, Shadows, Spacing } from '../constants/theme';
 import {
   driverNotificationService,
   DriverNotification,
+  DriverNotificationResponse,
 } from '../services/notificationService';
+import { NotificationsSkeleton } from '../components/Skeleton';
 import {
   ArrowRight,
   Bell,
@@ -24,86 +28,282 @@ import {
   Package,
   Tag,
   Info,
-  Circle,
+  Clock,
+  ChevronLeft,
 } from 'lucide-react-native';
 
-export default function DriverNotificationsScreen() {
-  const router = useRouter();
-  const { colors } = useThemeStore();
-  const [notifications, setNotifications] = useState<DriverNotification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+const NOTIFICATIONS_QUERY_KEY = ['driver-notifications'] as const;
 
-  const fetchNotifications = useCallback(async () => {
-    try {
-      const res = await driverNotificationService.getNotifications();
-      if (res.data) {
-        setNotifications(res.data.notifications || []);
-        setUnreadCount(res.data.unread_count || 0);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
 
-  useEffect(() => {
-    fetchNotifications();
-  }, [fetchNotifications]);
+  const diffMs = Date.now() - date.getTime();
+  const diffMin = Math.floor(diffMs / 60000);
 
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await fetchNotifications();
-    setRefreshing(false);
-  };
+  if (diffMin < 1) return 'الآن';
+  if (diffMin < 60) return `منذ ${diffMin} د`;
 
-  const handleMarkAsRead = async (id: string) => {
-    try {
-      await driverNotificationService.markAsRead(id);
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
-      );
-      setUnreadCount((prev) => Math.max(0, prev - 1));
-    } catch {}
-  };
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `منذ ${diffHours} س`;
 
-  const handleMarkAllAsRead = async () => {
-    try {
-      await driverNotificationService.markAllAsRead();
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-      setUnreadCount(0);
-    } catch {}
-  };
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'أمس';
+  if (diffDays < 7) return `منذ ${diffDays} أيام`;
 
-  const handleClearAll = async () => {
-    try {
-      await driverNotificationService.clearAll();
-      setNotifications([]);
-      setUnreadCount(0);
-    } catch {}
-  };
+  try {
+    return date.toLocaleDateString('ar-EG', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return date.toLocaleString('ar-EG');
+  }
+}
 
-  const renderIcon = (type: string) => {
-    switch (type) {
+function getNavigationTarget(item: DriverNotification): string | null {
+  const tripId = item.data?.trip_id || item.data?.trip;
+  if (tripId) return `/trip/${tripId}`;
+
+  const transactionId = item.data?.transaction_id;
+  if (transactionId) return `/wallet/transaction/${transactionId}`;
+
+  if (item.order || item.order_number || item.notification_type === 'order') {
+    return '/(tabs)/trips';
+  }
+  return null;
+}
+
+interface NotificationRowProps {
+  item: DriverNotification;
+  colors: ColorPalette;
+  onPress: (item: DriverNotification) => void;
+}
+
+const NotificationRow = React.memo<NotificationRowProps>(({ item, colors, onPress }) => {
+  const timeText = useMemo(() => formatRelativeTime(item.created_at), [item.created_at]);
+  const hasTarget = Boolean(getNavigationTarget(item));
+
+  const renderIcon = () => {
+    switch (item.notification_type) {
       case 'order':
         return <Package size={20} color={colors.primary} />;
       case 'promo':
         return <Tag size={20} color={colors.secondary} />;
       default:
-        return <Info size={20} color={colors.warning} />;
+        return <Info size={20} color={colors.info} />;
     }
   };
 
   return (
+    <TouchableOpacity
+      onPress={() => onPress(item)}
+      activeOpacity={0.78}
+      style={[
+        styles.notificationItem,
+        {
+          backgroundColor: item.is_read ? colors.card : colors.primaryLight,
+          borderColor: colors.border,
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.iconContainer,
+          { backgroundColor: item.is_read ? colors.surface : colors.card },
+        ]}
+      >
+        {renderIcon()}
+      </View>
+
+      <View style={styles.itemTextCol}>
+        <View style={styles.itemTitleRow}>
+          <View style={styles.titleWithDot}>
+            {!item.is_read ? (
+              <View style={[styles.unreadDot, { backgroundColor: colors.primary }]} />
+            ) : null}
+            <Text
+              numberOfLines={2}
+              style={[
+                styles.itemTitle,
+                {
+                  color: colors.text,
+                  fontFamily: item.is_read ? Fonts.medium : Fonts.bold,
+                },
+              ]}
+            >
+              {item.title}
+            </Text>
+          </View>
+        </View>
+
+        <Text style={[styles.itemMessage, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+          {item.message}
+        </Text>
+
+        <View style={styles.itemFooterRow}>
+          <View style={styles.timeRow}>
+            <Clock size={12} color={colors.textMuted} />
+            <Text style={[styles.timeText, { color: colors.textMuted, fontFamily: Fonts.regular }]}>
+              {timeText || '-'}
+            </Text>
+          </View>
+
+          {item.order_number ? (
+            <View style={styles.orderRefRow}>
+              <Text style={[styles.orderRef, { color: colors.primary, fontFamily: Fonts.bold }]}>
+                طلب #{item.order_number}
+              </Text>
+              {hasTarget ? <ChevronLeft size={14} color={colors.primary} /> : null}
+            </View>
+          ) : hasTarget ? (
+            <ChevronLeft size={15} color={colors.textMuted} />
+          ) : null}
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+const RowSeparator = () => <View style={styles.separator} />;
+
+export default function DriverNotificationsScreen() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const colors = useThemeStore((s) => s.colors);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const { data, isLoading, refetch } = useQuery<DriverNotificationResponse>({
+    queryKey: NOTIFICATIONS_QUERY_KEY,
+    queryFn: async () => {
+      const res = await driverNotificationService.getNotifications();
+      if (res.data) {
+        return {
+          notifications: res.data.notifications || [],
+          unread_count: res.data.unread_count || 0,
+        };
+      }
+      return { notifications: [], unread_count: 0 };
+    },
+  });
+
+  const notifications = data?.notifications ?? [];
+  const unreadCount = data?.unread_count ?? 0;
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await refetch();
+    setRefreshing(false);
+  }, [refetch]);
+
+  const handleMarkAsRead = useCallback(
+    async (id: string) => {
+      const previous = queryClient.getQueryData<DriverNotificationResponse>(NOTIFICATIONS_QUERY_KEY);
+      queryClient.setQueryData<DriverNotificationResponse>(NOTIFICATIONS_QUERY_KEY, (old) => {
+        if (!old) return old;
+        const target = old.notifications.find((n) => n.id === id);
+        if (!target || target.is_read) return old;
+        return {
+          notifications: old.notifications.map((n) => (n.id === id ? { ...n, is_read: true } : n)),
+          unread_count: Math.max(0, old.unread_count - 1),
+        };
+      });
+
+      const res = await driverNotificationService.markAsRead(id);
+      if (res.error && previous) {
+        queryClient.setQueryData(NOTIFICATIONS_QUERY_KEY, previous);
+      }
+    },
+    [queryClient]
+  );
+
+  const handlePressNotification = useCallback(
+    (item: DriverNotification) => {
+      if (!item.is_read) {
+        void handleMarkAsRead(item.id);
+      }
+      const target = getNavigationTarget(item);
+      if (target) {
+        router.push(target as any);
+      }
+    },
+    [handleMarkAsRead, router]
+  );
+
+  const handleMarkAllAsRead = useCallback(async () => {
+    const previous = queryClient.getQueryData<DriverNotificationResponse>(NOTIFICATIONS_QUERY_KEY);
+    queryClient.setQueryData<DriverNotificationResponse>(NOTIFICATIONS_QUERY_KEY, (old) => {
+      if (!old) return old;
+      return {
+        notifications: old.notifications.map((n) => ({ ...n, is_read: true })),
+        unread_count: 0,
+      };
+    });
+
+    const res = await driverNotificationService.markAllAsRead();
+    if (res.error && previous) {
+      queryClient.setQueryData(NOTIFICATIONS_QUERY_KEY, previous);
+    }
+  }, [queryClient]);
+
+  const executeClearAll = useCallback(async () => {
+    const previous = queryClient.getQueryData<DriverNotificationResponse>(NOTIFICATIONS_QUERY_KEY);
+    queryClient.setQueryData<DriverNotificationResponse>(NOTIFICATIONS_QUERY_KEY, {
+      notifications: [],
+      unread_count: 0,
+    });
+
+    const res = await driverNotificationService.clearAll();
+    if (res.error && previous) {
+      queryClient.setQueryData(NOTIFICATIONS_QUERY_KEY, previous);
+    }
+  }, [queryClient]);
+
+  const handleClearAll = useCallback(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (window.confirm('هل أنت متأكد من مسح جميع الإشعارات؟ لا يمكن التراجع عن هذا الإجراء.')) {
+        void executeClearAll();
+      }
+      return;
+    }
+
+    Alert.alert(
+      'مسح جميع الإشعارات',
+      'هل أنت متأكد من مسح جميع الإشعارات؟ لا يمكن التراجع عن هذا الإجراء.',
+      [
+        { text: 'إلغاء', style: 'cancel' },
+        { text: 'مسح الكل', style: 'destructive', onPress: () => void executeClearAll() },
+      ]
+    );
+  }, [executeClearAll]);
+
+  const renderItem = useCallback(
+    ({ item }: { item: DriverNotification }) => (
+      <NotificationRow item={item} colors={colors} onPress={handlePressNotification} />
+    ),
+    [colors, handlePressNotification]
+  );
+
+  const keyExtractor = useCallback((item: DriverNotification) => String(item.id), []);
+
+  return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
       {/* Header */}
-      <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+      <View
+        style={[
+          styles.header,
+          Shadows.soft,
+          { backgroundColor: colors.card, borderBottomColor: colors.border },
+        ]}
+      >
         <TouchableOpacity
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
           style={[styles.backBtn, { backgroundColor: colors.surface }]}
           activeOpacity={0.75}
+          accessibilityLabel="رجوع"
         >
           <ArrowRight size={20} color={colors.text} />
         </TouchableOpacity>
@@ -112,116 +312,83 @@ export default function DriverNotificationsScreen() {
           <Text style={[styles.title, { color: colors.text, fontFamily: Fonts.bold }]}>
             الإشعارات والتنبيهات
           </Text>
-          {unreadCount > 0 && (
+          {unreadCount > 0 ? (
             <View style={[styles.unreadBadge, { backgroundColor: colors.primary }]}>
-              <Text style={[styles.unreadBadgeText, { fontFamily: Fonts.bold }]}>
+              <Text style={[styles.unreadBadgeText, { color: colors.white, fontFamily: Fonts.bold }]}>
                 {unreadCount}
               </Text>
             </View>
-          )}
+          ) : null}
         </View>
 
-        <View style={{ width: 38 }} />
+        <View style={styles.headerSpacer} />
       </View>
 
       {/* Quick Action Bar */}
-      {notifications.length > 0 && (
+      {notifications.length > 0 ? (
         <View style={[styles.actionBar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-          <TouchableOpacity
-            onPress={handleClearAll}
-            style={[styles.actionBtn, { borderColor: colors.border }]}
-          >
-            <Trash2 size={14} color={colors.danger} />
-            <Text style={[styles.actionBtnText, { color: colors.danger, fontFamily: Fonts.medium }]}>
-              مسح الكل
-            </Text>
-          </TouchableOpacity>
-
-          {unreadCount > 0 && (
+          {unreadCount > 0 ? (
             <TouchableOpacity
               onPress={handleMarkAllAsRead}
-              style={[styles.actionBtn, { borderColor: colors.border }]}
+              activeOpacity={0.8}
+              style={[styles.actionBtn, { borderColor: colors.border, backgroundColor: colors.surface }]}
             >
               <CheckCheck size={14} color={colors.primary} />
               <Text style={[styles.actionBtnText, { color: colors.primary, fontFamily: Fonts.medium }]}>
                 تحديد الكل كمقروء
               </Text>
             </TouchableOpacity>
+          ) : (
+            <View />
           )}
+
+          <TouchableOpacity
+            onPress={handleClearAll}
+            activeOpacity={0.8}
+            style={[styles.actionBtn, { borderColor: colors.border, backgroundColor: colors.surface }]}
+          >
+            <Trash2 size={14} color={colors.danger} />
+            <Text style={[styles.actionBtnText, { color: colors.danger, fontFamily: Fonts.medium }]}>
+              مسح الكل
+            </Text>
+          </TouchableOpacity>
         </View>
-      )}
+      ) : null}
 
       {/* Body */}
-      {loading && !refreshing ? (
-        <View style={styles.centerState}>
-          <ActivityIndicator color={colors.primary} size="large" />
-        </View>
-      ) : notifications.length === 0 ? (
-        <View style={styles.centerState}>
-          <View style={[styles.emptyIconCircle, { backgroundColor: colors.surface }]}>
-            <Bell size={40} color={colors.textMuted} />
-          </View>
-          <Text style={[styles.emptyTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
-            لا توجد إشعارات حالياً
-          </Text>
-          <Text style={[styles.emptySub, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-            ستظهر هنا تنبيهات الطلبات الجديدة، العروض والمستجدات التشغيلية.
-          </Text>
-        </View>
+      {isLoading && !data ? (
+        <NotificationsSkeleton />
       ) : (
-        <ScrollView
+        <FlashList
+          data={notifications}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          ItemSeparatorComponent={RowSeparator}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.listContent}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        >
-          {notifications.map((item) => (
-            <TouchableOpacity
-              key={item.id}
-              onPress={() => !item.is_read && handleMarkAsRead(item.id)}
-              activeOpacity={0.75}
-              style={[
-                styles.notificationItem,
-                {
-                  backgroundColor: item.is_read ? colors.surface : colors.card,
-                  borderColor: item.is_read ? colors.border : colors.primary,
-                },
-              ]}
-            >
-              <View style={[styles.iconContainer, { backgroundColor: colors.surface }]}>
-                {renderIcon(item.notification_type)}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+              progressBackgroundColor={colors.card}
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.centerState}>
+              <View style={[styles.emptyIconCircle, { backgroundColor: colors.surface }]}>
+                <Bell size={38} color={colors.textMuted} />
               </View>
-
-              <View style={styles.itemTextCol}>
-                <View style={styles.itemTitleRow}>
-                  {!item.is_read && (
-                    <Circle size={8} fill={colors.primary} color={colors.primary} />
-                  )}
-                  <Text
-                    style={[
-                      styles.itemTitle,
-                      {
-                        color: colors.text,
-                        fontFamily: item.is_read ? Fonts.medium : Fonts.bold,
-                      },
-                    ]}
-                  >
-                    {item.title}
-                  </Text>
-                </View>
-
-                <Text style={[styles.itemMessage, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                  {item.message}
-                </Text>
-
-                {item.order_number ? (
-                  <Text style={[styles.orderRef, { color: colors.primary, fontFamily: Fonts.bold }]}>
-                    رقم الطلب: #{item.order_number}
-                  </Text>
-                ) : null}
-              </View>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
+              <Text style={[styles.emptyTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
+                لا توجد إشعارات حالياً
+              </Text>
+              <Text style={[styles.emptySub, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                ستظهر هنا تنبيهات الطلبات الجديدة، العروض والمستجدات التشغيلية.
+              </Text>
+            </View>
+          }
+        />
       )}
     </SafeAreaView>
   );
@@ -230,9 +397,6 @@ export default function DriverNotificationsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    width: '100%',
-    maxWidth: 800,
-    alignSelf: 'center',
   },
   header: {
     flexDirection: 'row-reverse',
@@ -240,14 +404,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  headerSpacer: {
+    width: 40,
+    height: 40,
   },
   headerTitleRow: {
     flexDirection: 'row-reverse',
@@ -266,7 +434,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   unreadBadgeText: {
-    color: '#FFFFFF',
     fontSize: 11,
   },
   actionBar: {
@@ -275,7 +442,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.sm,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 8,
   },
   actionBtn: {
@@ -285,16 +452,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: Radius.md,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   actionBtnText: {
     fontSize: 12,
   },
   centerState: {
-    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: Spacing.xl,
+    paddingVertical: 80,
+    paddingHorizontal: Spacing.xl,
   },
   emptyIconCircle: {
     width: 80,
@@ -317,8 +484,10 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: Spacing.lg,
-    gap: Spacing.sm,
     paddingBottom: Spacing.xxl,
+  },
+  separator: {
+    height: Spacing.sm,
   },
   notificationItem: {
     flexDirection: 'row-reverse',
@@ -342,7 +511,20 @@ const styles = StyleSheet.create({
   itemTitleRow: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 6,
+  },
+  titleWithDot: {
+    flex: 1,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 7,
+  },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
   },
   itemTitle: {
     fontSize: 14,
@@ -354,9 +536,27 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     lineHeight: 20,
   },
+  itemFooterRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    gap: 8,
+  },
+  timeRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 4,
+  },
+  timeText: {
+    fontSize: 11,
+  },
+  orderRefRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 2,
+  },
   orderRef: {
     fontSize: 12,
-    textAlign: 'right',
-    marginTop: 2,
   },
 });

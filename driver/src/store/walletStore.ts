@@ -1,5 +1,8 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
+import { storage } from '../services/storage';
+
+const WALLET_CACHE_KEY = 'foxshop_driver_wallet_cache_v1';
 
 export interface WalletTransactionItem {
   id: string;
@@ -25,9 +28,12 @@ interface WalletState {
   balance: string;
   currency: string;
   isLoading: boolean;
+  hydrateFromCache: () => Promise<void>;
   fetchTransactions: () => Promise<void>;
   getTransactionById: (id: string) => WalletTransactionItem | undefined;
 }
+
+let walletCacheHydrated = false;
 
 export const useWalletStore = create<WalletState>((set, get) => ({
   transactions: [],
@@ -35,8 +41,38 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   currency: 'EGP',
   isLoading: false,
 
+  hydrateFromCache: async () => {
+    if (walletCacheHydrated) return;
+    walletCacheHydrated = true;
+    try {
+      const raw = await storage.getItem(WALLET_CACHE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const current = get();
+        if (current.transactions.length === 0) {
+          set({
+            transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+            balance: typeof parsed.balance === 'string' ? parsed.balance : current.balance,
+            currency: typeof parsed.currency === 'string' ? parsed.currency : current.currency,
+          });
+        }
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
+  },
+
   fetchTransactions: async () => {
-    set({ isLoading: true });
+    if (!walletCacheHydrated) {
+      await get().hydrateFromCache();
+    }
+
+    const hasCachedData = get().transactions.length > 0;
+    if (!hasCachedData) {
+      set({ isLoading: true });
+    }
+
     const res = await api.get<{
       balance?: string;
       currency?: string;
@@ -153,12 +189,24 @@ export const useWalletStore = create<WalletState>((set, get) => ({
         (b.rawDate || '').localeCompare(a.rawDate || '')
       );
 
+      const nextBalance = res.data.balance || '0.00';
+      const nextCurrency = res.data.currency || 'EGP';
+
       set({
         transactions: merged,
-        balance: res.data.balance || '0.00',
-        currency: res.data.currency || 'EGP',
+        balance: nextBalance,
+        currency: nextCurrency,
         isLoading: false,
       });
+
+      void storage.setItem(
+        WALLET_CACHE_KEY,
+        JSON.stringify({
+          balance: nextBalance,
+          currency: nextCurrency,
+          transactions: merged.slice(0, 100),
+        })
+      );
     } else {
       set({ isLoading: false });
     }
@@ -168,3 +216,6 @@ export const useWalletStore = create<WalletState>((set, get) => ({
     return get().transactions.find((t) => String(t.id) === String(id));
   },
 }));
+
+// Pre-warm SWR cache in background for instant wallet render
+void useWalletStore.getState().hydrateFromCache();

@@ -1,6 +1,7 @@
 import logging
 import secrets
 from decimal import Decimal
+from django.core.cache import cache
 from django.utils import timezone
 from django.db import transaction
 from django.db.models import Sum
@@ -134,6 +135,10 @@ class DriverVerifySettlementOTPView(APIView):
             if update_fields:
                 profile.save(update_fields=update_fields)
 
+        ver_key = f"settlement_route_v:{request.user.id}"
+        cache.set(ver_key, (cache.get(ver_key) or 0) + 1, timeout=3600)
+        cache.delete(f"driver_analytics:{request.user.id}")
+
         publish_centrifugo_event(
             channel="supervisor:operations",
             event_type="SETTLEMENT_ROUTE_UPDATED",
@@ -193,7 +198,7 @@ class DriverSettlementRouteView(APIView):
 
         profile, _ = DriverProfile.objects.get_or_create(user=request.user)
         platform_setting = PlatformSetting.get_settings()
-        cod_ceiling = float(getattr(platform_setting, 'driver_cod_max_ceiling', 1000.00))
+        cod_ceiling = float(getattr(platform_setting, 'cod_max_ceiling', Decimal('1000.00')) or Decimal('1000.00'))
         cash_in_hand = float(profile.cash_in_hand or 0.0)
 
         raw_lat = request.query_params.get('lat') or request.data.get('lat')
@@ -201,18 +206,34 @@ class DriverSettlementRouteView(APIView):
         cur_lat = float(raw_lat) if raw_lat else None
         cur_lng = float(raw_lng) if raw_lng else None
 
-        route_data = build_driver_settlement_route(
-            request.user,
-            profile,
-            cur_lat=cur_lat,
-            cur_lng=cur_lng,
-            include_polyline=True,
-        )
+        raw_include = request.query_params.get('include_polyline')
+        if raw_include is None and isinstance(request.data, dict) and 'include_polyline' in request.data:
+            raw_include = str(request.data.get('include_polyline'))
+        include_polyline = str(raw_include if raw_include is not None else 'true').lower() != 'false'
+
+        route_ver = cache.get(f"settlement_route_v:{request.user.id}") or 0
+        eff_lat = cur_lat if cur_lat is not None else (float(profile.current_latitude) if profile.current_latitude is not None else None)
+        eff_lng = cur_lng if cur_lng is not None else (float(profile.current_longitude) if profile.current_longitude is not None else None)
+        lat_grid = f"{eff_lat:.3f}" if eff_lat is not None else "none"
+        lng_grid = f"{eff_lng:.3f}" if eff_lng is not None else "none"
+        cache_key = f"settlement_route:{request.user.id}:v{route_ver}:{lat_grid}:{lng_grid}:{int(include_polyline)}"
+
+        route_data = cache.get(cache_key)
+        if route_data is None:
+            route_data = build_driver_settlement_route(
+                request.user,
+                profile,
+                cur_lat=cur_lat,
+                cur_lng=cur_lng,
+                include_polyline=include_polyline,
+            )
+            cache.set(cache_key, route_data, timeout=20)
 
         if pause_offers:
             profile.is_online = False
             profile.is_settling_custody = route_data['stops_count'] > 0
             profile.save(update_fields=['is_online', 'is_settling_custody'])
+            cache.delete(f"driver_analytics:{request.user.id}")
             publish_centrifugo_event(
                 channel="supervisor:operations",
                 event_type="SETTLEMENT_ROUTE_UPDATED",
@@ -412,6 +433,9 @@ class MerchantCreateSettlementOTPView(APIView):
             settlement.save(update_fields=['orders_count', 'total_goods_amount', 'platform_commission_amount', 'otp_code', 'created_at'])
 
         settlement.orders.set(unsettled_orders)
+
+        ver_key = f"settlement_route_v:{driver.id}"
+        cache.set(ver_key, (cache.get(ver_key) or 0) + 1, timeout=3600)
 
         # Real-time event to driver
         publish_centrifugo_event(

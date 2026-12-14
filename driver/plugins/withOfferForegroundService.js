@@ -10,8 +10,11 @@ const OFFER_PACKAGE_NAME = 'com.hatly.driver.offer';
 
 const HATLY_OFFER_FOREGROUND_SERVICE_KT = `package ${OFFER_PACKAGE_NAME}
 
+import android.app.ActivityManager
 import android.app.Notification
+import android.app.ActivityManager
 import android.app.NotificationChannel
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -175,7 +178,23 @@ class HatlyOfferForegroundService : Service() {
             .build()
     }
 
+    private fun isAppInForeground(): Boolean {
+        return try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+            val processes = am.runningAppProcesses ?: return false
+            processes.any { proc ->
+                proc.processName == packageName &&
+                    proc.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun pollPendingOffers() {
+        // Centrifugo handles realtime offers while the app is open in the foreground
+        if (isAppInForeground()) return
+
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val isOnline = prefs.getBoolean(KEY_IS_ONLINE, false)
         val baseUrl = prefs.getString(KEY_BASE_URL, "")?.trim()?.trimEnd('/') ?: ""
@@ -303,8 +322,8 @@ class HatlyOfferForegroundService : Service() {
             .setAutoCancel(true)
             .setContentIntent(openPendingIntent)
             .setFullScreenIntent(openPendingIntent, true)
-            .addAction(0, "✅ قبول", acceptPendingIntent)
-            .addAction(0, "❌ رفض", rejectPendingIntent)
+            .addAction(0, "قبول", acceptPendingIntent)
+            .addAction(0, "رفض", rejectPendingIntent)
 
         nm.notify(notifId, builder.build())
     }
@@ -373,6 +392,7 @@ class HatlyOfferForegroundService : Service() {
 
 const HATLY_OFFER_ACTION_RECEIVER_KT = `package ${OFFER_PACKAGE_NAME}
 
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context

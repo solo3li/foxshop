@@ -8,10 +8,24 @@ from apps.restaurants.models import haversine_distance_km
 
 logger = logging.getLogger(__name__)
 
+_REDIS_CLIENT = None
+
+
 def get_redis_client():
+    global _REDIS_CLIENT
+    if _REDIS_CLIENT is not None:
+        return _REDIS_CLIENT
     try:
         import redis
-        return redis.from_url(settings.REDIS_URL)
+        pool = redis.ConnectionPool.from_url(
+            settings.REDIS_URL,
+            max_connections=32,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+            retry_on_timeout=True,
+        )
+        _REDIS_CLIENT = redis.Redis(connection_pool=pool)
+        return _REDIS_CLIENT
     except Exception:
         return None
 
@@ -196,7 +210,7 @@ def create_and_dispatch_trip(order):
         from apps.notifications.services import send_fcm_push_notification
         send_fcm_push_notification(
             user_id=driver.id,
-            title=f"طلب توصيل جديد #{order.order_number} 🚀",
+            title=f"طلب توصيل جديد #{order.order_number}",
             body=f"{order.restaurant.name} • أرباحك {trip.driver_earnings} ج.م",
             data={
                 'event': 'NEW_DELIVERY_OFFER',
@@ -366,10 +380,8 @@ def build_driver_settlement_route(driver_user, profile, cur_lat=None, cur_lng=No
     """
     import math
     from decimal import Decimal
-    from django.db.models import Sum
     from apps.orders.models import Order
     from apps.deliveries.models import ShiftSettlement
-    from .osrm_service import get_multi_stop_route
 
     unsettled_orders = (
         Order.objects.filter(
@@ -444,14 +456,26 @@ def build_driver_settlement_route(driver_user, profile, cur_lat=None, cur_lng=No
             ref_lat, ref_lng = nxt['latitude'], nxt['longitude']
 
     route_res = None
-    if include_polyline:
+    if include_polyline and ordered_stops:
         waypoints = []
-        if cur_lat and cur_lng:
+        if cur_lat is not None and cur_lng is not None:
             waypoints.append((cur_lat, cur_lng))
         for st in ordered_stops:
-            if st['latitude'] and st['longitude']:
+            if st['latitude'] is not None and st['longitude'] is not None:
                 waypoints.append((st['latitude'], st['longitude']))
-        route_res = get_multi_stop_route(waypoints) if len(waypoints) >= 2 else None
+        if len(waypoints) >= 2:
+            from .osrm_service import get_multi_stop_route
+            route_res = get_multi_stop_route(waypoints)
+
+    fallback_distance_km = round(
+        sum(float(st.get('distance_from_prev_km') or 0.0) for st in ordered_stops),
+        2,
+    )
+    fallback_duration_mins = (
+        max(1, round((fallback_distance_km / 25.0) * 60))
+        if fallback_distance_km > 0
+        else 0
+    )
 
     from datetime import timedelta
     from django.utils import timezone
@@ -493,6 +517,6 @@ def build_driver_settlement_route(driver_user, profile, cur_lat=None, cur_lng=No
         'settled_stops': settled_stops,
         'settled_count': len(settled_stops),
         'polyline': route_res['polyline'] if route_res else '',
-        'total_distance_km': route_res['distance_km'] if route_res else 0.0,
-        'duration_mins': route_res['duration_mins'] if route_res else 0,
+        'total_distance_km': route_res['distance_km'] if route_res else fallback_distance_km,
+        'duration_mins': route_res['duration_mins'] if route_res else fallback_duration_mins,
     }

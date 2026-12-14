@@ -13,7 +13,6 @@ export const ACTION_REJECT_OFFER = 'REJECT_OFFER';
 export const BACKGROUND_NOTIFICATION_TASK = 'BACKGROUND_DRIVER_OFFER_PUSH_TASK';
 
 const notifiedOfferIds = new Set<string>();
-let lastBgOfferPollAt = 0;
 
 // Ensure foreground notifications show banner + play sound
 if (Platform.OS !== 'web') {
@@ -109,14 +108,14 @@ export async function setupOfferNotificationChannelAndCategory() {
   await Notifications.setNotificationCategoryAsync(OFFER_CATEGORY_ID, [
     {
       identifier: ACTION_ACCEPT_OFFER,
-      buttonTitle: '✅ قبول',
+      buttonTitle: 'قبول',
       options: {
         opensAppToForeground: true,
       },
     },
     {
       identifier: ACTION_REJECT_OFFER,
-      buttonTitle: '❌ رفض',
+      buttonTitle: 'رفض',
       options: {
         isDestructive: true,
         opensAppToForeground: false,
@@ -148,8 +147,8 @@ export async function scheduleLocalOfferNotification(
     const isReturn = offerKind === 'return';
 
     const title = isReturn
-      ? `مهمة إرجاع أوردر #${orderNum} 🔄`
-      : `طلب توصيل جديد #${orderNum} 🚀`;
+      ? `مهمة إرجاع أوردر #${orderNum}`
+      : `طلب توصيل جديد #${orderNum}`;
     const body = isReturn
       ? `استلام من ${payload?.customer_name || 'العميل'} ← ${storeName}${earnings ? ` • أرباحك ${earnings} ج.م` : ''}`
       : `${storeName}${earnings ? ` • أرباحك ${earnings} ج.م` : ''}`;
@@ -205,34 +204,6 @@ export function startOfferRealtimeListener(userId: string): () => void {
     unsubTrip();
     unsubReturn();
   };
-}
-
-export async function pollPendingOffersInBackground(): Promise<void> {
-  if (Platform.OS === 'web') return;
-  if (AppState.currentState === 'active') return;
-
-  const now = Date.now();
-  if (now - lastBgOfferPollAt < 12000) return;
-  lastBgOfferPollAt = now;
-
-  try {
-    const [tripRes, retRes] = await Promise.all([
-      api.get<any>('/api/v1/driver/current-trip/'),
-      api.get<{ offered_returns?: any[] }>('/api/v1/driver/returns/'),
-    ]);
-
-    const offerTrip = tripRes.data?.offer || (tripRes.data?.status === 'OFFERED' ? tripRes.data : null);
-    if (offerTrip?.id) {
-      await scheduleLocalOfferNotification('delivery', offerTrip);
-    }
-
-    const offeredReturn = retRes.data?.offered_returns?.[0];
-    if (offeredReturn?.id) {
-      await scheduleLocalOfferNotification('return', offeredReturn);
-    }
-  } catch {
-    // Ignore transient background network errors
-  }
 }
 
 export async function registerDriverPushToken(): Promise<string | null> {

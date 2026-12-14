@@ -1,3 +1,4 @@
+from django.core.cache import cache
 from rest_framework import generics, viewsets, status, permissions, parsers
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -7,7 +8,6 @@ from .models import User, Address, PlatformSetting
 from .serializers import (
     UserSerializer, RegisterSerializer, DriverRegisterSerializer, LoginSerializer,
     AddressSerializer, PlatformSettingPublicSerializer, PartnerRegisterSerializer,
-    ChangePasswordSerializer
 )
 
 class RegisterView(generics.CreateAPIView):
@@ -94,18 +94,6 @@ class ProfileView(generics.RetrieveUpdateAPIView):
     def get_object(self):
         return self.request.user
 
-
-class ChangePasswordView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
-
-    def post(self, request):
-        serializer = ChangePasswordSerializer(data=request.data, context={'request': request})
-        serializer.is_valid(raise_exception=True)
-        user = request.user
-        user.set_password(serializer.validated_data['new_password'])
-        user.save(update_fields=['password'])
-        return Response({'detail': 'تم تغيير كلمة المرور بنجاح.'}, status=status.HTTP_200_OK)
-
     def update(self, request, *args, **kwargs):
         response = super().update(request, *args, **kwargs)
         user = self.get_object()
@@ -122,6 +110,7 @@ class ChangePasswordView(APIView):
                 updated_fields.append('license_plate')
             if updated_fields:
                 profile.save(update_fields=updated_fields)
+        cache.delete(f"driver_analytics:{user.id}")
         return response
 
 
@@ -131,28 +120,42 @@ class ChangePasswordView(APIView):
     def post(self, request):
         old_password = request.data.get('old_password') or ''
         new_password = request.data.get('new_password') or ''
+        confirm_password = request.data.get('confirm_password')
 
         if not old_password or not new_password:
+            msg = 'يرجى إدخال كلمة المرور الحالية والجديدة'
             return Response(
-                {'error': 'يرجى إدخال كلمة المرور الحالية والجديدة'},
+                {'error': msg, 'detail': msg},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if not request.user.check_password(old_password):
+            msg = 'كلمة المرور الحالية غير صحيحة'
             return Response(
-                {'error': 'كلمة المرور الحالية غير صحيحة'},
+                {'error': msg, 'detail': msg},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         if len(new_password) < 6:
+            msg = 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل'
             return Response(
-                {'error': 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل'},
+                {'error': msg, 'detail': msg},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if confirm_password is not None and new_password != confirm_password:
+            msg = 'كلمة المرور الجديدة وتأكيدها غير متطابقتين'
+            return Response(
+                {'error': msg, 'detail': msg},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         request.user.set_password(new_password)
         request.user.save(update_fields=['password'])
-        return Response({'message': 'تم تغيير كلمة المرور بنجاح'}, status=status.HTTP_200_OK)
+        return Response(
+            {'message': 'تم تغيير كلمة المرور بنجاح', 'detail': 'تم تغيير كلمة المرور بنجاح.'},
+            status=status.HTTP_200_OK,
+        )
 
 
 class AddressViewSet(viewsets.ModelViewSet):

@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
+import { storage } from '../services/storage';
 import { appendMediaToFormData } from '../utils/mediaPicker';
-import { centrifugo } from '../services/centrifugo';
+
+const TICKETS_CACHE_KEY = 'foxshop_driver_tickets_cache_v1';
 
 export interface TicketMessage {
   id: string;
@@ -54,6 +56,7 @@ interface SupportState {
   isSending: boolean;
   error: string | null;
 
+  hydrateFromCache: () => Promise<void>;
   fetchTickets: () => Promise<void>;
   fetchTicketDetail: (ticketId: string) => Promise<SupportTicket | null>;
   createTicket: (payload: CreateTicketPayload) => Promise<SupportTicket | null>;
@@ -64,6 +67,8 @@ interface SupportState {
   clearActiveTicket: () => void;
 }
 
+let ticketsCacheHydrated = false;
+
 export const useSupportStore = create<SupportState>((set, get) => ({
   tickets: [],
   activeTicket: null,
@@ -71,18 +76,51 @@ export const useSupportStore = create<SupportState>((set, get) => ({
   isSending: false,
   error: null,
 
+  hydrateFromCache: async () => {
+    if (ticketsCacheHydrated) return;
+    ticketsCacheHydrated = true;
+    try {
+      const raw = await storage.getItem(TICKETS_CACHE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && get().tickets.length === 0) {
+        set({ tickets: parsed });
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
+  },
+
   fetchTickets: async () => {
-    set({ isLoading: true, error: null });
-    const res = await api.get<SupportTicket[]>('/api/v1/support/tickets/');
+    if (!ticketsCacheHydrated) {
+      await get().hydrateFromCache();
+    }
+
+    const hasExisting = get().tickets.length > 0;
+    if (!hasExisting) {
+      set({ isLoading: true, error: null });
+    } else {
+      set({ error: null });
+    }
+
+    const res = await api.get<SupportTicket[] | { results?: SupportTicket[] }>('/api/v1/support/tickets/');
     if (res.data) {
-      set({ tickets: res.data, isLoading: false });
+      const list = Array.isArray(res.data) ? res.data : (res.data.results || []);
+      set({ tickets: list, isLoading: false });
+      void storage.setItem(TICKETS_CACHE_KEY, JSON.stringify(list.slice(0, 50)));
     } else {
       set({ isLoading: false, error: res.error || 'فشل جلب تذاكر الدعم' });
     }
   },
 
   fetchTicketDetail: async (ticketId: string) => {
-    set({ isLoading: true, error: null });
+    const existingActive = get().activeTicket;
+    if (!existingActive || existingActive.id !== ticketId) {
+      set({ isLoading: true, error: null });
+    } else {
+      set({ error: null });
+    }
+
     const res = await api.get<SupportTicket>(`/api/v1/support/tickets/${ticketId}/`);
     if (res.data) {
       set({ activeTicket: res.data, isLoading: false });
@@ -229,3 +267,6 @@ export const useSupportStore = create<SupportState>((set, get) => ({
 
   clearActiveTicket: () => set({ activeTicket: null }),
 }));
+
+// Pre-warm tickets cache in background
+void useSupportStore.getState().hydrateFromCache();

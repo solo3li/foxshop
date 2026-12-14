@@ -1,5 +1,21 @@
 from rest_framework import serializers
+from core.image_utils import build_imgproxy_url
 from .models import DriverProfile, DeliveryTrip, DeliveryOffer, ShiftSettlement, DeliveryTripAssistant
+
+
+def build_restaurant_logo(restaurant, request=None):
+    if not restaurant:
+        return None
+    img = restaurant.logo or restaurant.cover_image
+    if not img:
+        return None
+    try:
+        url = img.url
+    except Exception:
+        return None
+    if request and url and not url.startswith(('http://', 'https://')):
+        url = request.build_absolute_uri(url)
+    return build_imgproxy_url(url, request=request, width=160, height=160, quality=75)
 
 class DriverProfileSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True)
@@ -15,7 +31,86 @@ class DriverProfileSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'total_delivered_orders', 'rating', 'cash_in_hand']
 
 
+class DeliveryTripListSerializer(serializers.ModelSerializer):
+    order_id = serializers.UUIDField(source='order.id', read_only=True)
+    order_number = serializers.CharField(source='order.order_number', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    restaurant = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    delivery_address = serializers.SerializerMethodField()
+    payment_method = serializers.CharField(source='order.payment_method', read_only=True)
+    total_amount = serializers.DecimalField(source='order.total_amount', max_digits=10, decimal_places=2, read_only=True)
+    role = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DeliveryTrip
+        fields = [
+            'id', 'order_id', 'order_number', 'status', 'status_display',
+            'driver_earnings', 'distance_km',
+            'offered_at', 'accepted_at', 'picked_up_at', 'completed_at',
+            'restaurant', 'customer', 'delivery_address',
+            'payment_method', 'total_amount', 'role',
+        ]
+
+    def get_restaurant(self, obj):
+        if not obj.order or not obj.order.restaurant:
+            return None
+        r = obj.order.restaurant
+        addr_text = getattr(r, 'address_text', '') or ''
+        return {
+            'id': str(r.id),
+            'name': r.name,
+            'address': addr_text,
+            'address_text': addr_text,
+            'logo': build_restaurant_logo(r, request=self.context.get('request')),
+        }
+
+    def get_customer(self, obj):
+        if not obj.order or not obj.order.customer:
+            return None
+        c = obj.order.customer
+        return {
+            'first_name': c.first_name or '',
+            'last_name': c.last_name or '',
+        }
+
+    def get_delivery_address(self, obj):
+        if not obj.order:
+            return None
+        snap = dict(obj.order.delivery_address_snapshot or {})
+        if (not snap.get('street') or not snap.get('latitude')) and obj.order.delivery_address:
+            addr = obj.order.delivery_address
+            if addr.latitude and not snap.get('latitude'):
+                snap['latitude'] = float(addr.latitude)
+            if addr.longitude and not snap.get('longitude'):
+                snap['longitude'] = float(addr.longitude)
+            if not snap.get('street') and addr.street:
+                snap['street'] = addr.street
+            if not snap.get('building_number') and addr.building_number:
+                snap['building_number'] = addr.building_number
+            if not snap.get('floor') and addr.floor:
+                snap['floor'] = addr.floor
+            if not snap.get('apartment_number') and addr.apartment_number:
+                snap['apartment_number'] = addr.apartment_number
+        return snap
+
+    def get_role(self, obj):
+        request = self.context.get('request')
+        if request and getattr(request, 'user', None) and obj.driver_id and obj.driver_id != request.user.id:
+            return 'ASSISTANT'
+        return 'LEADER'
+
+
 class DeliveryTripDetailSerializer(serializers.ModelSerializer):
+    ACTIVE_CUSTODY_STATUSES = (
+        DeliveryTrip.Status.OFFERED,
+        DeliveryTrip.Status.ACCEPTED,
+        DeliveryTrip.Status.ARRIVED_AT_STORE,
+        DeliveryTrip.Status.PICKED_UP,
+        DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+    )
+
+    order_id = serializers.UUIDField(source='order.id', read_only=True)
     order_number = serializers.CharField(source='order.order_number', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     # Nested objects matching frontend DeliveryTrip TypeScript interface
@@ -42,7 +137,7 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = DeliveryTrip
         fields = [
-            'id', 'order_number', 'status', 'status_display', 'distance_km', 'driver_earnings',
+            'id', 'order_id', 'order_number', 'status', 'status_display', 'distance_km', 'driver_earnings',
             'restaurant', 'customer', 'delivery_address',
             'customer_notes', 'total_amount', 'cash_to_collect', 'payment_method',
             'delivery_otp', 'pickup_photo_url', 'pod_photo_url', 'pending_store_custody', 'items',
@@ -52,6 +147,8 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
         ]
 
     def get_pending_store_custody(self, obj):
+        if obj.status not in self.ACTIVE_CUSTODY_STATUSES:
+            return None
         if not obj.driver or not obj.order or not obj.order.restaurant:
             return None
         from .services import get_driver_store_pending_custody
@@ -78,6 +175,7 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             'name': r.name,
             'phone_number': getattr(r, 'phone', '') or '',
             'address_text': getattr(r, 'address_text', '') or '',
+            'logo': build_restaurant_logo(r, request=self.context.get('request')),
             'latitude': float(r.latitude) if r.latitude else None,
             'longitude': float(r.longitude) if r.longitude else None,
         }
@@ -124,7 +222,7 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
                 'total_price': str(item.total_price),
                 'modifiers': [{'name': m.modifier_name} for m in item.modifiers.all()]
             }
-            for item in obj.order.items.prefetch_related('modifiers').all()
+            for item in obj.order.items.all()
         ]
 
     def get_team_role(self, obj):
@@ -172,7 +270,16 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
 
     def get_assistants(self, obj):
         res = []
-        for asst in obj.assistants.exclude(status=DeliveryTripAssistant.Status.CANCELLED).select_related('driver', 'driver__driver_profile'):
+        if hasattr(obj, '_prefetched_objects_cache') and 'assistants' in obj._prefetched_objects_cache:
+            assistants_iter = [
+                a for a in obj.assistants.all()
+                if a.status != DeliveryTripAssistant.Status.CANCELLED
+            ]
+        else:
+            assistants_iter = obj.assistants.exclude(
+                status=DeliveryTripAssistant.Status.CANCELLED
+            ).select_related('driver', 'driver__driver_profile')
+        for asst in assistants_iter:
             prof = getattr(asst.driver, 'driver_profile', None)
             lat, lng, heading, speed = self._resolve_live_geo(asst.driver)
             res.append({
@@ -206,7 +313,11 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
         }
 
     def get_latest_assistance_request(self, obj):
-        ar = obj.assistance_requests.order_by('-created_at').first()
+        if hasattr(obj, '_prefetched_objects_cache') and 'assistance_requests' in obj._prefetched_objects_cache:
+            reqs = list(obj.assistance_requests.all())
+            ar = reqs[0] if reqs else None
+        else:
+            ar = obj.assistance_requests.order_by('-created_at').first()
         if not ar:
             return None
         return {
@@ -264,13 +375,15 @@ class DeliveryOfferDetailSerializer(serializers.ModelSerializer):
         ]
 
     def get_restaurant(self, obj):
-        r = obj.order.restaurant
+        r = obj.order.restaurant if obj.order else None
         if not r:
             return None
         return {
             'id': str(r.id),
             'name': r.name,
+            'phone_number': getattr(r, 'phone', '') or '',
             'address_text': getattr(r, 'address_text', '') or '',
+            'logo': build_restaurant_logo(r, request=self.context.get('request')),
             'latitude': float(r.latitude) if r.latitude else None,
             'longitude': float(r.longitude) if r.longitude else None,
         }
@@ -289,6 +402,9 @@ class DeliveryOfferDetailSerializer(serializers.ModelSerializer):
         return obj.order.delivery_address_snapshot or {}
 
     def get_items_count(self, obj):
+        annotated = getattr(obj, 'items_count', None)
+        if annotated is not None:
+            return annotated
         return obj.order.items.count()
 
     def get_leader_name(self, obj):

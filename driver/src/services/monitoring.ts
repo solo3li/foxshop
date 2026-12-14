@@ -31,8 +31,10 @@ export function captureException(error: unknown, context?: Record<string, any>) 
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 2,
-      staleTime: 15_000,
+      staleTime: 60_000,
+      gcTime: 30 * 60_000,
+      retry: 1,
+      refetchOnWindowFocus: false,
       refetchOnReconnect: true,
     },
   },

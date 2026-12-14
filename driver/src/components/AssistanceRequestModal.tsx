@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   View,
@@ -7,10 +7,10 @@ import {
   TextInput,
   StyleSheet,
   ActivityIndicator,
-  Image,
   ScrollView,
 } from 'react-native';
-import { Camera, X, Users, Send } from 'lucide-react-native';
+import { Image } from 'expo-image';
+import { Camera, X, Users, Send, CheckCircle2 } from 'lucide-react-native';
 import { useThemeStore } from '../store/themeStore';
 import { Fonts, Radius } from '../constants/theme';
 import { capturePhotoCrossPlatform, PickedMedia } from '../utils/mediaPicker';
@@ -36,172 +36,211 @@ const QUICK_REASONS_RETURN = [
   'سبب آخر',
 ];
 
-export const AssistanceRequestModal: React.FC<AssistanceRequestModalProps> = ({
-  visible,
-  isSubmitting = false,
-  isReturn = false,
-  onClose,
-  onSubmit,
-}) => {
-  const { colors } = useThemeStore();
-  const quickReasons = isReturn ? QUICK_REASONS_RETURN : QUICK_REASONS_DELIVERY;
-  const [selectedQuick, setSelectedQuick] = useState(quickReasons[0]);
-  const [customReason, setCustomReason] = useState('');
-  const [count, setCount] = useState<number>(1);
-  const [photo, setPhoto] = useState<PickedMedia | null>(null);
+export const AssistanceRequestModal: React.FC<AssistanceRequestModalProps> = React.memo(
+  ({
+    visible,
+    isSubmitting = false,
+    isReturn = false,
+    onClose,
+    onSubmit,
+  }) => {
+    const colors = useThemeStore((s) => s.colors);
+    const quickReasons = isReturn ? QUICK_REASONS_RETURN : QUICK_REASONS_DELIVERY;
+    const [selectedQuick, setSelectedQuick] = useState(quickReasons[0]);
+    const [customReason, setCustomReason] = useState('');
+    const [count, setCount] = useState<number>(1);
+    const [photo, setPhoto] = useState<PickedMedia | null>(null);
 
-  const handlePickPhoto = async () => {
-    const picked = await capturePhotoCrossPlatform();
-    if (picked) setPhoto(picked);
-  };
+    // Reset form state whenever modal opens or closes or switches mode
+    useEffect(() => {
+      setSelectedQuick(quickReasons[0]);
+      setCustomReason('');
+      setCount(1);
+      setPhoto(null);
+    }, [visible, isReturn]);
 
-  const handleSend = async () => {
-    const finalReason =
-      selectedQuick === 'سبب آخر'
-        ? customReason.trim() || 'طلب مساعدة كابتن'
-        : customReason.trim()
-        ? `${selectedQuick} — ${customReason.trim()}`
-        : selectedQuick;
-    await onSubmit({ reason: finalReason, count, photo });
-  };
+    const handlePickPhoto = async () => {
+      const picked = await capturePhotoCrossPlatform();
+      if (picked) setPhoto(picked);
+    };
 
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={[styles.sheet, { backgroundColor: colors.card }]}>
-          <View style={[styles.header, { borderBottomColor: colors.border }]}>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <X size={20} color={colors.textSecondary} />
-            </TouchableOpacity>
-            <Text style={[styles.title, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-              🤝 طلب مساعدة طيار من المشرف
-            </Text>
-          </View>
+    const handleSend = async () => {
+      const finalReason =
+        selectedQuick === 'سبب آخر'
+          ? customReason.trim() || 'طلب مساعدة كابتن'
+          : customReason.trim()
+          ? `${selectedQuick} — ${customReason.trim()}`
+          : selectedQuick;
+      await onSubmit({ reason: finalReason, count, photo });
+    };
 
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            <Text style={[styles.label, { color: colors.text, fontFamily: Fonts.bold }]}>
-              1. سبب طلب المساعدة
-            </Text>
-            <View style={styles.chipsWrap}>
-              {quickReasons.map((r) => {
-                const active = selectedQuick === r;
-                return (
-                  <TouchableOpacity
-                    key={r}
-                    onPress={() => setSelectedQuick(r)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? '#EFF6FF' : colors.surface,
-                        borderColor: active ? '#2563EB' : colors.border,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color: active ? '#1D4ED8' : colors.textSecondary,
-                        fontFamily: active ? Fonts.bold : Fonts.medium,
-                        fontSize: 12,
-                      }}
-                    >
-                      {r}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+    return (
+      <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+        <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
+          <View style={[styles.sheet, { backgroundColor: colors.card }]}>
+            <View style={[styles.header, { borderBottomColor: colors.border }]}>
+              <View style={styles.titleRow}>
+                <Users size={18} color={colors.info} />
+                <Text style={[styles.title, { color: colors.text, fontFamily: Fonts.extraBold }]}>
+                  طلب مساعدة طيار من المشرف
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={onClose}
+                hitSlop={6}
+                style={[styles.closeBtn, { backgroundColor: colors.surface }]}
+                accessibilityLabel="إغلاق نافذة طلب المساعدة"
+              >
+                <X size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
             </View>
 
-            <TextInput
-              value={customReason}
-              onChangeText={setCustomReason}
-              placeholder="أضف تفاصيل للمشرف (اختياري)..."
-              placeholderTextColor={colors.textMuted}
-              multiline
-              style={[
-                styles.input,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                  color: colors.text,
-                  fontFamily: Fonts.regular,
-                },
-              ]}
-            />
-
-            <Text style={[styles.label, { color: colors.text, fontFamily: Fonts.bold }]}>
-              2. عدد الطيارين المساعدين المطلوب
-            </Text>
-            <View style={styles.countRow}>
-              {[1, 2, 3].map((n) => {
-                const active = count === n;
-                return (
-                  <TouchableOpacity
-                    key={n}
-                    onPress={() => setCount(n)}
-                    style={[
-                      styles.countBtn,
-                      {
-                        backgroundColor: active ? colors.primary : colors.surface,
-                        borderColor: active ? colors.primary : colors.border,
-                      },
-                    ]}
-                  >
-                    <Users size={15} color={active ? '#FFFFFF' : colors.textSecondary} />
-                    <Text
-                      style={{
-                        color: active ? '#FFFFFF' : colors.text,
-                        fontFamily: Fonts.bold,
-                        fontSize: 13,
-                      }}
-                    >
-                      {n} {n === 1 ? 'طيار' : 'طيارين'}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            <TouchableOpacity
-              onPress={handlePickPhoto}
-              style={[styles.photoBtn, { borderColor: colors.border, backgroundColor: colors.surface }]}
-            >
-              <Camera size={18} color={colors.primary} />
-              <Text style={{ color: colors.text, fontFamily: Fonts.bold, fontSize: 12 }}>
-                {photo ? 'تم إرفاق صورة الشحنة ✓ (اضغط للتغيير)' : 'إرفاق صورة للطلب/الأكياس (اختياري) 📸'}
+            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+              <Text style={[styles.label, { color: colors.text, fontFamily: Fonts.bold }]}>
+                1. سبب طلب المساعدة
               </Text>
-            </TouchableOpacity>
+              <View style={styles.chipsWrap}>
+                {quickReasons.map((r) => {
+                  const active = selectedQuick === r;
+                  return (
+                    <TouchableOpacity
+                      key={r}
+                      onPress={() => setSelectedQuick(r)}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: active ? colors.infoLight : colors.surface,
+                          borderColor: active ? colors.info : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: active ? colors.info : colors.textSecondary,
+                          fontFamily: active ? Fonts.bold : Fonts.medium,
+                          fontSize: 12,
+                        }}
+                      >
+                        {r}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
 
-            {photo?.uri ? (
-              <Image source={{ uri: photo.uri }} style={styles.previewImg} resizeMode="cover" />
-            ) : null}
+              <TextInput
+                value={customReason}
+                onChangeText={setCustomReason}
+                placeholder="أضف تفاصيل للمشرف (اختياري)..."
+                placeholderTextColor={colors.textMuted}
+                multiline
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: colors.border,
+                    color: colors.text,
+                    fontFamily: Fonts.regular,
+                  },
+                ]}
+              />
 
-            <TouchableOpacity
-              disabled={isSubmitting}
-              onPress={handleSend}
-              style={[styles.submitBtn, { backgroundColor: '#2563EB' }]}
-            >
-              {isSubmitting ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <>
-                  <Send size={16} color="#FFFFFF" />
-                  <Text style={{ color: '#FFFFFF', fontFamily: Fonts.bold, fontSize: 14 }}>
-                    إرسال الطلب للمشرف وفتح المحادثة
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </ScrollView>
+              <Text style={[styles.label, { color: colors.text, fontFamily: Fonts.bold }]}>
+                2. عدد الطيارين المساعدين المطلوب
+              </Text>
+              <View style={styles.countRow}>
+                {[1, 2, 3].map((n) => {
+                  const active = count === n;
+                  return (
+                    <TouchableOpacity
+                      key={n}
+                      onPress={() => setCount(n)}
+                      style={[
+                        styles.countBtn,
+                        {
+                          backgroundColor: active ? colors.primary : colors.surface,
+                          borderColor: active ? colors.primary : colors.border,
+                        },
+                      ]}
+                    >
+                      <Users size={15} color={active ? colors.white : colors.textSecondary} />
+                      <Text
+                        style={{
+                          color: active ? colors.white : colors.text,
+                          fontFamily: Fonts.bold,
+                          fontSize: 13,
+                        }}
+                      >
+                        {n} {n === 1 ? 'طيار' : 'طيارين'}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <TouchableOpacity
+                onPress={handlePickPhoto}
+                style={[
+                  styles.photoBtn,
+                  {
+                    borderColor: photo ? colors.success : colors.border,
+                    backgroundColor: photo ? colors.successLight : colors.surface,
+                  },
+                ]}
+              >
+                {photo ? (
+                  <CheckCircle2 size={18} color={colors.success} />
+                ) : (
+                  <Camera size={18} color={colors.primary} />
+                )}
+                <Text
+                  style={{
+                    color: photo ? colors.success : colors.text,
+                    fontFamily: Fonts.bold,
+                    fontSize: 12,
+                  }}
+                >
+                  {photo ? 'تم إرفاق صورة الشحنة (اضغط للتغيير)' : 'إرفاق صورة للطلب/الأكياس (اختياري)'}
+                </Text>
+              </TouchableOpacity>
+
+              {photo?.uri ? (
+                <Image
+                  source={{ uri: photo.uri }}
+                  style={styles.previewImg}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                />
+              ) : null}
+
+              <TouchableOpacity
+                disabled={isSubmitting}
+                onPress={handleSend}
+                style={[styles.submitBtn, { backgroundColor: colors.info }]}
+              >
+                {isSubmitting ? (
+                  <ActivityIndicator color={colors.white} />
+                ) : (
+                  <>
+                    <Send size={16} color={colors.white} />
+                    <Text style={{ color: colors.white, fontFamily: Fonts.bold, fontSize: 14 }}>
+                      إرسال الطلب للمشرف وفتح المحادثة
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
         </View>
-      </View>
-    </Modal>
-  );
-};
+      </Modal>
+    );
+  }
+);
+AssistanceRequestModal.displayName = 'AssistanceRequestModal';
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
   sheet: {
@@ -210,15 +249,24 @@ const styles = StyleSheet.create({
     maxHeight: '88%',
   },
   header: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  titleRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 8,
+  },
   closeBtn: {
-    padding: 4,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   title: {
     fontSize: 15,

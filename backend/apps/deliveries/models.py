@@ -43,6 +43,12 @@ class DriverProfile(models.Model):
     zone = models.ForeignKey('DeliveryZone', on_delete=models.SET_NULL, null=True, blank=True, related_name='drivers', verbose_name="المنطقة التشغيلية")
     created_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['is_online', 'is_busy'], name='drv_prof_online_busy_idx'),
+            models.Index(fields=['zone', 'is_online', 'is_busy'], name='drv_prof_zone_avail_idx'),
+        ]
+
     def __str__(self):
         return f"كابتن: {self.user.username} ({self.get_vehicle_type_display()})"
 
@@ -88,6 +94,14 @@ class DeliveryTrip(models.Model):
     # F17: Proof of Pickup & Proof of Delivery photos
     pickup_photo = models.ImageField(upload_to='deliveries/pickup_photos/', null=True, blank=True, verbose_name="صورة استلام الطلب من المطعم")
     pod_photo = models.ImageField(upload_to='deliveries/pod_photos/', null=True, blank=True, verbose_name="صورة إثبات التسليم")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['driver', 'status'], name='trip_driver_status_idx'),
+            models.Index(fields=['driver', 'status', '-completed_at'], name='trip_drv_stat_comp_idx'),
+            models.Index(fields=['driver', '-offered_at'], name='trip_driver_offered_idx'),
+            models.Index(fields=['status'], name='trip_status_idx'),
+        ]
 
     def save(self, *args, **kwargs):
         from core.image_utils import compress_model_images
@@ -181,6 +195,10 @@ class DeliveryOffer(models.Model):
         verbose_name = "عرض توصيل لكابتن"
         verbose_name_plural = "عروض التوصيل للكباتن 🎯"
         ordering = ['-offered_at']
+        indexes = [
+            models.Index(fields=['driver', 'status', 'expires_at'], name='offer_drv_stat_exp_idx'),
+            models.Index(fields=['order', 'status'], name='offer_order_status_idx'),
+        ]
 
     def __str__(self):
         return f"عرض طلب #{self.order.order_number} -> {self.driver.username} ({self.get_status_display()})"
@@ -355,6 +373,10 @@ class ShiftSettlement(models.Model):
         verbose_name = "تسوية شفت كاش للمتجر"
         verbose_name_plural = "تسويات شفتات الكاش للمتاجر "
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['driver', 'status', '-settled_at'], name='settle_drv_stat_set_idx'),
+            models.Index(fields=['restaurant', 'driver', 'status'], name='settle_rest_drv_st_idx'),
+        ]
 
     @property
     def is_expired(self):

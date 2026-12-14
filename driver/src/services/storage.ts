@@ -18,13 +18,20 @@ export const storage = {
         return window.localStorage.getItem(key);
       }
       if (kvStore?.getItemSync) {
-        const val = kvStore.getItemSync(key);
-        if (val !== null && val !== undefined) return val;
-        const legacy = await AsyncStorage.getItem(key);
-        if (legacy !== null) {
-          kvStore.setItemSync(key, legacy);
+        try {
+          const val = kvStore.getItemSync(key);
+          if (val !== null && val !== undefined) return val;
+          // One-time read migration from legacy AsyncStorage so existing drivers keep their session
+          const legacy = await AsyncStorage.getItem(key);
+          if (legacy !== null) {
+            try {
+              kvStore.setItemSync(key, legacy);
+            } catch {}
+          }
+          return legacy;
+        } catch {
+          return await AsyncStorage.getItem(key);
         }
-        return legacy;
       }
       return await AsyncStorage.getItem(key);
     } catch (e) {
@@ -40,7 +47,12 @@ export const storage = {
         return;
       }
       if (kvStore?.setItemSync) {
-        kvStore.setItemSync(key, value);
+        try {
+          kvStore.setItemSync(key, value);
+          return;
+        } catch {
+          // Fall back to AsyncStorage only if kv-store write fails
+        }
       }
       await AsyncStorage.setItem(key, value);
     } catch (e) {
@@ -55,7 +67,9 @@ export const storage = {
         return;
       }
       if (kvStore?.removeItemSync) {
-        kvStore.removeItemSync(key);
+        try {
+          kvStore.removeItemSync(key);
+        } catch {}
       }
       await AsyncStorage.removeItem(key);
     } catch (e) {

@@ -10,12 +10,16 @@ import {
   Platform,
   Vibration,
   Animated,
+  ScrollView,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DeliveryTrip, useTripStore } from '../store/tripStore';
 import { useThemeStore } from '../store/themeStore';
 import { useSoundStore } from '../store/soundStore';
 import { Fonts, Radius } from '../constants/theme';
+import { normalizeMediaUrl } from '../utils/media';
+import { formatEGP, formatDistanceKm } from '../utils/currency';
 import { BellRing, Store, MapPin, Clock, X, Check, RotateCcw, User } from 'lucide-react-native';
 import { DriverReturnTask } from './ActiveReturnCard';
 
@@ -75,348 +79,408 @@ function playDispatchRingtone() {
   }
 }
 
-export const TripOfferModal: React.FC<TripOfferModalProps> = ({
-  offer,
-  onAccept,
-  onReject,
-  returnOffer,
-  onAcceptReturn,
-  onRejectReturn,
-}) => {
-  const { colors } = useThemeStore();
-  const { orderSoundEnabled } = useSoundStore();
-  const { isActionLoading } = useTripStore();
-  const [secondsLeft, setSecondsLeft] = useState(30);
-  const [isReturnSubmitting, setIsReturnSubmitting] = useState(false);
+const TripOfferModalContent: React.FC<TripOfferModalProps> = React.memo(
+  ({
+    offer,
+    onAccept,
+    onReject,
+    returnOffer,
+    onAcceptReturn,
+    onRejectReturn,
+  }) => {
+    const colors = useThemeStore((s) => s.colors);
+    const orderSoundEnabled = useSoundStore((s) => s.orderSoundEnabled);
+    const isActionLoading = useTripStore((s) => s.isActionLoading);
 
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+    const [secondsLeft, setSecondsLeft] = useState(30);
+    const [isReturnSubmitting, setIsReturnSubmitting] = useState(false);
 
-  const activeOfferId = offer?.id || returnOffer?.id || null;
-  const isReturn = !offer && !!returnOffer;
+    const pulseAnim = useRef(new Animated.Value(1)).current;
+    const onRejectRef = useRef(onReject);
+    const onRejectReturnRef = useRef(onRejectReturn);
+    onRejectRef.current = onReject;
+    onRejectReturnRef.current = onRejectReturn;
 
-  useEffect(() => {
-    if (!activeOfferId) return;
-    setSecondsLeft(30);
+    const activeOfferId = offer?.id || returnOffer?.id || null;
+    const isReturn = !offer && !!returnOffer;
 
-    let pulseLoop: Animated.CompositeAnimation | null = null;
-    try {
-      pulseLoop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.18, duration: 650, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 650, useNativeDriver: true }),
-        ])
-      );
-      pulseLoop.start();
-    } catch {}
+    useEffect(() => {
+      if (!activeOfferId) return;
+      setSecondsLeft(30);
 
-    const stopAudio =
-      orderSoundEnabled && AppState.currentState === 'active'
-        ? playDispatchRingtone()
-        : () => {};
-
-    const timer = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          stopAudio();
-          if (offer) {
-            onReject(offer.id);
-          } else if (returnOffer && onRejectReturn) {
-            onRejectReturn(returnOffer.id);
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => {
+      let pulseLoop: Animated.CompositeAnimation | null = null;
+      const useNativeDriver = Platform.OS !== 'web';
       try {
-        pulseLoop?.stop();
+        pulseLoop = Animated.loop(
+          Animated.sequence([
+            Animated.timing(pulseAnim, { toValue: 1.18, duration: 650, useNativeDriver }),
+            Animated.timing(pulseAnim, { toValue: 1, duration: 650, useNativeDriver }),
+          ])
+        );
+        pulseLoop.start();
       } catch {}
-      clearInterval(timer);
-      stopAudio();
+
+      const stopAudio =
+        orderSoundEnabled && AppState.currentState === 'active'
+          ? playDispatchRingtone()
+          : () => {};
+
+      const timer = setInterval(() => {
+        setSecondsLeft((prev) => {
+          if (prev <= 1) {
+            clearInterval(timer);
+            stopAudio();
+            if (offer) {
+              onRejectRef.current(offer.id);
+            } else if (returnOffer && onRejectReturnRef.current) {
+              onRejectReturnRef.current(returnOffer.id);
+            }
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+
+      return () => {
+        try {
+          pulseLoop?.stop();
+        } catch {}
+        clearInterval(timer);
+        stopAudio();
+      };
+    }, [activeOfferId, orderSoundEnabled, pulseAnim]);
+
+    const isUrgent = secondsLeft <= 10;
+    const progressPercent = Math.max(0, Math.min(100, (secondsLeft / 30) * 100));
+    const loading = isActionLoading || isReturnSubmitting;
+    const isAssistantOffer = !isReturn && offer?.offer_role === 'ASSISTANT';
+    const isLargeOrder = !isReturn && Boolean(offer?.is_large_order);
+    const accentColor = isReturn
+      ? colors.custody
+      : isAssistantOffer
+      ? colors.info
+      : colors.primary;
+    const orderNumber = isReturn
+      ? returnOffer?.order_number
+      : (offer?.order_number || (offer as any)?.order?.order_number);
+
+    const storeLogoUrl = normalizeMediaUrl(
+      isReturn
+        ? (returnOffer?.restaurant_logo || returnOffer?.logo)
+        : (offer?.restaurant?.logo || (offer as any)?.restaurant_logo)
+    );
+
+    const handleRejectPress = async () => {
+      if (offer) {
+        await onReject(offer.id);
+      } else if (returnOffer && onRejectReturn) {
+        setIsReturnSubmitting(true);
+        try {
+          await onRejectReturn(returnOffer.id);
+        } finally {
+          setIsReturnSubmitting(false);
+        }
+      }
     };
-  }, [activeOfferId]);
 
-  if (!offer && !returnOffer) return null;
-
-  const isUrgent = secondsLeft <= 10;
-  const progressPercent = Math.max(0, Math.min(100, (secondsLeft / 30) * 100));
-  const loading = isActionLoading || isReturnSubmitting;
-  const isAssistantOffer = !isReturn && offer?.offer_role === 'ASSISTANT';
-  const isLargeOrder = !isReturn && Boolean(offer?.is_large_order);
-  const accentColor = isReturn ? '#EA580C' : (isAssistantOffer ? '#2563EB' : colors.primary);
-  const orderNumber = isReturn
-    ? returnOffer?.order_number
-    : (offer?.order_number || (offer as any)?.order?.order_number);
-
-  const handleRejectPress = async () => {
-    if (offer) {
-      await onReject(offer.id);
-    } else if (returnOffer && onRejectReturn) {
-      setIsReturnSubmitting(true);
-      try {
-        await onRejectReturn(returnOffer.id);
-      } finally {
-        setIsReturnSubmitting(false);
+    const handleAcceptPress = async () => {
+      if (offer) {
+        await onAccept(offer.id);
+      } else if (returnOffer && onAcceptReturn) {
+        setIsReturnSubmitting(true);
+        try {
+          await onAcceptReturn(returnOffer.id);
+        } finally {
+          setIsReturnSubmitting(false);
+        }
       }
-    }
-  };
+    };
 
-  const handleAcceptPress = async () => {
-    if (offer) {
-      await onAccept(offer.id);
-    } else if (returnOffer && onAcceptReturn) {
-      setIsReturnSubmitting(true);
-      try {
-        await onAcceptReturn(returnOffer.id);
-      } finally {
-        setIsReturnSubmitting(false);
-      }
-    }
-  };
+    const earningsValue = formatEGP(
+      isReturn ? (returnOffer?.driver_earnings || 15) : offer?.driver_earnings,
+      { showSymbol: false }
+    );
 
-  return (
-    <Modal visible={!!activeOfferId} transparent={false} animationType="slide">
-      <SafeAreaView
-        edges={['top', 'bottom']}
-        style={[styles.fullScreen, { backgroundColor: colors.card }]}
-      >
-        {/* Top Countdown Progress Track */}
-        <View style={[styles.timerProgressTrack, { backgroundColor: colors.surface }]}>
-          <View
-            style={[
-              styles.timerProgressBar,
-              {
-                width: `${progressPercent}%`,
-                backgroundColor: isUrgent ? colors.danger : accentColor,
-              },
-            ]}
-          />
-        </View>
-
-        {/* Top Bar: Countdown Timer + Order Number */}
-        <View style={styles.topMetaRow}>
-          <View
-            style={[
-              styles.timerBadge,
-              { backgroundColor: isUrgent ? colors.dangerLight : colors.surface },
-            ]}
-          >
-            <Clock size={15} color={isUrgent ? colors.danger : accentColor} />
-            <Text
-              style={[
-                styles.timerText,
-                { color: isUrgent ? colors.danger : colors.text, fontFamily: Fonts.bold },
-              ]}
-            >
-              متبقي {secondsLeft} ثانية
-            </Text>
-          </View>
-
-          {orderNumber ? (
-            <Text style={[styles.orderNumText, { color: colors.textSecondary, fontFamily: Fonts.bold }]}>
-              #{orderNumber}
-            </Text>
-          ) : null}
-        </View>
-
-        {/* Incoming Call Pulse Header */}
-        <View style={styles.callHeader}>
-          <Animated.View
-            style={[
-              styles.pulseOuterRing,
-              {
-                borderColor: isUrgent ? colors.danger : accentColor,
-                transform: [{ scale: pulseAnim }],
-              },
-            ]}
-          >
+    return (
+      <Modal visible={!!activeOfferId} transparent={false} animationType="slide">
+        <SafeAreaView
+          edges={['top', 'bottom']}
+          style={[styles.fullScreen, { backgroundColor: colors.card }]}
+        >
+          {/* Top Countdown Progress Track */}
+          <View style={[styles.timerProgressTrack, { backgroundColor: colors.surface }]}>
             <View
               style={[
-                styles.pulseInnerCircle,
+                styles.timerProgressBar,
+                {
+                  width: `${progressPercent}%`,
+                  backgroundColor: isUrgent ? colors.danger : accentColor,
+                },
+              ]}
+            />
+          </View>
+
+          {/* Top Bar: Countdown Timer + Order Number */}
+          <View style={styles.topMetaRow}>
+            <View
+              style={[
+                styles.timerBadge,
                 { backgroundColor: isUrgent ? colors.dangerLight : colors.surface },
               ]}
             >
+              <Clock size={15} color={isUrgent ? colors.danger : accentColor} />
+              <Text
+                style={[
+                  styles.timerText,
+                  { color: isUrgent ? colors.danger : colors.text, fontFamily: Fonts.bold },
+                ]}
+              >
+                متبقي {secondsLeft} ثانية
+              </Text>
+            </View>
+
+            {orderNumber ? (
+              <Text style={[styles.orderNumText, { color: colors.textSecondary, fontFamily: Fonts.bold }]}>
+                #{orderNumber}
+              </Text>
+            ) : null}
+          </View>
+
+          {/* Scrollable Middle Body so small screens never clip action buttons */}
+          <ScrollView
+            style={styles.bodyScroll}
+            contentContainerStyle={styles.bodyScrollContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Incoming Call Pulse Header */}
+            <View style={styles.callHeader}>
+              <Animated.View
+                style={[
+                  styles.pulseOuterRing,
+                  {
+                    borderColor: isUrgent ? colors.danger : accentColor,
+                    transform: [{ scale: pulseAnim }],
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.pulseInnerCircle,
+                    { backgroundColor: isUrgent ? colors.dangerLight : colors.surface },
+                  ]}
+                >
+                  {isReturn ? (
+                    <RotateCcw size={34} color={isUrgent ? colors.danger : colors.custody} />
+                  ) : (
+                    <BellRing size={34} color={isUrgent ? colors.danger : accentColor} />
+                  )}
+                </View>
+              </Animated.View>
+
+              <Text style={[styles.callTitle, { color: colors.text, fontFamily: Fonts.extraBold }]}>
+                {isReturn
+                  ? 'مهمة إرجاع واردة'
+                  : isAssistantOffer
+                    ? 'طلب مساعدة كابتن'
+                    : isLargeOrder
+                      ? 'أوردر كبير وارد'
+                      : 'طلب توصيل وارد'}
+              </Text>
+              <Text style={[styles.callSubtitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                {isReturn
+                  ? 'استلام المرتجع من العميل وإرجاعه للمتجر'
+                  : isAssistantOffer
+                    ? `مساعدة القائد ${offer?.leader_name || 'الكابتن'} في توصيل أوردر كبير`
+                    : isLargeOrder
+                      ? 'أنت قائد الرحلة — سيتم إسناد مساعدين لك عند القبول'
+                      : 'استلام الطلب من المتجر وتوصيله للعميل'}
+              </Text>
+            </View>
+
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+            {/* Seamless Earnings Section */}
+            <View style={styles.earningsSection}>
+              <Text style={[styles.earningsLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                أرباحك المتوقعة
+              </Text>
+              <View style={styles.earningsAmountRow}>
+                <Text style={[styles.earningsAmount, { color: accentColor, fontFamily: Fonts.extraBold }]}>
+                  {earningsValue}
+                </Text>
+                <Text style={[styles.currency, { color: accentColor, fontFamily: Fonts.bold }]}>ج.م</Text>
+              </View>
+              <Text style={[styles.distanceText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                {isReturn
+                  ? `قيمة المرتجع: ${formatEGP(returnOffer?.refund_amount)}`
+                  : `المسافة المقدرة: ${formatDistanceKm(offer?.distance_km)}`}
+              </Text>
+            </View>
+
+            <View style={[styles.hairline, { backgroundColor: colors.border }]} />
+
+            {/* Seamless 2-Stop Route Section */}
+            <View style={styles.routeSection}>
               {isReturn ? (
-                <RotateCcw size={34} color={isUrgent ? colors.danger : '#EA580C'} />
+                <>
+                  <View style={styles.routeItem}>
+                    <View style={[styles.routeDot, { backgroundColor: colors.info }]}>
+                      <User size={16} color={colors.white} />
+                    </View>
+                    <View style={styles.routeTextContainer}>
+                      <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                        1. استلام المرتجع من العميل
+                      </Text>
+                      <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
+                        {returnOffer?.customer_name || 'العميل'}
+                      </Text>
+                      <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={2}>
+                        {returnOffer?.customer_address || 'موقع العميل محدد على الخريطة'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={[styles.hairline, { backgroundColor: colors.border, marginVertical: 14 }]} />
+
+                  <View style={styles.routeItem}>
+                    {storeLogoUrl ? (
+                      <Image
+                        source={{ uri: storeLogoUrl }}
+                        style={[styles.routeStoreLogo, { borderColor: colors.custody, backgroundColor: colors.surface }]}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                      />
+                    ) : (
+                      <View style={[styles.routeDot, { backgroundColor: colors.custody }]}>
+                        <Store size={16} color={colors.white} />
+                      </View>
+                    )}
+                    <View style={styles.routeTextContainer}>
+                      <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                        2. إرجاع الطلب إلى المتجر
+                      </Text>
+                      <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
+                        {returnOffer?.restaurant_name || 'المتجر'}
+                      </Text>
+                      <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={2}>
+                        {returnOffer?.restaurant_address || 'موقع المتجر محدد على الخريطة'}
+                      </Text>
+                    </View>
+                  </View>
+                </>
               ) : (
-                <BellRing size={34} color={isUrgent ? colors.danger : colors.primary} />
+                <>
+                  <View style={styles.routeItem}>
+                    {storeLogoUrl ? (
+                      <Image
+                        source={{ uri: storeLogoUrl }}
+                        style={[styles.routeStoreLogo, { borderColor: colors.primary, backgroundColor: colors.surface }]}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                      />
+                    ) : (
+                      <View style={[styles.routeDot, { backgroundColor: colors.primary }]}>
+                        <Store size={16} color={colors.white} />
+                      </View>
+                    )}
+                    <View style={styles.routeTextContainer}>
+                      <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                        1. الاستلام من المطعم
+                      </Text>
+                      <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
+                        {offer?.restaurant?.name || (offer as any)?.restaurant_name || 'المطعم'}
+                      </Text>
+                      <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={2}>
+                        {offer?.restaurant?.address_text || (offer as any)?.restaurant_address || 'العنوان محدد على الخريطة'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={[styles.hairline, { backgroundColor: colors.border, marginVertical: 14 }]} />
+
+                  <View style={styles.routeItem}>
+                    <View style={[styles.routeDot, { backgroundColor: colors.success }]}>
+                      <MapPin size={16} color={colors.white} />
+                    </View>
+                    <View style={styles.routeTextContainer}>
+                      <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+                        2. التوصيل إلى العميل
+                      </Text>
+                      <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
+                        {offer?.customer
+                          ? `${offer.customer.first_name || ''} ${offer.customer.last_name || ''}`.trim()
+                          : ((offer as any)?.customer_name || 'العميل')}
+                      </Text>
+                      <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={2}>
+                        {offer?.delivery_address?.street || 'العنوان محدد على الخريطة'}
+                      </Text>
+                    </View>
+                  </View>
+                </>
               )}
             </View>
-          </Animated.View>
+          </ScrollView>
 
-          <Text style={[styles.callTitle, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-            {isReturn
-              ? 'مهمة إرجاع واردة'
-              : isAssistantOffer
-                ? 'طلب مساعدة كابتن'
-                : isLargeOrder
-                  ? 'أوردر كبير وارد'
-                  : 'طلب توصيل وارد'}
-          </Text>
-          <Text style={[styles.callSubtitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-            {isReturn
-              ? 'استلام المرتجع من العميل وإرجاعه للمتجر'
-              : isAssistantOffer
-                ? `مساعدة القائد ${offer?.leader_name || 'الكابتن'} في توصيل أوردر كبير`
-                : isLargeOrder
-                  ? 'أنت قائد الرحلة — سيتم إسناد مساعدين لك عند القبول'
-                  : 'استلام الطلب من المتجر وتوصيله للعميل'}
-          </Text>
-        </View>
+          {/* Bottom Circular Incoming-Call Action Buttons */}
+          <View
+            style={[
+              styles.callActionsFooter,
+              { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+            ]}
+          >
+            <View style={styles.callActionCol}>
+              <TouchableOpacity
+                onPress={handleAcceptPress}
+                disabled={loading}
+                activeOpacity={0.8}
+                style={[styles.circleAcceptBtn, { backgroundColor: colors.success }]}
+                accessibilityLabel="قبول"
+              >
+                {loading ? (
+                  <ActivityIndicator color={colors.white} size="large" />
+                ) : (
+                  <Check size={34} color={colors.white} strokeWidth={2.8} />
+                )}
+              </TouchableOpacity>
+              <Text style={[styles.circleBtnLabel, { color: colors.success, fontFamily: Fonts.bold }]}>
+                {isReturn ? 'قبول الإرجاع' : 'قبول الطلب'}
+              </Text>
+            </View>
 
-        <View style={[styles.hairline, { backgroundColor: colors.border }]} />
-
-        {/* Seamless Earnings Section */}
-        <View style={styles.earningsSection}>
-          <Text style={[styles.earningsLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-            أرباحك المتوقعة
-          </Text>
-          <View style={styles.earningsAmountRow}>
-            <Text style={[styles.currency, { color: accentColor, fontFamily: Fonts.bold }]}>ج.م</Text>
-            <Text style={[styles.earningsAmount, { color: accentColor, fontFamily: Fonts.extraBold }]}>
-              {isReturn ? (returnOffer?.driver_earnings || '15.00') : offer?.driver_earnings}
-            </Text>
+            <View style={styles.callActionCol}>
+              <TouchableOpacity
+                onPress={handleRejectPress}
+                disabled={loading}
+                activeOpacity={0.8}
+                style={[styles.circleRejectBtn, { backgroundColor: colors.danger }]}
+                accessibilityLabel="رفض"
+              >
+                <X size={30} color={colors.white} strokeWidth={2.6} />
+              </TouchableOpacity>
+              <Text style={[styles.circleBtnLabel, { color: colors.danger, fontFamily: Fonts.bold }]}>
+                رفض
+              </Text>
+            </View>
           </View>
-          <Text style={[styles.distanceText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-            {isReturn
-              ? `قيمة المرتجع: ${returnOffer?.refund_amount} ج.م`
-              : `المسافة المقدرة: ${offer?.distance_km} كم`}
-          </Text>
-        </View>
+        </SafeAreaView>
+      </Modal>
+    );
+  }
+);
+TripOfferModalContent.displayName = 'TripOfferModalContent';
 
-        <View style={[styles.hairline, { backgroundColor: colors.border }]} />
-
-        {/* Seamless 2-Stop Route Section */}
-        <View style={styles.routeSection}>
-          {isReturn ? (
-            <>
-              <View style={styles.routeItem}>
-                <View style={[styles.routeDot, { backgroundColor: '#2563EB' }]}>
-                  <User size={16} color="#FFFFFF" />
-                </View>
-                <View style={styles.routeTextContainer}>
-                  <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                    1. استلام المرتجع من العميل
-                  </Text>
-                  <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
-                    {returnOffer?.customer_name || 'العميل'}
-                  </Text>
-                  <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={2}>
-                    {returnOffer?.customer_address || 'موقع العميل محدد على الخريطة'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={[styles.hairline, { backgroundColor: colors.border, marginVertical: 14 }]} />
-
-              <View style={styles.routeItem}>
-                <View style={[styles.routeDot, { backgroundColor: '#EA580C' }]}>
-                  <Store size={16} color="#FFFFFF" />
-                </View>
-                <View style={styles.routeTextContainer}>
-                  <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                    2. إرجاع الطلب إلى المتجر
-                  </Text>
-                  <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
-                    {returnOffer?.restaurant_name || 'المتجر'}
-                  </Text>
-                  <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={2}>
-                    {returnOffer?.restaurant_address || 'موقع المتجر محدد على الخريطة'}
-                  </Text>
-                </View>
-              </View>
-            </>
-          ) : (
-            <>
-              <View style={styles.routeItem}>
-                <View style={[styles.routeDot, { backgroundColor: colors.primary }]}>
-                  <Store size={16} color="#FFFFFF" />
-                </View>
-                <View style={styles.routeTextContainer}>
-                  <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                    1. الاستلام من المطعم
-                  </Text>
-                  <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
-                    {offer?.restaurant?.name || (offer as any)?.restaurant_name || 'المطعم'}
-                  </Text>
-                  <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={2}>
-                    {offer?.restaurant?.address_text || (offer as any)?.restaurant_address || 'العنوان محدد على الخريطة'}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={[styles.hairline, { backgroundColor: colors.border, marginVertical: 14 }]} />
-
-              <View style={styles.routeItem}>
-                <View style={[styles.routeDot, { backgroundColor: '#10B981' }]}>
-                  <MapPin size={16} color="#FFFFFF" />
-                </View>
-                <View style={styles.routeTextContainer}>
-                  <Text style={[styles.routeType, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                    2. التوصيل إلى العميل
-                  </Text>
-                  <Text style={[styles.routeName, { color: colors.text, fontFamily: Fonts.bold }]} numberOfLines={1}>
-                    {offer?.customer
-                      ? `${offer.customer.first_name || ''} ${offer.customer.last_name || ''}`.trim()
-                      : ((offer as any)?.customer_name || 'العميل')}
-                  </Text>
-                  <Text style={[styles.routeAddress, { color: colors.textSecondary, fontFamily: Fonts.regular }]} numberOfLines={2}>
-                    {offer?.delivery_address?.street || 'العنوان محدد على الخريطة'}
-                  </Text>
-                </View>
-              </View>
-            </>
-          )}
-        </View>
-
-        {/* Bottom Circular Incoming-Call Action Buttons */}
-        <View style={styles.callActionsFooter}>
-          <View style={styles.callActionCol}>
-            <TouchableOpacity
-              onPress={handleRejectPress}
-              disabled={loading}
-              activeOpacity={0.8}
-              style={[styles.circleRejectBtn, { backgroundColor: colors.danger }]}
-              accessibilityLabel="رفض"
-            >
-              <X size={30} color="#FFFFFF" strokeWidth={2.6} />
-            </TouchableOpacity>
-            <Text style={[styles.circleBtnLabel, { color: colors.danger, fontFamily: Fonts.bold }]}>
-              رفض
-            </Text>
-          </View>
-
-          <View style={styles.callActionCol}>
-            <TouchableOpacity
-              onPress={handleAcceptPress}
-              disabled={loading}
-              activeOpacity={0.8}
-              style={[styles.circleAcceptBtn, { backgroundColor: '#10B981' }]}
-              accessibilityLabel="قبول"
-            >
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" size="large" />
-              ) : (
-                <Check size={34} color="#FFFFFF" strokeWidth={2.8} />
-              )}
-            </TouchableOpacity>
-            <Text style={[styles.circleBtnLabel, { color: '#10B981', fontFamily: Fonts.bold }]}>
-              {isReturn ? 'قبول الإرجاع' : 'قبول الطلب'}
-            </Text>
-          </View>
-        </View>
-      </SafeAreaView>
-    </Modal>
-  );
-};
+/**
+ * Guard wrapper: subscribes to zero stores and never re-renders when no offer is active.
+ */
+export const TripOfferModal: React.FC<TripOfferModalProps> = React.memo((props) => {
+  if (!props.offer && !props.returnOffer) return null;
+  return <TripOfferModalContent {...props} />;
+});
+TripOfferModal.displayName = 'TripOfferModal';
 
 const styles = StyleSheet.create({
   fullScreen: {
     flex: 1,
-    justifyContent: 'space-between',
   },
   timerProgressTrack: {
     height: 4,
@@ -426,11 +490,12 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   topMetaRow: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 12,
+    paddingBottom: 4,
   },
   timerBadge: {
     flexDirection: 'row-reverse',
@@ -445,6 +510,14 @@ const styles = StyleSheet.create({
   },
   orderNumText: {
     fontSize: 14,
+  },
+  bodyScroll: {
+    flex: 1,
+  },
+  bodyScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingBottom: 12,
   },
   callHeader: {
     alignItems: 'center',
@@ -491,7 +564,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   earningsAmountRow: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'baseline',
     gap: 6,
   },
@@ -516,11 +589,19 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   routeDot: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  routeStoreLogo: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1.5,
+    flexShrink: 0,
   },
   routeTextContainer: {
     flex: 1,
@@ -540,12 +621,12 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   callActionsFooter: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     justifyContent: 'space-evenly',
     paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: 24,
+    paddingTop: 14,
+    paddingBottom: 20,
   },
   callActionCol: {
     alignItems: 'center',

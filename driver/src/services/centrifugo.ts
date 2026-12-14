@@ -3,11 +3,38 @@ import { Centrifuge, Subscription } from 'centrifuge';
 import { api } from './api';
 
 type MessageHandler = (data: any) => void;
+type ConnectionChangeHandler = (connected: boolean) => void;
 
 class CentrifugoClient {
   private client: Centrifuge | null = null;
+  private connected = false;
   private handlersMap: Map<string, Set<MessageHandler>> = new Map();
   private subsMap: Map<string, Subscription> = new Map();
+  private wiredSubs: WeakSet<Subscription> = new WeakSet();
+  private connectionListeners: Set<ConnectionChangeHandler> = new Set();
+
+  private setConnectedState(next: boolean) {
+    if (this.connected === next) return;
+    this.connected = next;
+    this.connectionListeners.forEach((cb) => {
+      try {
+        cb(next);
+      } catch (e) {
+        console.error('[Centrifugo] Error in connectionChange listener:', e);
+      }
+    });
+  }
+
+  public isConnected(): boolean {
+    return this.connected;
+  }
+
+  public onConnectionChange(cb: ConnectionChangeHandler): () => void {
+    this.connectionListeners.add(cb);
+    return () => {
+      this.connectionListeners.delete(cb);
+    };
+  }
 
   private getWsUrl(): string {
     if (typeof window !== 'undefined' && window.location && window.location.hostname) {
@@ -36,30 +63,38 @@ class CentrifugoClient {
     if (!this.client || this.subsMap.has(channel)) return;
     const existing = this.client.getSubscription(channel);
     const sub = existing || this.client.newSubscription(channel);
-    sub.on('publication', (ctx) => {
-      const handlers = this.handlersMap.get(channel);
-      if (handlers && ctx?.data) {
-        handlers.forEach((fn) => {
-          try {
-            fn(ctx.data);
-          } catch (e) {
-            console.error(`Error in channel ${channel} handler:`, e);
-          }
-        });
-      }
-    });
+
+    if (!this.wiredSubs.has(sub)) {
+      this.wiredSubs.add(sub);
+      sub.on('publication', (ctx) => {
+        const handlers = this.handlersMap.get(channel);
+        if (handlers && ctx?.data) {
+          handlers.forEach((fn) => {
+            try {
+              fn(ctx.data);
+            } catch (e) {
+              console.error(`Error in channel ${channel} handler:`, e);
+            }
+          });
+        }
+      });
+    }
+
     sub.subscribe();
     this.subsMap.set(channel, sub);
   }
 
   async connect(_userId?: string) {
     if (this.client) {
+      for (const channel of this.handlersMap.keys()) {
+        this.ensureSubscription(channel);
+      }
       this.client.connect();
       return;
     }
 
     const wsUrl = this.getWsUrl();
-    this.client = new Centrifuge(wsUrl, {
+    const client = new Centrifuge(wsUrl, {
       getToken: async () => {
         try {
           const tokenRes = await api.get<{ token?: string }>('/api/v1/realtime/token/');
@@ -70,6 +105,26 @@ class CentrifugoClient {
         }
       },
     });
+
+    client.on('connected', () => {
+      if (this.client === client) {
+        this.setConnectedState(true);
+      }
+    });
+
+    client.on('connecting', () => {
+      if (this.client === client) {
+        this.setConnectedState(false);
+      }
+    });
+
+    client.on('disconnected', () => {
+      if (this.client === client) {
+        this.setConnectedState(false);
+      }
+    });
+
+    this.client = client;
 
     for (const channel of this.handlersMap.keys()) {
       this.ensureSubscription(channel);
@@ -106,18 +161,32 @@ class CentrifugoClient {
   }
 
   disconnect() {
-    if (this.client) {
-      this.subsMap.forEach((sub) => {
-        try {
-          sub.unsubscribe();
-          this.client?.removeSubscription(sub);
-        } catch {}
-      });
-      this.subsMap.clear();
-      this.client.disconnect();
-      this.client = null;
+    if (!this.client) {
+      // Not connected: preserve any pre-registered handlers (e.g. pending approval screen)
+      return;
     }
-    this.handlersMap.clear();
+
+    const wasConnected = this.connected;
+    const clientToClose = this.client;
+    this.client = null;
+
+    this.subsMap.forEach((sub) => {
+      try {
+        sub.unsubscribe();
+        clientToClose.removeSubscription(sub);
+      } catch {}
+    });
+    this.subsMap.clear();
+
+    try {
+      clientToClose.disconnect();
+    } catch {}
+
+    this.setConnectedState(false);
+
+    if (wasConnected) {
+      this.handlersMap.clear();
+    }
   }
 }
 

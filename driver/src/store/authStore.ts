@@ -3,6 +3,7 @@ import { api } from '../services/api';
 import { storage } from '../services/storage';
 import { stopIndependentOfferService } from '../services/offerBackgroundService';
 import { stopBackgroundLocationTracking } from '../services/locationService';
+import { useSoundStore } from './soundStore';
 
 export interface DriverUser {
   id: string;
@@ -63,155 +64,173 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
   return {
     user: null,
-  driverProfile: null,
-  token: null,
-  refreshToken: null,
-  isAuthenticated: false,
-  isPendingApproval: false,
-  isInitialized: false,
-  isLoading: false,
-  error: null,
+    driverProfile: null,
+    token: null,
+    refreshToken: null,
+    isAuthenticated: false,
+    isPendingApproval: false,
+    isInitialized: false,
+    isLoading: false,
+    error: null,
 
-  clearError: () => set({ error: null }),
+    clearError: () => set({ error: null }),
 
-  setApproved: () => {
-    set({ isPendingApproval: false, isAuthenticated: true });
-  },
-
-  updateProfile: async (formData: FormData) => {
-    set({ isLoading: true, error: null });
-    const res = await api.patch('/api/v1/auth/profile/', formData);
-    if (res.error || !res.data) {
-      const err = res.error || 'فشل تحديث الملف الشخصي';
-      set({ isLoading: false, error: err });
-      return { success: false, error: err };
-    }
-
-    const updatedUser = res.data;
-    await storage.setItem('foxshop_driver_user', JSON.stringify(updatedUser));
-    set({
-      user: updatedUser,
-      isLoading: false,
-      error: null,
-    });
-    return { success: true };
-  },
-
-  checkApprovalStatus: async () => {
-    const user = get().user;
-    if (!user?.id) return false;
-    const res = await api.get(`/api/v1/auth/driver/check-status/?user_id=${user.id}`);
-    if (res.data?.is_active) {
+    setApproved: () => {
       set({ isPendingApproval: false, isAuthenticated: true });
+    },
+
+    updateProfile: async (formData: FormData) => {
+      set({ isLoading: true, error: null });
+      const res = await api.patch('/api/v1/auth/profile/', formData);
+      if (res.error || !res.data) {
+        const err = res.error || 'فشل تحديث الملف الشخصي';
+        set({ isLoading: false, error: err });
+        return { success: false, error: err };
+      }
+
+      const updatedUser = res.data;
+      await storage.setItem('foxshop_driver_user', JSON.stringify(updatedUser));
+      set({
+        user: updatedUser,
+        isLoading: false,
+        error: null,
+      });
+      return { success: true };
+    },
+
+    checkApprovalStatus: async () => {
+      const user = get().user;
+      if (!user?.id) return false;
+      const res = await api.get(`/api/v1/auth/driver/check-status/?user_id=${user.id}`);
+      if (res.data?.is_active) {
+        set({ isPendingApproval: false, isAuthenticated: true });
+        return true;
+      }
+      return false;
+    },
+
+    login: async (username: string, password: string) => {
+      set({ isLoading: true, error: null });
+      const res = await api.post('/api/v1/auth/login/', { username, password });
+
+      if (res.error || !res.data) {
+        set({ isLoading: false, error: res.error || 'فشل تسجيل الدخول' });
+        return false;
+      }
+
+      const { access, refresh, user } = res.data;
+
+      if (user.role !== 'DRIVER') {
+        set({ isLoading: false, error: 'هذا الحساب غير مصرح له باستخدام تطبيق السائقين' });
+        return false;
+      }
+
+      api.setCachedToken(access);
+      await Promise.all([
+        storage.setItem('foxshop_driver_access_token', access),
+        storage.setItem('foxshop_driver_refresh_token', refresh),
+        storage.setItem('foxshop_driver_user', JSON.stringify(user)),
+      ]);
+
+      set({
+        user,
+        token: access,
+        refreshToken: refresh,
+        isAuthenticated: true,
+        isPendingApproval: false,
+        isLoading: false,
+        error: null,
+      });
+
+      // Fetch full driver profile
+      get().fetchProfile();
       return true;
-    }
-    return false;
-  },
+    },
 
-  login: async (username: string, password: string) => {
-    set({ isLoading: true, error: null });
-    const res = await api.post('/api/v1/auth/login/', { username, password });
+    register: async (payload: RegisterDriverPayload) => {
+      set({ isLoading: true, error: null });
+      const res = await api.post('/api/v1/auth/driver/register/', payload);
 
-    if (res.error || !res.data) {
-      set({ isLoading: false, error: res.error || 'فشل تسجيل الدخول' });
-      return false;
-    }
+      if (res.error || !res.data) {
+        set({ isLoading: false, error: res.error || 'فشل إنشاء حساب السائق' });
+        return { success: false };
+      }
 
-    const { access, refresh, user } = res.data;
+      const user = res.data.user;
+      if (user) {
+        await storage.setItem('foxshop_driver_user', JSON.stringify(user));
+      }
 
-    if (user.role !== 'DRIVER') {
-      set({ isLoading: false, error: 'هذا الحساب غير مصرح له باستخدام تطبيق السائقين' });
-      return false;
-    }
+      set({
+        user: user || null,
+        isLoading: false,
+        isPendingApproval: true,
+        error: null,
+      });
 
-    await storage.setItem('foxshop_driver_access_token', access);
-    await storage.setItem('foxshop_driver_refresh_token', refresh);
-    await storage.setItem('foxshop_driver_user', JSON.stringify(user));
+      return { success: true, isPending: true };
+    },
 
-    set({
-      user,
-      token: access,
-      refreshToken: refresh,
-      isAuthenticated: true,
-      isPendingApproval: false,
-      isLoading: false,
-      error: null,
-    });
+    fetchProfile: async () => {
+      const res = await api.get('/api/v1/driver/profile/');
+      if (res.data) {
+        set({ driverProfile: res.data });
+      }
+    },
 
-    // Fetch full driver profile
-    get().fetchProfile();
-    return true;
-  },
+    logout: async () => {
+      api.setCachedToken(null);
+      await Promise.allSettled([
+        stopIndependentOfferService(),
+        stopBackgroundLocationTracking(),
+        storage.removeItem('foxshop_driver_access_token'),
+        storage.removeItem('foxshop_driver_refresh_token'),
+        storage.removeItem('foxshop_driver_user'),
+        storage.removeItem('foxshop_driver_trips_cache_v1'),
+        storage.removeItem('foxshop_driver_analytics_cache_v1'),
+        storage.removeItem('foxshop_driver_wallet_cache_v1'),
+        storage.removeItem('foxshop_driver_tickets_cache_v1'),
+      ]);
 
-  register: async (payload: RegisterDriverPayload) => {
-    set({ isLoading: true, error: null });
-    const res = await api.post('/api/v1/auth/driver/register/', payload);
+      set({
+        user: null,
+        driverProfile: null,
+        token: null,
+        refreshToken: null,
+        isAuthenticated: false,
+        isPendingApproval: false,
+        error: null,
+      });
+    },
 
-    if (res.error || !res.data) {
-      set({ isLoading: false, error: res.error || 'فشل إنشاء حساب السائق' });
-      return { success: false };
-    }
+    loadStoredAuth: async () => {
+      try {
+        const [token, refreshToken, storedUser] = await Promise.all([
+          storage.getItem('foxshop_driver_access_token'),
+          storage.getItem('foxshop_driver_refresh_token'),
+          storage.getItem('foxshop_driver_user'),
+          useSoundStore.getState().loadSoundSettings(),
+        ]);
 
-    const user = res.data.user;
-    if (user) {
-      await storage.setItem('foxshop_driver_user', JSON.stringify(user));
-    }
+        api.setCachedToken(token || null);
 
-    set({
-      user: user || null,
-      isLoading: false,
-      isPendingApproval: true,
-      error: null,
-    });
-
-    return { success: true, isPending: true };
-  },
-
-  fetchProfile: async () => {
-    const res = await api.get('/api/v1/driver/profile/');
-    if (res.data) {
-      set({ driverProfile: res.data });
-    }
-  },
-
-  logout: async () => {
-    await stopIndependentOfferService();
-    await stopBackgroundLocationTracking();
-    await storage.removeItem('foxshop_driver_access_token');
-    await storage.removeItem('foxshop_driver_refresh_token');
-    await storage.removeItem('foxshop_driver_user');
-
-    set({
-      user: null,
-      driverProfile: null,
-      token: null,
-      refreshToken: null,
-      isAuthenticated: false,
-      isPendingApproval: false,
-      error: null,
-    });
-  },
-
-  loadStoredAuth: async () => {
-    try {
-      const token = await storage.getItem('foxshop_driver_access_token');
-      const storedUser = await storage.getItem('foxshop_driver_user');
-
-      if (token && storedUser) {
-        const user = JSON.parse(storedUser);
-        set({
-          token,
-          user,
-          isAuthenticated: true,
-          isInitialized: true,
-        });
-        get().fetchProfile();
-      } else {
+        if (token && storedUser) {
+          const user = JSON.parse(storedUser);
+          set({
+            token,
+            refreshToken: refreshToken || null,
+            user,
+            isAuthenticated: true,
+            isInitialized: true,
+          });
+          get().fetchProfile();
+        } else {
+          set({ isInitialized: true });
+        }
+      } catch {
+        api.setCachedToken(null);
         set({ isInitialized: true });
       }
-    } catch {
-      set({ isInitialized: true });
-    }
-  },
+    },
   };
 });
