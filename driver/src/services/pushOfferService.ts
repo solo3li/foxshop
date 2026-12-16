@@ -1,8 +1,9 @@
-import { AppState, Platform } from 'react-native';
+import { AppState, Platform, Vibration } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { api } from './api';
 import { centrifugo } from './centrifugo';
 import {
@@ -11,7 +12,8 @@ import {
   deleteDriverBrowserWebPushSubscription,
 } from './webPush';
 
-export const OFFER_CHANNEL_ID = 'offers_urgent';
+export const OFFER_CHANNEL_ID = 'offers_urgent_v2';
+export const GENERAL_CHANNEL_ID = 'general_alerts_v2';
 export const OFFER_CATEGORY_ID = 'OFFER_ACTIONS';
 export const ACTION_ACCEPT_OFFER = 'ACCEPT_OFFER';
 export const ACTION_REJECT_OFFER = 'REJECT_OFFER';
@@ -118,10 +120,25 @@ export async function setupOfferNotificationChannelAndCategory() {
     await Notifications.setNotificationChannelAsync(OFFER_CHANNEL_ID, {
       name: 'طلبات التوصيل والمرتجعات العاجلة',
       importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 500, 250, 500, 250, 500],
+      vibrationPattern: [0, 600, 250, 600, 250, 600],
+      lightColor: '#D70F64',
+      sound: 'hatly_offer_alert.wav',
+      bypassDnd: true,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      enableVibrate: true,
+      showBadge: true,
+      audioAttributes: {
+        usage: Notifications.AndroidAudioUsage.NOTIFICATION_RINGTONE,
+        contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+      },
+    });
+
+    await Notifications.setNotificationChannelAsync(GENERAL_CHANNEL_ID, {
+      name: 'إشعارات وتحديثات الكابتن',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 350, 150, 350],
       lightColor: '#D70F64',
       sound: 'default',
-      bypassDnd: true,
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       enableVibrate: true,
       showBadge: true,
@@ -180,11 +197,11 @@ export async function scheduleLocalOfferNotification(
       content: {
         title,
         body,
-        sound: 'default',
+        sound: 'hatly_offer_alert.wav',
         sticky: true,
         categoryIdentifier: OFFER_CATEGORY_ID,
         priority: Notifications.AndroidNotificationPriority.MAX,
-        vibrate: [0, 500, 250, 500, 250, 500],
+        vibrate: [0, 600, 250, 600, 250, 600],
         data: {
           event: isReturn ? 'RETURN_OFFER' : 'NEW_DELIVERY_OFFER',
           offer_kind: offerKind,
@@ -234,13 +251,33 @@ export function startFcmForegroundOfferFallback(onOffer: () => void): () => void
   const sub = Notifications.addNotificationReceivedListener((notification) => {
     const data = notification?.request?.content?.data as Record<string, any> | undefined;
     const evt = String(data?.event || '');
-    if (
+    const isUrgentOffer =
       evt === 'NEW_DELIVERY_OFFER' ||
       evt === 'RETURN_OFFER' ||
-      data?.offer_id ||
-      data?.return_id
-    ) {
+      Boolean(data?.offer_id || data?.return_id);
+
+    if (isUrgentOffer) {
       onOffer();
+      return;
+    }
+
+    // Normal alerts in foreground: trigger double vibration + crisp chime
+    try {
+      Vibration.vibrate([0, 350, 150, 350]);
+    } catch {}
+    if (AppState.currentState === 'active') {
+      try {
+        setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
+        const player = createAudioPlayer(require('../../assets/sounds/hatly_offer_alert.wav'));
+        player.volume = 0.8;
+        player.play();
+        setTimeout(() => {
+          try {
+            player.pause();
+            player.remove();
+          } catch {}
+        }, 2200);
+      } catch {}
     }
   });
   return () => sub.remove();

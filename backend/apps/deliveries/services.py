@@ -220,7 +220,7 @@ def create_and_dispatch_trip(order):
                 'order_number': order.order_number,
             },
             category_id='OFFER_ACTIONS',
-            channel_id='offers_urgent',
+            channel_id='offers_urgent_v2',
             priority='high',
             data_only=True,
             ttl_seconds=60,

@@ -1,7 +1,8 @@
-import { Platform } from 'react-native';
+import { AppState, Platform, Vibration } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { api } from './api';
 import {
   registerCustomerWebPush,
@@ -44,12 +45,15 @@ export async function registerCustomerPushToken(): Promise<string | null> {
     ensureNotificationHandler();
 
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('orders_updates', {
+      await Notifications.setNotificationChannelAsync('orders_updates_v2', {
         name: 'تحديثات الطلبات والعروض',
         importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 150, 250],
+        vibrationPattern: [0, 350, 150, 350],
         lightColor: '#D70F64',
-        sound: 'default',
+        sound: 'hatly_order_alert.wav',
+        enableVibrate: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        showBadge: true,
       });
     }
 
@@ -111,6 +115,31 @@ export async function registerCustomerPushToken(): Promise<string | null> {
     console.warn('[pushNotifications] Token registration skipped:', err);
     return null;
   }
+}
+
+export function startCustomerForegroundNotificationFeedback(): () => void {
+  if (Platform.OS === 'web') return () => {};
+  ensureNotificationHandler();
+  const sub = Notifications.addNotificationReceivedListener(() => {
+    try {
+      Vibration.vibrate([0, 350, 150, 350]);
+    } catch {}
+    if (AppState.currentState === 'active') {
+      try {
+        setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
+        const player = createAudioPlayer(require('../../assets/sounds/hatly_order_alert.wav'));
+        player.volume = 0.95;
+        player.play();
+        setTimeout(() => {
+          try {
+            player.pause();
+            player.remove();
+          } catch {}
+        }, 1500);
+      } catch {}
+    }
+  });
+  return () => sub.remove();
 }
 
 export async function unregisterCustomerPushToken(): Promise<void> {

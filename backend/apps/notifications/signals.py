@@ -91,13 +91,8 @@ def notify_order_status_change(sender, instance, created, **kwargs):
                         'status': instance.status,
                         'url': '/orders',
                     },
-                    channel_id='orders_updates',
-                    priority='high' if instance.status in (
-                        Order.Status.CONFIRMED,
-                        Order.Status.ON_THE_WAY,
-                        Order.Status.DELIVERED,
-                        Order.Status.CANCELLED,
-                    ) else 'default',
+                    channel_id='orders_updates_v2',
+                    priority='high',
                 )
             except Exception:
                 pass

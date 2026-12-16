@@ -120,13 +120,26 @@ def publish_centrifugo_event(channel, event_type, data):
         return False
 
 
+def _resolve_channel_sounds(channel_id):
+    raw = str(channel_id or '').strip()
+    if not raw or raw == 'default':
+        resolved = 'general_alerts_v2'
+    else:
+        resolved = raw
+    if resolved in ('offers_urgent', 'offers_urgent_v2'):
+        return resolved, 'hatly_offer_alert', 'hatly_offer_alert.wav'
+    if resolved in ('orders_updates', 'orders_updates_v2'):
+        return resolved, 'hatly_order_alert', 'hatly_order_alert.wav'
+    return resolved, 'default', 'default'
+
+
 def send_fcm_push_notification(
     user_id,
     title,
     body,
     data=None,
     category_id=None,
-    channel_id='default',
+    channel_id='general_alerts_v2',
     priority='high',
     data_only=False,
     ttl_seconds=None,
@@ -149,6 +162,7 @@ def send_fcm_push_notification(
     expo_messages = []
     raw_fcm_tokens = []
     payload_data = dict(data or {})
+    resolved_channel, android_sound, ios_sound = _resolve_channel_sounds(channel_id)
 
     for tok, platform in token_rows:
         if tok.startswith('ExponentPushToken[') or tok.startswith('ExpoPushToken['):
@@ -156,9 +170,9 @@ def send_fcm_push_notification(
                 'to': tok,
                 'title': title,
                 'body': body,
-                'sound': 'default',
+                'sound': ios_sound,
                 'priority': 'high' if priority == 'high' else 'default',
-                'channelId': channel_id or 'default',
+                'channelId': resolved_channel,
                 'data': payload_data,
                 '_displayInForeground': True,
                 'interruptionLevel': 'timeSensitive' if priority == 'high' else 'active',
@@ -208,7 +222,7 @@ def send_fcm_push_notification(
                         data_only_map = dict(string_data)
                         data_only_map['title'] = str(title or '')
                         data_only_map['body'] = str(body or '')
-                        data_only_map['channel_id'] = str(channel_id or 'offers_urgent')
+                        data_only_map['channel_id'] = str(channel_id or 'offers_urgent_v2')
                         if category_id:
                             data_only_map['category_id'] = str(category_id)
                         data_only_map['urgent'] = 'true' if priority == 'high' else 'false'
@@ -224,8 +238,8 @@ def send_fcm_push_notification(
                         android_cfg = {
                             'priority': android_prio,
                             'notification': {
-                                'channel_id': channel_id or 'default',
-                                'sound': 'default',
+                                'channel_id': resolved_channel,
+                                'sound': android_sound,
                                 'click_action': category_id or 'FLUTTER_NOTIFICATION_CLICK',
                             },
                         }
@@ -245,7 +259,7 @@ def send_fcm_push_notification(
                                 },
                                 'payload': {
                                     'aps': {
-                                        'sound': 'default',
+                                        'sound': ios_sound,
                                         **({'category': category_id} if category_id else {}),
                                     },
                                 },
@@ -299,7 +313,7 @@ def send_fcm_push_notification_async(
     body,
     data=None,
     category_id=None,
-    channel_id='default',
+    channel_id='general_alerts_v2',
     priority='high',
     data_only=False,
     ttl_seconds=None,
@@ -327,7 +341,7 @@ def send_fcm_to_supervisors(
     body,
     data=None,
     priority='high',
-    channel_id='default',
+    channel_id='general_alerts_v2',
 ):
     """Send FCM push notifications to all active supervisors/ops managers who registered a device."""
     from .models import DevicePushToken

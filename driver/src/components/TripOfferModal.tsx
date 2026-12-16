@@ -21,6 +21,7 @@ import { Fonts, Radius } from '../constants/theme';
 import { normalizeMediaUrl } from '../utils/media';
 import { formatEGP, formatDistanceKm } from '../utils/currency';
 import { BellRing, Store, MapPin, Clock, X, Check, RotateCcw, User } from 'lucide-react-native';
+import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { DriverReturnTask } from './ActiveReturnCard';
 
 interface TripOfferModalProps {
@@ -32,8 +33,9 @@ interface TripOfferModalProps {
   onRejectReturn?: (returnId: string) => Promise<void>;
 }
 
-function playDispatchRingtone() {
+function playDispatchRingtone(playSound: boolean) {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    if (!playSound) return () => {};
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return () => {};
@@ -68,13 +70,32 @@ function playDispatchRingtone() {
       return () => {};
     }
   } else {
+    let player: ReturnType<typeof createAudioPlayer> | null = null;
     try {
-      Vibration.vibrate([0, 500, 300, 500], true);
+      Vibration.vibrate([0, 600, 250, 600, 250, 600], true);
     } catch {}
+
+    if (playSound) {
+      try {
+        setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
+        player = createAudioPlayer(require('../../assets/sounds/hatly_offer_alert.wav'));
+        player.loop = true;
+        player.volume = 1.0;
+        player.play();
+      } catch {}
+    }
+
     return () => {
       try {
         Vibration.cancel();
       } catch {}
+      if (player) {
+        try {
+          player.pause();
+          player.remove();
+        } catch {}
+        player = null;
+      }
     };
   }
 }
@@ -121,8 +142,8 @@ const TripOfferModalContent: React.FC<TripOfferModalProps> = React.memo(
       } catch {}
 
       const stopAudio =
-        orderSoundEnabled && AppState.currentState === 'active'
-          ? playDispatchRingtone()
+        AppState.currentState === 'active'
+          ? playDispatchRingtone(orderSoundEnabled)
           : () => {};
 
       const timer = setInterval(() => {

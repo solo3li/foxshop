@@ -53,7 +53,10 @@
         "expo-notifications",
         {
           "color": "#D70F64",
-          "defaultChannel": "offers_urgent"
+          "defaultChannel": "offers_urgent_v2",
+          "sounds": [
+            "./assets/sounds/hatly_offer_alert.wav"
+          ]
         }
       ],
       [

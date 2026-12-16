@@ -364,7 +364,7 @@ class MerchantUpdateOrderStatusView(APIView):
                                     'order_id': str(order.id),
                                     'order_number': order.order_number,
                                 },
-                                channel_id='offers_urgent',
+                                channel_id='offers_urgent_v2',
                                 priority='high',
                             )
                 except Exception:

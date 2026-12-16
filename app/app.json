@@ -38,7 +38,10 @@
         "expo-notifications",
         {
           "color": "#D70F64",
-          "defaultChannel": "orders_updates"
+          "defaultChannel": "orders_updates_v2",
+          "sounds": [
+            "./assets/sounds/hatly_order_alert.wav"
+          ]
         }
       ],
       [

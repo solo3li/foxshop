@@ -42,7 +42,8 @@ class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
         const val KEY_REFRESH_TOKEN = "refresh_token"
         const val KEY_IS_ONLINE = "is_online"
 
-        const val OFFER_CHANNEL_ID = "offers_urgent"
+        const val OFFER_CHANNEL_ID = "offers_urgent_v2"
+        const val GENERAL_CHANNEL_ID = "general_alerts_v2"
         const val OFFER_NOTIFICATION_BASE_ID = 8800
 
         private val networkExecutor = Executors.newSingleThreadExecutor()
@@ -117,12 +118,6 @@ class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
             return
         }
 
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val accessToken = prefs.getString(KEY_ACCESS_TOKEN, "")?.trim() ?: ""
-        if (accessToken.isEmpty()) {
-            return
-        }
-
         val offerId = data["offer_id"] ?: data["return_id"] ?: data["trip_id"] ?: ""
         if (offerId.isEmpty()) {
             super.onMessageReceived(remoteMessage)
@@ -165,29 +160,59 @@ class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
         }
     }
 
+    private fun resolveOfferSoundUri(): Uri {
+        val rawId = resources.getIdentifier("hatly_offer_alert", "raw", packageName)
+        if (rawId != 0) {
+            return Uri.parse("android.resource://$packageName/$rawId")
+        }
+        return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+    }
+
     private fun ensureOfferChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(OFFER_CHANNEL_ID) != null) return
 
-        val soundUri: Uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        val audioAttrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        val channel = NotificationChannel(
-            OFFER_CHANNEL_ID,
-            "طلبات التوصيل والمرتجعات العاجلة",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "تنبيهات فورية عند وصول طلب توصيل أو مرتجع جديد"
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0, 500, 250, 500, 250, 500)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setSound(soundUri, audioAttrs)
+        if (nm.getNotificationChannel(OFFER_CHANNEL_ID) == null) {
+            val soundUri = resolveOfferSoundUri()
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val offerChannel = NotificationChannel(
+                OFFER_CHANNEL_ID,
+                "طلبات التوصيل والمرتجعات العاجلة",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "تنبيهات فورية بصوت مخصص واهتزاز قوي عند وصول طلب توصيل أو مرتجع جديد"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 600, 250, 600, 250, 600)
+                setBypassDnd(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(soundUri, audioAttrs)
+            }
+            nm.createNotificationChannel(offerChannel)
         }
-        nm.createNotificationChannel(channel)
+
+        if (nm.getNotificationChannel(GENERAL_CHANNEL_ID) == null) {
+            val generalSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val generalAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val generalChannel = NotificationChannel(
+                GENERAL_CHANNEL_ID,
+                "إشعارات وتحديثات الكابتن",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "تنبيهات الدعم الفني والحساب والتحديثات العامة"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 350, 150, 350)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(generalSound, generalAttrs)
+            }
+            nm.createNotificationChannel(generalChannel)
+        }
     }
 
     private fun showUrgentOfferNotification(
@@ -225,8 +250,7 @@ class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
         }
         val rejectPendingIntent = PendingIntent.getBroadcast(this, notifId + 2, rejectIntent, piFlags)
 
-        val soundUri: Uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val soundUri = resolveOfferSoundUri()
 
         val builder = NotificationCompat.Builder(this, OFFER_CHANNEL_ID)
             .setSmallIcon(applicationInfo.icon)
@@ -234,17 +258,20 @@ class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSound(soundUri)
-            .setVibrate(longArrayOf(0, 500, 250, 500, 250, 500))
+            .setVibrate(longArrayOf(0, 600, 250, 600, 250, 600))
             .setTimeoutAfter(65_000L)
             .setAutoCancel(true)
             .setContentIntent(openPendingIntent)
             .addAction(0, "قبول", acceptPendingIntent)
             .addAction(0, "رفض", rejectPendingIntent)
 
-        nm.notify(notifId, builder.build())
+        val notification = builder.build().apply {
+            flags = flags or Notification.FLAG_INSISTENT
+        }
+        nm.notify(notifId, notification)
     }
 
     private fun syncDeviceTokenWithBackend(context: Context, fcmToken: String) {

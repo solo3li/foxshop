@@ -8,7 +8,10 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useFavoriteStore } from '../store/favoriteStore';
-import { registerCustomerPushToken } from '../services/pushNotifications';
+import {
+  registerCustomerPushToken,
+  startCustomerForegroundNotificationFeedback,
+} from '../services/pushNotifications';
 
 // Ignore non-fatal development navigation and deprecation warnings
 LogBox.ignoreLogs([
@@ -90,6 +93,11 @@ export default function RootLayout() {
       registerCustomerPushToken();
     }
   }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !isAuthenticated) return;
+    return startCustomerForegroundNotificationFeedback();
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !isAuthenticated) return;

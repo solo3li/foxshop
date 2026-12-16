@@ -78,7 +78,7 @@ def broadcast_ticket_message(ticket_message, request=None):
                         'ticket_number': ticket.ticket_number,
                         'url': f'/support/{ticket.id}',
                     },
-                    channel_id='orders_updates',
+                    channel_id='orders_updates_v2',
                     priority='high',
                 )
             else:
@@ -151,8 +151,8 @@ def broadcast_ticket_event(ticket, event_type, request=None):
                     'status': ticket.status,
                     'url': f'/support/{ticket.id}',
                 },
-                channel_id='orders_updates',
-                priority='default',
+                channel_id='orders_updates_v2',
+                priority='high',
             )
     except Exception as exc:
         logger.warning(f"Failed sending support event FCM push: {exc}")
