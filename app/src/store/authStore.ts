@@ -16,6 +16,14 @@ export interface User {
   role: string;
 }
 
+export interface PendingDeletionInfo {
+  scheduled_deletion_at: string;
+  scheduled_date_str?: string;
+  days_remaining: number;
+  message: string;
+  can_restore: boolean;
+}
+
 interface AuthState {
   user: User | null;
   token: string | null;
@@ -24,8 +32,9 @@ interface AuthState {
   isHydrated: boolean;
   isLoading: boolean;
   error: string | null;
+  pendingDeletion: PendingDeletionInfo | null;
 
-  login: (username: string, password: string) => Promise<boolean>;
+  login: (username: string, password: string, restoreAccount?: boolean) => Promise<boolean>;
   register: (data: {
     username: string;
     password: string;
@@ -45,7 +54,9 @@ interface AuthState {
     new_password: string;
     confirm_password: string;
   }) => Promise<{ ok: boolean; error?: string }>;
-  logout: () => Promise<void>;
+  logout: (options?: { skipRemote?: boolean }) => Promise<void>;
+  deleteAccount: (password?: string) => Promise<{ ok: boolean; error?: string; message?: string; scheduled_date_str?: string }>;
+  clearPendingDeletion: () => void;
   loadStoredAuth: () => Promise<void>;
   clearError: () => void;
 }
@@ -88,7 +99,7 @@ function getInitialWebAuth(): {
 
 export const useAuthStore = create<AuthState>((set, get) => {
   api.onUnauthorized(() => {
-    void get().logout();
+    void get().logout({ skipRemote: true });
   });
 
   const initial = getInitialWebAuth();
@@ -101,14 +112,35 @@ export const useAuthStore = create<AuthState>((set, get) => {
     isHydrated: initial.isHydrated,
     isLoading: false,
     error: null,
+    pendingDeletion: null,
 
   clearError: () => set({ error: null }),
+  clearPendingDeletion: () => set({ pendingDeletion: null }),
 
-  login: async (username: string, password: string) => {
-    set({ isLoading: true, error: null });
-    const res = await api.post('/api/v1/auth/login/', { username, password });
+  login: async (username: string, password: string, restoreAccount: boolean = false) => {
+    set({ isLoading: true, error: null, pendingDeletion: null });
+    const res = await api.post('/api/v1/auth/login/', {
+      username,
+      password,
+      ...(restoreAccount ? { restore_account: true } : {}),
+    });
 
     if (res.error || !res.data) {
+      const errData = res.errorData;
+      if (errData?.code === 'ACCOUNT_PENDING_DELETION' && errData?.can_restore) {
+        set({
+          isLoading: false,
+          error: null,
+          pendingDeletion: {
+            scheduled_deletion_at: errData.scheduled_deletion_at,
+            scheduled_date_str: errData.scheduled_date_str,
+            days_remaining: Number(errData.days_remaining || 30),
+            message: errData.detail || errData.error || res.error || '',
+            can_restore: true,
+          },
+        });
+        return false;
+      }
       set({ isLoading: false, error: res.error || 'فشل تسجيل الدخول' });
       return false;
     }
@@ -153,6 +185,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       isAuthenticated: true,
       isLoading: false,
       error: null,
+      pendingDeletion: null,
     });
     return true;
   },
@@ -245,7 +278,15 @@ export const useAuthStore = create<AuthState>((set, get) => {
     return { ok: false, error: res.error || 'تعذر تغيير كلمة المرور' };
   },
 
-  logout: async () => {
+  logout: async (options?: { skipRemote?: boolean }) => {
+    const refresh = get().refreshToken || (await storage.getItem('foxshop_refresh_token'));
+    if (!options?.skipRemote && (get().token || refresh)) {
+      try {
+        await api.post('/api/v1/auth/logout/', refresh ? { refresh } : {});
+      } catch {
+        // Proceed with local cleanup even if network/token already expired
+      }
+    }
     await unregisterCustomerPushToken();
     await storage.removeItem('foxshop_access_token');
     await storage.removeItem('foxshop_refresh_token');
@@ -259,6 +300,26 @@ export const useAuthStore = create<AuthState>((set, get) => {
       error: null,
     });
     await useAddressStore.getState().fetchAddresses();
+  },
+
+  deleteAccount: async (password?: string) => {
+    const res = await api.post<{
+      message?: string;
+      deleted?: boolean;
+      scheduled?: boolean;
+      scheduled_date_str?: string;
+    }>('/api/v1/auth/delete-account/', {
+      ...(password ? { password } : {}),
+    });
+    if (res.status >= 200 && res.status < 300 && !res.error) {
+      await get().logout({ skipRemote: true });
+      return {
+        ok: true,
+        message: res.data?.message,
+        scheduled_date_str: res.data?.scheduled_date_str,
+      };
+    }
+    return { ok: false, error: res.error || 'تعذر حذف الحساب في الوقت الحالي' };
   },
 
   loadStoredAuth: async () => {

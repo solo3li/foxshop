@@ -8,9 +8,12 @@ from apps.restaurants.views import (
     CustomerZoneDetectView,
 )
 from apps.orders.views import MerchantAnalyticsView
+from apps.accounts.views_legal import privacy_policy_view, account_deletion_view
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('privacy-policy/', privacy_policy_view, name='privacy-policy'),
+    path('account-deletion/', account_deletion_view, name='account-deletion'),
 
     # OpenAPI / Swagger Documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
@@ -65,8 +68,12 @@ try:
     from core.inngest_client import inngest_client
     from apps.deliveries.inngest_functions import delivery_inngest_functions
     from apps.payments.inngest_functions import payment_inngest_functions
+    from apps.accounts.inngest_functions import account_inngest_functions
     from django.views.decorators.csrf import csrf_exempt
-    pattern = inngest.django.serve(inngest_client, functions=delivery_inngest_functions + payment_inngest_functions)
+    pattern = inngest.django.serve(
+        inngest_client,
+        functions=delivery_inngest_functions + payment_inngest_functions + account_inngest_functions,
+    )
     orig_cb = pattern.callback
     @csrf_exempt
     def debug_inngest_cb(request, *args, **kwargs):

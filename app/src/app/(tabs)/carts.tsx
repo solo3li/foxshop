@@ -26,6 +26,7 @@ import {
   Store,
   Clock,
   Banknote,
+  Wallet,
   MessageSquare,
   AlertCircle,
 } from 'lucide-react-native';
@@ -81,14 +82,29 @@ export default function CartScreen() {
 
   const [isNotesExpanded, setIsNotesExpanded] = React.useState(false);
   const [customerNotes, setCustomerNotes] = React.useState('');
+  const [walletBalance, setWalletBalance] = React.useState<number>(0);
+  const [paymentMethod, setPaymentMethod] = React.useState<'COD' | 'WALLET'>('COD');
 
   const lastValidatedKeyRef = React.useRef<string | null>(null);
 
   const targetRestaurantId = cartRestaurantId || items[0]?.restaurantId || null;
 
-  // Refresh addresses on mount and whenever auth state changes (e.g. guest -> logged in)
+  // Refresh addresses and refunded wallet balance on mount and whenever auth state changes
   React.useEffect(() => {
     fetchAddresses();
+    if (!isAuthenticated) {
+      setWalletBalance(0);
+      setPaymentMethod('COD');
+      return;
+    }
+    orderService
+      .getWallet()
+      .then((res) => {
+        if (res.data) {
+          setWalletBalance(Number(res.data.balance || 0));
+        }
+      })
+      .catch(() => {});
   }, [isAuthenticated]);
 
   // Reset transient cart UI state whenever cart becomes empty (e.g. removing last item via stepper)
@@ -151,6 +167,13 @@ export default function CartScreen() {
 
   const discountAmount = appliedCoupon ? Number(appliedCoupon.discount_amount) || 0 : 0;
   const total = Math.max(0, subtotal + deliveryFee - discountAmount);
+  const canPayWithWallet = isAuthenticated && walletBalance > 0 && walletBalance >= total;
+
+  React.useEffect(() => {
+    if (paymentMethod === 'WALLET' && !canPayWithWallet) {
+      setPaymentMethod('COD');
+    }
+  }, [paymentMethod, canPayWithWallet]);
   const totalItemsCount = getCartDisplayCount(items);
 
   // Re-validate / recalculate applied coupon when subtotal or deliveryFee changes (e.g. PERCENT coupons)
@@ -337,7 +360,7 @@ export default function CartScreen() {
         }),
         delivery_address_id: addressId,
         delivery_fee: deliveryFee,
-        payment_method: 'COD',
+        payment_method: canPayWithWallet ? paymentMethod : 'COD',
         coupon_code: appliedCoupon?.code,
         customer_notes: trimmedNotes ? trimmedNotes : undefined,
       };
@@ -808,15 +831,85 @@ export default function CartScreen() {
               )}
             </View>
 
-            {/* Payment Method (Restrained neutral info row) */}
-            <View style={[styles.paymentRow, { borderTopWidth: 1, borderTopColor: theme.borderSubtle }]}>
-              <View style={styles.collapsibleTitleRow}>
-                <Banknote size={18} color={theme.textSecondary} strokeWidth={1.8} />
-                <Text style={[styles.collapsibleTitle, { color: theme.text }]}>طريقة الدفع</Text>
+            {/* Payment Method (Cash on Delivery + optional Refunded Wallet balance) */}
+            <View style={[styles.paymentRowWrap, { borderTopWidth: 1, borderTopColor: theme.borderSubtle }]}>
+              <View style={styles.paymentRowHeader}>
+                <View style={styles.collapsibleTitleRow}>
+                  <Banknote size={18} color={theme.textSecondary} strokeWidth={1.8} />
+                  <Text style={[styles.collapsibleTitle, { color: theme.text }]}>طريقة الدفع</Text>
+                </View>
+                {walletBalance <= 0 && (
+                  <Text style={[styles.paymentValueText, { color: theme.textSecondary }]}>
+                    الدفع عند الاستلام (كاش)
+                  </Text>
+                )}
               </View>
-              <Text style={[styles.paymentValueText, { color: theme.textSecondary }]}>
-                الدفع عند الاستلام (كاش)
-              </Text>
+
+              {isAuthenticated && walletBalance > 0 ? (
+                <View style={styles.paymentOptionsCol}>
+                  <View style={styles.paymentOptionsRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.paymentPill,
+                        {
+                          borderColor: paymentMethod === 'COD' ? theme.primary : theme.borderSubtle,
+                          backgroundColor:
+                            paymentMethod === 'COD' ? theme.primaryLight : theme.surfaceSecondary,
+                        },
+                      ]}
+                      onPress={() => setPaymentMethod('COD')}
+                      activeOpacity={0.8}
+                    >
+                      <Banknote
+                        size={16}
+                        color={paymentMethod === 'COD' ? theme.primary : theme.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.paymentPillText,
+                          { color: paymentMethod === 'COD' ? theme.primary : theme.text },
+                        ]}
+                      >
+                        كاش عند الاستلام
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.paymentPill,
+                        {
+                          borderColor: paymentMethod === 'WALLET' ? theme.primary : theme.borderSubtle,
+                          backgroundColor:
+                            paymentMethod === 'WALLET' ? theme.primaryLight : theme.surfaceSecondary,
+                          opacity: canPayWithWallet ? 1 : 0.55,
+                        },
+                      ]}
+                      onPress={() => canPayWithWallet && setPaymentMethod('WALLET')}
+                      disabled={!canPayWithWallet}
+                      activeOpacity={0.8}
+                    >
+                      <Wallet
+                        size={16}
+                        color={paymentMethod === 'WALLET' ? theme.primary : theme.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.paymentPillText,
+                          { color: paymentMethod === 'WALLET' ? theme.primary : theme.text },
+                        ]}
+                      >
+                        رصيد المحفظة ({formatCurrency(walletBalance)})
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {!canPayWithWallet && (
+                    <Text style={[styles.walletHintText, { color: theme.textSecondary }]}>
+                      رصيد المستردات الحالي ({formatCurrency(walletBalance)}) أقل من إجمالي الطلب؛ يمكنك اختيار الدفع كاش عند الاستلام.
+                    </Text>
+                  )}
+                </View>
+              ) : null}
             </View>
 
             {/* Notes Row */}
@@ -1330,16 +1423,46 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  paymentRow: {
+  paymentRowWrap: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  paymentRowHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
   },
   paymentValueText: {
     fontSize: 13,
     fontFamily: 'Tajawal_500Medium',
+  },
+  paymentOptionsCol: {
+    gap: 8,
+  },
+  paymentOptionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  paymentPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1.2,
+  },
+  paymentPillText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  walletHintText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_400Regular',
+    lineHeight: 16,
   },
   notesHeader: {
     flexDirection: 'row',

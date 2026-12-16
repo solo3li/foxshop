@@ -36,7 +36,7 @@ import { ToggleSwitch } from '../components/ToggleSwitch';
 export default function SettingsScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { user, isAuthenticated, logout } = useAuthStore();
+  const { user, isAuthenticated, logout, deleteAccount } = useAuthStore();
 
   // Notification Toggles
   const [orderNotifs, setOrderNotifs] = useState(true);
@@ -46,6 +46,7 @@ export default function SettingsScreen() {
   // Policy Modals
   const [modalContent, setModalContent] = useState<{ title: string; body: string } | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const handleLogout = () => {
     if (Platform.OS === 'web') {
@@ -73,16 +74,32 @@ export default function SettingsScreen() {
     );
   };
 
-  const handleDeleteAccount = () => {
-    setShowDeleteModal(false);
-    logout().then(() => {
+  const handleDeleteAccount = async () => {
+    if (deletingAccount) return;
+    setDeletingAccount(true);
+    const res = await deleteAccount();
+    setDeletingAccount(false);
+
+    if (!res.ok) {
+      const errMsg = res.error || 'تعذر حذف الحساب. يرجى التأكد من عدم وجود طلبات جارية.';
       if (Platform.OS === 'web') {
-        window.alert('تم استلام طلب حذف حسابك وبياناتك بنجاح.');
+        window.alert(errMsg);
       } else {
-        Alert.alert('تم بنجاح', 'تم استلام طلب حذف حسابك وبياناتك بنجاح.');
+        Alert.alert('تعذر حذف الحساب', errMsg);
       }
-      router.replace('/account');
-    });
+      return;
+    }
+
+    setShowDeleteModal(false);
+    const okMsg =
+      res.message ||
+      'تم تعطيل حسابك مؤقتاً وجدولة الحذف النهائي بعد 30 يوماً. يمكنك استعادة حسابك بتسجيل الدخول قبل انتهاء المهلة.';
+    if (Platform.OS === 'web') {
+      window.alert(okMsg);
+    } else {
+      Alert.alert('تم جدولة حذف الحساب', okMsg);
+    }
+    router.replace('/account');
   };
 
   const displayName = user
@@ -352,20 +369,24 @@ export default function SettingsScreen() {
             </View>
             <Text style={[styles.dialogTitle, { color: theme.text }]}>تأكيد حذف الحساب</Text>
             <Text style={[styles.dialogDesc, { color: theme.textSecondary }]}>
-              هل أنت متأكد من رغبتك في حذف حسابك؟ سيتم إلغاء تفعيل حسابك ولا يمكن التراجع عن هذا الإجراء.
+              هل أنت متأكد من رغبتك في حذف حسابك؟ سيتم تعطيل حسابك فوراً وجدولة المسح النهائي لبياناتك بعد 30 يوماً. يمكنك استعادة حسابك وإلغاء الحذف في أي وقت خلال هذه المهلة عبر تسجيل الدخول مرة أخرى.
             </Text>
             <View style={styles.dialogButtonsRow}>
               <TouchableOpacity
                 style={[styles.dialogCancelBtn, { backgroundColor: theme.surfaceSecondary }]}
-                onPress={() => setShowDeleteModal(false)}
+                onPress={() => !deletingAccount && setShowDeleteModal(false)}
+                disabled={deletingAccount}
               >
                 <Text style={[styles.dialogCancelText, { color: theme.text }]}>إلغاء</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.dialogConfirmDeleteBtn, { backgroundColor: theme.error }]}
-                onPress={handleDeleteAccount}
+                style={[styles.dialogConfirmDeleteBtn, { backgroundColor: theme.error, opacity: deletingAccount ? 0.6 : 1 }]}
+                onPress={() => void handleDeleteAccount()}
+                disabled={deletingAccount}
               >
-                <Text style={styles.dialogConfirmDeleteText}>نعم، احذف الحساب</Text>
+                <Text style={styles.dialogConfirmDeleteText}>
+                  {deletingAccount ? 'جاري الحذف...' : 'نعم، احذف الحساب'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

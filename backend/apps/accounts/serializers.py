@@ -1,9 +1,17 @@
+import math
 import re
+from django.utils import timezone
 from rest_framework import serializers
 from django.contrib.auth import authenticate
 from rest_framework_simplejwt.tokens import RefreshToken
 from core.image_utils import build_imgproxy_url
 from .models import User, Address, PlatformSetting
+
+
+class PendingAccountDeletionError(Exception):
+    def __init__(self, payload: dict):
+        self.payload = payload
+        super().__init__(payload.get('error', 'Account is pending deletion'))
 
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
@@ -73,7 +81,10 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def validate_username(self, value):
         val = value.strip()
-        if User.objects.filter(username__iexact=val).exists():
+        existing = User.objects.filter(username__iexact=val).first()
+        if existing:
+            if getattr(existing, 'scheduled_deletion_at', None):
+                raise serializers.ValidationError("اسم المستخدم مرتبط بحساب مجدول للحذف خلال 30 يوماً؛ يمكنك تسجيل الدخول لاستعادته.")
             raise serializers.ValidationError("اسم المستخدم هذا مسجل مسبقاً، يرجى اختيار اسم آخر")
         return val
 
@@ -89,7 +100,10 @@ class RegisterSerializer(serializers.ModelSerializer):
             except Exception:
                 pass
             digits = clean.lstrip('+0')
-            if User.objects.filter(Q(phone_number=clean) | Q(phone_number__endswith=digits)).exists():
+            existing = User.objects.filter(Q(phone_number=clean) | Q(phone_number__endswith=digits)).first()
+            if existing:
+                if getattr(existing, 'scheduled_deletion_at', None):
+                    raise serializers.ValidationError("رقم الهاتف مرتبط بحساب مجدول للحذف خلال 30 يوماً؛ يمكنك تسجيل الدخول لاستعادته.")
                 raise serializers.ValidationError("رقم الهاتف هذا مسجل مسبقاً بحساب آخر")
             return clean
         return value
@@ -146,6 +160,7 @@ class DriverRegisterSerializer(serializers.ModelSerializer):
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField(write_only=True)
+    restore_account = serializers.BooleanField(required=False, default=False)
 
     def validate(self, data):
         # Normalize Arabic-indic numerals to ASCII digits
@@ -193,15 +208,68 @@ class LoginSerializer(serializers.Serializer):
 
         if not user:
             raise serializers.ValidationError("اسم المستخدم أو كلمة المرور غير صحيحة")
+
+        restored = False
         if not user.is_active:
-            raise serializers.ValidationError("تم تعطيل هذا الحساب")
-        
+            if getattr(user, 'username', '').startswith('deleted_'):
+                raise serializers.ValidationError("تم حذف هذا الحساب نهائياً.")
+
+            scheduled_at = getattr(user, 'scheduled_deletion_at', None)
+            if scheduled_at is not None:
+                from .account_lifecycle import anonymize_and_deactivate_user, restore_scheduled_deletion
+
+                now = timezone.now()
+                if scheduled_at <= now:
+                    anonymize_and_deactivate_user(user, reason=user.deletion_reason or 'اكتمال مهلة الـ 30 يوماً')
+                    raise serializers.ValidationError("انتهت مهلة الـ 30 يوماً وتم حذف هذا الحساب نهائياً.")
+
+                remaining_seconds = max(0.0, (scheduled_at - now).total_seconds())
+                days_remaining = max(1, math.ceil(remaining_seconds / 86400.0))
+                scheduled_date_str = timezone.localtime(scheduled_at).strftime('%Y-%m-%d')
+
+                if user.role == User.Roles.DRIVER:
+                    msg = (
+                        f"حساب الكابتن معطّل ومجدول للحذف النهائي بتاريخ {scheduled_date_str} "
+                        f"(متبقي {days_remaining} يوم). يرجى التواصل مع مشرف العمليات لإلغاء الحذف."
+                    )
+                    raise PendingAccountDeletionError({
+                        'code': 'DRIVER_PENDING_DELETION',
+                        'error': msg,
+                        'detail': msg,
+                        'scheduled_deletion_at': scheduled_at.isoformat(),
+                        'scheduled_date_str': scheduled_date_str,
+                        'days_remaining': days_remaining,
+                        'can_restore': False,
+                    })
+
+                if data.get('restore_account'):
+                    restore_scheduled_deletion(user, actor=user, reactivate=True)
+                    user.refresh_from_db()
+                    restored = True
+                else:
+                    msg = (
+                        f"حسابك معطّل ومجدول للحذف النهائي بتاريخ {scheduled_date_str} "
+                        f"(متبقي {days_remaining} يوم). يمكنك استعادة حسابك وإلغاء الحذف الآن."
+                    )
+                    raise PendingAccountDeletionError({
+                        'code': 'ACCOUNT_PENDING_DELETION',
+                        'error': msg,
+                        'detail': msg,
+                        'scheduled_deletion_at': scheduled_at.isoformat(),
+                        'scheduled_date_str': scheduled_date_str,
+                        'days_remaining': days_remaining,
+                        'can_restore': True,
+                    })
+            else:
+                raise serializers.ValidationError("تم تعطيل هذا الحساب")
+
         self.user = user
         refresh = RefreshToken.for_user(user)
         return {
             'user': UserSerializer(user, context=self.context).data,
             'access': str(refresh.access_token),
             'refresh': str(refresh),
+            'restored': restored,
         }
 
 

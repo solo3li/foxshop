@@ -109,6 +109,7 @@ class ApiClient {
   private isAuthEndpoint(endpoint: string): boolean {
     return (
       endpoint.includes('/api/v1/auth/login/') ||
+      endpoint.includes('/api/v1/auth/logout/') ||
       endpoint.includes('/api/v1/auth/token/refresh/') ||
       endpoint.includes('/api/v1/auth/register/')
     );
@@ -264,7 +265,25 @@ class ApiClient {
     return res;
   }
 
-  logout() {
+  logout(skipRemote: boolean = false) {
+    const access = this.token;
+    const refresh = this.getRefreshToken();
+    if (!skipRemote && (access || refresh) && typeof fetch !== 'undefined') {
+      try {
+        void fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...(access ? { Authorization: `Bearer ${access}` } : {}),
+          },
+          body: JSON.stringify(refresh ? { refresh } : {}),
+        }).catch(() => {});
+      } catch {
+        // ignore logout network failure
+      }
+    }
     this.setToken(null);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('auth:unauthorized'));

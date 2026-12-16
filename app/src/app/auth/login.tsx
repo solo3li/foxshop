@@ -24,7 +24,7 @@ import { BackButton } from '../../components/BackButton';
 export default function LoginScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { login, isAuthenticated, isHydrated, isLoading, error, clearError } = useAuthStore();
+  const { login, isAuthenticated, isHydrated, isLoading, error, clearError, pendingDeletion, clearPendingDeletion } = useAuthStore();
 
   useEffect(() => {
     if (isHydrated && isAuthenticated) {
@@ -47,8 +47,21 @@ export default function LoginScreen() {
     if (!username.trim() || !password) {
       return;
     }
-    const success = await login(username.trim(), password);
+    const success = await login(username.trim(), password, false);
     if (success) {
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/(tabs)');
+      }
+    }
+  };
+
+  const handleRestoreAndLogin = async () => {
+    if (!username.trim() || !password) return;
+    const success = await login(username.trim(), password, true);
+    if (success) {
+      clearPendingDeletion();
       if (router.canGoBack()) {
         router.back();
       } else {
@@ -364,6 +377,61 @@ export default function LoginScreen() {
                 </TouchableOpacity>
               </View>
             )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Pending 30-Day Account Deletion Restore Modal */}
+      <Modal
+        visible={pendingDeletion !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={clearPendingDeletion}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.recoveryCard, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
+            <View style={styles.modalHeader}>
+              <TouchableOpacity
+                onPress={clearPendingDeletion}
+                style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceSecondary }]}
+              >
+                <X size={18} color={theme.text} strokeWidth={1.9} />
+              </TouchableOpacity>
+              <Text style={[styles.modalHeaderTitle, { color: theme.text }]}>
+                استعادة الحساب وإلغاء الحذف
+              </Text>
+              <View style={{ width: 34 }} />
+            </View>
+
+            <View style={[styles.recoveryIconCircle, { backgroundColor: theme.errorLight }]}>
+              <AlertCircle size={26} color={theme.error} strokeWidth={1.9} />
+            </View>
+
+            <Text style={[styles.successTitle, { color: theme.text, marginBottom: 8 }]}>
+              حسابك معطّل ومجدول للحذف النهائي
+            </Text>
+            <Text style={[styles.successDesc, { color: theme.textSecondary, marginBottom: 18 }]}>
+              {pendingDeletion?.message}
+            </Text>
+
+            <View style={{ flexDirection: 'row-reverse', gap: 10 }}>
+              <TouchableOpacity
+                style={[styles.closeDoneBtn, { flex: 1, backgroundColor: theme.surfaceSecondary }]}
+                onPress={clearPendingDeletion}
+                disabled={isLoading}
+              >
+                <Text style={[styles.closeDoneBtnText, { color: theme.text }]}>إبقاء الحذف</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.closeDoneBtn, { flex: 1.4, backgroundColor: theme.primary }]}
+                onPress={() => void handleRestoreAndLogin()}
+                disabled={isLoading}
+              >
+                <Text style={styles.closeDoneBtnText}>
+                  {isLoading ? 'جاري الاستعادة...' : 'استعادة الحساب الآن'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>

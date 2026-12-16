@@ -745,7 +745,12 @@ export default function OrderTrackingScreen() {
 
           <View style={[styles.paymentMethodPill, { backgroundColor: theme.surfaceSecondary }]}>
             <Text style={[styles.paymentMethodText, { color: theme.textSecondary }]}>
-              طريقة الدفع: {order.payment_method === 'COD' ? 'الدفع نقداً عند الاستلام (COD)' : 'مدفوع إلكترونياً (بطاقة)'}
+              طريقة الدفع:{' '}
+              {order.payment_method === 'COD'
+                ? 'الدفع نقداً عند الاستلام (كاش)'
+                : order.payment_method === 'WALLET'
+                ? 'مدفوع من رصيد المحفظة (المستردات)'
+                : 'بطاقة إلكترونية'}
             </Text>
           </View>
         </View>

@@ -51,6 +51,8 @@ export interface FleetStats {
     busy_drivers: number;
     offline_drivers: number;
     pending_approval: number;
+    deletion_requests?: number;
+    scheduled_deletions?: number;
   };
   orders: {
     live_orders: number;
@@ -394,6 +396,12 @@ export interface DriverRosterItem {
   is_over_limit: boolean;
   rating: number;
   total_delivered_orders: number;
+  deletion_requested?: boolean;
+  deletion_requested_at?: string | null;
+  deletion_reason?: string;
+  scheduled_deletion?: boolean;
+  scheduled_deletion_at?: string | null;
+  days_until_deletion?: number | null;
   created_at: string;
 }
 
@@ -813,6 +821,13 @@ export interface SupervisorDriverDetailResponse {
     is_over_limit: boolean;
     wallet_balance: number;
     wallet_currency: string;
+    deletion_requested?: boolean;
+    deletion_requested_at?: string | null;
+    deletion_reason?: string;
+    scheduled_deletion?: boolean;
+    scheduled_deletion_at?: string | null;
+    days_until_deletion?: number | null;
+    is_deleted?: boolean;
     joined_at?: string | null;
   };
   performance: {

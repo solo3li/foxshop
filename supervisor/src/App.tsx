@@ -282,8 +282,12 @@ export function App() {
     return { success: false, message: res.error || 'فشل تسجيل التوريد' };
   };
 
-  const handleDriverAction = async (driver_id: string, action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy') => {
-    const res = await api.driverAction(driver_id, action);
+  const handleDriverAction = async (
+    driver_id: string,
+    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    reason?: string
+  ) => {
+    const res = await api.driverAction(driver_id, action, reason);
     if (res.data) { await loadFleetData(); return { success: true, message: res.data.message }; }
     return { success: false, message: res.error || 'فشل الإجراء' };
   };

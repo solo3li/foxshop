@@ -23,11 +23,25 @@ export interface OrderItemInput {
 export interface CheckoutPayload {
   restaurant_id: string;
   delivery_address_id: string;
-  payment_method?: 'COD' | 'ONLINE' | 'WALLET';
+  payment_method?: 'COD' | 'WALLET';
   customer_notes?: string;
   coupon_code?: string;
   delivery_fee?: number;
   items: OrderItemInput[];
+}
+
+export interface CustomerWallet {
+  id?: string;
+  balance: string | number;
+  currency: string;
+  transactions?: Array<{
+    id: string;
+    amount: string | number;
+    transaction_type: string;
+    transaction_type_display?: string;
+    description: string;
+    created_at: string;
+  }>;
 }
 
 export interface OrderItemDetail {
@@ -207,6 +221,11 @@ export const orderService = {
   // Confirm handing returned order to driver using driver's OTP
   async confirmReturnHandover(returnId: string, otp: string): Promise<ApiResponse<{ message: string }>> {
     return api.post<{ message: string }>(`/api/v1/customer/orders/returns/${returnId}/confirm-handover/`, { otp });
+  },
+
+  // Get customer refunded wallet balance & ledger
+  async getWallet(): Promise<ApiResponse<CustomerWallet>> {
+    return api.get<CustomerWallet>('/api/v1/customer/payments/wallet/');
   },
 
   // Validate coupon code

@@ -250,7 +250,7 @@ class SupervisorApiClient {
           };
           return this.request<T>(endpoint, { ...options, headers: retryHeaders }, 0, true);
         } else {
-          this.logout();
+          this.logout(true);
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('auth:unauthorized'));
           }
@@ -314,7 +314,25 @@ class SupervisorApiClient {
     return res;
   }
 
-  logout() {
+  logout(skipRemote: boolean = false) {
+    const access = this.token;
+    const refresh = this.refreshToken || (typeof window !== 'undefined' ? localStorage.getItem('supervisor_refresh_token') : null);
+    if (!skipRemote && (access || refresh) && typeof fetch !== 'undefined') {
+      try {
+        void fetch(`${API_BASE_URL}/api/v1/auth/logout/`, {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...(access ? { Authorization: `Bearer ${access}` } : {}),
+          },
+          body: JSON.stringify(refresh ? { refresh } : {}),
+        }).catch(() => {});
+      } catch {
+        // ignore logout network failure
+      }
+    }
     this.setToken(null);
     localStorage.removeItem('supervisor_user');
   }
@@ -406,17 +424,25 @@ class SupervisorApiClient {
     return this.request<{ count: number; drivers: DriverRosterItem[] }>(`/api/v1/supervisor/drivers/${qs}`);
   }
 
-  // Driver Action (Approve, Deactivate, Toggle Online, Toggle Busy)
-  async driverAction(driver_id: string, action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy') {
+  // Driver Action (Approve, Deactivate, Toggle Online, Toggle Busy, Schedule Delete 30d, Cancel Delete)
+  async driverAction(
+    driver_id: string,
+    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    reason?: string
+  ) {
     return this.request<{
       message: string;
       driver_id: string;
       is_active?: boolean;
       is_online?: boolean;
       is_busy?: boolean;
+      deleted?: boolean;
+      scheduled?: boolean;
+      grace_days?: number;
+      scheduled_deletion_at?: string;
     }>(`/api/v1/supervisor/drivers/${driver_id}/action/`, {
       method: 'POST',
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
     });
   }
 

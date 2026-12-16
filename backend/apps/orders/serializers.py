@@ -532,6 +532,11 @@ class OrderCreateSerializer(serializers.Serializer):
     items = CreateOrderItemInputSerializer(many=True)
 
     def validate(self, data):
+        if data.get('payment_method') == Order.PaymentMethod.CARD:
+            raise serializers.ValidationError({
+                'payment_method': 'الدفع بالبطاقة الإلكترونية غير مفعل حالياً؛ يمكنك الدفع نقداً عند الاستلام أو باستخدام رصيد المحفظة المسترد.'
+            })
+
         # 1. Verify restaurant
         try:
             restaurant = Restaurant.objects.get(pk=data['restaurant_id'], is_active=True)

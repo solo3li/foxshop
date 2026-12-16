@@ -240,7 +240,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
     logout: () => {
       unregisterTagerWebPush();
-      api.setToken(null);
+      api.logout();
       set({
         token: null,
         user: null,

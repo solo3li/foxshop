@@ -22,6 +22,9 @@ class User(AbstractUser):
     role = models.CharField(max_length=20, choices=Roles.choices, default=Roles.CUSTOMER, db_index=True)
     phone_number = models.CharField(max_length=20, unique=True, null=True, blank=True)
     avatar = models.ImageField(upload_to='avatars/', null=True, blank=True)
+    deletion_requested_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ طلب حذف الحساب")
+    scheduled_deletion_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="موعد الحذف النهائي المجدول")
+    deletion_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب طلب حذف الحساب")
 
     @property
     def is_customer(self):

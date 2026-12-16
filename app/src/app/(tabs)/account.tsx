@@ -60,18 +60,26 @@ export default function AccountScreen() {
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState<number>(0);
   const [activeOrdersCount, setActiveOrdersCount] = useState<number>(0);
+  const [walletBalance, setWalletBalance] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchActiveOrders = useCallback(async () => {
     if (!isAuthenticated) {
       setActiveOrdersCount(0);
+      setWalletBalance(0);
       return;
     }
     try {
-      const res = await orderService.getMyOrders();
-      if (res && res.data) {
-        const activeCount = res.data.filter((o) => isOrderActive(o.status)).length;
+      const [ordersRes, walletRes] = await Promise.all([
+        orderService.getMyOrders(),
+        orderService.getWallet().catch(() => null),
+      ]);
+      if (ordersRes && ordersRes.data) {
+        const activeCount = ordersRes.data.filter((o) => isOrderActive(o.status)).length;
         setActiveOrdersCount(activeCount);
+      }
+      if (walletRes && walletRes.data) {
+        setWalletBalance(Number(walletRes.data.balance || 0));
       }
     } catch {
       // Non-fatal silent fallback
@@ -358,11 +366,14 @@ export default function AccountScreen() {
             ]}
             activeOpacity={0.7}
             onPress={() => {
-              const msg = `رصيدك الحالي: ${formatCurrency(0)}\nيمكنك استخدام الرصيد في سداد طلباتك القادمة فور شحن المحفظة.`;
+              const msg =
+                walletBalance > 0
+                  ? `رصيدك الحالي: ${formatCurrency(walletBalance)}\nهذا الرصيد ناتج عن استرداد المرتجعات والتعويضات ويمكنك اختيار الدفع به في شاشة إتمام الطلب.`
+                  : 'رصيدك الحالي: 0.00 ج.م\nالدفع متاح حالياً نقداً عند الاستلام، وفي حال وجود أي استرداد من مرتجع أو تعويض يُضاف رصيده هنا تلقائياً لاستخدامه في طلباتك القادمة.';
               if (Platform.OS === 'web') {
                 window.alert(msg);
               } else {
-                Alert.alert('محفظة هاتلي', msg);
+                Alert.alert('محفظة هاتلي (رصيد المرتجعات)', msg);
               }
             }}
           >
@@ -370,7 +381,7 @@ export default function AccountScreen() {
               <Wallet size={16} color={theme.text} strokeWidth={1.85} />
             </View>
             <Text style={[styles.statValue, { color: theme.text }]} numberOfLines={1}>
-              {formatCurrency(0)}
+              {formatCurrency(walletBalance)}
             </Text>
             <Text style={[styles.statLabel, { color: theme.textSecondary }]}>المحفظة</Text>
           </TouchableOpacity>

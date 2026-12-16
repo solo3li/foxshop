@@ -90,7 +90,9 @@ class SupervisorStatsView(APIView):
         cod_ceiling = float(settings.cod_max_ceiling)
 
         # Drivers user counts (single conditional aggregate)
-        driver_user_stats = User.objects.filter(role=User.Roles.DRIVER).aggregate(
+        driver_user_stats = User.objects.filter(
+            role=User.Roles.DRIVER
+        ).exclude(username__startswith='deleted_').aggregate(
             total_drivers=Count('id'),
             pending_drivers=Count('id', filter=Q(is_active=False)),
         )
@@ -101,13 +103,22 @@ class SupervisorStatsView(APIView):
         profile_stats = DriverProfile.objects.filter(
             user__is_active=True,
             user__role=User.Roles.DRIVER,
-        ).aggregate(
+        ).exclude(user__username__startswith='deleted_').aggregate(
             active_total=Count('id'),
             online_drivers=Count('id', filter=Q(is_online=True)),
             busy_drivers=Count('id', filter=Q(is_busy=True)),
             total_cash=Sum('cash_in_hand'),
             over_ceiling_count=Count('id', filter=Q(cash_in_hand__gte=cod_ceiling)),
         )
+        deletion_requests = DriverProfile.objects.filter(
+            user__role=User.Roles.DRIVER,
+            deletion_requested_at__isnull=False,
+            user__scheduled_deletion_at__isnull=True,
+        ).exclude(user__username__startswith='deleted_').count()
+        scheduled_deletions = User.objects.filter(
+            role=User.Roles.DRIVER,
+            scheduled_deletion_at__isnull=False,
+        ).exclude(username__startswith='deleted_').count()
         active_total = profile_stats['active_total'] or 0
         online_drivers = profile_stats['online_drivers'] or 0
         busy_drivers = profile_stats['busy_drivers'] or 0
@@ -155,6 +166,8 @@ class SupervisorStatsView(APIView):
                 'busy_drivers': busy_drivers,
                 'offline_drivers': offline_drivers,
                 'pending_approval': pending_drivers,
+                'deletion_requests': deletion_requests,
+                'scheduled_deletions': scheduled_deletions,
             },
             'orders': {
                 'live_orders': total_live_orders,
@@ -183,7 +196,11 @@ class SupervisorDriverRadarView(APIView):
         DEFAULT_LAT = 24.7136
         DEFAULT_LNG = 46.6753
 
-        profiles = list(DriverProfile.objects.select_related('user').filter(user__role=User.Roles.DRIVER))
+        profiles = list(
+            DriverProfile.objects.select_related('user')
+            .filter(user__role=User.Roles.DRIVER)
+            .exclude(user__username__startswith='deleted_')
+        )
 
         # Optional filters
         online_only = request.query_params.get('online_only') == 'true'
@@ -1246,7 +1263,11 @@ class SupervisorDriversRosterView(APIView):
         status_filter = request.query_params.get('status', 'all').lower()
         search_query = request.query_params.get('search', '').strip()
 
-        qs = DriverProfile.objects.select_related('user').filter(user__role=User.Roles.DRIVER)
+        qs = (
+            DriverProfile.objects.select_related('user')
+            .filter(user__role=User.Roles.DRIVER)
+            .exclude(user__username__startswith='deleted_')
+        )
 
         if search_query:
             qs = qs.filter(
@@ -1266,7 +1287,11 @@ class SupervisorDriversRosterView(APIView):
         elif status_filter == 'offline':
             qs = qs.filter(is_online=False, user__is_active=True)
         elif status_filter == 'pending':
-            qs = qs.filter(user__is_active=False)
+            qs = qs.filter(user__is_active=False, user__scheduled_deletion_at__isnull=True)
+        elif status_filter == 'deletion_requested':
+            qs = qs.filter(deletion_requested_at__isnull=False, user__scheduled_deletion_at__isnull=True)
+        elif status_filter == 'scheduled_deletion':
+            qs = qs.filter(user__scheduled_deletion_at__isnull=False)
 
         qs = qs.order_by('-user__is_active', '-is_online', '-created_at')
 
@@ -1314,6 +1339,12 @@ class SupervisorDriversRosterView(APIView):
             if status_filter == 'returning' and work_mode != 'RETURNING_ORDER':
                 continue
 
+            sched_at = getattr(p.user, 'scheduled_deletion_at', None)
+            days_until_deletion = None
+            if sched_at is not None:
+                rem_sec = max(0.0, (sched_at - timezone.now()).total_seconds())
+                days_until_deletion = max(0, int((rem_sec + 86399) // 86400))
+
             results.append({
                 'id': str(p.user.id),
                 'profile_id': p.id,
@@ -1333,6 +1364,12 @@ class SupervisorDriversRosterView(APIView):
                 'is_over_limit': cash >= cod_ceiling,
                 'rating': float(p.rating),
                 'total_delivered_orders': p.total_delivered_orders,
+                'deletion_requested': bool(p.deletion_requested_at and sched_at is None),
+                'deletion_requested_at': p.deletion_requested_at.isoformat() if p.deletion_requested_at else None,
+                'deletion_reason': p.deletion_reason or '',
+                'scheduled_deletion': bool(sched_at),
+                'scheduled_deletion_at': sched_at.isoformat() if sched_at else None,
+                'days_until_deletion': days_until_deletion,
                 'created_at': p.created_at.strftime('%Y-%m-%d'),
             })
 
@@ -1380,6 +1417,12 @@ class SupervisorDriverActionView(APIView):
                 )
                 msg = f"تم اعتماد وتفعيل حساب الكابتن ({driver_name}) بنجاح"
             else:
+                if profile.is_online:
+                    profile.is_online = False
+                    profile.save(update_fields=['is_online'])
+                from apps.accounts.account_lifecycle import revoke_user_jwt_sessions
+                revoke_user_jwt_sessions(user, revoke_all=True)
+                cache.delete(f"driver_analytics:{user.id}")
                 log_supervisor_action(
                     request,
                     SupervisorActionLog.ActionType.DRIVER_DEACTIVATED,
@@ -1394,6 +1437,82 @@ class SupervisorDriverActionView(APIView):
                 'message': msg,
                 'driver_id': str(user.id),
                 'is_active': user.is_active
+            })
+
+        elif action_type in ['delete_account', 'schedule_delete', 'anonymize_delete']:
+            from apps.accounts.account_lifecycle import (
+                ACCOUNT_DELETION_GRACE_DAYS,
+                get_driver_deletion_blockers,
+                schedule_user_deletion,
+            )
+
+            if user.username.startswith('deleted_'):
+                return Response({'error': 'تم حذف حساب الكابتن مسبقاً.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            if getattr(user, 'scheduled_deletion_at', None):
+                dt_str = timezone.localtime(user.scheduled_deletion_at).strftime('%Y-%m-%d')
+                return Response(
+                    {'error': f"حساب الكابتن مجدول بالفعل للحذف النهائي بتاريخ {dt_str}."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            blockers = get_driver_deletion_blockers(user, profile=profile)
+            if blockers:
+                msg = blockers[0]
+                return Response({'error': msg, 'blockers': blockers}, status=status.HTTP_400_BAD_REQUEST)
+
+            reason = str(request.data.get('reason') or profile.deletion_reason or 'اعتماد حذف الحساب من مشرف التشغيل').strip()
+            sched = schedule_user_deletion(
+                user,
+                reason=reason,
+                actor=request.user,
+                grace_days=ACCOUNT_DELETION_GRACE_DAYS,
+            )
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.DRIVER_DELETION_SCHEDULED,
+                target_type='DriverProfile',
+                target_id=profile.id,
+                target_name=driver_name,
+                details={
+                    'grace_days': sched['grace_days'],
+                    'scheduled_deletion_at': sched['scheduled_deletion_at'].isoformat(),
+                    'reason': reason,
+                },
+            )
+            return Response({
+                'message': (
+                    f"تم تعطيل حساب الكابتن ({driver_name}) وجدولة حذفه النهائي بعد {sched['grace_days']} يوماً "
+                    f"(بتاريخ {sched['scheduled_date_str']})"
+                ),
+                'driver_id': str(user.id),
+                'scheduled': True,
+                'grace_days': sched['grace_days'],
+                'scheduled_deletion_at': sched['scheduled_deletion_at'].isoformat(),
+            })
+
+        elif action_type == 'cancel_delete':
+            from apps.accounts.account_lifecycle import restore_scheduled_deletion
+
+            if user.username.startswith('deleted_'):
+                return Response({'error': 'تم حذف هذا الحساب نهائياً بالفعل ولا يمكن استعادته.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            if not getattr(user, 'scheduled_deletion_at', None) and not profile.deletion_requested_at:
+                return Response({'error': 'لا يوجد طلب أو جدولة حذف لهذا الحساب.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            restore_scheduled_deletion(user, actor=request.user, reactivate=True)
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.DRIVER_DELETION_CANCELLED,
+                target_type='DriverProfile',
+                target_id=profile.id,
+                target_name=driver_name,
+            )
+            return Response({
+                'message': f"تم إلغاء جدولة الحذف وإعادة تفعيل حساب الكابتن ({driver_name}) بنجاح",
+                'driver_id': str(user.id),
+                'is_active': True,
+                'scheduled': False,
             })
 
         elif action_type == 'toggle_online':

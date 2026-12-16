@@ -27,6 +27,7 @@ import {
   Wallet,
   X,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 import { api, normalizeMediaUrl } from '../api/client';
 import type { SupervisorDriverDetailResponse } from '../types';
@@ -40,7 +41,8 @@ interface DriverProfilePageProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   onDriverAction: (
     driver_id: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy'
+    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    reason?: string
   ) => Promise<{ success: boolean; message: string }>;
   onSettleCash: (
     driver_id: string,
@@ -101,6 +103,8 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
 
   // Image Lightbox (POD / Pickup / Settlement Receipts)
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -123,13 +127,19 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
     loadDetail();
   }, [loadDetail]);
 
-  const handleAction = async (action: 'approve' | 'toggle_approve' | 'toggle_online') => {
+  const handleAction = async (
+    action: 'approve' | 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete',
+    reason?: string
+  ) => {
     if (!data) return;
     setActionBusy(true);
-    const res = await onDriverAction(data.driver.id, action);
+    const res = await onDriverAction(data.driver.id, action, reason);
     setActionBusy(false);
     if (res.success) {
       onNotify(res.message || 'تم تحديث حالة الكابتن بنجاح', 'success');
+      if (action === 'delete_account') {
+        setShowDeleteModal(false);
+      }
       await loadDetail();
     } else {
       onNotify(res.message || 'تعذر تنفيذ الإجراء', 'error');
@@ -385,8 +395,71 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
               <Headphones className="w-4 h-4" />
               <span>تذاكر الدعم</span>
             </button>
+
+            {driver.scheduled_deletion ? (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void handleAction('cancel_delete')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>إلغاء جدولة الحذف وإعادة التفعيل</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => {
+                  setDeleteReason(driver.deletion_reason || '');
+                  setShowDeleteModal(true);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition ${
+                  driver.deletion_requested
+                    ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-700 shadow-sm'
+                    : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+                }`}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{driver.deletion_requested ? 'اعتماد الحذف (بعد 30 يوم)' : 'تعطيل وجدولة الحذف (30 يوم)'}</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {driver.scheduled_deletion && (
+          <div className="bg-slate-900 text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-bold">
+              <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                الحساب معطّل ومجدول للحذف النهائي خلال {driver.days_until_deletion ?? 30} يوم
+                {driver.deletion_reason ? ` — السبب: ${driver.deletion_reason}` : ''}
+              </span>
+            </div>
+            {driver.scheduled_deletion_at && (
+              <span className="text-[11px] text-slate-300 font-semibold">
+                موعد التنفيذ: {formatDateEG(driver.scheduled_deletion_at)}
+              </span>
+            )}
+          </div>
+        )}
+
+        {!driver.scheduled_deletion && driver.deletion_requested && (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900">
+            <div className="flex items-center gap-2 font-bold">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                الكابتن تقدم بطلب حذف حسابه نهائياً
+                {driver.deletion_reason ? ` — السبب: ${driver.deletion_reason}` : ''}
+              </span>
+            </div>
+            {driver.deletion_requested_at && (
+              <span className="text-[11px] text-rose-700 font-semibold">
+                بتاريخ {formatDateEG(driver.deletion_requested_at)}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Sub-Tabs */}
         <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
@@ -1057,6 +1130,67 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
                 className="px-5 py-2 rounded-xl bg-primary text-white font-extrabold disabled:opacity-50"
               >
                 {submittingSettle ? 'جاري التسجيل...' : 'تأكيد التوريد'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Driver Account Confirmation Modal */}
+      {showDeleteModal && (
+        <div
+          className="fixed inset-0 z-[140] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !actionBusy && setShowDeleteModal(false)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleAction('delete_account', deleteReason.trim());
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200 w-full max-w-md p-6 space-y-4 text-xs shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-rose-700 flex items-center gap-2">
+                <Trash2 className="w-4 h-4" />
+                <span>اعتماد وجدولة حذف الكابتن (30 يوماً) — {driver.name}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => !actionBusy && setShowDeleteModal(false)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-slate-600 leading-relaxed">
+              من لحظة موافقتك الآن، سيتم تعطيل حساب الكابتن وإيقاف جميع جلساته فوراً، وتبدأ مهلة سماح مدتها <strong>30 يوماً</strong>؛ بعدها تُمحى بياناته الشخصية تلقائياً مع الحفاظ على السجلات المالية والطلبات. يمكنك إلغاء الجدولة في أي وقت قبل انتهاء المدة.
+            </p>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">سبب / مرجع الحذف</label>
+              <input
+                type="text"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="مثال: بناءً على طلب الكابتن بعد تصفية العهدة..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => setShowDeleteModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={actionBusy}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold disabled:opacity-50"
+              >
+                {actionBusy ? 'جاري التنفيذ...' : 'اعتماد وجدولة الحذف (30 يوم)'}
               </button>
             </div>
           </form>

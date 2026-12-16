@@ -41,6 +41,8 @@ class DriverProfile(models.Model):
     rating = models.FloatField(default=5.0)
     cash_in_hand = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), help_text="المديونية الكاش المتراكمة")
     zone = models.ForeignKey('DeliveryZone', on_delete=models.SET_NULL, null=True, blank=True, related_name='drivers', verbose_name="المنطقة التشغيلية")
+    deletion_requested_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ طلب حذف الحساب")
+    deletion_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب طلب حذف الحساب")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -329,6 +331,9 @@ class SupervisorActionLog(models.Model):
         MANUAL_DISPATCH = 'MANUAL_DISPATCH', 'إسناد طلب يدوي'
         DRIVER_APPROVED = 'DRIVER_APPROVED', 'قبول وتفعيل كابتن'
         DRIVER_DEACTIVATED = 'DRIVER_DEACTIVATED', 'إلغاء تفعيل كابتن'
+        DRIVER_DELETION_SCHEDULED = 'DRIVER_DELETION_SCHEDULED', 'اعتماد وجدولة حذف كابتن بعد 30 يوماً'
+        DRIVER_DELETION_CANCELLED = 'DRIVER_DELETION_CANCELLED', 'إلغاء جدولة حذف كابتن'
+        DRIVER_DELETED = 'DRIVER_DELETED', 'حذف وإخفاء بيانات كابتن نهائياً'
         DRIVER_STATUS_CHANGE = 'DRIVER_STATUS_CHANGE', 'تغيير حالة كابتن (أونلاين/مشغول)'
         DRIVER_PROFILE_UPDATED = 'DRIVER_PROFILE_UPDATED', 'تعديل المنطقة/المركبة للكابتن'
         CASH_SETTLED = 'CASH_SETTLED', 'تسوية وتوريد كاش مباشر'

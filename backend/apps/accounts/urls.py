@@ -3,7 +3,8 @@ from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
 from .views import (
     RegisterView, DriverRegisterView, DriverCheckStatusView, PartnerRegisterView,
-    LoginView, ProfileView, ChangePasswordView, AddressViewSet, PublicPlatformConfigView, GeocodeSearchView,
+    LoginView, LogoutView, ProfileView, ChangePasswordView, DeleteAccountView, DriverRequestDeletionView,
+    AddressViewSet, PublicPlatformConfigView, GeocodeSearchView,
     OsmTileProxyView,
     ReverseGeocodeView,
     MapStyleView,
@@ -19,8 +20,11 @@ urlpatterns = [
     path('driver/check-status/', DriverCheckStatusView.as_view(), name='driver-check-status'),
     path('partner-register/', PartnerRegisterView.as_view(), name='partner-register'),
     path('login/', LoginView.as_view(), name='auth-login'),
+    path('logout/', LogoutView.as_view(), name='auth-logout'),
     path('token/refresh/', TokenRefreshView.as_view(), name='token-refresh'),
     path('profile/', ProfileView.as_view(), name='user-profile'),
+    path('delete-account/', DeleteAccountView.as_view(), name='delete-account'),
+    path('driver/request-deletion/', DriverRequestDeletionView.as_view(), name='driver-request-deletion'),
     path('change-password/', ChangePasswordView.as_view(), name='change-password'),
     path('me/', ProfileView.as_view(), name='user-me'),
     path('config/', PublicPlatformConfigView.as_view(), name='platform-config'),

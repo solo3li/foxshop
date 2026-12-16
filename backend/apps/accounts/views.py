@@ -1,13 +1,21 @@
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import generics, viewsets, status, permissions, parsers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from .models import User, Address, PlatformSetting
+from .account_lifecycle import (
+    ACCOUNT_DELETION_GRACE_DAYS,
+    get_customer_deletion_blockers,
+    get_driver_deletion_blockers,
+    revoke_user_jwt_sessions,
+    schedule_user_deletion,
+)
 from .serializers import (
     UserSerializer, RegisterSerializer, DriverRegisterSerializer, LoginSerializer,
-    AddressSerializer, PlatformSettingPublicSerializer, PartnerRegisterSerializer,
+    PendingAccountDeletionError, AddressSerializer, PlatformSettingPublicSerializer, PartnerRegisterSerializer,
 )
 
 class RegisterView(generics.CreateAPIView):
@@ -76,7 +84,10 @@ class LoginView(APIView):
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data, context={'request': request})
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except PendingAccountDeletionError as exc:
+            return Response(exc.payload, status=status.HTTP_403_FORBIDDEN)
         data = serializer.validated_data
         if request.data.get('portal') == 'supervisor':
             auth_user = getattr(serializer, 'user', None)
@@ -92,13 +103,16 @@ class LoginView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
-class ProfileView(generics.RetrieveUpdateAPIView):
+class ProfileView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = UserSerializer
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def get_object(self):
         return self.request.user
+
+    def destroy(self, request, *args, **kwargs):
+        return _execute_user_self_deletion(request)
 
     def update(self, request, *args, **kwargs):
         response = super().update(request, *args, **kwargs)
@@ -160,6 +174,188 @@ class ChangePasswordView(APIView):
         request.user.save(update_fields=['password'])
         return Response(
             {'message': 'تم تغيير كلمة المرور بنجاح', 'detail': 'تم تغيير كلمة المرور بنجاح.'},
+            status=status.HTTP_200_OK,
+        )
+
+
+class LogoutView(APIView):
+    """
+    Server-side logout:
+    - Blacklists submitted refresh token
+    - Revokes current access token JTI immediately via Redis
+    - Deactivates device push token if supplied
+    - Automatically switches DriverProfile offline if role == DRIVER
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        refresh_token_str = str(request.data.get('refresh') or '').strip() or None
+        push_token_str = str(request.data.get('push_token') or '').strip() or None
+
+        revoke_user_jwt_sessions(
+            user=user,
+            access_token=getattr(request, 'auth', None),
+            refresh_token_str=refresh_token_str,
+            revoke_all=False,
+        )
+
+        if push_token_str:
+            try:
+                from apps.notifications.models import DevicePushToken
+                DevicePushToken.objects.filter(user=user, token=push_token_str).update(is_active=False)
+            except Exception:
+                pass
+
+        if getattr(user, 'role', '') == User.Roles.DRIVER:
+            try:
+                from apps.deliveries.models import DriverProfile
+                profile = DriverProfile.objects.filter(user=user).first()
+                if profile is not None and profile.is_online:
+                    profile.is_online = False
+                    profile.save(update_fields=['is_online'])
+                    cache.delete(f"driver_analytics:{user.id}")
+                    cache.delete('supervisor_stats:v1')
+            except Exception:
+                pass
+
+        return Response(
+            {'message': 'تم تسجيل الخروج بنجاح', 'logged_out': True},
+            status=status.HTTP_200_OK,
+        )
+
+
+def _execute_user_self_deletion(request):
+    user = request.user
+    role = getattr(user, 'role', User.Roles.CUSTOMER)
+
+    if role in (User.Roles.SUPERVISOR, User.Roles.OPS_MANAGER, User.Roles.ADMIN) or user.is_staff or user.is_superuser:
+        msg = 'لا يمكن حذف حسابات المشرفين أو الإدارة ذاتياً؛ يرجى مراجعة مدير النظام.'
+        return Response({'error': msg, 'detail': msg}, status=status.HTTP_403_FORBIDDEN)
+
+    if role == User.Roles.DRIVER:
+        msg = 'حذف حساب الكابتن يتم بعد مراجعة المشرف وتسوية العهد المالية. يرجى استخدام خيار «طلب حذف الحساب».'
+        return Response({'error': msg, 'detail': msg, 'requires_supervisor_review': True}, status=status.HTTP_403_FORBIDDEN)
+
+    if role == User.Roles.MERCHANT:
+        msg = 'حذف حسابات المتاجر الشريكة يتم عبر التواصل مع إدارة المنصة لتصفية الفواتير والعقود.'
+        return Response({'error': msg, 'detail': msg}, status=status.HTTP_403_FORBIDDEN)
+
+    password = request.data.get('password')
+    if password and not user.check_password(str(password)):
+        msg = 'كلمة المرور غير صحيحة.'
+        return Response({'error': msg, 'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
+
+    blockers = get_customer_deletion_blockers(user)
+    if blockers:
+        msg = blockers[0]
+        return Response({'error': msg, 'detail': msg, 'blockers': blockers}, status=status.HTTP_400_BAD_REQUEST)
+
+    reason = str(request.data.get('reason') or '').strip()
+    sched = schedule_user_deletion(
+        user,
+        reason=reason or 'طلب حذف من تطبيق العميل',
+        actor=user,
+        grace_days=ACCOUNT_DELETION_GRACE_DAYS,
+    )
+    return Response(
+        {
+            'message': (
+                f"تم تعطيل حسابك مؤقتاً وجدولة الحذف النهائي بعد {sched['grace_days']} يوماً "
+                f"(بتاريخ {sched['scheduled_date_str']}). يمكنك استعادة حسابك بتسجيل الدخول مرة أخرى قبل هذا الموعد."
+            ),
+            'scheduled': True,
+            'deleted': True,
+            'grace_days': sched['grace_days'],
+            'scheduled_deletion_at': sched['scheduled_deletion_at'].isoformat(),
+            'scheduled_date_str': sched['scheduled_date_str'],
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+class DeleteAccountView(APIView):
+    """Real self-service account deletion (Soft-delete + PII anonymization) for customers."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        return _execute_user_self_deletion(request)
+
+    def delete(self, request):
+        return _execute_user_self_deletion(request)
+
+
+class DriverRequestDeletionView(APIView):
+    """
+    Driver submits an account deletion request for Supervisor manual review & custody clearance.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        if getattr(user, 'role', '') != User.Roles.DRIVER:
+            msg = 'هذا المسار مخصص لحسابات الكباتن فقط.'
+            return Response({'error': msg, 'detail': msg}, status=status.HTTP_403_FORBIDDEN)
+
+        from apps.deliveries.models import DriverProfile
+        from apps.support.models import SupportTicket, TicketMessage
+
+        profile, _ = DriverProfile.objects.get_or_create(user=user)
+        blockers = get_driver_deletion_blockers(user, profile=profile)
+        if blockers:
+            msg = blockers[0]
+            return Response({'error': msg, 'detail': msg, 'blockers': blockers}, status=status.HTTP_400_BAD_REQUEST)
+
+        now = timezone.now()
+        reason = str(request.data.get('reason') or '').strip()
+        if not user.deletion_requested_at:
+            user.deletion_requested_at = now
+        if reason:
+            user.deletion_reason = reason[:250]
+        user.save(update_fields=['deletion_requested_at', 'deletion_reason'])
+
+        if not profile.deletion_requested_at:
+            profile.deletion_requested_at = user.deletion_requested_at
+        if reason:
+            profile.deletion_reason = reason[:250]
+        profile.save(update_fields=['deletion_requested_at', 'deletion_reason'])
+
+        driver_name = user.get_full_name() or user.username
+        subject = f"طلب حذف حساب كابتن: {driver_name}"
+        existing_ticket = SupportTicket.objects.filter(
+            user=user,
+            subject__startswith='طلب حذف حساب',
+            status__in=[
+                SupportTicket.Status.OPEN,
+                SupportTicket.Status.IN_PROGRESS,
+                SupportTicket.Status.WAITING_USER,
+            ],
+        ).first()
+        if not existing_ticket:
+            ticket = SupportTicket.objects.create(
+                user=user,
+                user_role=user.role,
+                category=SupportTicket.Category.DRIVER_ISSUE,
+                priority=SupportTicket.Priority.HIGH,
+                subject=subject[:195],
+            )
+            TicketMessage.objects.create(
+                ticket=ticket,
+                sender=user,
+                message_text=(
+                    f"تقدم الكابتن ({driver_name}) بطلب حذف حسابه نهائياً."
+                    + (f"\nالسبب المذكور: {reason}" if reason else '')
+                ),
+            )
+
+        cache.delete('supervisor_stats:v1')
+        cache.delete(f"driver_analytics:{user.id}")
+
+        return Response(
+            {
+                'message': 'تم استلام طلب حذف حسابك بنجاح، وعند اعتماد المشرف وتصفية العهد سيتم تعطيل الحساب وجدولة الحذف النهائي بعد 30 يوماً.',
+                'deletion_requested_at': profile.deletion_requested_at.isoformat() if profile.deletion_requested_at else None,
+            },
             status=status.HTTP_200_OK,
         )
 

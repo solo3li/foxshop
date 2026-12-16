@@ -27,6 +27,7 @@ export interface ApiResponse<T = any> {
   data: T | null;
   error: string | null;
   status: number;
+  errorData?: any;
 }
 
 class ApiClient {
@@ -59,6 +60,7 @@ class ApiClient {
   private isAuthEndpoint(endpoint: string): boolean {
     return (
       endpoint.includes('/api/v1/auth/login/') ||
+      endpoint.includes('/api/v1/auth/logout/') ||
       endpoint.includes('/api/v1/auth/token/refresh/') ||
       endpoint.includes('/api/v1/auth/register/')
     );
@@ -242,6 +244,7 @@ class ApiClient {
           data: null,
           error: errorMsg || `فشل الطلب (${res.status})`,
           status: res.status,
+          errorData: json,
         };
       }
 

@@ -385,6 +385,12 @@ class SupervisorDriverDetailView(APIView):
             for z in DeliveryZone.objects.filter(is_active=True).order_by('name')
         ]
 
+        sched_at = getattr(user, 'scheduled_deletion_at', None)
+        days_until_deletion = None
+        if sched_at is not None:
+            rem_sec = max(0.0, (sched_at - timezone.now()).total_seconds())
+            days_until_deletion = max(0, int((rem_sec + 86399) // 86400))
+
         return Response({
             'days': days_label,
             'driver': {
@@ -417,6 +423,13 @@ class SupervisorDriverDetailView(APIView):
                 'is_over_limit': cash_in_hand >= cod_ceiling,
                 'wallet_balance': wallet_balance,
                 'wallet_currency': wallet_currency,
+                'deletion_requested': bool(profile.deletion_requested_at and sched_at is None),
+                'deletion_requested_at': profile.deletion_requested_at.isoformat() if profile.deletion_requested_at else None,
+                'deletion_reason': profile.deletion_reason or user.deletion_reason or '',
+                'scheduled_deletion': bool(sched_at),
+                'scheduled_deletion_at': sched_at.isoformat() if sched_at else None,
+                'days_until_deletion': days_until_deletion,
+                'is_deleted': bool(user.username and user.username.startswith('deleted_')),
                 'joined_at': profile.created_at.isoformat() if profile.created_at else None,
             },
             'performance': {

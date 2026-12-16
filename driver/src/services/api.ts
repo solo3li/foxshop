@@ -112,6 +112,7 @@ class ApiService {
   private isAuthEndpoint(endpoint: string): boolean {
     return (
       endpoint.includes('/api/v1/auth/login/') ||
+      endpoint.includes('/api/v1/auth/logout/') ||
       endpoint.includes('/api/v1/auth/token/refresh/') ||
       endpoint.includes('/api/v1/auth/driver/register/') ||
       endpoint.includes('/api/v1/auth/register/')

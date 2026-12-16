@@ -14,6 +14,8 @@ import {
   AlertTriangle,
   RefreshCw,
   Eye,
+  Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api/client';
@@ -25,7 +27,8 @@ interface DriversRosterProps {
   stats?: FleetStats | null;
   onDriverAction: (
     driver_id: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy'
+    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    reason?: string
   ) => Promise<{ success: boolean; message: string }>;
   onSelectDriver?: (driverId: string) => void;
 }
@@ -38,7 +41,7 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
   const [loadingDriverId, setLoadingDriverId] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{
     driver: DriverRosterItem;
-    action: 'toggle_approve' | 'toggle_online';
+    action: 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete';
     title: string;
     description: string;
     confirmLabel: string;
@@ -61,13 +64,18 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
   const drivers = data || [];
   const totalCount = stats?.fleet.total_drivers ?? drivers.length;
   const pendingCount = stats?.fleet.pending_approval ?? drivers.filter((d) => !d.is_active).length;
+  const deletionRequestsCount =
+    stats?.fleet.deletion_requests ?? drivers.filter((d) => d.deletion_requested && !d.scheduled_deletion).length;
+  const scheduledDeletionsCount =
+    stats?.fleet.scheduled_deletions ?? drivers.filter((d) => d.scheduled_deletion).length;
 
   const executeAction = async (
     driverId: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy'
+    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    reason?: string
   ) => {
     setLoadingDriverId(driverId);
-    const res = await onDriverAction(driverId, action);
+    const res = await onDriverAction(driverId, action, reason);
     setLoadingDriverId(null);
     setConfirmState(null);
 
@@ -81,8 +89,28 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
 
   const requestAction = (
     driver: DriverRosterItem,
-    action: 'approve' | 'toggle_approve' | 'toggle_online'
+    action: 'approve' | 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete'
   ) => {
+    if (action === 'delete_account') {
+      setConfirmState({
+        driver,
+        action: 'delete_account',
+        title: 'اعتماد وجدولة حذف الكابتن بعد 30 يوماً',
+        description: `هل أنت متأكد من اعتماد حذف حساب الكابتن (${driver.name})؟ سيتم تعطيل الحساب فوراً وإيقاف جلساته وبدء مهلة 30 يوماً قبل المسح النهائي للبيانات (مع إمكانية إلغاء الجدولة خلال المهلة).`,
+        confirmLabel: 'اعتماد الجدولة (30 يوم)',
+      });
+      return;
+    }
+    if (action === 'cancel_delete') {
+      setConfirmState({
+        driver,
+        action: 'cancel_delete',
+        title: 'إلغاء جدولة الحذف وإعادة التفعيل',
+        description: `هل تريد إلغاء حذف حساب الكابتن (${driver.name}) وإعادة تفعيله للعمل فوراً؟`,
+        confirmLabel: 'إلغاء الحذف والتفعيل',
+      });
+      return;
+    }
     if (action === 'toggle_approve' && driver.is_active) {
       setConfirmState({
         driver,
@@ -191,6 +219,42 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
             >
               <span className="w-2 h-2 rounded-full bg-orange-500" />
               <span>تصفية عهد</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter('deletion_requested')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                statusFilter === 'deletion_requested'
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              <Trash2 className={`w-3.5 h-3.5 ${statusFilter === 'deletion_requested' ? 'text-white' : 'text-rose-600'}`} />
+              <span>طلبات حذف الحساب</span>
+              {deletionRequestsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-200 text-rose-900 font-extrabold text-[10px]">
+                  {deletionRequestsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter('scheduled_deletion')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                statusFilter === 'scheduled_deletion'
+                  ? 'bg-slate-800 text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200'
+              }`}
+            >
+              <Clock className={`w-3.5 h-3.5 ${statusFilter === 'scheduled_deletion' ? 'text-white' : 'text-slate-600'}`} />
+              <span>مجدول للحذف (30 يوم)</span>
+              {scheduledDeletionsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 font-extrabold text-[10px]">
+                  {scheduledDeletionsCount}
+                </span>
+              )}
             </button>
           </div>
 
@@ -307,6 +371,20 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                             <span>بانتظار الموافقة</span>
                           </span>
                         )}
+                        {driver.deletion_requested && (
+                          <div className="mt-1">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                              <Trash2 className="w-3 h-3" /> طلب حذف حساب
+                            </span>
+                          </div>
+                        )}
+                        {driver.scheduled_deletion && (
+                          <div className="mt-1">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold">
+                              <Clock className="w-3 h-3" /> يحذف خلال {driver.days_until_deletion ?? 30} يوم
+                            </span>
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-4 px-4">
@@ -406,6 +484,29 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                               <span>{isRowLoading ? 'جاري الاعتماد...' : 'اعتماد وتفعيل فوري'}</span>
                             </button>
                           )}
+                          {driver.scheduled_deletion ? (
+                            <button
+                              type="button"
+                              onClick={() => requestAction(driver, 'cancel_delete')}
+                              disabled={isRowLoading}
+                              title="إلغاء جدولة الحذف وإعادة تفعيل الكابتن"
+                              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 transition disabled:opacity-50 inline-flex items-center gap-1"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>إلغاء الحذف</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => requestAction(driver, 'delete_account')}
+                              disabled={isRowLoading}
+                              title="تعطيل الحساب وجدولة الحذف النهائي بعد 30 يوماً"
+                              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 transition disabled:opacity-50 inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف (30 يوم)</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -424,7 +525,14 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
         confirmLabel={confirmState?.confirmLabel || 'تأكيد'}
         variant="danger"
         isLoading={Boolean(confirmState && loadingDriverId === confirmState.driver.id)}
-        onConfirm={() => confirmState && executeAction(confirmState.driver.id, confirmState.action)}
+        onConfirm={() =>
+          confirmState &&
+          executeAction(
+            confirmState.driver.id,
+            confirmState.action,
+            confirmState.driver.deletion_reason || undefined
+          )
+        }
         onCancel={() => setConfirmState(null)}
       />
     </div>

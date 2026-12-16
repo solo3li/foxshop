@@ -8,6 +8,8 @@ import {
   Switch,
   Alert,
   Platform,
+  Modal,
+  TextInput,
 } from 'react-native';
 import { api } from '../../services/api';
 import { Image } from 'expo-image';
@@ -35,6 +37,9 @@ import {
   Wallet,
   Route,
   Map,
+  ShieldCheck,
+  Trash2,
+  X,
 } from 'lucide-react-native';
 import { ShiftSlider } from '../../components/ShiftSlider';
 import { normalizeMediaUrl } from '../../utils/media';
@@ -63,6 +68,7 @@ export default function DriverSettingsScreen() {
   const driverProfile = useAuthStore((s) => s.driverProfile);
   const fetchProfile = useAuthStore((s) => s.fetchProfile);
   const logout = useAuthStore((s) => s.logout);
+  const requestAccountDeletion = useAuthStore((s) => s.requestAccountDeletion);
 
   const analytics = useTripStore((s) => s.analytics);
   const activeTrip = useTripStore((s) => s.activeTrip);
@@ -73,6 +79,10 @@ export default function DriverSettingsScreen() {
     cash_in_hand: number;
     is_settling_custody?: boolean;
   } | null>(null);
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [submittingDelete, setSubmittingDelete] = useState(false);
 
   useEffect(() => {
     void fetchProfile();
@@ -95,6 +105,34 @@ export default function DriverSettingsScreen() {
     await logout();
     router.replace('/auth/login');
   }, [logout, router]);
+
+  const handleRequestDeletion = useCallback(async () => {
+    if (submittingDelete) return;
+    setSubmittingDelete(true);
+    const res = await requestAccountDeletion(deleteReason.trim());
+    setSubmittingDelete(false);
+
+    if (!res.ok) {
+      const errMsg = res.error || 'تعذر إرسال طلب حذف الحساب.';
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined') window.alert(errMsg);
+      } else {
+        Alert.alert('تعذر إرسال الطلب', errMsg);
+      }
+      return;
+    }
+
+    setShowDeleteModal(false);
+    setDeleteReason('');
+    const okMsg =
+      res.message ||
+      'تم إرسال طلب حذف حسابك إلى المشرف بنجاح وسيتم التنفيذ بعد مراجعة وتصفية العهد.';
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined') window.alert(okMsg);
+    } else {
+      Alert.alert('تم استلام الطلب', okMsg);
+    }
+  }, [submittingDelete, requestAccountDeletion, deleteReason]);
 
   const handleLogout = useCallback(() => {
     const confirmMsg = activeTrip
@@ -480,6 +518,41 @@ export default function DriverSettingsScreen() {
           </View>
         </View>
 
+        {/* Section: Legal & Account Deletion */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+            الخصوصية وإدارة الحساب
+          </Text>
+
+          <View style={[styles.cardGroup, Shadows.soft, { backgroundColor: colors.card }]}>
+            <TouchableOpacity onPress={() => setShowPrivacyModal(true)} style={styles.settingItem}>
+              <ChevronLeft size={18} color={colors.textSecondary} />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  سياسة الخصوصية والشروط
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <ShieldCheck size={18} color={colors.primary} />
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+            <TouchableOpacity onPress={() => setShowDeleteModal(true)} style={styles.settingItem}>
+              <ChevronLeft size={18} color={colors.danger} />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.danger, fontFamily: Fonts.bold }]}>
+                  طلب حذف الحساب نهائياً
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.dangerLight }]}>
+                  <Trash2 size={18} color={colors.danger} />
+                </View>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
+
         {/* Logout Button */}
         <TouchableOpacity
           onPress={handleLogout}
@@ -492,6 +565,100 @@ export default function DriverSettingsScreen() {
           </Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* Privacy Policy Modal */}
+      <Modal
+        visible={showPrivacyModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowPrivacyModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
+            <View style={styles.modalHeaderRow}>
+              <TouchableOpacity onPress={() => setShowPrivacyModal(false)} style={styles.modalCloseBtn}>
+                <X size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+              <Text style={[styles.modalTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
+                سياسة الخصوصية والشروط
+              </Text>
+            </View>
+            <Text style={[styles.modalBodyText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+              يستخدم تطبيق هاتلي كابتن بيانات الموقع الجغرافي (بما في ذلك الموقع في الخلفية أثناء تشغيل الوردية) لتوجيه الطلبات القريبة ومتابعة مسار التوصيل.
+              {'\n\n'}
+              لا تتم مشاركة بياناتك مع أي أطراف خارجية خارج نطاق تشغيل التوصيل والمدفوعات. يمكنك تقديم طلب حذف حسابك في أي وقت من هذه الشاشة، وبعد مراجعة وتصفية العهد وموافقة مشرف العمليات يتم تعطيل الحساب وجدولة الحذف النهائي بعد 30 يوماً.
+            </Text>
+            <TouchableOpacity
+              onPress={() => setShowPrivacyModal(false)}
+              style={[styles.modalPrimaryBtn, { backgroundColor: colors.primary }]}
+            >
+              <Text style={[styles.modalPrimaryBtnText, { fontFamily: Fonts.bold }]}>إغلاق</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Driver Account Deletion Request Modal */}
+      <Modal
+        visible={showDeleteModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !submittingDelete && setShowDeleteModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
+            <View style={styles.modalHeaderRow}>
+              <TouchableOpacity
+                onPress={() => !submittingDelete && setShowDeleteModal(false)}
+                style={styles.modalCloseBtn}
+              >
+                <X size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+              <Text style={[styles.modalTitle, { color: colors.danger, fontFamily: Fonts.bold }]}>
+                طلب حذف حساب الكابتن
+              </Text>
+            </View>
+            <Text style={[styles.modalBodyText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+              سيتم إرسال طلب حذف حسابك إلى مشرف العمليات لمراجعة العهد والرحلات. عند موافقة المشرف، يُعطّل الحساب وتبدأ مهلة 30 يوماً قبل المسح النهائي للبيانات.
+            </Text>
+            <TextInput
+              value={deleteReason}
+              onChangeText={setDeleteReason}
+              placeholder="سبب الطلب (اختياري)..."
+              placeholderTextColor={colors.textSecondary}
+              multiline
+              style={[
+                styles.reasonInput,
+                {
+                  color: colors.text,
+                  borderColor: colors.border,
+                  fontFamily: Fonts.regular,
+                },
+              ]}
+            />
+            <View style={styles.modalActionsRow}>
+              <TouchableOpacity
+                onPress={() => setShowDeleteModal(false)}
+                disabled={submittingDelete}
+                style={[styles.modalSecondaryBtn, { borderColor: colors.border }]}
+              >
+                <Text style={[styles.modalSecondaryBtnText, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  إلغاء
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => void handleRequestDeletion()}
+                disabled={submittingDelete}
+                style={[styles.modalDangerBtn, { backgroundColor: colors.danger, opacity: submittingDelete ? 0.6 : 1 }]}
+              >
+                <Text style={[styles.modalPrimaryBtnText, { fontFamily: Fonts.bold }]}>
+                  {submittingDelete ? 'جاري الإرسال...' : 'إرسال طلب الحذف'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -696,5 +863,76 @@ const styles = StyleSheet.create({
   },
   logoutBtnText: {
     fontSize: 15,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.lg,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: Radius.xl,
+    padding: Spacing.lg,
+    gap: Spacing.md,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalCloseBtn: {
+    padding: 4,
+  },
+  modalTitle: {
+    fontSize: 16,
+    textAlign: 'right',
+    flex: 1,
+  },
+  modalBodyText: {
+    fontSize: 13,
+    lineHeight: 22,
+    textAlign: 'right',
+  },
+  reasonInput: {
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 10,
+    minHeight: 72,
+    textAlign: 'right',
+    textAlignVertical: 'top',
+    fontSize: 13,
+  },
+  modalActionsRow: {
+    flexDirection: 'row-reverse',
+    gap: Spacing.sm,
+  },
+  modalPrimaryBtn: {
+    paddingVertical: 12,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+  },
+  modalDangerBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+  },
+  modalSecondaryBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  modalPrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+  },
+  modalSecondaryBtnText: {
+    fontSize: 14,
   },
 });

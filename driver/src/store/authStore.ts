@@ -51,7 +51,8 @@ interface AuthState {
   checkApprovalStatus: () => Promise<boolean>;
   setApproved: () => void;
   updateProfile: (formData: FormData) => Promise<{ success: boolean; error?: string }>;
-  logout: () => Promise<void>;
+  logout: (options?: { skipRemote?: boolean }) => Promise<void>;
+  requestAccountDeletion: (reason?: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
   loadStoredAuth: () => Promise<void>;
   fetchProfile: () => Promise<void>;
   clearError: () => void;
@@ -59,7 +60,7 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>((set, get) => {
   api.onUnauthorized(() => {
-    void get().logout();
+    void get().logout({ skipRemote: true });
   });
 
   return {
@@ -179,7 +180,16 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
     },
 
-    logout: async () => {
+    logout: async (options?: { skipRemote?: boolean }) => {
+      const refresh =
+        get().refreshToken || (await storage.getItem('foxshop_driver_refresh_token'));
+      if (!options?.skipRemote && (get().token || refresh)) {
+        try {
+          await api.post('/api/v1/auth/logout/', refresh ? { refresh } : {});
+        } catch {
+          // Proceed with local cleanup if offline or token expired
+        }
+      }
       try {
         const { unregisterDriverPushToken } = await import('../services/pushOfferService');
         await unregisterDriverPushToken();
@@ -208,6 +218,24 @@ export const useAuthStore = create<AuthState>((set, get) => {
         isPendingApproval: false,
         error: null,
       });
+    },
+
+    requestAccountDeletion: async (reason?: string) => {
+      const res = await api.post<{ message?: string }>('/api/v1/auth/driver/request-deletion/', {
+        reason: reason || '',
+      });
+      if (res.status >= 200 && res.status < 300 && !res.error) {
+        return {
+          ok: true,
+          message:
+            res.data?.message ||
+            'تم إرسال طلب حذف حسابك إلى المشرف وسيتم تنفيذه بعد مراجعة وتصفية العهد المالية.',
+        };
+      }
+      return {
+        ok: false,
+        error: res.error || 'تعذر إرسال طلب حذف الحساب في الوقت الحالي',
+      };
     },
 
     loadStoredAuth: async () => {
