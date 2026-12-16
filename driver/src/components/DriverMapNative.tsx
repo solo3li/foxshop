@@ -6,7 +6,7 @@ import {
   Camera,
   GeoJSONSource,
   Layer,
-  ViewAnnotation,
+  Marker,
   type CameraRef,
 } from '@maplibre/maplibre-react-native';
 import { Colors, Fonts } from '../constants/theme';
@@ -130,6 +130,9 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
   const hasFittedRouteRef = useRef(false);
   const lastFitSigRef = useRef('');
   const lastToggleSeqRef = useRef(0);
+  const cameraModeRef = useRef(cameraMode);
+  cameraModeRef.current = cameraMode;
+  const lastFollowedCoordRef = useRef<[number, number] | null>(null);
   const [selectedStop, setSelectedStop] = useState<SettlementMapStop | null>(null);
 
   const restPin = restaurantLocation || (destinationType === 'RESTAURANT' ? destinationLocation : null);
@@ -240,8 +243,12 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
       : '';
     const structureChanged = Boolean(activeFitSig && activeFitSig !== lastFitSigRef.current);
     const pts = allPtsRef.current;
+    const isOverview = cameraModeRef.current === 'overview';
 
-    if (!hasFittedRef.current || (hasRouteNow && !hasFittedRouteRef.current) || structureChanged) {
+    if (
+      !hasFittedRef.current ||
+      (isOverview && ((hasRouteNow && !hasFittedRouteRef.current) || structureChanged))
+    ) {
       if (pts.length > 1) {
         cameraRef.current.fitBounds(getBoundsFromLatLngs(pts), {
           padding: { top: 55, bottom: 55, left: 55, right: 55 },
@@ -263,7 +270,20 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
 
   // Driving auto-follow when cameraMode === 'driving'
   useEffect(() => {
-    if (!cameraRef.current || cameraMode !== 'driving' || !driverLngLat) return;
+    if (cameraMode !== 'driving') {
+      lastFollowedCoordRef.current = null;
+      return;
+    }
+    if (!cameraRef.current || !driverLngLat) return;
+    const prevFollowed = lastFollowedCoordRef.current;
+    if (
+      prevFollowed &&
+      Math.abs(prevFollowed[0] - driverLngLat[0]) < 0.00003 &&
+      Math.abs(prevFollowed[1] - driverLngLat[1]) < 0.00003
+    ) {
+      return;
+    }
+    lastFollowedCoordRef.current = driverLngLat;
     cameraRef.current.easeTo({
       center: driverLngLat,
       zoom: 17,
@@ -312,7 +332,12 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
         logo={false}
         onPress={() => setSelectedStop(null)}
         onRegionWillChange={(e: any) => {
-          if (e?.nativeEvent?.userInteraction || e?.userInteraction) {
+          const isUser = Boolean(
+            e?.nativeEvent?.userInteraction ??
+              e?.properties?.isUserInteraction ??
+              e?.userInteraction
+          );
+          if (isUser) {
             onUserPan?.();
           }
         }}
@@ -394,18 +419,18 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
         </GeoJSONSource>
 
         {routeArrows.map((a) => (
-          <ViewAnnotation
+          <Marker
             key={a.id}
             id={a.id}
             lngLat={[a.lng, a.lat]}
             anchor="center"
           >
             <RouteArrowPin deg={a.deg} isDark={isDark} />
-          </ViewAnnotation>
+          </Marker>
         ))}
 
         {hasActiveTrip && restPin?.latitude && restPin?.longitude ? (
-          <ViewAnnotation
+          <Marker
             id="drv-pin-restaurant"
             lngLat={[restPin.longitude, restPin.latitude]}
             anchor="bottom"
@@ -416,11 +441,11 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
               kind="restaurant"
               isDark={isDark}
             />
-          </ViewAnnotation>
+          </Marker>
         ) : null}
 
         {hasActiveTrip && custPin?.latitude && custPin?.longitude ? (
-          <ViewAnnotation
+          <Marker
             id="drv-pin-customer"
             lngLat={[custPin.longitude, custPin.latitude]}
             anchor="bottom"
@@ -431,12 +456,12 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
               kind="customer"
               isDark={isDark}
             />
-          </ViewAnnotation>
+          </Marker>
         ) : null}
 
         {settlementStops.map((stop) =>
           stop.latitude && stop.longitude ? (
-            <ViewAnnotation
+            <Marker
               key={`settlement-stop-${stop.restaurant_id}-${stop.stop_order}`}
               id={`settlement-stop-${stop.restaurant_id}-${stop.stop_order}`}
               lngLat={[Number(stop.longitude), Number(stop.latitude)]}
@@ -472,13 +497,13 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
                   ]}
                 />
               </View>
-            </ViewAnnotation>
+            </Marker>
           ) : null
         )}
 
         {teamMembers.map((tm) =>
           tm.latitude && tm.longitude ? (
-            <ViewAnnotation
+            <Marker
               key={`team-member-${tm.id}`}
               id={`team-member-${tm.id}`}
               lngLat={[Number(tm.longitude), Number(tm.latitude)]}
@@ -491,12 +516,12 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
                 isMoving={Number(tm.speed || 0) > 0.5}
                 idPrefix={`tm_${tm.id}`}
               />
-            </ViewAnnotation>
+            </Marker>
           ) : null
         )}
 
         {driverLngLat ? (
-          <ViewAnnotation
+          <Marker
             id="drv-pin-scooter"
             lngLat={driverLngLat}
             anchor="center"
@@ -506,7 +531,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
               isMoving={isMoving}
               idPrefix="drv_primary"
             />
-          </ViewAnnotation>
+          </Marker>
         ) : null}
       </Map>
 

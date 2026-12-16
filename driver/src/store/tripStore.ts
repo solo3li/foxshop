@@ -201,6 +201,8 @@ interface TripState {
 
 let cacheHydrated = false;
 let analyticsInFlight: Promise<void> | null = null;
+let routeInFlightKey: string | null = null;
+let routeInFlightPromise: Promise<RouteInfo | null> | null = null;
 
 export const useTripStore = create<TripState>((set, get) => ({
   activeTrip: null,
@@ -293,6 +295,11 @@ export const useTripStore = create<TripState>((set, get) => ({
   },
 
   fetchRoute: async (tripId: string, lat?: number, lon?: number, forceRefresh = false) => {
+    const reqKey = `${tripId}:${forceRefresh ? 1 : 0}`;
+    if (!forceRefresh && routeInFlightPromise && routeInFlightKey === reqKey) {
+      return routeInFlightPromise;
+    }
+
     const shift = useShiftStore.getState();
     const originLat = lat ?? shift.lastLatitude;
     const originLon = lon ?? shift.lastLongitude;
@@ -302,22 +309,45 @@ export const useTripStore = create<TripState>((set, get) => ({
       payload.origin_lat = originLat;
       payload.origin_lon = originLon;
     }
-    try {
-      const res = await api.post(`/api/v1/driver/trips/${tripId}/route/`, payload);
-      if (res.data) {
-        set({ currentRoute: res.data });
-        // If shiftStore doesn't have coordinates or needs alignment, update it from route origin
-        if (res.data.origin?.latitude && res.data.origin?.longitude) {
-          if (shift.lastLatitude === null || shift.lastLongitude === null) {
-            shift.setLocationDirectly(Number(res.data.origin.latitude), Number(res.data.origin.longitude));
+
+    routeInFlightKey = reqKey;
+    routeInFlightPromise = (async () => {
+      try {
+        const res = await api.post(`/api/v1/driver/trips/${tripId}/route/`, payload);
+        if (res.data) {
+          const prev = get().currentRoute;
+          const next = res.data as RouteInfo;
+          const unchanged =
+            prev &&
+            prev.polyline === next.polyline &&
+            prev.phase === next.phase &&
+            prev.destination_name === next.destination_name &&
+            Math.abs(Number(prev.distance_km || 0) - Number(next.distance_km || 0)) < 0.01 &&
+            Math.abs(Number(prev.origin?.latitude || 0) - Number(next.origin?.latitude || 0)) < 0.0001 &&
+            Math.abs(Number(prev.origin?.longitude || 0) - Number(next.origin?.longitude || 0)) < 0.0001;
+          if (!unchanged) {
+            set({ currentRoute: next });
           }
+          // Only seed shiftStore if driver still has no coordinates at all
+          if (next.origin?.latitude && next.origin?.longitude) {
+            if (shift.lastLatitude === null || shift.lastLongitude === null) {
+              shift.setLocationDirectly(Number(next.origin.latitude), Number(next.origin.longitude));
+            }
+          }
+          return next;
         }
-        return res.data;
+      } catch (e) {
+        console.warn('Fetch route failed:', e);
+      } finally {
+        if (routeInFlightKey === reqKey) {
+          routeInFlightKey = null;
+          routeInFlightPromise = null;
+        }
       }
-    } catch (e) {
-      console.warn('Fetch route failed:', e);
-    }
-    return null;
+      return null;
+    })();
+
+    return routeInFlightPromise;
   },
 
   fetchTripsHistory: async (statusFilter = 'ALL') => {

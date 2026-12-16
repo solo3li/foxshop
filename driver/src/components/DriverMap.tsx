@@ -245,11 +245,16 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     route?: any;
     arrows?: any[];
     stops?: any[];
+    team?: any[];
     fitted?: boolean;
     fittedRoute?: boolean;
     fittedMulti?: boolean;
     lastPoly?: string;
     lastRouteSig?: string;
+    lastRestSig?: string;
+    lastCustSig?: string;
+    lastStopsSig?: string;
+    lastTeamSig?: string;
   }>({});
   const lastNativeRouteSigRef = useRef<string>('');
   const followDriverRef = useRef<boolean>(false);
@@ -328,7 +333,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     const totalPts = covLen + routeProgress.remainingCoords.length;
     if (covLen === 0) return 0;
     if (totalPts > 0 && covLen >= totalPts - 1) return totalPts;
-    return Math.floor(covLen / 3);
+    return Math.floor(covLen / 6);
   }, [routeProgress.coveredCoords.length, routeProgress.remainingCoords.length]);
 
   const routeLayerSignature = useMemo(() => {
@@ -512,29 +517,39 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     if (hasActiveTrip && restCoords) {
       const p: [number, number] = [restCoords.lat, restCoords.lng];
       pts.push(p);
-      const restIcon = makePlaceIcon('#D70F64', restLabel, 'restaurant');
+      const nextRestSig = `${restCoords.lat.toFixed(5)},${restCoords.lng.toFixed(5)}:${restLabel}:${isDark ? 1 : 0}`;
       if (!layers.rest) {
+        const restIcon = makePlaceIcon('#D70F64', restLabel, 'restaurant');
         layers.rest = L.marker(p, { icon: restIcon, zIndexOffset: 200 }).addTo(map);
-      } else {
+        layers.lastRestSig = nextRestSig;
+      } else if (layers.lastRestSig !== nextRestSig) {
+        const restIcon = makePlaceIcon('#D70F64', restLabel, 'restaurant');
         layers.rest.setLatLng(p).setIcon(restIcon);
+        layers.lastRestSig = nextRestSig;
       }
     } else if (layers.rest) {
       map.removeLayer(layers.rest);
       layers.rest = null;
+      layers.lastRestSig = '';
     }
 
     if (hasActiveTrip && custCoords) {
       const p: [number, number] = [custCoords.lat, custCoords.lng];
       pts.push(p);
-      const custIcon = makePlaceIcon('#10B981', custLabel, 'customer');
+      const nextCustSig = `${custCoords.lat.toFixed(5)},${custCoords.lng.toFixed(5)}:${custLabel}:${isDark ? 1 : 0}`;
       if (!layers.cust) {
+        const custIcon = makePlaceIcon('#10B981', custLabel, 'customer');
         layers.cust = L.marker(p, { icon: custIcon, zIndexOffset: 250 }).addTo(map);
-      } else {
+        layers.lastCustSig = nextCustSig;
+      } else if (layers.lastCustSig !== nextCustSig) {
+        const custIcon = makePlaceIcon('#10B981', custLabel, 'customer');
         layers.cust.setLatLng(p).setIcon(custIcon);
+        layers.lastCustSig = nextCustSig;
       }
     } else if (layers.cust) {
       map.removeLayer(layers.cust);
       layers.cust = null;
+      layers.lastCustSig = '';
     }
 
     if (layers.lead) { map.removeLayer(layers.lead); layers.lead = null; }
@@ -725,7 +740,11 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
 
     const hasRouteNow = hasActiveTrip && decodedRouteCoords.length > 1;
     const polyChanged = Boolean(settlementStops && settlementStops.length > 0 && routePolyline && layers.lastPoly !== routePolyline);
-    if (pts.length > 1 && (!layers.fitted || (hasActiveTrip && !layers.fittedMulti) || (hasRouteNow && !layers.fittedRoute) || polyChanged)) {
+    const allowAutoFit = curDrv.mode === 'overview';
+    if (
+      pts.length > 1 &&
+      (!layers.fitted || (allowAutoFit && ((hasActiveTrip && !layers.fittedMulti) || (hasRouteNow && !layers.fittedRoute) || polyChanged)))
+    ) {
       map.fitBounds(L.latLngBounds(pts), { padding: [55, 55] });
       layers.fitted = true;
       if (hasActiveTrip) layers.fittedMulti = true;
@@ -740,7 +759,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
   // Payload ref for Native WebView flushing on onLoadEnd
   const latestRoutePayloadRef = useRef<any>(null);
   latestRoutePayloadRef.current = {
-    drv: { lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed },
+    drv: hasDriverCoord ? { lat: dLat, lng: dLng, heading: dHeading, speed: dSpeed } : null,
     rest: restCoords,
     cust: custCoords,
     restLbl: restLabel,
@@ -752,6 +771,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     destType: destinationType || 'CUSTOMER',
     team: teamMembers,
     isDark,
+    cameraMode,
   };
 
   // Native WebView HTML (Leaflet + MinIO-cached OSM Carto PNG tiles + split fast/full updates)
@@ -792,8 +812,8 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
         }
         applyTileTheme(currentDark);
 
-        var drvMarker = null, restMarker = null, custMarker = null, leadLine = null, tailLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [], stopMarkers = [];
-        var hasFitted = false, hasFittedRoute = false, lastRemKey = '', lastThemeApplied = currentDark;
+        var drvMarker = null, restMarker = null, custMarker = null, leadLine = null, tailLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [], stopMarkers = [], teamMarkers = [];
+        var hasFitted = false, hasFittedRoute = false, lastRemKey = '', lastThemeApplied = currentDark, lastRestSig = '', lastCustSig = '', lastStopsSig = '', lastTeamSig = '';
         var followDriver = false;
         map.on('dragstart', function(){ followDriver = false; if (window.ReactNativeWebView) { window.ReactNativeWebView.postMessage('free'); } });
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -879,95 +899,132 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
             }
           }
           if (active && rest && rest.lat && rest.lng) {
-            var rIcon = makePlaceIcon('#D70F64', restLbl || 'المتجر', 'restaurant', dark);
-            if (!restMarker) restMarker = L.marker([rest.lat, rest.lng], {icon:rIcon, zIndexOffset:200}).addTo(map);
-            else { restMarker.setLatLng([rest.lat, rest.lng]); restMarker.setIcon(rIcon); }
+            var nextRestSig = Number(rest.lat).toFixed(5) + ',' + Number(rest.lng).toFixed(5) + ':' + (restLbl || '') + ':' + (dark ? 1 : 0);
+            if (!restMarker) {
+              var rIcon = makePlaceIcon('#D70F64', restLbl || 'المتجر', 'restaurant', dark);
+              restMarker = L.marker([rest.lat, rest.lng], {icon:rIcon, zIndexOffset:200}).addTo(map);
+              lastRestSig = nextRestSig;
+            } else if (lastRestSig !== nextRestSig) {
+              var rIconUpd = makePlaceIcon('#D70F64', restLbl || 'المتجر', 'restaurant', dark);
+              restMarker.setLatLng([rest.lat, rest.lng]);
+              restMarker.setIcon(rIconUpd);
+              lastRestSig = nextRestSig;
+            }
             pts.push([rest.lat, rest.lng]);
-          } else if (restMarker) { map.removeLayer(restMarker); restMarker = null; }
+          } else if (restMarker) { map.removeLayer(restMarker); restMarker = null; lastRestSig = ''; }
           if (active && cust && cust.lat && cust.lng) {
-            var cIcon = makePlaceIcon('#10B981', custLbl || 'العميل', 'customer', dark);
-            if (!custMarker) custMarker = L.marker([cust.lat, cust.lng], {icon:cIcon, zIndexOffset:250}).addTo(map);
-            else { custMarker.setLatLng([cust.lat, cust.lng]); custMarker.setIcon(cIcon); }
+            var nextCustSig = Number(cust.lat).toFixed(5) + ',' + Number(cust.lng).toFixed(5) + ':' + (custLbl || '') + ':' + (dark ? 1 : 0);
+            if (!custMarker) {
+              var cIcon = makePlaceIcon('#10B981', custLbl || 'العميل', 'customer', dark);
+              custMarker = L.marker([cust.lat, cust.lng], {icon:cIcon, zIndexOffset:250}).addTo(map);
+              lastCustSig = nextCustSig;
+            } else if (lastCustSig !== nextCustSig) {
+              var cIconUpd = makePlaceIcon('#10B981', custLbl || 'العميل', 'customer', dark);
+              custMarker.setLatLng([cust.lat, cust.lng]);
+              custMarker.setIcon(cIconUpd);
+              lastCustSig = nextCustSig;
+            }
             pts.push([cust.lat, cust.lng]);
-          } else if (custMarker) { map.removeLayer(custMarker); custMarker = null; }
+          } else if (custMarker) { map.removeLayer(custMarker); custMarker = null; lastCustSig = ''; }
           if (leadLine) { map.removeLayer(leadLine); leadLine = null; }
           if (tailLine) { map.removeLayer(tailLine); tailLine = null; }
           if (coveredLine) { map.removeLayer(coveredLine); coveredLine = null; }
           if (glowLine) { map.removeLayer(glowLine); glowLine = null; }
           if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
           if (arrowMarkers.length) { arrowMarkers.forEach(function(m){ map.removeLayer(m); }); arrowMarkers = []; }
-          if (stopMarkers.length) { stopMarkers.forEach(function(m){ map.removeLayer(m); }); stopMarkers = []; }
           var popupTitleColor = dark ? '#F8FAFC' : '#0F172A';
+          var nextStopsSig = (stops && stops.length)
+            ? stops.map(function(s){ return s.restaurant_id + ':' + s.stop_order + ':' + (s.settled?1:0) + ':' + (s.latitude||'') + ',' + (s.longitude||'') + ':' + Math.round(s.total_goods_amount||0); }).join('|') + ':' + (dark?1:0)
+            : '';
           if (stops && stops.length) {
             stops.forEach(function(st) {
-              if (!st.latitude || !st.longitude) return;
-              var bg = st.settled ? '#10B981' : '#EA580C';
-              var inner = st.settled
-                ? '<svg width="9" height="9" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2.2 6.2 L5 9 L9.8 3.2" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-                : String(st.stop_order);
-              var sIcon = L.divIcon({
-                className: 'foxshop-slim-pin',
-                html: '<div style="width:20px;height:26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">'
-                  + '<div style="width:16px;height:16px;border-radius:8px;background:'+bg+';border:1px solid #FFFFFF;color:#FFFFFF;font-size:9px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:'+FONT_STACK+';">'+inner+'</div>'
-                  + '<div style="width:1.5px;height:9px;background:'+bg+';border-radius:1px;"></div></div>',
-                iconSize: [20, 26],
-                iconAnchor: [10, 26]
-              });
-              var mk = L.marker([Number(st.latitude), Number(st.longitude)], {icon: sIcon, zIndexOffset: 280}).addTo(map);
-              mk.bindPopup('<div style="font-family:'+FONT_STACK+';text-align:right;font-size:12px;font-weight:700;color:'+popupTitleColor+';">'+esc(st.restaurant_name)+'<br/><span style="color:#FF6B00;">'+Math.round(st.total_goods_amount)+' ج.م</span></div>');
-              stopMarkers.push(mk);
-              pts.push([Number(st.latitude), Number(st.longitude)]);
+              if (st.latitude && st.longitude) pts.push([Number(st.latitude), Number(st.longitude)]);
             });
           }
-          if (team && team.length) {
-            team.forEach(function(tm, tmIdx) {
-              if (!tm.latitude || !tm.longitude) return;
-              var isL = tm.role === 'LEADER';
-              var cTop = isL ? '#FBBF24' : '#60A5FA';
-              var cMid = isL ? '#D97706' : '#2563EB';
-              var cBot = isL ? '#92400E' : '#1E3A8A';
-              var sz = isL ? 34 : 30;
-              var deg = Math.round(tm.heading || 0);
-              var mv = Number(tm.speed || 0) > 0.5;
-              var gid = 'wvtm_' + tmIdx + '_' + String(tm.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
-              var nose = mv
-                ? '<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="'+cMid+'" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
-                : '';
-              var svgHtml = '<svg width="'+sz+'" height="'+sz+'" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate('+deg+'deg);filter:drop-shadow(0 2px 4px rgba(15,23,42,0.34));">'
-                + '<defs>'
-                + '<linearGradient id="bm_'+gid+'" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>'
-                + '<linearGradient id="bd_'+gid+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>'
-                + '<linearGradient id="bx_'+gid+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="'+cTop+'"/><stop offset="50%" stop-color="'+cMid+'"/><stop offset="100%" stop-color="'+cBot+'"/></linearGradient>'
-                + '<radialGradient id="hl_'+gid+'" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>'
-                + '</defs>'
-                + nose
-                + '<polygon points="20,9 13,1 27,1" fill="url(#bm_'+gid+')"/>'
-                + '<ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>'
-                + '<rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
-                + '<rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
-                + '<path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>'
-                + '<circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>'
-                + '<rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#bd_'+gid+')" stroke="#475569" stroke-width="0.7"/>'
-                + '<rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#bx_'+gid+')" stroke="#FFFFFF" stroke-width="0.9"/>'
-                + '<line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>'
-                + '<path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>'
-                + '<path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>'
-                + '<circle cx="20" cy="17.5" r="4.6" fill="url(#hl_'+gid+')" stroke="#0F172A" stroke-width="0.7"/>'
-                + '<path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>'
-                + '</svg>';
-              var tIcon = L.divIcon({
-                className: 'foxshop-slim-pin',
-                html: '<div style="display:flex;flex-direction:column;align-items:center;pointer-events:none;">'
-                  + svgHtml
-                  + '<div style="margin-top:-2px;display:inline-flex;align-items:center;gap:4px;padding:1.5px 6px;border-radius:999px;background:rgba(15,23,42,0.9);color:#FFFFFF;font-size:9.5px;font-weight:700;white-space:nowrap;border:1px solid rgba(255,255,255,0.85);box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:'+FONT_STACK+';"><span style="width:5px;height:5px;border-radius:50%;background:'+cMid+';display:inline-block;"></span><span>'+esc(tm.name)+'</span></div>'
-                  + '</div>',
-                iconSize: [96, 48],
-                iconAnchor: [48, 16]
+          if (nextStopsSig !== lastStopsSig) {
+            lastStopsSig = nextStopsSig;
+            if (stopMarkers.length) { stopMarkers.forEach(function(m){ map.removeLayer(m); }); stopMarkers = []; }
+            if (stops && stops.length) {
+              stops.forEach(function(st) {
+                if (!st.latitude || !st.longitude) return;
+                var bg = st.settled ? '#10B981' : '#EA580C';
+                var inner = st.settled
+                  ? '<svg width="9" height="9" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2.2 6.2 L5 9 L9.8 3.2" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+                  : String(st.stop_order);
+                var sIcon = L.divIcon({
+                  className: 'foxshop-slim-pin',
+                  html: '<div style="width:20px;height:26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">'
+                    + '<div style="width:16px;height:16px;border-radius:8px;background:'+bg+';border:1px solid #FFFFFF;color:#FFFFFF;font-size:9px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:'+FONT_STACK+';">'+inner+'</div>'
+                    + '<div style="width:1.5px;height:9px;background:'+bg+';border-radius:1px;"></div></div>',
+                  iconSize: [20, 26],
+                  iconAnchor: [10, 26]
+                });
+                var mk = L.marker([Number(st.latitude), Number(st.longitude)], {icon: sIcon, zIndexOffset: 280}).addTo(map);
+                mk.bindPopup('<div style="font-family:'+FONT_STACK+';text-align:right;font-size:12px;font-weight:700;color:'+popupTitleColor+';">'+esc(st.restaurant_name)+'<br/><span style="color:#FF6B00;">'+Math.round(st.total_goods_amount)+' ج.م</span></div>');
+                stopMarkers.push(mk);
               });
-              var tMk = L.marker([Number(tm.latitude), Number(tm.longitude)], {icon: tIcon, zIndexOffset: 350}).addTo(map);
-              stopMarkers.push(tMk);
-              pts.push([Number(tm.latitude), Number(tm.longitude)]);
+            }
+          }
+          var nextTeamSig = (team && team.length)
+            ? team.map(function(t){ return t.id + ':' + t.role + ':' + Number(t.latitude).toFixed(5) + ',' + Number(t.longitude).toFixed(5) + ':' + Math.round((t.heading||0)/5) + ':' + (Number(t.speed||0)>0.5?1:0); }).join('|')
+            : '';
+          if (team && team.length) {
+            team.forEach(function(tm) {
+              if (tm.latitude && tm.longitude) pts.push([Number(tm.latitude), Number(tm.longitude)]);
             });
+          }
+          if (nextTeamSig !== lastTeamSig) {
+            lastTeamSig = nextTeamSig;
+            if (teamMarkers.length) { teamMarkers.forEach(function(m){ map.removeLayer(m); }); teamMarkers = []; }
+            if (team && team.length) {
+              team.forEach(function(tm, tmIdx) {
+                if (!tm.latitude || !tm.longitude) return;
+                var isL = tm.role === 'LEADER';
+                var cTop = isL ? '#FBBF24' : '#60A5FA';
+                var cMid = isL ? '#D97706' : '#2563EB';
+                var cBot = isL ? '#92400E' : '#1E3A8A';
+                var sz = isL ? 34 : 30;
+                var deg = Math.round(tm.heading || 0);
+                var mv = Number(tm.speed || 0) > 0.5;
+                var gid = 'wvtm_' + tmIdx + '_' + String(tm.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+                var nose = mv
+                  ? '<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="'+cMid+'" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+                  : '';
+                var svgHtml = '<svg width="'+sz+'" height="'+sz+'" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate('+deg+'deg);filter:drop-shadow(0 2px 4px rgba(15,23,42,0.34));">'
+                  + '<defs>'
+                  + '<linearGradient id="bm_'+gid+'" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>'
+                  + '<linearGradient id="bd_'+gid+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>'
+                  + '<linearGradient id="bx_'+gid+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="'+cTop+'"/><stop offset="50%" stop-color="'+cMid+'"/><stop offset="100%" stop-color="'+cBot+'"/></linearGradient>'
+                  + '<radialGradient id="hl_'+gid+'" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>'
+                  + '</defs>'
+                  + nose
+                  + '<polygon points="20,9 13,1 27,1" fill="url(#bm_'+gid+')"/>'
+                  + '<ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>'
+                  + '<rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
+                  + '<rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>'
+                  + '<path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>'
+                  + '<circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>'
+                  + '<rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#bd_'+gid+')" stroke="#475569" stroke-width="0.7"/>'
+                  + '<rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#bx_'+gid+')" stroke="#FFFFFF" stroke-width="0.9"/>'
+                  + '<line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>'
+                  + '<path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>'
+                  + '<path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>'
+                  + '<circle cx="20" cy="17.5" r="4.6" fill="url(#hl_'+gid+')" stroke="#0F172A" stroke-width="0.7"/>'
+                  + '<path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>'
+                  + '</svg>';
+                var tIcon = L.divIcon({
+                  className: 'foxshop-slim-pin',
+                  html: '<div style="display:flex;flex-direction:column;align-items:center;pointer-events:none;">'
+                    + svgHtml
+                    + '<div style="margin-top:-2px;display:inline-flex;align-items:center;gap:4px;padding:1.5px 6px;border-radius:999px;background:rgba(15,23,42,0.9);color:#FFFFFF;font-size:9.5px;font-weight:700;white-space:nowrap;border:1px solid rgba(255,255,255,0.85);box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:'+FONT_STACK+';"><span style="width:5px;height:5px;border-radius:50%;background:'+cMid+';display:inline-block;"></span><span>'+esc(tm.name)+'</span></div>'
+                    + '</div>',
+                  iconSize: [96, 48],
+                  iconAnchor: [48, 16]
+                });
+                var tMk = L.marker([Number(tm.latitude), Number(tm.longitude)], {icon: tIcon, zIndexOffset: 350}).addTo(map);
+                teamMarkers.push(tMk);
+              });
+            }
           }
           var arrowFill = dark ? '#0F172A' : '#FFFFFF';
           if (active) {
@@ -1033,7 +1090,8 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
           var remKey = (stops && stops.length && remPts && remPts.length) ? (remPts.length + ':' + remPts[0][0] + ',' + remPts[remPts.length - 1][0]) : '';
           var routeChanged = !!(remKey && remKey !== lastRemKey);
           var hasRouteNow = !!(active && ((remPts && remPts.length > 1) || (coveredPts && coveredPts.length > 1)));
-          if (!hasFitted || (hasRouteNow && !hasFittedRoute) || routeChanged) {
+          var allowFitBounds = !followDriver && p.cameraMode !== 'free' && p.cameraMode !== 'driving';
+          if (!hasFitted || (allowFitBounds && ((hasRouteNow && !hasFittedRoute) || routeChanged))) {
             if (pts.length > 1) {
               map.fitBounds(pts, {padding:[55, 55]});
               hasFitted = true;
@@ -1080,17 +1138,21 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     lastNativeRouteSigRef.current = latestRouteSigRef.current;
     webViewRef.current.injectJavaScript(
       `window.updateRouteAndMarkers && window.updateRouteAndMarkers(${JSON.stringify(payload)});` +
-      `window.updateDriverOnly && window.updateDriverOnly(${drv.lat}, ${drv.lng}, ${drv.heading}, ${drv.isMoving ? 'true' : 'false'}, ${JSON.stringify(drv.mode)}); true;`
+      (drv.hasCoord
+        ? `window.updateDriverOnly && window.updateDriverOnly(${drv.lat}, ${drv.lng}, ${drv.heading}, ${drv.isMoving ? 'true' : 'false'}, ${JSON.stringify(drv.mode)});`
+        : '') +
+      ` true;`
     );
   }, []);
 
   // Native WebView Path 1: Fast driver marker update ONLY on GPS ticks
   useEffect(() => {
     if (Platform.OS === 'web' || mapEngine !== 'leaflet' || !webViewRef.current || !webViewLoadedRef.current) return;
+    if (!hasDriverCoord) return;
     webViewRef.current.injectJavaScript(
       `window.updateDriverOnly && window.updateDriverOnly(${dLat}, ${dLng}, ${dHeading}, ${dIsMoving ? 'true' : 'false'}, ${JSON.stringify(cameraMode)}); true;`
     );
-  }, [mapEngine, dLat, dLng, dHeading, dIsMoving, cameraMode]);
+  }, [mapEngine, hasDriverCoord, dLat, dLng, dHeading, dIsMoving, cameraMode]);
 
   // Native WebView Path 2: Route, stops, team, theme update ONLY when signature changes
   useEffect(() => {
@@ -1103,7 +1165,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
   }, [mapEngine, routeLayerSignature]);
 
   const allTripPoints = useMemo(() => {
-    const pts: [number, number][] = [[dLat, dLng]];
+    const pts: [number, number][] = hasDriverCoord ? [[dLat, dLng]] : [];
     if (restCoords) pts.push([restCoords.lat, restCoords.lng]);
     if (custCoords) pts.push([custCoords.lat, custCoords.lng]);
     settlementStops.forEach((st) => {

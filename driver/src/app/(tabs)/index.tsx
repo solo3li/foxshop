@@ -94,6 +94,7 @@ export default function DriverHomeScreen() {
     coordsRef.current = { lat: lastLatitude, lng: lastLongitude };
   }, [lastLatitude, lastLongitude]);
 
+  const lastAcceptedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const lastHeadingRef = useRef<number>(lastHeading);
   useEffect(() => {
     lastHeadingRef.current = lastHeading;
@@ -295,6 +296,36 @@ export default function DriverHomeScreen() {
       return lastHeadingRef.current || 0;
     };
 
+    const acceptAndDispatchLocation = (
+      lat: number,
+      lng: number,
+      rawHeading?: number | null,
+      rawSpeed?: number | null,
+      accuracy?: number | null,
+      isCachedInitial = false
+    ) => {
+      if (isCancelled) return;
+      if (isCachedInitial && coordsRef.current.lat !== null && coordsRef.current.lng !== null) {
+        return;
+      }
+      if (accuracy != null && accuracy > 65 && lastAcceptedCoordsRef.current !== null) {
+        return;
+      }
+      const speedVal = rawSpeed ?? 0;
+      const prev = lastAcceptedCoordsRef.current;
+      if (prev) {
+        const dLatM = (lat - prev.lat) * 111320;
+        const dLngM = (lng - prev.lng) * 111320 * Math.cos((lat * Math.PI) / 180);
+        const movedM = Math.sqrt(dLatM * dLatM + dLngM * dLngM);
+        // Suppress stationary indoor GPS jitter (<12m while speed < 0.5 m/s) so maps never flicker
+        if (speedVal < 0.5 && movedM < 12) {
+          return;
+        }
+      }
+      lastAcceptedCoordsRef.current = { lat, lng };
+      updateLocation(lat, lng, resolveHeading(lat, lng, rawHeading), speedVal);
+    };
+
     const startGpsWatch = async () => {
       try {
         if (Platform.OS === 'web') {
@@ -304,12 +335,13 @@ export default function DriverHomeScreen() {
           if (typeof navigator !== 'undefined' && navigator.geolocation) {
             navigator.geolocation.getCurrentPosition(
               (pos) => {
-                if (isCancelled) return;
-                updateLocation(
+                acceptAndDispatchLocation(
                   pos.coords.latitude,
                   pos.coords.longitude,
-                  resolveHeading(pos.coords.latitude, pos.coords.longitude, pos.coords.heading),
-                  pos.coords.speed ?? 0
+                  pos.coords.heading,
+                  pos.coords.speed,
+                  pos.coords.accuracy,
+                  true
                 );
               },
               () => {},
@@ -318,12 +350,13 @@ export default function DriverHomeScreen() {
 
             const watchId = navigator.geolocation.watchPosition(
               (pos) => {
-                if (isCancelled) return;
-                updateLocation(
+                acceptAndDispatchLocation(
                   pos.coords.latitude,
                   pos.coords.longitude,
-                  resolveHeading(pos.coords.latitude, pos.coords.longitude, pos.coords.heading),
-                  pos.coords.speed ?? 0
+                  pos.coords.heading,
+                  pos.coords.speed,
+                  pos.coords.accuracy,
+                  false
                 );
               },
               () => {},
@@ -350,11 +383,13 @@ export default function DriverHomeScreen() {
         });
         if (isCancelled) return;
 
-        updateLocation(
+        acceptAndDispatchLocation(
           loc.coords.latitude,
           loc.coords.longitude,
-          resolveHeading(loc.coords.latitude, loc.coords.longitude, loc.coords.heading),
-          loc.coords.speed ?? 0
+          loc.coords.heading,
+          loc.coords.speed,
+          loc.coords.accuracy,
+          true
         );
 
         const sub = await Location.watchPositionAsync(
@@ -362,7 +397,7 @@ export default function DriverHomeScreen() {
             ? {
                 accuracy: Location.Accuracy.BestForNavigation,
                 timeInterval: 3000,
-                distanceInterval: 5,
+                distanceInterval: 8,
               }
             : {
                 accuracy: Location.Accuracy.Balanced,
@@ -370,12 +405,13 @@ export default function DriverHomeScreen() {
                 distanceInterval: 15,
               },
           (newLoc) => {
-            if (isCancelled) return;
-            updateLocation(
+            acceptAndDispatchLocation(
               newLoc.coords.latitude,
               newLoc.coords.longitude,
-              resolveHeading(newLoc.coords.latitude, newLoc.coords.longitude, newLoc.coords.heading),
-              newLoc.coords.speed ?? 0
+              newLoc.coords.heading,
+              newLoc.coords.speed,
+              newLoc.coords.accuracy,
+              false
             );
           }
         );
@@ -643,7 +679,7 @@ export default function DriverHomeScreen() {
     currentRoute?.origin?.longitude,
   ]);
 
-  // Robust driver location resolution memoized
+  // Robust driver location resolution memoized (never manufacture fake offset next to restaurant)
   const resolvedDriverLoc = useMemo(() => {
     if (lastLatitude !== null && lastLongitude !== null) {
       return {
@@ -661,15 +697,7 @@ export default function DriverHomeScreen() {
         speed: lastSpeed,
       };
     }
-    if (dest) {
-      return {
-        latitude: dest.lat - 0.015,
-        longitude: dest.lon - 0.012,
-        heading: lastHeading,
-        speed: 0,
-      };
-    }
-    return { latitude: 30.0444, longitude: 31.2357, heading: 0, speed: 0 };
+    return null;
   }, [
     lastLatitude,
     lastLongitude,
@@ -677,8 +705,6 @@ export default function DriverHomeScreen() {
     lastSpeed,
     currentRoute?.origin?.latitude,
     currentRoute?.origin?.longitude,
-    dest?.lat,
-    dest?.lon,
   ]);
 
   // Auto re-routing callback (reads latest GPS from coordsRef so reference stays stable)

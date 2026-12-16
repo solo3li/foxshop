@@ -36,6 +36,7 @@ let lastGpsPostAt = 0;
 let lastGpsPostCoords: LatLng | null = null;
 let lastLocationPersistAt = 0;
 let syncInFlight: Promise<void> | null = null;
+let hasLiveGpsFix = false;
 
 // Registered by tripStore to avoid circular imports while sharing analytics & active-trip state
 let onAnalyticsReceived: ((data: any) => void) | null = null;
@@ -111,6 +112,7 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
   },
 
   updateLocation: async (latitude: number, longitude: number, heading = 0, speed = 0) => {
+    hasLiveGpsFix = true;
     const lat = Number(latitude.toFixed(6));
     const lon = Number(longitude.toFixed(6));
     const hdg = Number(heading.toFixed(1));
@@ -171,8 +173,8 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           const curLat = res.data.current_latitude != null ? Number(res.data.current_latitude) : null;
           const curLon = res.data.current_longitude != null ? Number(res.data.current_longitude) : null;
 
-          let finalLat = curLat ?? get().lastLatitude;
-          let finalLon = curLon ?? get().lastLongitude;
+          let finalLat = hasLiveGpsFix && get().lastLatitude !== null ? get().lastLatitude : (get().lastLatitude ?? curLat);
+          let finalLon = hasLiveGpsFix && get().lastLongitude !== null ? get().lastLongitude : (get().lastLongitude ?? curLon);
 
           if (finalLat === null || finalLon === null) {
             const [cachedLat, cachedLon] = await Promise.all([

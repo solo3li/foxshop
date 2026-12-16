@@ -616,16 +616,9 @@ class DriverRouteView(APIView):
         if not dest_lat or not dest_lon:
             return Response({'error': 'إحداثيات الوجهة غير متوفرة'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Smart fallback if driver GPS has not been reported yet or is identical to destination
-        is_same_coord = False
-        if origin_lat and dest_lat and origin_lon and dest_lon:
-            try:
-                if abs(float(origin_lat) - float(dest_lat)) < 0.0008 and abs(float(origin_lon) - float(dest_lon)) < 0.0008:
-                    is_same_coord = True
-            except Exception:
-                pass
-
-        if not origin_lat or not origin_lon or is_same_coord:
+        # Only synthesize a temporary display origin if the driver has never reported GPS yet.
+        # Never mutate DriverProfile coordinates or teleport a real driver who arrived near destination.
+        if not origin_lat or not origin_lon:
             if is_to_store:
                 origin_lat = float(dest_lat) - 0.015
                 origin_lon = float(dest_lon) - 0.012
@@ -648,15 +641,23 @@ class DriverRouteView(APIView):
                     origin_lat = float(dest_lat) - 0.016
                     origin_lon = float(dest_lon) - 0.012
 
-            if driver_profile:
-                driver_profile.current_latitude = origin_lat
-                driver_profile.current_longitude = origin_lon
-                driver_profile.save(update_fields=['current_latitude', 'current_longitude'])
-
         origin_lat = float(origin_lat)
         origin_lon = float(origin_lon)
         dest_lat = float(dest_lat)
         dest_lon = float(dest_lon)
+
+        if abs(origin_lat - dest_lat) < 0.0003 and abs(origin_lon - dest_lon) < 0.0003:
+            return Response({
+                'phase': dest_type,
+                'destination_name': dest_name,
+                'origin': {'latitude': origin_lat, 'longitude': origin_lon},
+                'destination': {'latitude': dest_lat, 'longitude': dest_lon},
+                'polyline': '',
+                'distance_km': 0.0,
+                'duration_minutes': 0,
+                'steps': [],
+                'is_cached': False,
+            })
 
         import re
         import requests
