@@ -173,6 +173,22 @@ export const MerchantInvoicesView: React.FC = () => {
           <div>${escapeHtml(inv.start_date)} ← ${escapeHtml(inv.end_date)}</div>
         </div>
       </div>
+      ${
+        platformFinance &&
+        (platformFinance.platform_instapay_name ||
+          platformFinance.platform_instapay_phone ||
+          platformFinance.platform_instapay_address ||
+          platformFinance.platform_bank_account)
+          ? `<div style="border:1px solid #e2e8f0;padding:10px 12px;border-radius:8px;margin-bottom:14px;font-size:12px">
+              <strong>بيانات التحصيل للمنصة:</strong>
+              ${platformFinance.platform_instapay_name ? ` | اسم حساب InstaPay: ${escapeHtml(platformFinance.platform_instapay_name)}` : ''}
+              ${platformFinance.platform_instapay_phone ? ` | هاتف التحويل: ${escapeHtml(platformFinance.platform_instapay_phone)}` : ''}
+              ${platformFinance.platform_instapay_address ? ` | عنوان InstaPay: ${escapeHtml(platformFinance.platform_instapay_address)}` : ''}
+              ${platformFinance.platform_bank_name ? ` | البنك: ${escapeHtml(platformFinance.platform_bank_name)}` : ''}
+              ${platformFinance.platform_bank_account ? ` | الحساب/IBAN: ${escapeHtml(platformFinance.platform_bank_account)}` : ''}
+            </div>`
+          : ''
+      }
       <table><thead><tr><th>البيان</th><th>تفاصيل</th><th>المبلغ (${escapeHtml(inv.currency)})</th></tr></thead><tbody>
         <tr><td>مبيعات الكاش (COD)</td><td>${inv.cod_orders_count} طلب</td><td>${inv.cod_gross_sales.toFixed(2)}</td></tr>
         <tr><td>المبيعات الإلكترونية</td><td>${inv.online_orders_count} طلب</td><td>+${inv.online_gross_sales.toFixed(2)}</td></tr>
@@ -212,11 +228,38 @@ export const MerchantInvoicesView: React.FC = () => {
       </div>
 
       {/* Platform Bank/InstaPay Info Card */}
-      {platformFinance && (platformFinance.platform_bank_account || platformFinance.platform_instapay_address) && (
+      {platformFinance &&
+        (platformFinance.platform_bank_account ||
+          platformFinance.platform_instapay_address ||
+          platformFinance.platform_instapay_phone ||
+          platformFinance.platform_instapay_name) && (
         <div className="bg-gradient-to-l from-pink-50 to-white rounded-2xl border border-pink-200 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1 text-xs">
+          <div className="space-y-1.5 text-xs">
             <div className="font-black text-slate-900 text-sm">حسابات التحويل المعتمدة لسداد فواتير العمولات ({platformFinance.platform_legal_name})</div>
             <div className="flex flex-wrap gap-4 text-slate-700 font-semibold">
+              {platformFinance.platform_instapay_name && (
+                <span>اسم حساب InstaPay: <strong className="text-slate-900">{platformFinance.platform_instapay_name}</strong></span>
+              )}
+              {platformFinance.platform_instapay_phone && (
+                <button
+                  type="button"
+                  onClick={() => handleCopy(platformFinance.platform_instapay_phone, 'رقم هاتف التحويل / InstaPay')}
+                  className="inline-flex items-center gap-1 hover:text-primary"
+                >
+                  <span>رقم الهاتف: <strong dir="ltr">{platformFinance.platform_instapay_phone}</strong></span>
+                  <Copy size={13} />
+                </button>
+              )}
+              {platformFinance.platform_instapay_address && (
+                <button
+                  type="button"
+                  onClick={() => handleCopy(platformFinance.platform_instapay_address, 'عنوان InstaPay')}
+                  className="inline-flex items-center gap-1 hover:text-primary"
+                >
+                  <span>عنوان InstaPay: <strong dir="ltr">{platformFinance.platform_instapay_address}</strong></span>
+                  <Copy size={13} />
+                </button>
+              )}
               {platformFinance.platform_bank_name && <span>البنك: <strong>{platformFinance.platform_bank_name}</strong></span>}
               {platformFinance.platform_bank_account && (
                 <button
@@ -224,17 +267,7 @@ export const MerchantInvoicesView: React.FC = () => {
                   onClick={() => handleCopy(platformFinance.platform_bank_account, 'رقم الحساب')}
                   className="inline-flex items-center gap-1 hover:text-primary"
                 >
-                  <span>الحساب/IBAN: <strong>{platformFinance.platform_bank_account}</strong></span>
-                  <Copy size={13} />
-                </button>
-              )}
-              {platformFinance.platform_instapay_address && (
-                <button
-                  type="button"
-                  onClick={() => handleCopy(platformFinance.platform_instapay_address, 'حساب InstaPay')}
-                  className="inline-flex items-center gap-1 hover:text-primary"
-                >
-                  <span>InstaPay: <strong>{platformFinance.platform_instapay_address}</strong></span>
+                  <span>الحساب/IBAN: <strong dir="ltr">{platformFinance.platform_bank_account}</strong></span>
                   <Copy size={13} />
                 </button>
               )}
@@ -428,6 +461,47 @@ export const MerchantInvoicesView: React.FC = () => {
                     <Upload size={16} className="text-primary" />
                     <span>تأكيد سداد الفاتورة عبر التحويل البنكي / InstaPay</span>
                   </div>
+                  {platformFinance &&
+                    (platformFinance.platform_instapay_name ||
+                      platformFinance.platform_instapay_phone ||
+                      platformFinance.platform_instapay_address ||
+                      platformFinance.platform_bank_account) && (
+                      <div className="bg-white rounded-xl border border-pink-200 p-3 flex flex-wrap gap-3 text-[11px] font-bold text-slate-700">
+                        {platformFinance.platform_instapay_name && (
+                          <span>اسم الحساب: <strong className="text-slate-900">{platformFinance.platform_instapay_name}</strong></span>
+                        )}
+                        {platformFinance.platform_instapay_phone && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(platformFinance.platform_instapay_phone, 'رقم الهاتف')}
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            <span>هاتف: <strong dir="ltr">{platformFinance.platform_instapay_phone}</strong></span>
+                            <Copy size={12} />
+                          </button>
+                        )}
+                        {platformFinance.platform_instapay_address && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(platformFinance.platform_instapay_address, 'عنوان InstaPay')}
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            <span>InstaPay: <strong dir="ltr">{platformFinance.platform_instapay_address}</strong></span>
+                            <Copy size={12} />
+                          </button>
+                        )}
+                        {platformFinance.platform_bank_account && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(platformFinance.platform_bank_account, 'رقم الحساب')}
+                            className="inline-flex items-center gap-1 text-slate-800 hover:underline"
+                          >
+                            <span>الحساب: <strong dir="ltr">{platformFinance.platform_bank_account}</strong></span>
+                            <Copy size={12} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-bold mb-1">وسيلة التحويل</label>

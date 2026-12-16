@@ -100,7 +100,9 @@ class PlatformSetting(models.Model):
     platform_tax_number = models.CharField(max_length=80, blank=True, default='', verbose_name="الرقم الضريبي للمنصة")
     platform_bank_name = models.CharField(max_length=120, blank=True, default='', verbose_name="اسم البنك لتحصيل فواتير العمولات")
     platform_bank_account = models.CharField(max_length=120, blank=True, default='', verbose_name="رقم الحساب البنكي / IBAN للمنصة")
-    platform_instapay_address = models.CharField(max_length=120, blank=True, default='', verbose_name="حساب InstaPay للمنصة")
+    platform_instapay_name = models.CharField(max_length=120, blank=True, default='', verbose_name="اسم صاحب حساب InstaPay")
+    platform_instapay_phone = models.CharField(max_length=40, blank=True, default='', verbose_name="رقم هاتف التحويل / InstaPay")
+    platform_instapay_address = models.CharField(max_length=120, blank=True, default='', verbose_name="عنوان InstaPay (IPA)", help_text="مثال: hatly.settlement@instapay")
     updated_at = models.DateTimeField(auto_now=True)
 
     CACHE_KEY = "foxshop_platform_settings"

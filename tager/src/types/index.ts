@@ -376,5 +376,7 @@ export interface PlatformFinanceInfo {
   platform_tax_number: string;
   platform_bank_name: string;
   platform_bank_account: string;
+  platform_instapay_name: string;
+  platform_instapay_phone: string;
   platform_instapay_address: string;
 }

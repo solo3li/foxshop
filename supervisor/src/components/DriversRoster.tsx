@@ -13,6 +13,7 @@ import {
   Clock,
   AlertTriangle,
   RefreshCw,
+  Eye,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api/client';
@@ -26,9 +27,10 @@ interface DriversRosterProps {
     driver_id: string,
     action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy'
   ) => Promise<{ success: boolean; message: string }>;
+  onSelectDriver?: (driverId: string) => void;
 }
 
-export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAction }) => {
+export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAction, onSelectDriver }) => {
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -261,7 +263,17 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                           </div>
                           <div>
                             <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                              <span>{driver.name}</span>
+                              {onSelectDriver ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectDriver(driver.id)}
+                                  className="hover:text-primary transition text-right font-extrabold"
+                                >
+                                  {driver.name}
+                                </button>
+                              ) : (
+                                <span>{driver.name}</span>
+                              )}
                               <span className="text-[10px] text-slate-400 font-mono font-normal">@{driver.username}</span>
                             </div>
                             <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
@@ -363,26 +375,38 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                       </td>
 
                       <td className="py-4 px-4 text-center">
-                        {driver.is_active ? (
-                          <button
-                            type="button"
-                            onClick={() => requestAction(driver, 'toggle_approve')}
-                            disabled={isRowLoading}
-                            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 transition disabled:opacity-50"
-                          >
-                            {isRowLoading ? 'جاري التحديث...' : 'تعطيل الحساب'}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => requestAction(driver, 'approve')}
-                            disabled={isRowLoading}
-                            className="px-4 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 flex items-center gap-1.5 mx-auto"
-                          >
-                            <CheckCircle className="w-3.5 h-3.5" />
-                            <span>{isRowLoading ? 'جاري الاعتماد...' : 'اعتماد وتفعيل فوري'}</span>
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                          {onSelectDriver && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectDriver(driver.id)}
+                              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white transition inline-flex items-center gap-1"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>ملف الكابتن</span>
+                            </button>
+                          )}
+                          {driver.is_active ? (
+                            <button
+                              type="button"
+                              onClick={() => requestAction(driver, 'toggle_approve')}
+                              disabled={isRowLoading}
+                              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 transition disabled:opacity-50"
+                            >
+                              {isRowLoading ? 'جاري التحديث...' : 'تعطيل الحساب'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => requestAction(driver, 'approve')}
+                              disabled={isRowLoading}
+                              className="px-4 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 flex items-center gap-1.5"
+                            >
+                              <CheckCircle className="w-3.5 h-3.5" />
+                              <span>{isRowLoading ? 'جاري الاعتماد...' : 'اعتماد وتفعيل فوري'}</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

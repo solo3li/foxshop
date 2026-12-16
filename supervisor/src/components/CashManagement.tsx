@@ -39,6 +39,7 @@ interface CashManagementProps {
     reason?: string
   ) => Promise<{ success: boolean; message: string }>;
   onRefresh: () => void;
+  onSelectDriver?: (driverId: string) => void;
 }
 
 export const CashManagement: React.FC<CashManagementProps> = ({
@@ -48,6 +49,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
   onDecideSettlement,
   onDecidePayout,
   onRefresh,
+  onSelectDriver,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'over_debt' | 'has_cash'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -392,7 +394,17 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                     return (
                       <tr key={driver.id} className="hover:bg-slate-50 transition">
                         <td className="py-3.5 px-3">
-                          <div className="font-bold text-slate-900 text-sm">{driver.name}</div>
+                          {onSelectDriver ? (
+                            <button
+                              type="button"
+                              onClick={() => onSelectDriver(driver.id)}
+                              className="font-bold text-slate-900 hover:text-primary text-sm text-right transition"
+                            >
+                              {driver.name}
+                            </button>
+                          ) : (
+                            <div className="font-bold text-slate-900 text-sm">{driver.name}</div>
+                          )}
                           <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
                             <Phone className="w-3 h-3 text-sky-600" />
                             <span>{driver.phone_number || '—'}</span>
@@ -538,7 +550,20 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                         </td>
 
                         <td className="py-3 px-3">
-                          <div className="font-bold text-slate-900">{record.driver_name}</div>
+                          {onSelectDriver ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectDriver(record.driver_id);
+                              }}
+                              className="font-bold text-slate-900 hover:text-primary text-right transition"
+                            >
+                              {record.driver_name}
+                            </button>
+                          ) : (
+                            <div className="font-bold text-slate-900">{record.driver_name}</div>
+                          )}
                           <div className="text-[10px] text-slate-400">{record.driver_phone}</div>
                         </td>
 
@@ -631,7 +656,20 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                         <td className="py-3 px-3 text-slate-500 font-mono">{formatDateEG(pr.created_at)}</td>
 
                         <td className="py-3 px-3">
-                          <div className="font-bold text-slate-900">{pr.driver_name}</div>
+                          {onSelectDriver ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectDriver(pr.driver_id);
+                              }}
+                              className="font-bold text-slate-900 hover:text-primary text-right transition"
+                            >
+                              {pr.driver_name}
+                            </button>
+                          ) : (
+                            <div className="font-bold text-slate-900">{pr.driver_name}</div>
+                          )}
                           <div className="text-[10px] text-slate-400">{pr.driver_phone}</div>
                         </td>
 

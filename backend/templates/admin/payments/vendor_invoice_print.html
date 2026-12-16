@@ -57,9 +57,11 @@
       </div>
       <div class="box">
         <strong>بيانات التحصيل للمنصة (عند سداد العمولات):</strong><br>
+        {% if platform_setting.platform_instapay_name %}اسم حساب InstaPay: {{ platform_setting.platform_instapay_name }}<br>{% endif %}
+        {% if platform_setting.platform_instapay_phone %}هاتف التحويل / InstaPay: {{ platform_setting.platform_instapay_phone }}<br>{% endif %}
+        {% if platform_setting.platform_instapay_address %}عنوان InstaPay: {{ platform_setting.platform_instapay_address }}<br>{% endif %}
         {% if platform_setting.platform_bank_name %}البنك: {{ platform_setting.platform_bank_name }}<br>{% endif %}
-        {% if platform_setting.platform_bank_account %}الحساب / IBAN: {{ platform_setting.platform_bank_account }}<br>{% endif %}
-        {% if platform_setting.platform_instapay_address %}InstaPay: {{ platform_setting.platform_instapay_address }}{% endif %}
+        {% if platform_setting.platform_bank_account %}الحساب / IBAN: {{ platform_setting.platform_bank_account }}{% endif %}
       </div>
     </div>
 

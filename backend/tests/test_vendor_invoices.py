@@ -217,3 +217,48 @@ def test_vendor_invoice_visibility_payment_flow_and_admin_views(
     assert client.get('/admin/payments/vendorinvoice/').status_code == 200
     assert client.get('/admin/payments/vendorinvoice/generate/').status_code == 200
     assert client.get(f'/admin/payments/vendorinvoice/{inv_id}/print/').status_code == 200
+    assert client.get('/admin/accounts/platformsetting/1/change/').status_code == 200
+
+
+@pytest.mark.django_db
+def test_instapay_payment_settings_rbac_audit_and_merchant_propagation(api_client, restaurant):
+    from apps.deliveries.models import SupervisorActionLog
+
+    sup = User.objects.create_user(username='pay_sup', password='secret', role=User.Roles.SUPERVISOR)
+    ops = User.objects.create_user(username='pay_ops', password='secret', role=User.Roles.OPS_MANAGER)
+
+    # Regular supervisor can read but CANNOT mutate payment settings
+    api_client.force_authenticate(user=sup)
+    get_res = api_client.get('/api/v1/supervisor/invoices/payment-settings/')
+    assert get_res.status_code == status.HTTP_200_OK
+    assert get_res.data['can_edit'] is False
+
+    deny_res = api_client.patch('/api/v1/supervisor/invoices/payment-settings/', {
+        'platform_instapay_phone': '01099999999',
+    }, format='json')
+    assert deny_res.status_code == status.HTTP_403_FORBIDDEN
+
+    # Ops manager updates InstaPay name, phone, and address
+    api_client.force_authenticate(user=ops)
+    patch_res = api_client.patch('/api/v1/supervisor/invoices/payment-settings/', {
+        'platform_instapay_name': 'شركة هاتلي للخدمات',
+        'platform_instapay_phone': '01012345678',
+        'platform_instapay_address': 'hatly.pay@instapay',
+    }, format='json')
+    assert patch_res.status_code == status.HTTP_200_OK
+    assert patch_res.data['platform_finance']['platform_instapay_name'] == 'شركة هاتلي للخدمات'
+    assert patch_res.data['platform_finance']['platform_instapay_phone'] == '01012345678'
+    assert patch_res.data['platform_finance']['platform_instapay_address'] == 'hatly.pay@instapay'
+
+    assert SupervisorActionLog.objects.filter(
+        action_type=SupervisorActionLog.ActionType.FINANCE_SETTINGS_UPDATED
+    ).exists()
+
+    # Merchant sees updated InstaPay fields immediately in /api/v1/merchant/invoices/
+    api_client.force_authenticate(user=restaurant.owner)
+    m_res = api_client.get('/api/v1/merchant/invoices/')
+    assert m_res.status_code == status.HTTP_200_OK
+    pf = m_res.data['platform_finance']
+    assert pf['platform_instapay_name'] == 'شركة هاتلي للخدمات'
+    assert pf['platform_instapay_phone'] == '01012345678'
+    assert pf['platform_instapay_address'] == 'hatly.pay@instapay'

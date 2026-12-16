@@ -75,9 +75,14 @@ const STATUS_BADGE: Record<string, string> = {
 interface OrdersManagementProps {
   radarDrivers?: DriverRadarItem[];
   initialSearch?: string | null;
+  onSelectDriver?: (driverId: string) => void;
 }
 
-export const OrdersManagement: React.FC<OrdersManagementProps> = ({ radarDrivers = [], initialSearch }) => {
+export const OrdersManagement: React.FC<OrdersManagementProps> = ({
+  radarDrivers = [],
+  initialSearch,
+  onSelectDriver,
+}) => {
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -396,6 +401,22 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({ radarDrivers
                       <td className="py-3.5 px-4 align-top">
                         <div className="font-bold text-slate-700">{order.restaurant?.name || '—'}</div>
                         <div className="text-xs text-slate-400 mt-0.5">{order.items_count} أصناف</div>
+                        {order.driver && (
+                          <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
+                            <Bike className="w-3 h-3 text-primary shrink-0" />
+                            {onSelectDriver ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectDriver(order.driver!.id)}
+                                className="font-bold text-slate-700 hover:text-primary hover:underline text-right"
+                              >
+                                {order.driver.name}
+                              </button>
+                            ) : (
+                              <span>{order.driver.name}</span>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4 align-top">
@@ -423,7 +444,20 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({ radarDrivers
                               {ret.status_display}
                             </span>
                             {ret.driver_name && (
-                              <div className="text-[11px] text-slate-500">كابتن: {ret.driver_name}</div>
+                              <div className="text-[11px] text-slate-500">
+                                كابتن:{' '}
+                                {onSelectDriver && ret.driver_id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectDriver(ret.driver_id!)}
+                                    className="font-bold text-slate-700 hover:text-primary hover:underline"
+                                  >
+                                    {ret.driver_name}
+                                  </button>
+                                ) : (
+                                  ret.driver_name
+                                )}
+                              </div>
                             )}
                           </div>
                         ) : (
@@ -532,7 +566,22 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({ radarDrivers
                       <div className="pt-2 mt-2 border-t border-slate-200 text-xs text-slate-700 flex items-center gap-1.5">
                         <Bike className="w-3.5 h-3.5 text-primary" />
                         <span>
-                          الكابتن: <strong>{selectedOrder.delivery_info.driver_name}</strong>{' '}
+                          الكابتن:{' '}
+                          {onSelectDriver && selectedOrder.delivery_info.driver_id ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const did = selectedOrder.delivery_info.driver_id;
+                                setSelectedOrder(null);
+                                onSelectDriver(did);
+                              }}
+                              className="font-extrabold text-primary hover:underline"
+                            >
+                              {selectedOrder.delivery_info.driver_name}
+                            </button>
+                          ) : (
+                            <strong>{selectedOrder.delivery_info.driver_name}</strong>
+                          )}{' '}
                           {selectedOrder.delivery_info.is_return ? '(كابتن الإرجاع)' : ''}
                         </span>
                       </div>

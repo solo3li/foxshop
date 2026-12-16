@@ -330,6 +330,7 @@ class SupervisorActionLog(models.Model):
         DRIVER_APPROVED = 'DRIVER_APPROVED', 'قبول وتفعيل كابتن'
         DRIVER_DEACTIVATED = 'DRIVER_DEACTIVATED', 'إلغاء تفعيل كابتن'
         DRIVER_STATUS_CHANGE = 'DRIVER_STATUS_CHANGE', 'تغيير حالة كابتن (أونلاين/مشغول)'
+        DRIVER_PROFILE_UPDATED = 'DRIVER_PROFILE_UPDATED', 'تعديل المنطقة/المركبة للكابتن'
         CASH_SETTLED = 'CASH_SETTLED', 'تسوية وتوريد كاش مباشر'
         CASH_APPROVAL_REQUESTED = 'CASH_APPROVAL_REQUESTED', 'طلب اعتماد تسوية كاش كبيرة'
         CASH_APPROVED = 'CASH_APPROVED', 'اعتماد تسوية كاش من المدير'
@@ -342,6 +343,7 @@ class SupervisorActionLog(models.Model):
         STORE_BUSY_TOGGLED = 'STORE_BUSY_TOGGLED', 'تعديل وضع انشغال متجر'
         STORE_STATUS_TOGGLED = 'STORE_STATUS_TOGGLED', 'تفعيل/تعطيل حساب متجر'
         STORE_SETTINGS_UPDATED = 'STORE_SETTINGS_UPDATED', 'تعديل الإعدادات التجارية لمتجر'
+        FINANCE_SETTINGS_UPDATED = 'FINANCE_SETTINGS_UPDATED', 'تعديل بيانات التحصيل و InstaPay'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='supervisor_action_logs', verbose_name="القائم بالإجراء")

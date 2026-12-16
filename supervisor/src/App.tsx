@@ -36,6 +36,7 @@ const RadarMap = lazy(() => import('./components/RadarMap').then((m) => ({ defau
 const DispatchBoard = lazy(() => import('./components/DispatchBoard').then((m) => ({ default: m.DispatchBoard })));
 const OrdersManagement = lazy(() => import('./components/OrdersManagement').then((m) => ({ default: m.OrdersManagement })));
 const DriversRoster = lazy(() => import('./components/DriversRoster').then((m) => ({ default: m.DriversRoster })));
+const DriverProfilePage = lazy(() => import('./components/DriverProfilePage').then((m) => ({ default: m.DriverProfilePage })));
 const CashManagement = lazy(() => import('./components/CashManagement').then((m) => ({ default: m.CashManagement })));
 const SettlementRoutesPanel = lazy(() => import('./components/SettlementRoutesPanel').then((m) => ({ default: m.SettlementRoutesPanel })));
 const VendorInvoicesPanel = lazy(() => import('./components/VendorInvoicesPanel').then((m) => ({ default: m.VendorInvoicesPanel })));
@@ -95,6 +96,8 @@ export function App() {
   const [invoiceRestaurantFilter, setInvoiceRestaurantFilter] = useState<string | null>(null);
   const [ordersSearchShortcut, setOrdersSearchShortcut] = useState<string | null>(null);
   const [supportSearchShortcut, setSupportSearchShortcut] = useState<string | null>(null);
+  const [supportRoleShortcut, setSupportRoleShortcut] = useState<'ALL' | 'CUSTOMER' | 'DRIVER' | 'MERCHANT' | undefined>(undefined);
+  const [selectedDriverProfile, setSelectedDriverProfile] = useState<{ id: string; returnTab: TabId } | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
@@ -166,6 +169,26 @@ export function App() {
   }, [handleUnauthorized]);
 
   const userId = currentUser?.id;
+
+  // Sync user role/is_superuser from backend so existing browser sessions stay up to date.
+  useEffect(() => {
+    if (!userId || !api.getToken()) return;
+    api.refreshProfile().then((fresh) => {
+      if (fresh) {
+        setCurrentUser((prev) => {
+          if (
+            prev &&
+            prev.role === fresh.role &&
+            Boolean(prev.is_superuser) === Boolean(fresh.is_superuser) &&
+            Boolean(prev.is_staff) === Boolean(fresh.is_staff)
+          ) {
+            return prev;
+          }
+          return fresh;
+        });
+      }
+    });
+  }, [userId]);
 
   // Websocket lifecycle: depends ONLY on the authenticated user.
   useEffect(() => {
@@ -354,6 +377,7 @@ export function App() {
   ];
 
   const handleTabChange = (id: string) => {
+    setSelectedDriverProfile(null);
     setActiveTab(id as TabId);
     setMobileSidebarOpen(false);
   };
@@ -405,11 +429,42 @@ export function App() {
         />
 
         <main className="flex-1 p-4 md:p-6 overflow-y-auto">
-          {(activeTab === 'radar' || activeTab === 'dispatch' || activeTab === 'cash' || activeTab === 'drivers') && (
+          {!selectedDriverProfile && (activeTab === 'radar' || activeTab === 'dispatch' || activeTab === 'cash' || activeTab === 'drivers') && (
             <StatsOverview stats={stats} isLoading={isLoading && !stats} onNavigateTab={(tab) => setActiveTab(tab as TabId)} />
           )}
 
           <Suspense fallback={<TabFallback />}>
+            {selectedDriverProfile ? (
+              <DriverProfilePage
+                driverId={selectedDriverProfile.id}
+                backLabel={
+                  selectedDriverProfile.returnTab === 'drivers'
+                    ? 'العودة لسجل الكباتن'
+                    : selectedDriverProfile.returnTab === 'cash'
+                    ? 'العودة لإدارة الكاش'
+                    : selectedDriverProfile.returnTab === 'orders'
+                    ? 'العودة للطلبات والمرتجعات'
+                    : 'العودة'
+                }
+                isOpsManager={isOpsManager}
+                onBack={() => setSelectedDriverProfile(null)}
+                onNotify={notify}
+                onDriverAction={handleDriverAction}
+                onSettleCash={handleSettleCash}
+                onTrackOnRadar={(driverId) => {
+                  setSelectedDriverProfile(null);
+                  setFocusRadarDriverId(driverId);
+                  setActiveTab('radar');
+                }}
+                onOpenDriverSupport={(driverQuery) => {
+                  setSelectedDriverProfile(null);
+                  setSupportSearchShortcut(driverQuery);
+                  setSupportRoleShortcut('DRIVER');
+                  setActiveTab('support');
+                }}
+              />
+            ) : (
+              <>
             {activeTab === 'radar' && (
               <RadarMap
                 drivers={radarDrivers}
@@ -419,7 +474,11 @@ export function App() {
               />
             )}
             {activeTab === 'orders' && (
-              <OrdersManagement radarDrivers={radarDrivers} initialSearch={ordersSearchShortcut} />
+              <OrdersManagement
+                radarDrivers={radarDrivers}
+                initialSearch={ordersSearchShortcut}
+                onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'orders' })}
+              />
             )}
             {activeTab === 'settlements' && (
               <SettlementRoutesPanel
@@ -444,12 +503,17 @@ export function App() {
                 }}
                 onOpenStoreSupport={(ownerQuery) => {
                   setSupportSearchShortcut(ownerQuery);
+                  setSupportRoleShortcut('MERCHANT');
                   setActiveTab('support');
                 }}
               />
             )}
             {activeTab === 'invoices' && canApproveCash && (
-              <VendorInvoicesPanel onNotify={notify} initialRestaurantId={invoiceRestaurantFilter} />
+              <VendorInvoicesPanel
+                onNotify={notify}
+                initialRestaurantId={invoiceRestaurantFilter}
+                isOpsManager={isOpsManager}
+              />
             )}
             {activeTab === 'dispatch' && (
               <DispatchBoard
@@ -467,15 +531,22 @@ export function App() {
                 onDecideSettlement={handleDecideSettlement}
                 onDecidePayout={handleDecidePayout}
                 onRefresh={() => loadFleetData('cash')}
+                onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'cash' })}
               />
             )}
-            {activeTab === 'drivers' && <DriversRoster stats={stats} onDriverAction={handleDriverAction} />}
+            {activeTab === 'drivers' && (
+              <DriversRoster
+                stats={stats}
+                onDriverAction={handleDriverAction}
+                onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'drivers' })}
+              />
+            )}
             {activeTab === 'support' && (
               <SupportDesk
                 currentUser={currentUser}
                 onOpenTicketsCountChange={setOpenSupportTicketsCount}
                 initialSearch={supportSearchShortcut}
-                initialRoleFilter={supportSearchShortcut ? 'MERCHANT' : undefined}
+                initialRoleFilter={supportRoleShortcut}
               />
             )}
             {activeTab === 'approvals' && canApproveCash && (
@@ -484,6 +555,8 @@ export function App() {
             {activeTab === 'team' && isOpsManager && <SupervisorsManagement onNotify={notify} />}
             {activeTab === 'audit' && isOpsManager && <AuditLogViewer />}
             {activeTab === 'analytics' && isOpsManager && <OpsAnalytics onNotify={notify} />}
+              </>
+            )}
           </Suspense>
         </main>
       </div>

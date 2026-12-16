@@ -8,8 +8,19 @@ from .models import User, Address, PlatformSetting
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['id', 'username', 'first_name', 'last_name', 'email', 'phone_number', 'role', 'avatar']
-        read_only_fields = ['id', 'role']
+        fields = [
+            'id',
+            'username',
+            'first_name',
+            'last_name',
+            'email',
+            'phone_number',
+            'role',
+            'avatar',
+            'is_superuser',
+            'is_staff',
+        ]
+        read_only_fields = ['id', 'role', 'is_superuser', 'is_staff']
 
     def validate_username(self, value):
         clean = (value or '').strip()

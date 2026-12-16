@@ -14,6 +14,10 @@ from .views_supervisor import (
     SupervisorAssignTeamView,
     SupervisorReviewAssistanceRequestView,
 )
+from .views_driver_detail import (
+    SupervisorDriverDetailView,
+    SupervisorDriverProfileUpdateView,
+)
 from .views_ops import (
     SupervisorTeamView,
     SupervisorTeamMemberDetailView,
@@ -43,6 +47,8 @@ urlpatterns = [
 
     # Drivers Roster & Management
     path('drivers/', SupervisorDriversRosterView.as_view(), name='supervisor-drivers-roster'),
+    path('drivers/<str:driver_id>/detail/', SupervisorDriverDetailView.as_view(), name='supervisor-driver-detail'),
+    path('drivers/<str:driver_id>/profile/', SupervisorDriverProfileUpdateView.as_view(), name='supervisor-driver-profile-update'),
     path('drivers/<str:driver_id>/action/', SupervisorDriverActionView.as_view(), name='supervisor-driver-action'),
 
     #  Ops Manager / Director Exclusive Endpoints (Talabat Architecture)

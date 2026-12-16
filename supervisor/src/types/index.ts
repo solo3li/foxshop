@@ -588,6 +588,8 @@ export interface PlatformFinanceInfo {
   platform_tax_number: string;
   platform_bank_name: string;
   platform_bank_account: string;
+  platform_instapay_name: string;
+  platform_instapay_phone: string;
   platform_instapay_address: string;
 }
 
@@ -779,4 +781,165 @@ export interface SupervisorStoreDetailResponse {
     refund_amount: number;
     created_at?: string | null;
   }>;
+}
+
+export interface SupervisorDriverDetailResponse {
+  days: string;
+  driver: {
+    id: string;
+    profile_id: number;
+    name: string;
+    username: string;
+    phone_number: string;
+    email: string;
+    avatar_url?: string | null;
+    is_active: boolean;
+    is_online: boolean;
+    is_busy: boolean;
+    is_settling_custody: boolean;
+    work_mode: string;
+    active_return_order_number?: string | null;
+    vehicle_type: string;
+    vehicle_type_display: string;
+    license_plate: string;
+    zone_id?: string | null;
+    zone_name: string;
+    current_latitude?: number | null;
+    current_longitude?: number | null;
+    rating: number;
+    total_delivered_orders_lifetime: number;
+    cash_in_hand: number;
+    cod_max_ceiling: number;
+    is_over_limit: boolean;
+    wallet_balance: number;
+    wallet_currency: string;
+    joined_at?: string | null;
+  };
+  performance: {
+    total_trips: number;
+    completed_trips: number;
+    active_trips: number;
+    cancelled_trips: number;
+    total_distance_km: number;
+    total_earnings: number;
+    cod_collected_period: number;
+    avg_pickup_minutes?: number | null;
+    avg_delivery_minutes?: number | null;
+    offers_total: number;
+    offers_accepted: number;
+    offers_rejected: number;
+    offers_timed_out: number;
+    offers_expired: number;
+    offers_pending: number;
+    acceptance_rate: number;
+    avg_offer_response_sec?: number | null;
+    assistant_tasks_count: number;
+    assistant_completed_count: number;
+    assistant_earnings: number;
+    approved_settlements_total: number;
+    pending_settlements_count: number;
+    pending_settlements_total: number;
+    approved_payouts_total: number;
+    pending_payouts_count: number;
+    pending_payouts_total: number;
+  };
+  trips: Array<{
+    id: string;
+    order_id?: string | null;
+    order_number: string;
+    restaurant_name: string;
+    customer_name: string;
+    payment_method: string;
+    order_total: number;
+    driver_earnings: number;
+    distance_km: number;
+    status: string;
+    status_display: string;
+    delivery_otp: string;
+    offered_at?: string | null;
+    accepted_at?: string | null;
+    picked_up_at?: string | null;
+    completed_at?: string | null;
+    pickup_photo_url?: string | null;
+    pod_photo_url?: string | null;
+  }>;
+  settlements: Array<{
+    id: string;
+    amount: number;
+    balance_before: number;
+    balance_after: number;
+    status: string;
+    status_display: string;
+    supervisor_name?: string | null;
+    approved_by_name?: string | null;
+    reference_number: string;
+    notes: string;
+    rejection_reason?: string;
+    receipt_url?: string | null;
+    created_at?: string | null;
+  }>;
+  payout_requests: Array<{
+    id: string;
+    amount: number;
+    balance_before: number;
+    balance_after: number;
+    status: string;
+    status_display: string;
+    reference_number: string;
+    notes: string;
+    rejection_reason?: string;
+    reviewed_by_name?: string | null;
+    created_at?: string | null;
+  }>;
+  transactions: Array<{
+    id: string;
+    amount: number;
+    transaction_type: string;
+    transaction_type_display: string;
+    reference_id: string;
+    description: string;
+    created_at?: string | null;
+  }>;
+  returns: Array<{
+    id: string;
+    order_number: string;
+    restaurant_name: string;
+    return_type_display: string;
+    status: string;
+    status_display: string;
+    liability_display: string;
+    refund_amount: number;
+    driver_earnings: number;
+    created_at?: string | null;
+  }>;
+  assistant_assignments: Array<{
+    id: string;
+    order_number: string;
+    restaurant_name: string;
+    status: string;
+    status_display: string;
+    assistant_fee: number;
+    accepted_at?: string | null;
+    delivered_at?: string | null;
+  }>;
+  support_tickets: Array<{
+    id: string;
+    ticket_number: string;
+    subject: string;
+    status: string;
+    status_display: string;
+    priority: string;
+    priority_display: string;
+    category_display: string;
+    created_at?: string | null;
+  }>;
+  audit_logs: Array<{
+    id: string;
+    action_type: string;
+    action_label: string;
+    actor_name: string;
+    details: Record<string, any>;
+    created_at?: string | null;
+  }>;
+  zones: Array<{ id: string; name: string }>;
 }

@@ -15,6 +15,7 @@ import type {
   SupervisorStoresListResponse,
   SupervisorStoresAnalyticsResponse,
   SupervisorStoreDetailResponse,
+  SupervisorDriverDetailResponse,
 } from '../types';
 
 function resolveApiBaseUrl(): string {
@@ -119,6 +120,20 @@ class SupervisorApiClient {
     } catch {
       return null;
     }
+  }
+
+  public async refreshProfile(): Promise<User | null> {
+    if (!this.getToken()) return null;
+    const res = await this.request<User>('/api/v1/auth/me/');
+    if (res.data && isAllowedSupervisorUser(res.data)) {
+      try {
+        localStorage.setItem('supervisor_user', JSON.stringify(res.data));
+      } catch {
+        // ignore storage quota errors
+      }
+      return res.data;
+    }
+    return null;
   }
 
   private processQueue(error: any, token: string | null = null) {
@@ -811,6 +826,30 @@ class SupervisorApiClient {
     );
   }
 
+  async getPaymentSettings() {
+    return this.request<{ platform_finance: PlatformFinanceInfo; can_edit: boolean }>(
+      '/api/v1/supervisor/invoices/payment-settings/'
+    );
+  }
+
+  async updatePaymentSettings(payload: {
+    platform_instapay_name?: string;
+    platform_instapay_phone?: string;
+    platform_instapay_address?: string;
+    platform_bank_name?: string;
+    platform_bank_account?: string;
+    platform_legal_name?: string;
+    platform_tax_number?: string;
+  }) {
+    return this.request<{ message: string; platform_finance: PlatformFinanceInfo; can_edit: boolean }>(
+      '/api/v1/supervisor/invoices/payment-settings/',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
   // --- Stores Directory & Analytics ---
   async getStores(params?: {
     days?: string;
@@ -846,6 +885,35 @@ class SupervisorApiClient {
   async getStoreDetail(storeId: string, days: string = '30') {
     return this.request<SupervisorStoreDetailResponse>(
       `/api/v1/supervisor/stores/${storeId}/?days=${encodeURIComponent(days)}`
+    );
+  }
+
+  async updateDriverProfile(
+    driverId: string,
+    payload: {
+      zone_id?: string | null;
+      vehicle_type?: string;
+      license_plate?: string;
+      reason?: string;
+    }
+  ) {
+    return this.request<{
+      message: string;
+      zone_id: string | null;
+      zone_name: string;
+      vehicle_type: string;
+      vehicle_type_display: string;
+      license_plate: string;
+    }>(`/api/v1/supervisor/drivers/${encodeURIComponent(driverId)}/profile/`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getDriverDetail(driverId: string, days: string = '30', tripStatus: string = 'ALL') {
+    const qs = new URLSearchParams({ days, trip_status: tripStatus });
+    return this.request<SupervisorDriverDetailResponse>(
+      `/api/v1/supervisor/drivers/${encodeURIComponent(driverId)}/detail/?${qs.toString()}`
     );
   }
 

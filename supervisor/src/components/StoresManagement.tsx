@@ -28,6 +28,7 @@ import {
   ChevronRight,
   ChevronLeft,
   Loader2,
+  Landmark,
 } from 'lucide-react';
 import { api, normalizeMediaUrl } from '../api/client';
 import type {
@@ -37,6 +38,7 @@ import type {
   SupervisorStoresListResponse,
 } from '../types';
 import { formatDateEG, formatEGP, formatPaymentMethodAr } from '../utils/format';
+import { PaymentSettingsModal } from './PaymentSettingsModal';
 
 interface StoresManagementProps {
   isOpsManager: boolean;
@@ -107,6 +109,7 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [toggleActiveTarget, setToggleActiveTarget] = useState<SupervisorStoreItem | null>(null);
   const [toggleActiveReason, setToggleActiveReason] = useState('');
+  const [showPaymentSettingsModal, setShowPaymentSettingsModal] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -322,6 +325,17 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
               </button>
             ))}
           </div>
+
+          {isOpsManager && (
+            <button
+              type="button"
+              onClick={() => setShowPaymentSettingsModal(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
+            >
+              <Landmark className="w-4 h-4" />
+              <span>بيانات InstaPay والتحويل</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1451,6 +1465,13 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
           </form>
         </div>
       )}
+
+      <PaymentSettingsModal
+        isOpen={showPaymentSettingsModal}
+        onClose={() => setShowPaymentSettingsModal(false)}
+        onSaved={(_updated, msg) => onNotify(msg, 'success')}
+        onError={(err) => onNotify(err, 'error')}
+      />
     </div>
   );
 };

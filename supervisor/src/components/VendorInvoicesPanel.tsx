@@ -17,13 +17,17 @@ import {
   FileText,
   ExternalLink,
   AlertCircle,
+  Landmark,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { PlatformFinanceInfo, VendorInvoiceItem } from '../types';
+import { PaymentSettingsModal } from './PaymentSettingsModal';
 
 interface Props {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   initialRestaurantId?: string | null;
+  isOpsManager?: boolean;
 }
 
 const escapeHtml = (val: unknown): string =>
@@ -49,7 +53,7 @@ const daysAgoIso = (days: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaurantId }) => {
+export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaurantId, isOpsManager = false }) => {
   const [invoices, setInvoices] = useState<VendorInvoiceItem[]>([]);
   const [summary, setSummary] = useState({
     total_count: 0,
@@ -99,6 +103,13 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
   const [reviewNotes, setReviewNotes] = useState('');
   const [rejectReason, setRejectReason] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
+
+  // Payment / InstaPay Settings Modal
+  const [showPaymentSettingsModal, setShowPaymentSettingsModal] = useState(false);
+
+  const openPaymentSettingsModal = () => {
+    setShowPaymentSettingsModal(true);
+  };
 
   const fetchInvoices = useCallback(async () => {
     setIsLoading(true);
@@ -372,9 +383,11 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           ${inv.restaurant_commercial_register ? `سجل تجاري: ${escapeHtml(inv.restaurant_commercial_register)}` : ''}
         </div>
         <div class="box"><strong>حساب التحصيل للمنصة:</strong><br/>
+          ${platformFinance?.platform_instapay_name ? `اسم حساب InstaPay: ${escapeHtml(platformFinance.platform_instapay_name)}<br/>` : ''}
+          ${platformFinance?.platform_instapay_phone ? `هاتف التحويل / InstaPay: ${escapeHtml(platformFinance.platform_instapay_phone)}<br/>` : ''}
+          ${platformFinance?.platform_instapay_address ? `عنوان InstaPay: ${escapeHtml(platformFinance.platform_instapay_address)}<br/>` : ''}
           ${platformFinance?.platform_bank_name ? `البنك: ${escapeHtml(platformFinance.platform_bank_name)}<br/>` : ''}
-          ${platformFinance?.platform_bank_account ? `الحساب/IBAN: ${escapeHtml(platformFinance.platform_bank_account)}<br/>` : ''}
-          ${platformFinance?.platform_instapay_address ? `InstaPay: ${escapeHtml(platformFinance.platform_instapay_address)}` : ''}
+          ${platformFinance?.platform_bank_account ? `الحساب/IBAN: ${escapeHtml(platformFinance.platform_bank_account)}` : ''}
         </div>
       </div>
       <table><thead><tr><th>البيان</th><th>تفاصيل</th><th>المبلغ (${escapeHtml(inv.currency)})</th></tr></thead><tbody>
@@ -414,6 +427,47 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           <p className="text-xs font-bold text-emerald-600">مستحق للمتاجر عند المنصة</p>
           <p className="text-2xl font-black text-emerald-700 mt-1">{summary.payable_to_vendors_total.toFixed(2)} ج.م</p>
         </div>
+      </div>
+
+      {/* Platform Collection / InstaPay Info Bar */}
+      <div className="bg-gradient-to-l from-pink-50/80 to-white rounded-2xl border border-pink-200 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="space-y-1.5 text-xs">
+          <div className="font-extrabold text-slate-900 flex items-center gap-2">
+            <Landmark className="w-4 h-4 text-primary" />
+            <span>حساب التحصيل و InstaPay الظاهر للمتاجر عند السداد ({platformFinance?.platform_legal_name || 'المنصة'})</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-slate-700 font-semibold">
+            <span>
+              اسم الحساب: <strong className="text-slate-900">{platformFinance?.platform_instapay_name || 'غير محدد'}</strong>
+            </span>
+            <span>
+              رقم الهاتف: <strong className="text-slate-900" dir="ltr">{platformFinance?.platform_instapay_phone || 'غير محدد'}</strong>
+            </span>
+            <span>
+              عنوان InstaPay: <strong className="text-primary" dir="ltr">{platformFinance?.platform_instapay_address || 'غير محدد'}</strong>
+            </span>
+            {platformFinance?.platform_bank_name && (
+              <span>
+                البنك: <strong className="text-slate-900">{platformFinance.platform_bank_name}</strong>
+              </span>
+            )}
+            {platformFinance?.platform_bank_account && (
+              <span>
+                الحساب/IBAN: <strong className="text-slate-900" dir="ltr">{platformFinance.platform_bank_account}</strong>
+              </span>
+            )}
+          </div>
+        </div>
+        {isOpsManager && (
+          <button
+            type="button"
+            onClick={openPaymentSettingsModal}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold transition"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>تعديل بيانات InstaPay والتحويل</span>
+          </button>
+        )}
       </div>
 
       {/* Action Bar */}
@@ -1046,6 +1100,17 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           </div>
         </div>
       )}
+
+      <PaymentSettingsModal
+        isOpen={showPaymentSettingsModal}
+        initialFinance={platformFinance}
+        onClose={() => setShowPaymentSettingsModal(false)}
+        onSaved={(updated, message) => {
+          setPlatformFinance(updated);
+          onNotify(message, 'success');
+        }}
+        onError={(err) => onNotify(err, 'error')}
+      />
     </div>
   );
 };

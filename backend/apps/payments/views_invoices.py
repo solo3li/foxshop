@@ -33,6 +33,15 @@ def _is_supervisor_or_ops(user):
     )
 
 
+def _is_ops_or_admin(user):
+    if not user or not user.is_authenticated:
+        return False
+    return bool(
+        user.is_superuser
+        or getattr(user, 'role', '') in ('OPS_MANAGER', 'ADMIN')
+    )
+
+
 def _platform_finance_info():
     s = PlatformSetting.get_settings()
     return {
@@ -42,6 +51,8 @@ def _platform_finance_info():
         'platform_tax_number': getattr(s, 'platform_tax_number', '') or '',
         'platform_bank_name': getattr(s, 'platform_bank_name', '') or '',
         'platform_bank_account': getattr(s, 'platform_bank_account', '') or '',
+        'platform_instapay_name': getattr(s, 'platform_instapay_name', '') or '',
+        'platform_instapay_phone': getattr(s, 'platform_instapay_phone', '') or '',
         'platform_instapay_address': getattr(s, 'platform_instapay_address', '') or '',
     }
 
@@ -526,3 +537,69 @@ class SupervisorInvoiceReviewPaymentView(APIView):
             })
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class SupervisorPaymentSettingsView(APIView):
+    """GET/PATCH /api/v1/supervisor/invoices/payment-settings/"""
+    permission_classes = [permissions.IsAuthenticated]
+
+    EDITABLE_FIELDS = (
+        ('platform_instapay_name', 120),
+        ('platform_instapay_phone', 40),
+        ('platform_instapay_address', 120),
+        ('platform_bank_name', 120),
+        ('platform_bank_account', 120),
+        ('platform_legal_name', 150),
+        ('platform_tax_number', 80),
+    )
+
+    def get(self, request):
+        if not _is_supervisor_or_ops(request.user):
+            return Response({'error': 'صلاحيات غير كافية'}, status=status.HTTP_403_FORBIDDEN)
+        return Response({
+            'platform_finance': _platform_finance_info(),
+            'can_edit': _is_ops_or_admin(request.user),
+        })
+
+    def patch(self, request):
+        if not _is_ops_or_admin(request.user):
+            return Response(
+                {'error': 'تعديل بيانات التحصيل و InstaPay متاح فقط لمدير العمليات أو الأدمن.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        settings_obj = PlatformSetting.get_settings()
+        update_fields = []
+        changes = {}
+
+        for field_name, max_len in self.EDITABLE_FIELDS:
+            if field_name not in request.data:
+                continue
+            val = str(request.data.get(field_name) or '').strip()
+            if len(val) > max_len:
+                return Response(
+                    {'error': f'قيمة الحقل {field_name} تتجاوز الحد الأقصى ({max_len} حرف).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            old_val = getattr(settings_obj, field_name, '') or ''
+            if val != old_val:
+                setattr(settings_obj, field_name, val)
+                update_fields.append(field_name)
+                changes[field_name] = {'from': old_val, 'to': val}
+
+        if update_fields:
+            settings_obj.save()
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.FINANCE_SETTINGS_UPDATED,
+                target_type='PlatformSetting',
+                target_id=str(settings_obj.pk),
+                target_name='إعدادات التحصيل و InstaPay للمنصة',
+                details={'changes': changes},
+            )
+
+        return Response({
+            'message': 'تم حفظ بيانات التحصيل و InstaPay بنجاح وتحديثها لدى التجار فوراً.',
+            'platform_finance': _platform_finance_info(),
+            'can_edit': True,
+        })
