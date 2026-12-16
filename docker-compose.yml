@@ -244,6 +244,7 @@ services:
     environment:
       - REACT_NATIVE_PACKAGER_HOSTNAME=${HOST_IP:-169.58.32.179}
       - EXPO_PUBLIC_API_URL=http://${HOST_IP:-169.58.32.179}:8180
+      - NODE_OPTIONS=--max-old-space-size=3072
     ports:
       - "${CUSTOMER_APP_PORT:-8082}:8082"
     stdin_open: true
@@ -265,6 +266,7 @@ services:
     environment:
       - REACT_NATIVE_PACKAGER_HOSTNAME=${HOST_IP:-169.58.32.179}
       - EXPO_PUBLIC_API_URL=http://${HOST_IP:-169.58.32.179}:8180
+      - NODE_OPTIONS=--max-old-space-size=3072
       - EXPO_PUBLIC_CENTRIFUGO_URL=ws://${HOST_IP:-169.58.32.179}:8180/connection/websocket
     ports:
       - "${DRIVER_APP_PORT:-8083}:8083"
