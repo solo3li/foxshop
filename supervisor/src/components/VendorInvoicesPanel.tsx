@@ -23,6 +23,7 @@ import type { PlatformFinanceInfo, VendorInvoiceItem } from '../types';
 
 interface Props {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  initialRestaurantId?: string | null;
 }
 
 const escapeHtml = (val: unknown): string =>
@@ -48,7 +49,7 @@ const daysAgoIso = (days: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify }) => {
+export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaurantId }) => {
   const [invoices, setInvoices] = useState<VendorInvoiceItem[]>([]);
   const [summary, setSummary] = useState({
     total_count: 0,
@@ -64,7 +65,13 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify }) => {
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [directionFilter, setDirectionFilter] = useState('ALL');
-  const [restaurantFilter, setRestaurantFilter] = useState('ALL');
+  const [restaurantFilter, setRestaurantFilter] = useState(initialRestaurantId || 'ALL');
+
+  useEffect(() => {
+    if (initialRestaurantId) {
+      setRestaurantFilter(initialRestaurantId);
+    }
+  }, [initialRestaurantId]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 

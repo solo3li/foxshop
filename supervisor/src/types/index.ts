@@ -590,3 +590,193 @@ export interface PlatformFinanceInfo {
   platform_bank_account: string;
   platform_instapay_address: string;
 }
+
+export interface SupervisorStoreZone {
+  id: string;
+  name: string;
+}
+
+export interface SupervisorStoreItem {
+  id: string;
+  name: string;
+  logo_url?: string | null;
+  sector_code: string;
+  sector_name: string;
+  store_type: string;
+  owner_id?: string | null;
+  owner_name: string;
+  owner_username: string;
+  owner_phone: string;
+  address_text: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  delivery_mode: 'PLATFORM_MANAGED' | 'STORE_OWN_FLEET' | string;
+  delivery_mode_display: string;
+  is_active: boolean;
+  is_busy: boolean;
+  is_open_now: boolean;
+  rating: number;
+  rating_count: number;
+  estimated_prep_time_minutes: number;
+  delivery_fee: number;
+  min_order_amount: number;
+  currency: string;
+  commission_rate: number | null;
+  effective_commission_rate: number;
+  zones: SupervisorStoreZone[];
+  menu_items_count: number;
+  available_items_count: number;
+  live_orders: number;
+  period_orders: number;
+  delivered_orders: number;
+  cancelled_orders: number;
+  cancellation_rate: number;
+  gmv_total: number;
+  gmv_cod: number;
+  gmv_online: number;
+  aov: number;
+  estimated_commission: number;
+  returns_count: number;
+  returns_amount: number;
+  unbilled_orders_count: number;
+  unbilled_sales_total: number;
+  open_invoices_count: number;
+  due_from_vendor_total: number;
+  payable_to_vendor_total: number;
+  created_at?: string | null;
+  watch_reasons?: string[];
+  severity_score?: number;
+}
+
+export interface SupervisorStoresListResponse {
+  days: string;
+  total_count: number;
+  page: number;
+  page_size: number;
+  has_next: boolean;
+  global_counts: {
+    total_stores: number;
+    active_stores: number;
+    busy_stores: number;
+    inactive_stores: number;
+    default_commission_rate: number;
+  };
+  sectors: Array<{ code: string; name: string }>;
+  zones: SupervisorStoreZone[];
+  stores: SupervisorStoreItem[];
+}
+
+export interface SupervisorStoresAnalyticsResponse {
+  days: string;
+  summary: {
+    total_stores: number;
+    active_stores: number;
+    open_now_stores: number;
+    busy_stores: number;
+    inactive_stores: number;
+    platform_fleet_stores: number;
+    store_own_fleet_stores: number;
+    period_orders: number;
+    delivered_orders: number;
+    cancelled_orders: number;
+    overall_cancellation_rate: number;
+    gmv_total: number;
+    gmv_cod: number;
+    gmv_online: number;
+    aov: number;
+    total_estimated_commission: number;
+    total_unbilled_orders: number;
+    total_unbilled_sales: number;
+    total_open_due_from_vendors: number;
+    total_open_payable_to_vendors: number;
+    total_returns_count: number;
+    total_returns_amount: number;
+  };
+  by_sector: Array<{
+    sector_code: string;
+    sector_name: string;
+    stores_count: number;
+    delivered_orders: number;
+    cancelled_orders: number;
+    gmv_total: number;
+    estimated_commission: number;
+    share_percent: number;
+  }>;
+  by_delivery_mode: Array<{
+    delivery_mode: string;
+    label: string;
+    stores_count: number;
+    delivered_orders: number;
+    gmv_total: number;
+    share_percent: number;
+  }>;
+  top_by_gmv: SupervisorStoreItem[];
+  top_by_orders: SupervisorStoreItem[];
+  top_rated: SupervisorStoreItem[];
+  watchlist: SupervisorStoreItem[];
+}
+
+export interface SupervisorStoreDetailResponse {
+  days: string;
+  store: SupervisorStoreItem & {
+    description?: string;
+    cover_image_url?: string | null;
+    delivery_radius_km: number;
+    tax_number?: string;
+    commercial_register?: string;
+    payout_bank_details?: string;
+    operating_hours: Array<{
+      day: number;
+      day_display: string;
+      opening_time: string;
+      closing_time: string;
+      is_closed: boolean;
+    }>;
+  };
+  top_items: Array<{
+    item_name: string;
+    menu_item_id: string | null;
+    total_qty: number;
+    total_revenue: number;
+    orders_count: number;
+  }>;
+  recent_orders: Array<{
+    id: string;
+    order_number: string;
+    status: string;
+    status_display: string;
+    payment_method: string;
+    subtotal: number;
+    delivery_fee: number;
+    total_amount: number;
+    customer_name: string;
+    driver_name?: string | null;
+    created_at?: string | null;
+  }>;
+  recent_invoices: Array<{
+    id: string;
+    invoice_number: string;
+    start_date: string;
+    end_date: string;
+    status: string;
+    status_display: string;
+    direction: string;
+    direction_display: string;
+    orders_count: number;
+    total_gross_sales: number;
+    net_amount: number;
+    currency: string;
+  }>;
+  recent_returns: Array<{
+    id: string;
+    order_number: string;
+    return_type: string;
+    return_type_display: string;
+    status: string;
+    status_display: string;
+    liability: string;
+    liability_display: string;
+    refund_amount: number;
+    created_at?: string | null;
+  }>;
+}

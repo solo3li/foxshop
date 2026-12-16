@@ -12,6 +12,9 @@ import type {
   OpsAnalyticsData,
   VendorInvoiceItem,
   PlatformFinanceInfo,
+  SupervisorStoresListResponse,
+  SupervisorStoresAnalyticsResponse,
+  SupervisorStoreDetailResponse,
 } from '../types';
 
 function resolveApiBaseUrl(): string {
@@ -806,6 +809,68 @@ class SupervisorApiClient {
         body: isFormData ? payload : JSON.stringify(payload),
       }
     );
+  }
+
+  // --- Stores Directory & Analytics ---
+  async getStores(params?: {
+    days?: string;
+    q?: string;
+    sector?: string;
+    zone_id?: string;
+    status?: string;
+    delivery_mode?: string;
+    sort_by?: string;
+    page?: number;
+    page_size?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.days) qs.set('days', params.days);
+    if (params?.q) qs.set('q', params.q);
+    if (params?.sector && params.sector !== 'ALL') qs.set('sector', params.sector);
+    if (params?.zone_id && params.zone_id !== 'ALL') qs.set('zone_id', params.zone_id);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.delivery_mode && params.delivery_mode !== 'ALL') qs.set('delivery_mode', params.delivery_mode);
+    if (params?.sort_by) qs.set('sort_by', params.sort_by);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.page_size) qs.set('page_size', String(params.page_size));
+    const query = qs.toString();
+    return this.request<SupervisorStoresListResponse>(`/api/v1/supervisor/stores/${query ? `?${query}` : ''}`);
+  }
+
+  async getStoresAnalytics(days: string = '30') {
+    return this.request<SupervisorStoresAnalyticsResponse>(
+      `/api/v1/supervisor/stores/analytics/?days=${encodeURIComponent(days)}`
+    );
+  }
+
+  async getStoreDetail(storeId: string, days: string = '30') {
+    return this.request<SupervisorStoreDetailResponse>(
+      `/api/v1/supervisor/stores/${storeId}/?days=${encodeURIComponent(days)}`
+    );
+  }
+
+  async storeAction(
+    storeId: string,
+    payload: {
+      action: 'toggle_busy' | 'toggle_active' | 'update_commercial';
+      is_busy?: boolean;
+      is_active?: boolean;
+      reason?: string;
+      commission_rate?: string | number | null;
+      delivery_mode?: string;
+    }
+  ) {
+    return this.request<{
+      message: string;
+      is_busy?: boolean;
+      is_active?: boolean;
+      commission_rate?: number | null;
+      delivery_mode?: string;
+      delivery_mode_display?: string;
+    }>(`/api/v1/supervisor/stores/${storeId}/action/`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 }
 

@@ -339,6 +339,9 @@ class SupervisorActionLog(models.Model):
         ZONE_CREATED = 'ZONE_CREATED', 'إنشاء منطقة تشغيل جديدة'
         ZONE_ASSIGNED = 'ZONE_ASSIGNED', 'تعيين مشرفين لمنطقة تشغيل'
         COD_CEILING_UPDATED = 'COD_CEILING_UPDATED', 'تعديل سقف مديونية الكاش'
+        STORE_BUSY_TOGGLED = 'STORE_BUSY_TOGGLED', 'تعديل وضع انشغال متجر'
+        STORE_STATUS_TOGGLED = 'STORE_STATUS_TOGGLED', 'تفعيل/تعطيل حساب متجر'
+        STORE_SETTINGS_UPDATED = 'STORE_SETTINGS_UPDATED', 'تعديل الإعدادات التجارية لمتجر'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='supervisor_action_logs', verbose_name="القائم بالإجراء")

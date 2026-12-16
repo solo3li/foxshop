@@ -15,6 +15,7 @@ import {
   Package,
   Loader2,
   Receipt,
+  Store,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -38,13 +39,14 @@ const DriversRoster = lazy(() => import('./components/DriversRoster').then((m) =
 const CashManagement = lazy(() => import('./components/CashManagement').then((m) => ({ default: m.CashManagement })));
 const SettlementRoutesPanel = lazy(() => import('./components/SettlementRoutesPanel').then((m) => ({ default: m.SettlementRoutesPanel })));
 const VendorInvoicesPanel = lazy(() => import('./components/VendorInvoicesPanel').then((m) => ({ default: m.VendorInvoicesPanel })));
+const StoresManagement = lazy(() => import('./components/StoresManagement').then((m) => ({ default: m.StoresManagement })));
 const SupportDesk = lazy(() => import('./components/SupportDesk').then((m) => ({ default: m.SupportDesk })));
 const PendingApprovals = lazy(() => import('./components/PendingApprovals').then((m) => ({ default: m.PendingApprovals })));
 const SupervisorsManagement = lazy(() => import('./components/SupervisorsManagement').then((m) => ({ default: m.SupervisorsManagement })));
 const AuditLogViewer = lazy(() => import('./components/AuditLogViewer').then((m) => ({ default: m.AuditLogViewer })));
 const OpsAnalytics = lazy(() => import('./components/OpsAnalytics').then((m) => ({ default: m.OpsAnalytics })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'invoices' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'invoices' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 const TAB_SUBTITLES: Record<TabId, string> = {
   radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
@@ -52,6 +54,7 @@ const TAB_SUBTITLES: Record<TabId, string> = {
   dispatch: 'تعيين وتوزيع الطلبات على الكباتن يدوياً وآلياً',
   cash: 'مراقبة ومعالجة الكاش والتسويات المباشرة',
   settlements: 'تتبع رحلات تصفية العهد للمتاجر لحظياً',
+  stores: 'دليل ومراقبة المتاجر وإحصائيات المبيعات والعمولات والجودة',
   invoices: 'توليد واعتماد الفواتير الدورية ومراجعة إيصالات السداد للمتاجر',
   drivers: 'مراجعة وتفعيل حسابات الكباتن',
   support: 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار',
@@ -89,6 +92,9 @@ export function App() {
   const [openSupportTicketsCount, setOpenSupportTicketsCount] = useState(0);
   const [focusRadarDriverId, setFocusRadarDriverId] = useState<string | null>(null);
   const [settlementRefreshTrigger, setSettlementRefreshTrigger] = useState(0);
+  const [invoiceRestaurantFilter, setInvoiceRestaurantFilter] = useState<string | null>(null);
+  const [ordersSearchShortcut, setOrdersSearchShortcut] = useState<string | null>(null);
+  const [supportSearchShortcut, setSupportSearchShortcut] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
@@ -313,6 +319,7 @@ export function App() {
       badgeColor: totalCashActionsCount > 0 ? 'bg-rose-500 text-white' : undefined,
     },
     { id: 'settlements', label: 'تصفية العهد', icon: Route },
+    { id: 'stores', label: 'المتاجر والإحصائيات', icon: Store },
     ...(canApproveCash ? [{ id: 'invoices' as TabId, label: 'فواتير المتاجر', icon: Receipt }] : []),
     {
       id: 'drivers',
@@ -411,7 +418,9 @@ export function App() {
                 onSelectDriverForDispatch={() => setActiveTab('dispatch')}
               />
             )}
-            {activeTab === 'orders' && <OrdersManagement radarDrivers={radarDrivers} />}
+            {activeTab === 'orders' && (
+              <OrdersManagement radarDrivers={radarDrivers} initialSearch={ordersSearchShortcut} />
+            )}
             {activeTab === 'settlements' && (
               <SettlementRoutesPanel
                 refreshTrigger={settlementRefreshTrigger}
@@ -421,7 +430,27 @@ export function App() {
                 }}
               />
             )}
-            {activeTab === 'invoices' && canApproveCash && <VendorInvoicesPanel onNotify={notify} />}
+            {activeTab === 'stores' && (
+              <StoresManagement
+                isOpsManager={isOpsManager}
+                onNotify={notify}
+                onOpenStoreInvoices={(restaurantId) => {
+                  setInvoiceRestaurantFilter(restaurantId);
+                  setActiveTab('invoices');
+                }}
+                onOpenStoreOrders={(restaurantName) => {
+                  setOrdersSearchShortcut(restaurantName);
+                  setActiveTab('orders');
+                }}
+                onOpenStoreSupport={(ownerQuery) => {
+                  setSupportSearchShortcut(ownerQuery);
+                  setActiveTab('support');
+                }}
+              />
+            )}
+            {activeTab === 'invoices' && canApproveCash && (
+              <VendorInvoicesPanel onNotify={notify} initialRestaurantId={invoiceRestaurantFilter} />
+            )}
             {activeTab === 'dispatch' && (
               <DispatchBoard
                 orders={liveOrders}
@@ -442,7 +471,12 @@ export function App() {
             )}
             {activeTab === 'drivers' && <DriversRoster stats={stats} onDriverAction={handleDriverAction} />}
             {activeTab === 'support' && (
-              <SupportDesk currentUser={currentUser} onOpenTicketsCountChange={setOpenSupportTicketsCount} />
+              <SupportDesk
+                currentUser={currentUser}
+                onOpenTicketsCountChange={setOpenSupportTicketsCount}
+                initialSearch={supportSearchShortcut}
+                initialRoleFilter={supportSearchShortcut ? 'MERCHANT' : undefined}
+              />
             )}
             {activeTab === 'approvals' && canApproveCash && (
               <PendingApprovals onNotify={notify} onRefreshBadge={() => loadFleetData('approvals')} />

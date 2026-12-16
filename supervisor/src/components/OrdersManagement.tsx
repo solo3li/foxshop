@@ -74,15 +74,22 @@ const STATUS_BADGE: Record<string, string> = {
 
 interface OrdersManagementProps {
   radarDrivers?: DriverRadarItem[];
+  initialSearch?: string | null;
 }
 
-export const OrdersManagement: React.FC<OrdersManagementProps> = ({ radarDrivers = [] }) => {
+export const OrdersManagement: React.FC<OrdersManagementProps> = ({ radarDrivers = [], initialSearch }) => {
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // Filters
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initialSearch || '');
+
+  useEffect(() => {
+    if (initialSearch) {
+      setQ(initialSearch);
+    }
+  }, [initialSearch]);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
   const [returnFilter, setReturnFilter] = useState('ALL');

@@ -100,6 +100,8 @@ interface SupportTicket {
 interface SupportDeskProps {
   currentUser: UserType | null;
   onOpenTicketsCountChange?: (count: number) => void;
+  initialSearch?: string | null;
+  initialRoleFilter?: 'ALL' | 'CUSTOMER' | 'DRIVER' | 'MERCHANT';
 }
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -169,14 +171,29 @@ const MediaAttachment: React.FC<{ attachment: string; type?: string | null; isMi
   );
 };
 
-export const SupportDesk: React.FC<SupportDeskProps> = ({ currentUser, onOpenTicketsCountChange }) => {
+export const SupportDesk: React.FC<SupportDeskProps> = ({
+  currentUser,
+  onOpenTicketsCountChange,
+  initialSearch,
+  initialRoleFilter,
+}) => {
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [activeTicket, setActiveTicket] = useState<SupportTicket | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSending, setIsSending] = useState(false);
-  const [roleFilter, setRoleFilter] = useState<'ALL' | 'CUSTOMER' | 'DRIVER' | 'MERCHANT'>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('OPEN');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'ALL' | 'CUSTOMER' | 'DRIVER' | 'MERCHANT'>(initialRoleFilter || 'ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>(initialSearch ? 'ALL' : 'OPEN');
+  const [searchQuery, setSearchQuery] = useState(initialSearch || '');
+
+  React.useEffect(() => {
+    if (initialSearch) {
+      setSearchQuery(initialSearch);
+      setStatusFilter('ALL');
+    }
+    if (initialRoleFilter) {
+      setRoleFilter(initialRoleFilter);
+    }
+  }, [initialSearch, initialRoleFilter]);
   const [messageText, setMessageText] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 

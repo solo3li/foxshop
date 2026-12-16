@@ -63,6 +63,12 @@ from apps.orders.views_returns import (
     SupervisorOrderCreateReturnView,
     SupervisorReturnAssignTeamView,
 )
+from .views_stores import (
+    SupervisorStoresListView,
+    SupervisorStoresAnalyticsView,
+    SupervisorStoreDetailView,
+    SupervisorStoreActionView,
+)
 
 urlpatterns += [
     path('orders/', SupervisorOrdersListView.as_view(), name='supervisor-orders-list'),
@@ -75,4 +81,8 @@ urlpatterns += [
     path('returns/<uuid:return_id>/assign-driver/', SupervisorAssignReturnDriverView.as_view(), name='supervisor-return-assign-driver'),
     path('returns/<uuid:return_id>/assign-team/', SupervisorReturnAssignTeamView.as_view(), name='supervisor-return-assign-team'),
     path('settlement-routes/', SupervisorSettlementRoutesView.as_view(), name='supervisor-settlement-routes'),
+    path('stores/', SupervisorStoresListView.as_view(), name='supervisor-stores-list'),
+    path('stores/analytics/', SupervisorStoresAnalyticsView.as_view(), name='supervisor-stores-analytics'),
+    path('stores/<uuid:store_id>/', SupervisorStoreDetailView.as_view(), name='supervisor-store-detail'),
+    path('stores/<uuid:store_id>/action/', SupervisorStoreActionView.as_view(), name='supervisor-store-action'),
 ]
