@@ -33,6 +33,13 @@ import { useFavoriteStore } from '../../store/favoriteStore';
 import { formatCurrency } from '../../constants/config';
 import { PRICING_UNIT_LABELS } from '../../constants/sectors';
 import { normalizeMediaUrl } from '../../utils/media';
+import {
+  computeLineTotal,
+  formatQuantityDisplay,
+  getMinOrderQuantity,
+  getQuantityStep,
+  roundQty,
+} from '../../utils/quantity';
 
 export default function ItemDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -68,6 +75,7 @@ export default function ItemDetailScreen() {
       if (res.data) {
         const mapped = mapBackendMenuItemToFoodItem(res.data);
         setItem(mapped);
+        setQuantity(getMinOrderQuantity(mapped));
         setSelectedByGroup({});
         setValidationError(null);
       } else {
@@ -145,8 +153,12 @@ export default function ItemDetailScreen() {
     [selectedModifiers]
   );
 
-  const unitTotal = item ? item.price + modifiersDelta : 0;
-  const totalPrice = unitTotal * quantity;
+  const stepQty = getQuantityStep(item || undefined);
+  const minQty = getMinOrderQuantity(item || undefined);
+
+  const totalPrice = item
+    ? computeLineTotal(item.price, modifiersDelta, quantity, item.pricing_unit)
+    : 0;
 
   const isOutOfStock = Boolean(
     item &&
@@ -577,17 +589,27 @@ export default function ItemDetailScreen() {
         {/* Quantity Stepper */}
         <View style={[styles.qtyStepper, { backgroundColor: theme.surfaceSecondary }]}>
           <TouchableOpacity
-            onPress={() => setQuantity((q) => Math.max(1, q - 1))}
-            disabled={quantity <= 1 || isOutOfStock}
-            style={[styles.qtyBtn, quantity <= 1 && { opacity: 0.4 }]}
+            onPress={() => setQuantity((q) => Math.max(minQty, roundQty(q - stepQty)))}
+            disabled={quantity <= minQty || isOutOfStock}
+            style={[styles.qtyBtn, quantity <= minQty && { opacity: 0.4 }]}
             activeOpacity={0.75}
           >
             <Minus size={18} color={theme.text} strokeWidth={2.4} />
           </TouchableOpacity>
-          <Text style={[styles.qtyValue, { color: theme.text }]}>{quantity}</Text>
+          <Text style={[styles.qtyValue, { color: theme.text }]}>
+            {formatQuantityDisplay(quantity, item.pricing_unit)}
+          </Text>
           <TouchableOpacity
             onPress={() => {
-              if (!isMaxStockReached) setQuantity((q) => q + 1);
+              if (!isMaxStockReached) {
+                setQuantity((q) => {
+                  const next = roundQty(q + stepQty);
+                  if (item.is_stock_tracked && item.stock_quantity !== undefined) {
+                    return Math.min(item.stock_quantity, next);
+                  }
+                  return next;
+                });
+              }
             }}
             disabled={isMaxStockReached || isOutOfStock}
             style={[styles.qtyBtn, isMaxStockReached && { opacity: 0.4 }]}

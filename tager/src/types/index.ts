@@ -134,12 +134,41 @@ export interface Order {
   } | null;
 }
 
+export interface ModifierOption {
+  id: string;
+  name: string;
+  price_delta: number | string;
+  is_available: boolean;
+  sort_order?: number;
+}
+
+export interface ModifierGroup {
+  id: string;
+  name: string;
+  is_required: boolean;
+  min_selections?: number;
+  max_selections: number;
+  sort_order?: number;
+  modifiers: ModifierOption[];
+}
+
+export interface MerchantModifierGroup extends ModifierGroup {
+  menu_item?: string | null;
+  category_ids: string[];
+  item_ids: string[];
+  category_names?: string[];
+  item_names?: string[];
+  modifiers: ModifierOption[];
+}
+
 export interface MenuItem {
   id: string;
   name: string;
   description: string;
   base_price: number | string;
   pricing_unit?: 'PIECE' | 'KG' | 'GRAM' | 'LITER' | string;
+  weight_step?: number | string;
+  min_order_quantity?: number | string;
   barcode?: string;
   sku?: string;
   stock_quantity?: number;
@@ -150,6 +179,7 @@ export interface MenuItem {
   category?: string;
   category_id?: string;
   category_name?: string;
+  modifier_groups?: ModifierGroup[];
 }
 
 export interface ShiftSettlement {
@@ -192,6 +222,8 @@ export interface MenuCategory {
   name: string;
   order: number;
   items_count?: number;
+  modifier_group_ids?: string[];
+  modifier_groups_count?: number;
   items?: MenuItem[];
 }
 

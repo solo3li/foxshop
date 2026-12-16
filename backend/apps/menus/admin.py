@@ -7,7 +7,9 @@ class ModifierInline(admin.TabularInline):
 
 @admin.register(ModifierGroup)
 class ModifierGroupAdmin(admin.ModelAdmin):
-    list_display = ('name', 'menu_item', 'is_required', 'min_selections', 'max_selections')
+    list_display = ('name', 'restaurant', 'menu_item', 'is_required', 'min_selections', 'max_selections', 'sort_order')
+    list_filter = ('restaurant', 'is_required')
+    filter_horizontal = ('categories', 'items')
     inlines = [ModifierInline]
 
 class ModifierGroupInline(admin.StackedInline):

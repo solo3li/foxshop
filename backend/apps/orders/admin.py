@@ -187,6 +187,7 @@ class OrderAdmin(admin.ModelAdmin):
                 order.payment_status = Order.PaymentStatus.REFUNDED
                 order.cancellation_reason = f"إلغاء واسترداد مالي من المشرف/الإدارة ({request.user.username})"
                 order.save(update_fields=['status', 'payment_status', 'cancellation_reason', 'updated_at'])
+                order.restore_tracked_stock()
 
                 # Cancel associated delivery trip if active
                 DeliveryTrip.objects.filter(

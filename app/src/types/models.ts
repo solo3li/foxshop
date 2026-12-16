@@ -46,6 +46,8 @@ export type FoodItem = {
   currency?: string;
   category_name?: string;
   pricing_unit?: string;
+  weight_step?: number;
+  min_order_quantity?: number;
   stock_quantity?: number;
   is_stock_tracked?: boolean;
   is_available?: boolean;

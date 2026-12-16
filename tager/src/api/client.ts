@@ -465,6 +465,96 @@ class ApiClient {
     );
   }
 
+  async quickUpdateStock(itemId: string, data: { stock_quantity?: number; is_stock_tracked?: boolean }) {
+    return this.request<import('../types').MenuItem>(
+      `/api/v1/merchant/menus/items/${itemId}/stock/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }
+    );
+  }
+
+  async getModifierGroups() {
+    return this.request<import('../types').MerchantModifierGroup[]>(
+      '/api/v1/merchant/menus/modifier-groups/'
+    );
+  }
+
+  async createModifierGroup(data: {
+    name: string;
+    is_required?: boolean;
+    max_selections?: number;
+    sort_order?: number;
+    category_ids?: string[];
+    item_ids?: string[];
+    modifiers: Array<{ id?: string; name: string; price_delta: number; is_available?: boolean; sort_order?: number }>;
+  }) {
+    return this.request<import('../types').MerchantModifierGroup>(
+      '/api/v1/merchant/menus/modifier-groups/',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+  }
+
+  async updateModifierGroup(
+    groupId: string,
+    data: Partial<{
+      name: string;
+      is_required: boolean;
+      max_selections: number;
+      sort_order: number;
+      category_ids: string[];
+      item_ids: string[];
+      modifiers: Array<{ id?: string; name: string; price_delta: number; is_available?: boolean; sort_order?: number }>;
+    }>
+  ) {
+    return this.request<import('../types').MerchantModifierGroup>(
+      `/api/v1/merchant/menus/modifier-groups/${groupId}/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }
+    );
+  }
+
+  async deleteModifierGroup(groupId: string) {
+    return this.request<void>(`/api/v1/merchant/menus/modifier-groups/${groupId}/`, {
+      method: 'DELETE',
+    });
+  }
+
+  async toggleModifierAvailability(groupId: string, modifierId: string) {
+    return this.request<{ modifier_id: string; is_available: boolean; message: string }>(
+      `/api/v1/merchant/menus/modifier-groups/${groupId}/toggle-modifier/${modifierId}/`,
+      {
+        method: 'POST',
+      }
+    );
+  }
+
+  async updateCategoryModifiers(categoryId: string, modifierGroupIds: string[]) {
+    return this.request<import('../types').MenuCategory>(
+      `/api/v1/merchant/menus/categories/${categoryId}/modifiers/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ modifier_group_ids: modifierGroupIds }),
+      }
+    );
+  }
+
+  async updateItemModifiers(itemId: string, modifierGroupIds: string[]) {
+    return this.request<import('../types').MenuItem>(
+      `/api/v1/merchant/menus/items/${itemId}/modifiers/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ modifier_group_ids: modifierGroupIds }),
+      }
+    );
+  }
+
   // --- Support Tickets ---
   async getSupportTickets(status?: string) {
     const query = status ? `?status=${status}` : '';

@@ -23,7 +23,7 @@ import {
 import { FoodItemCard } from '../../components/FoodItemCard';
 import { ArrowRight, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useCartStore } from '../../store/cartStore';
+import { useCartStore, getCartDisplayCount } from '../../store/cartStore';
 import { useTheme } from '../../hooks/use-theme';
 import { CURRENCY } from '../../constants/config';
 import { InfoCircleSvg } from '../../components/DiscoveryIcons';
@@ -47,7 +47,7 @@ export default function RestaurantScreen() {
   const [isLoading, setIsLoading] = useState(true);
 
   const cartItems = useCartStore((state) => state.items);
-  const totalItems = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const totalItems = getCartDisplayCount(cartItems);
 
   useEffect(() => {
     if (!id) return;

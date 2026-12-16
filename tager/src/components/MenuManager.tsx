@@ -15,11 +15,26 @@ import {
   Star,
   Scale,
   Boxes,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { api, normalizeMediaUrl } from '../api/client';
 import { useMenuStore } from '../store/menuStore';
 import { formatEGP } from '../utils/format';
+import { ModifierLibraryTab, LinkModifiersModal } from './ModifierLibraryTab';
 import type { MenuItem, MenuCategory } from '../types';
+
+const getDefaultWeightParams = (unit: string) => {
+  switch (unit) {
+    case 'KG':
+      return { weight_step: '0.25', min_order_quantity: '0.25' };
+    case 'GRAM':
+      return { weight_step: '250', min_order_quantity: '250' };
+    case 'LITER':
+      return { weight_step: '0.5', min_order_quantity: '0.5' };
+    default:
+      return { weight_step: '1', min_order_quantity: '1' };
+  }
+};
 
 const PRICING_UNITS: Array<{ value: string; label: string }> = [
   { value: 'PIECE', label: 'بالقطعة / الوجبة' },
@@ -78,11 +93,13 @@ const MenuItemThumb: React.FC<{ src: string | null; alt: string; isPopular?: boo
 export const MenuManager: React.FC = () => {
   const categories = useMenuStore((s) => s.categories);
   const items = useMenuStore((s) => s.items);
+  const modifierGroups = useMenuStore((s) => s.modifierGroups);
   const selectedCategoryId = useMenuStore((s) => s.selectedCategoryId);
   const isLoading = useMenuStore((s) => s.isLoading);
   const setSelectedCategoryId = useMenuStore((s) => s.setSelectedCategoryId);
   const fetchCategories = useMenuStore((s) => s.fetchCategories);
   const fetchMenuItems = useMenuStore((s) => s.fetchMenuItems);
+  const fetchModifierGroups = useMenuStore((s) => s.fetchModifierGroups);
   const createCategory = useMenuStore((s) => s.createCategory);
   const updateCategory = useMenuStore((s) => s.updateCategory);
   const deleteCategory = useMenuStore((s) => s.deleteCategory);
@@ -91,6 +108,10 @@ export const MenuManager: React.FC = () => {
   const deleteMenuItem = useMenuStore((s) => s.deleteMenuItem);
   const toggleAvailability = useMenuStore((s) => s.toggleAvailability);
 
+  const [activeTab, setActiveTab] = useState<'catalog' | 'modifiers'>('catalog');
+  const [linkModifiersTarget, setLinkModifiersTarget] = useState<
+    { type: 'category'; category: MenuCategory } | { type: 'item'; item: MenuItem } | null
+  >(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
@@ -110,6 +131,10 @@ export const MenuManager: React.FC = () => {
     base_price: '',
     category: '',
     pricing_unit: 'PIECE',
+    weight_step: '1',
+    min_order_quantity: '1',
+    barcode: '',
+    sku: '',
     is_stock_tracked: false,
     stock_quantity: '0',
     image: '',
@@ -134,7 +159,8 @@ export const MenuManager: React.FC = () => {
   useEffect(() => {
     fetchCategories();
     fetchMenuItems();
-  }, [fetchCategories, fetchMenuItems]);
+    fetchModifierGroups();
+  }, [fetchCategories, fetchMenuItems, fetchModifierGroups]);
 
   // --- Category Handlers ---
   const handleOpenAddCategory = () => {
@@ -187,6 +213,10 @@ export const MenuManager: React.FC = () => {
       base_price: '',
       category: selectedCategoryId || categories[0]?.id || '',
       pricing_unit: 'PIECE',
+      weight_step: '1',
+      min_order_quantity: '1',
+      barcode: '',
+      sku: '',
       is_stock_tracked: false,
       stock_quantity: '0',
       image: '',
@@ -201,13 +231,19 @@ export const MenuManager: React.FC = () => {
   };
 
   const handleOpenEditItem = (item: MenuItem) => {
+    const unit = item.pricing_unit || 'PIECE';
+    const defaults = getDefaultWeightParams(unit);
     setEditingItem(item);
     setItemForm({
       name: item.name,
       description: item.description || '',
       base_price: String(item.base_price),
       category: (item.category || item.category_id || '') as string,
-      pricing_unit: item.pricing_unit || 'PIECE',
+      pricing_unit: unit,
+      weight_step: String(item.weight_step ?? defaults.weight_step),
+      min_order_quantity: String(item.min_order_quantity ?? defaults.min_order_quantity),
+      barcode: item.barcode || '',
+      sku: item.sku || '',
       is_stock_tracked: Boolean(item.is_stock_tracked),
       stock_quantity: String(item.stock_quantity ?? 0),
       image: item.image || '',
@@ -283,15 +319,32 @@ export const MenuManager: React.FC = () => {
     if (!itemForm.name.trim() || !itemForm.base_price || !itemForm.category) return;
 
     setItemSubmitting(true);
-    const parsedStock = parseInt(itemForm.stock_quantity, 10);
+    const parsedStock = parseFloat(itemForm.stock_quantity);
+    const parsedStep = parseFloat(itemForm.weight_step);
+    const parsedMinQty = parseFloat(itemForm.min_order_quantity);
+    const defaults = getDefaultWeightParams(itemForm.pricing_unit);
+
     const payload: Partial<MenuItem> = {
       name: itemForm.name.trim(),
       description: itemForm.description.trim(),
       base_price: itemForm.base_price,
       category: itemForm.category,
       pricing_unit: itemForm.pricing_unit,
+      weight_step:
+        Number.isFinite(parsedStep) && parsedStep > 0
+          ? Math.round(parsedStep * 100) / 100
+          : Number(defaults.weight_step),
+      min_order_quantity:
+        Number.isFinite(parsedMinQty) && parsedMinQty > 0
+          ? Math.round(parsedMinQty * 100) / 100
+          : Number(defaults.min_order_quantity),
+      barcode: itemForm.barcode.trim(),
+      sku: itemForm.sku.trim(),
       is_stock_tracked: itemForm.is_stock_tracked,
-      stock_quantity: itemForm.is_stock_tracked && Number.isFinite(parsedStock) ? Math.max(0, parsedStock) : 0,
+      stock_quantity:
+        itemForm.is_stock_tracked && Number.isFinite(parsedStock)
+          ? Math.max(0, Math.round(parsedStock * 100) / 100)
+          : 0,
       image: itemForm.image.trim() || null,
       is_available: itemForm.is_available,
       is_popular: itemForm.is_popular,
@@ -352,6 +405,32 @@ export const MenuManager: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setActiveTab('catalog')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'catalog'
+                  ? 'bg-white text-primary shadow-sm'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              الأصناف ({items.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('modifiers')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                activeTab === 'modifiers'
+                  ? 'bg-white text-primary shadow-sm'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              <SlidersHorizontal size={13} />
+              <span>مكتبة الإضافات ({modifierGroups.length})</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={handleOpenAddCategory}
@@ -372,6 +451,10 @@ export const MenuManager: React.FC = () => {
         </div>
       </div>
 
+      {activeTab === 'modifiers' ? (
+        <ModifierLibraryTab />
+      ) : (
+        <>
       {/* Category Pills & Search Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
@@ -422,6 +505,24 @@ export const MenuManager: React.FC = () => {
                 </span>
 
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLinkModifiersTarget({ type: 'category', category: cat });
+                    }}
+                    className={`p-1 rounded transition-colors flex items-center gap-0.5 ${
+                      isSelected
+                        ? 'text-white/85 hover:text-white hover:bg-white/20'
+                        : 'text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50'
+                    }`}
+                    title="ربط إضافات القسم"
+                  >
+                    <SlidersHorizontal size={12} />
+                    {(cat.modifier_groups_count ?? 0) > 0 && (
+                      <span className="text-[9px] font-black">{cat.modifier_groups_count}</span>
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={(e) => handleOpenEditCategory(e, cat)}
@@ -498,6 +599,14 @@ export const MenuManager: React.FC = () => {
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
+                            onClick={() => setLinkModifiersTarget({ type: 'item', item })}
+                            className="p-1 rounded-md text-indigo-500 hover:text-indigo-700 hover:bg-indigo-50 transition-colors"
+                            title="ربط الإضافات والخيارات"
+                          >
+                            <SlidersHorizontal size={14} />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleOpenEditItem(item)}
                             className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
                             title="تعديل المنتج"
@@ -538,13 +647,43 @@ export const MenuManager: React.FC = () => {
                           {isWeighted && (
                             <span className="text-[10px] text-purple-700 bg-purple-50 border border-purple-200 px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5">
                               <Scale size={10} />
-                              <span>{getUnitShortLabel(item.pricing_unit)}</span>
+                              <span>
+                                {getUnitShortLabel(item.pricing_unit)} (خطوة {item.weight_step ?? 1})
+                              </span>
                             </span>
                           )}
-                          {item.is_stock_tracked && (
-                            <span className="text-[10px] text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5">
-                              <Boxes size={10} />
-                              <span>مخزون: {item.stock_quantity ?? 0}</span>
+                          {(item.modifier_groups?.length ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setLinkModifiersTarget({ type: 'item', item })}
+                              className="text-[10px] text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5 hover:bg-teal-100"
+                            >
+                              <SlidersHorizontal size={10} />
+                              <span>{item.modifier_groups!.length} إضافات</span>
+                            </button>
+                          )}
+                          {item.is_stock_tracked && (() => {
+                            const qty = Number(item.stock_quantity ?? 0);
+                            const badgeTone =
+                              qty <= 0
+                                ? 'text-rose-700 bg-rose-50 border-rose-200'
+                                : qty <= 5
+                                ? 'text-amber-700 bg-amber-50 border-amber-200'
+                                : 'text-indigo-700 bg-indigo-50 border-indigo-200';
+                            return (
+                              <span
+                                className={`text-[10px] border px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-0.5 ${badgeTone}`}
+                              >
+                                <Boxes size={10} />
+                                <span>
+                                  مخزون: {qty} {getUnitShortLabel(item.pricing_unit)}
+                                </span>
+                              </span>
+                            );
+                          })()}
+                          {item.sku && (
+                            <span className="text-[10px] text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded font-bold">
+                              SKU: {item.sku}
                             </span>
                           )}
                           {item.is_popular && (
@@ -608,6 +747,8 @@ export const MenuManager: React.FC = () => {
             يمكنك إضافة منتج جديد بالضغط على زر إضافة منتج جديد
           </p>
         </div>
+      )}
+        </>
       )}
 
       {/* Category Modal (Add / Edit) */}
@@ -759,7 +900,16 @@ export const MenuManager: React.FC = () => {
                   </label>
                   <select
                     value={itemForm.pricing_unit}
-                    onChange={(e) => setItemForm({ ...itemForm, pricing_unit: e.target.value })}
+                    onChange={(e) => {
+                      const nextUnit = e.target.value;
+                      const defaults = getDefaultWeightParams(nextUnit);
+                      setItemForm({
+                        ...itemForm,
+                        pricing_unit: nextUnit,
+                        weight_step: defaults.weight_step,
+                        min_order_quantity: defaults.min_order_quantity,
+                      });
+                    }}
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
                   >
                     {PRICING_UNITS.map((u) => (
@@ -772,11 +922,12 @@ export const MenuManager: React.FC = () => {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    الكمية بالمخزون
+                    الكمية بالمخزون ({getUnitShortLabel(itemForm.pricing_unit)})
                   </label>
                   <div className="flex items-center gap-2">
                     <input
                       type="number"
+                      step="0.01"
                       min="0"
                       disabled={!itemForm.is_stock_tracked}
                       value={itemForm.stock_quantity}
@@ -784,6 +935,65 @@ export const MenuManager: React.FC = () => {
                       className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 disabled:opacity-50"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Weight / Quantity Steps & Barcode/SKU */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    خطوة الزيادة ({getUnitShortLabel(itemForm.pricing_unit)})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={itemForm.weight_step}
+                    onChange={(e) => setItemForm({ ...itemForm, weight_step: e.target.value })}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    الحد الأدنى للطلب ({getUnitShortLabel(itemForm.pricing_unit)})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={itemForm.min_order_quantity}
+                    onChange={(e) =>
+                      setItemForm({ ...itemForm, min_order_quantity: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    الباركود (Barcode)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="اختياري (مثال: 6221234567890)"
+                    value={itemForm.barcode}
+                    onChange={(e) => setItemForm({ ...itemForm, barcode: e.target.value })}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    كود الصنف (SKU)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="اختياري (مثال: BEEF-500)"
+                    value={itemForm.sku}
+                    onChange={(e) => setItemForm({ ...itemForm, sku: e.target.value })}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                  />
                 </div>
               </div>
 
@@ -1100,6 +1310,11 @@ export const MenuManager: React.FC = () => {
           </div>
         </div>
       )}
+
+      <LinkModifiersModal
+        target={linkModifiersTarget}
+        onClose={() => setLinkModifiersTarget(null)}
+      />
     </div>
   );
 };

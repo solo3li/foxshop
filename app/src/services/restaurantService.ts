@@ -59,6 +59,8 @@ export interface BackendMenuItem {
   modifier_groups: BackendModifierGroup[];
   has_required_modifiers?: boolean;
   pricing_unit?: string;
+  weight_step?: string | number;
+  min_order_quantity?: string | number;
   barcode?: string | null;
   sku?: string | null;
   stock_quantity?: number;
@@ -335,6 +337,9 @@ export function mapBackendMenuItemToFoodItem(
     currency: item.currency,
     category_name: item.category_name,
     pricing_unit: item.pricing_unit,
+    weight_step: item.weight_step !== undefined ? Number(item.weight_step) : undefined,
+    min_order_quantity:
+      item.min_order_quantity !== undefined ? Number(item.min_order_quantity) : undefined,
     stock_quantity: item.stock_quantity !== undefined ? Number(item.stock_quantity) : undefined,
     is_stock_tracked: item.is_stock_tracked,
     is_available: item.is_available,

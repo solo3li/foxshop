@@ -43,6 +43,7 @@ import { useTheme } from '../hooks/use-theme';
 import { formatCurrency, normalizeArabic, roundDeliveryFee } from '../constants/config';
 import { SECTORS, SECTOR_KEYS, SectorKey, STORE_TYPE_LABELS } from '../constants/sectors';
 import { DynamicSvgIcon } from '../components/DynamicSvgIcon';
+import { getCartDisplayCount } from '../store/cartStore';
 import { FoodItemCard } from '../components/FoodItemCard';
 import { FoodItem } from '../types/models';
 import {
@@ -208,7 +209,7 @@ export default function SearchScreen() {
   const cartRestaurantName = useCartStore((state) => state.restaurantName);
   const getTotalPrice = useCartStore((state) => state.getTotalPrice);
   const totalCartItems = useMemo(
-    () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
+    () => getCartDisplayCount(cartItems),
     [cartItems]
   );
   const totalCartPrice = useMemo(() => getTotalPrice(), [cartItems, getTotalPrice]);

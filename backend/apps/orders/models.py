@@ -90,6 +90,7 @@ class Order(models.Model):
     )
     
     prep_time_minutes = models.PositiveIntegerField(default=25)
+    is_stock_deducted = models.BooleanField(default=False, verbose_name="تم خصم المخزون")
     is_large_order = models.BooleanField(default=False, verbose_name="أوردر كبير (يحتاج فريق توصيل)")
     required_assistants = models.PositiveSmallIntegerField(default=0, verbose_name="عدد المساعدين المطلوب")
     customer_notes = models.TextField(blank=True, verbose_name="ملاحظات العميل للمتجر")
@@ -132,6 +133,39 @@ class Order(models.Model):
                 self.save(update_fields=['is_large_order', 'required_assistants', 'updated_at'])
         return self.is_large_order
 
+    def restore_tracked_stock(self):
+        """Atomically and idempotently restore MenuItem stock_quantity when a stock-deducted order is cancelled."""
+        if not self.is_stock_deducted:
+            return
+        from django.db import transaction
+        from django.db.models import F
+
+        restored_any = False
+        with transaction.atomic():
+            locked = Order.objects.select_for_update().get(pk=self.pk)
+            if not locked.is_stock_deducted:
+                return
+            for oi in locked.items.select_related('menu_item'):
+                if oi.menu_item_id and oi.menu_item and oi.menu_item.is_stock_tracked:
+                    units_used = (
+                        Decimal(str(oi.requested_weight))
+                        if (oi.is_weighted and oi.requested_weight is not None)
+                        else Decimal(str(oi.quantity or 1))
+                    )
+                    MenuItem.objects.filter(pk=oi.menu_item_id).update(
+                        stock_quantity=F('stock_quantity') + units_used
+                    )
+                    restored_any = True
+            Order.objects.filter(pk=self.pk).update(is_stock_deducted=False)
+            self.is_stock_deducted = False
+
+        if restored_any:
+            try:
+                from apps.restaurants.views import invalidate_search_cache
+                invalidate_search_cache()
+            except Exception:
+                pass
+
     def transition_to(self, new_status, note=""):
         if new_status == self.Status.READY_FOR_PICKUP:
             self.evaluate_large_order()
@@ -143,6 +177,8 @@ class Order(models.Model):
             status=new_status,
             note=note or f"تغيرت الحالة من {old_status} إلى {new_status}"
         )
+        if new_status == self.Status.CANCELLED and old_status != self.Status.CANCELLED:
+            self.restore_tracked_stock()
         if new_status == self.Status.DELIVERED:
             try:
                 from apps.accounts.verified_archive import record_verified_delivery

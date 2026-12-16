@@ -169,6 +169,8 @@ class SearchProductSerializer(serializers.ModelSerializer):
     base_price = serializers.SerializerMethodField()
     image = serializers.SerializerMethodField()
     stock_quantity = serializers.SerializerMethodField()
+    weight_step = serializers.SerializerMethodField()
+    min_order_quantity = serializers.SerializerMethodField()
     restaurant_id = serializers.UUIDField(source='category.restaurant.id', read_only=True)
     restaurant_name = serializers.CharField(source='category.restaurant.name', read_only=True)
     store_type = serializers.CharField(source='category.restaurant.store_type', read_only=True)
@@ -181,7 +183,8 @@ class SearchProductSerializer(serializers.ModelSerializer):
         model = MenuItem
         fields = [
             'id', 'name', 'description', 'base_price', 'price',
-            'image', 'pricing_unit', 'barcode', 'sku',
+            'image', 'pricing_unit', 'weight_step', 'min_order_quantity',
+            'barcode', 'sku',
             'stock_quantity', 'is_stock_tracked', 'is_available', 'is_popular',
             'restaurant_id', 'restaurant_name', 'restaurant_logo', 'store_type',
             'category_id', 'category_name', 'has_required_modifiers'
@@ -201,7 +204,13 @@ class SearchProductSerializer(serializers.ModelSerializer):
         return build_imgproxy_url(url, request=request, width=160, height=160, quality=75)
 
     def get_has_required_modifiers(self, obj):
-        return any(g.is_required or g.min_selections > 0 for g in obj.modifier_groups.all())
+        return any(g.is_required or g.min_selections > 0 for g in obj.get_all_modifier_groups())
+
+    def get_weight_step(self, obj):
+        return float(obj.weight_step or 1.0)
+
+    def get_min_order_quantity(self, obj):
+        return float(obj.min_order_quantity or 1.0)
 
     def get_price(self, obj):
         return float(obj.base_price)

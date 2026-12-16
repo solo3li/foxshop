@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from decimal import Decimal
 from django.db import transaction
+from django.db.models import F, Q
 from core.image_utils import build_imgproxy_url
 from .models import Order, OrderItem, OrderItemModifier, OrderStatusHistory, OrderReturn
 from apps.restaurants.models import Restaurant
@@ -556,9 +557,14 @@ class OrderCreateSerializer(serializers.Serializer):
         from decimal import Decimal
         subtotal = Decimal('0.00')
         validated_items = []
+        stock_demands = {}
         for it in data['items']:
             try:
-                menu_item = MenuItem.objects.get(pk=it['menu_item_id'])
+                menu_item = (
+                    MenuItem.objects.select_related('category')
+                    .prefetch_related('modifier_groups', 'shared_modifier_groups', 'category__modifier_groups')
+                    .get(pk=it['menu_item_id'])
+                )
             except MenuItem.DoesNotExist:
                 raise serializers.ValidationError(f"الصنف ذو المعرف {it['menu_item_id']} غير موجود")
 
@@ -581,17 +587,47 @@ class OrderCreateSerializer(serializers.Serializer):
                     item_total = round((menu_item.base_price / Decimal('1000')) * req_weight, 2)
                 else:
                     item_total = round(menu_item.base_price * req_weight, 2)
+                units_needed = req_weight
             else:
                 item_total = round(menu_item.base_price * it['quantity'], 2)
+                units_needed = Decimal(str(it['quantity']))
+
+            if menu_item.is_stock_tracked:
+                total_demand = stock_demands.get(menu_item.id, Decimal('0.00')) + units_needed
+                if Decimal(str(menu_item.stock_quantity or '0')) < total_demand:
+                    avail = Decimal(str(menu_item.stock_quantity or '0')).normalize()
+                    raise serializers.ValidationError(
+                        f"الكمية المتاحة من '{menu_item.name}' هي {avail:f}".rstrip('0').rstrip('.') + " فقط"
+                    )
+                stock_demands[menu_item.id] = total_demand
 
             modifiers_list = []
+            allowed_group_filter = (
+                Q(group__menu_item=menu_item)
+                | Q(group__items=menu_item)
+                | Q(group__categories=menu_item.category)
+            )
+            mod_counts_by_group = {}
             for mod_id in it.get('modifier_ids', []):
-                try:
-                    modifier = Modifier.objects.get(pk=mod_id, group__menu_item=menu_item, is_available=True)
-                    modifiers_list.append(modifier)
-                    item_total += modifier.price_delta * (it['quantity'] if not is_weighted else 1)
-                except Modifier.DoesNotExist:
+                modifier = (
+                    Modifier.objects.filter(pk=mod_id, is_available=True)
+                    .filter(allowed_group_filter)
+                    .select_related('group')
+                    .distinct()
+                    .first()
+                )
+                if not modifier:
                     raise serializers.ValidationError(f"الخيار المضاف للصنف '{menu_item.name}' غير متوفر")
+                modifiers_list.append(modifier)
+                mod_counts_by_group[modifier.group_id] = mod_counts_by_group.get(modifier.group_id, 0) + 1
+                item_total += modifier.price_delta * (it['quantity'] if not is_weighted else 1)
+
+            for grp in menu_item.get_all_modifier_groups():
+                cnt = mod_counts_by_group.get(grp.id, 0)
+                if grp.max_selections > 0 and cnt > grp.max_selections:
+                    raise serializers.ValidationError(
+                        f"الحد الأقصى للاختيارات في ({grp.name}) للصنف '{menu_item.name}' هو {grp.max_selections}"
+                    )
 
             if item_total < Decimal('0.00'):
                 raise serializers.ValidationError(f"لا يمكن أن يكون إجمالي الصنف '{menu_item.name}' سالباً")
@@ -602,6 +638,7 @@ class OrderCreateSerializer(serializers.Serializer):
                 'quantity': it['quantity'],
                 'requested_weight': req_weight,
                 'is_weighted': is_weighted,
+                'units_needed': units_needed,
                 'unit_price': menu_item.base_price,
                 'total_price': item_total,
                 'modifiers': modifiers_list
@@ -685,6 +722,7 @@ class OrderCreateSerializer(serializers.Serializer):
         data['total_amount'] = total_amount
         data['fee_info'] = fee_info
         data['validated_items_data'] = validated_items
+        data['stock_demands'] = stock_demands
         return data
 
     @transaction.atomic
@@ -696,6 +734,26 @@ class OrderCreateSerializer(serializers.Serializer):
         coupon = validated_data.get('coupon_obj')
         payment_method = validated_data['payment_method']
         total_amount = validated_data['total_amount']
+        stock_demands = validated_data.get('stock_demands') or {}
+
+        # Atomic inventory lock & deduction for stock-tracked items
+        has_tracked_stock = False
+        if stock_demands:
+            locked_items = {
+                m.id: m
+                for m in MenuItem.objects.select_for_update().filter(pk__in=list(stock_demands.keys()))
+            }
+            for item_id, demand in stock_demands.items():
+                mi = locked_items.get(item_id)
+                if not mi or not mi.is_available:
+                    raise serializers.ValidationError(f"الصنف '{mi.name if mi else ''}' لم يعد متوفراً")
+                if mi.is_stock_tracked:
+                    if Decimal(str(mi.stock_quantity or '0')) < demand:
+                        raise serializers.ValidationError(
+                            f"الكمية المتاحة من '{mi.name}' غير كافية (المتبقي: {mi.stock_quantity})"
+                        )
+                    MenuItem.objects.filter(pk=item_id).update(stock_quantity=F('stock_quantity') - demand)
+                    has_tracked_stock = True
 
         payment_status = Order.PaymentStatus.PENDING
         locked_wallet = None
@@ -747,6 +805,7 @@ class OrderCreateSerializer(serializers.Serializer):
             is_surge_applied=fee_info.get('is_surge_applied', False),
             surge_percent=fee_info.get('surge_percent', 0.00),
             prep_time_minutes=restaurant.estimated_prep_time_minutes,
+            is_stock_deducted=has_tracked_stock,
             customer_notes=validated_data.get('customer_notes', '')
         )
 
@@ -798,5 +857,12 @@ class OrderCreateSerializer(serializers.Serializer):
             status=Order.Status.PENDING,
             note="تم إنشاء الطلب بنجاح وهو بانتظار موافقة المتجر"
         )
+
+        if has_tracked_stock:
+            try:
+                from apps.restaurants.views import invalidate_search_cache
+                invalidate_search_cache()
+            except Exception:
+                pass
 
         return order

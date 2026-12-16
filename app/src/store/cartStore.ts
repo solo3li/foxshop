@@ -1,5 +1,12 @@
 import { create } from 'zustand';
 import { FoodItem } from '../types/models';
+import {
+  computeLineTotal,
+  getMinOrderQuantity,
+  getQuantityStep,
+  isWeightedUnit,
+  roundQty,
+} from '../utils/quantity';
 
 export interface SelectedModifier {
   id: string;
@@ -43,7 +50,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   restaurantId: null,
   restaurantName: null,
   setRestaurant: (id, name) => set({ restaurantId: id, restaurantName: name || null }),
-  addItem: (item, resId, resName, selectedModifiers, quantity = 1) => {
+  addItem: (item, resId, resName, selectedModifiers, quantity) => {
     const targetResId = resId || item.restaurantId || get().restaurantId;
     const effectiveModifiers =
       selectedModifiers !== undefined
@@ -59,7 +66,8 @@ export const useCartStore = create<CartState>((set, get) => ({
       0
     );
     const unitPrice = Number((basePrice + modifiersDelta).toFixed(2));
-    const addQty = Math.max(1, quantity);
+    const stepQty = getQuantityStep(item);
+    const minQty = getMinOrderQuantity(item);
 
     set((state) => {
       // If adding from a different restaurant, replace cart with the new restaurant's item
@@ -73,6 +81,25 @@ export const useCartStore = create<CartState>((set, get) => ({
         (isDifferentRestaurant ? null : state.restaurantName);
 
       const existingItem = currentItems.find((i) => (i.cartKey || i.id) === cartKey);
+      const requestedAdd =
+        quantity !== undefined
+          ? Math.max(0.01, roundQty(quantity))
+          : existingItem
+          ? stepQty
+          : minQty;
+
+      let addQty = requestedAdd;
+      if (item.is_stock_tracked && item.stock_quantity !== undefined) {
+        const currentTotalForId = currentItems
+          .filter((i) => i.id === item.id)
+          .reduce((sum, i) => sum + i.quantity, 0);
+        const remaining = roundQty(Number(item.stock_quantity) - currentTotalForId);
+        if (remaining <= 0) {
+          return state;
+        }
+        addQty = Math.min(addQty, remaining);
+      }
+
       if (existingItem) {
         return {
           restaurantId: targetResId || state.restaurantId,
@@ -81,7 +108,7 @@ export const useCartStore = create<CartState>((set, get) => ({
             (i.cartKey || i.id) === cartKey
               ? {
                   ...i,
-                  quantity: i.quantity + addQty,
+                  quantity: roundQty(i.quantity + addQty),
                   restaurantId: targetResId || i.restaurantId,
                   restaurantName: resName || item.restaurantName || i.restaurantName,
                 }
@@ -114,11 +141,14 @@ export const useCartStore = create<CartState>((set, get) => ({
       const existingItem = matchByKey || state.items.find((i) => i.id === idOrCartKey);
       if (!existingItem) return state;
       const targetKey = existingItem.cartKey || existingItem.id;
+      const stepQty = getQuantityStep(existingItem);
+      const minQty = getMinOrderQuantity(existingItem);
+      const nextQty = roundQty(existingItem.quantity - stepQty);
 
-      if (existingItem.quantity > 1) {
+      if (nextQty >= minQty - 1e-6 && nextQty > 0) {
         return {
           items: state.items.map((i) =>
-            (i.cartKey || i.id) === targetKey ? { ...i, quantity: i.quantity - 1 } : i
+            (i.cartKey || i.id) === targetKey ? { ...i, quantity: nextQty } : i
           ),
         };
       }
@@ -145,6 +175,16 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
   clearCart: () => set({ items: [], restaurantId: null, restaurantName: null }),
   getTotalPrice: () => {
-    return get().items.reduce((total, item) => total + item.price * item.quantity, 0);
+    return get().items.reduce((total, item) => {
+      const basePrice = item.basePrice !== undefined ? Number(item.basePrice) : Number(item.price) || 0;
+      const modsDelta = (item.selectedModifiers || []).reduce(
+        (sum, m) => sum + (Number(m.price_delta) || 0),
+        0
+      );
+      return total + computeLineTotal(basePrice, modsDelta, item.quantity, item.pricing_unit);
+    }, 0);
   },
 }));
+
+export const getCartDisplayCount = (items: CartItem[]): number =>
+  items.reduce((sum, item) => sum + (isWeightedUnit(item.pricing_unit) ? 1 : item.quantity), 0);

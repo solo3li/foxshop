@@ -30,7 +30,14 @@ import {
   AlertCircle,
 } from 'lucide-react-native';
 import { BackButton } from '../../components/BackButton';
-import { useCartStore } from '../../store/cartStore';
+import { useCartStore, getCartDisplayCount } from '../../store/cartStore';
+import {
+  computeLineTotal,
+  formatQuantityDisplay,
+  getMinOrderQuantity,
+  isWeightedUnit,
+  roundQty,
+} from '../../utils/quantity';
 import { useAuthStore } from '../../store/authStore';
 import { useAddressStore } from '../../store/addressStore';
 import { orderService, CheckoutPayload, ValidateCouponResult } from '../../services/orderService';
@@ -144,7 +151,7 @@ export default function CartScreen() {
 
   const discountAmount = appliedCoupon ? Number(appliedCoupon.discount_amount) || 0 : 0;
   const total = Math.max(0, subtotal + deliveryFee - discountAmount);
-  const totalItemsCount = items.reduce((sum, item) => sum + item.quantity, 0);
+  const totalItemsCount = getCartDisplayCount(items);
 
   // Re-validate / recalculate applied coupon when subtotal or deliveryFee changes (e.g. PERCENT coupons)
   React.useEffect(() => {
@@ -319,11 +326,15 @@ export default function CartScreen() {
       const trimmedNotes = customerNotes.trim();
       const payload: CheckoutPayload = {
         restaurant_id: targetRestaurantId,
-        items: items.map((i) => ({
-          menu_item_id: i.id,
-          quantity: i.quantity,
-          modifier_ids: i.selectedModifiers?.map((m) => m.id) || [],
-        })),
+        items: items.map((i) => {
+          const weighted = isWeightedUnit(i.pricing_unit);
+          return {
+            menu_item_id: i.id,
+            quantity: weighted ? 1 : Math.max(1, Math.round(i.quantity)),
+            ...(weighted ? { requested_weight: roundQty(i.quantity) } : {}),
+            modifier_ids: i.selectedModifiers?.map((m) => m.id) || [],
+          };
+        }),
         delivery_address_id: addressId,
         delivery_fee: deliveryFee,
         payment_method: 'COD',
@@ -562,7 +573,17 @@ export default function CartScreen() {
 
                     <View style={styles.itemPriceRow}>
                       <Text style={[styles.itemPrice, { color: theme.text }]}>
-                        {formatCurrency(item.price * item.quantity)}
+                        {formatCurrency(
+                          computeLineTotal(
+                            item.basePrice !== undefined ? Number(item.basePrice) : Number(item.price) || 0,
+                            (item.selectedModifiers || []).reduce(
+                              (sum, m) => sum + (Number(m.price_delta) || 0),
+                              0
+                            ),
+                            item.quantity,
+                            item.pricing_unit
+                          )
+                        )}
                       </Text>
                       {unitLabel ? (
                         <Text style={[styles.itemUnitLabel, { color: theme.textMuted }]}>
@@ -587,14 +608,16 @@ export default function CartScreen() {
                       hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                       activeOpacity={0.65}
                     >
-                      {item.quantity === 1 ? (
+                      {item.quantity <= getMinOrderQuantity(item) ? (
                         <Trash2 size={14} color={theme.textSecondary} strokeWidth={1.9} />
                       ) : (
                         <Minus size={14} color={theme.text} strokeWidth={2} />
                       )}
                     </TouchableOpacity>
 
-                    <Text style={[styles.qtyText, { color: theme.text }]}>{item.quantity}</Text>
+                    <Text style={[styles.qtyText, { color: theme.text }]}>
+                      {formatQuantityDisplay(item.quantity, item.pricing_unit)}
+                    </Text>
 
                     <TouchableOpacity
                       style={[
@@ -603,7 +626,7 @@ export default function CartScreen() {
                       ]}
                       onPress={() => {
                         if (!isAtMaxStock) {
-                          addItem(item, item.restaurantId, item.restaurantName, item.selectedModifiers, 1);
+                          addItem(item, item.restaurantId, item.restaurantName, item.selectedModifiers);
                         }
                       }}
                       disabled={isAtMaxStock}

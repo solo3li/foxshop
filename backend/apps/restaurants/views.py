@@ -266,7 +266,12 @@ class CustomerSearchView(APIView):
             else:
                 deliverable_products = matched_products[:50]
 
-        prefetch_related_objects(deliverable_products, 'modifier_groups')
+        prefetch_related_objects(
+            deliverable_products,
+            'modifier_groups',
+            'shared_modifier_groups',
+            'category__modifier_groups',
+        )
         stores_data = RestaurantListSerializer(deliverable_stores[:20], many=True, context={'request': request}).data
         products_data = SearchProductSerializer(deliverable_products, many=True, context={'request': request}).data
 
@@ -600,7 +605,7 @@ class CustomerHomeFeedView(APIView):
                     category__restaurant_id__in=deliverable_ids,
                 )
                 .select_related('category', 'category__restaurant')
-                .prefetch_related('modifier_groups')
+                .prefetch_related('modifier_groups', 'shared_modifier_groups', 'category__modifier_groups')
                 .order_by('-is_popular', '-created_at')[:80]
             )
             per_sector_counts: dict[str, int] = {}

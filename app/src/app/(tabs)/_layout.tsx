@@ -3,7 +3,7 @@ import { Tabs } from 'expo-router';
 import { View, Text, StyleSheet, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { ZoomIn } from 'react-native-reanimated';
-import { useCartStore } from '../../store/cartStore';
+import { useCartStore, getCartDisplayCount } from '../../store/cartStore';
 import { useTheme } from '../../hooks/use-theme';
 import {
   HomeFoodSvg,
@@ -16,9 +16,7 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const bottomPad = Math.max(insets.bottom, Platform.OS === 'ios' ? 14 : 6);
-  const cartItemsCount = useCartStore((state) =>
-    state.items.reduce((sum, item) => sum + item.quantity, 0)
-  );
+  const cartItemsCount = useCartStore((state) => getCartDisplayCount(state.items));
 
   const barBg = theme.isDark ? '#09090B' : '#FFFFFF';
   const barBorderTop = theme.borderSubtle;

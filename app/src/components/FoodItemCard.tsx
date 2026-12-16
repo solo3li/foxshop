@@ -19,6 +19,7 @@ import { useFavoriteStore } from '../store/favoriteStore';
 import { useTheme } from '../hooks/use-theme';
 import { formatCurrency } from '../constants/config';
 import { PRICING_UNIT_LABELS } from '../constants/sectors';
+import { formatQuantityDisplay } from '../utils/quantity';
 
 interface FoodItemCardProps {
   item: FoodItem;
@@ -299,7 +300,9 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
               <Minus size={14} color={theme.primary} strokeWidth={2.5} />
             </TouchableOpacity>
 
-            <Text style={[styles.quantityText, { color: theme.text }]}>{quantity}</Text>
+            <Text style={[styles.quantityText, { color: theme.text }]}>
+              {formatQuantityDisplay(quantity, item.pricing_unit)}
+            </Text>
 
             <TouchableOpacity
               onPress={(e) => {

@@ -16,6 +16,7 @@ export interface Address {
 export interface OrderItemInput {
   menu_item_id: string;
   quantity: number;
+  requested_weight?: number;
   modifier_ids?: string[];
 }
 
