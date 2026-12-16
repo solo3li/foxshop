@@ -21,14 +21,22 @@ class OrderItemSerializer(serializers.ModelSerializer):
     modifiers = OrderItemModifierSerializer(many=True, read_only=True)
     menu_item_name = serializers.CharField(source='item_name', read_only=True)
     pricing_unit = serializers.SerializerMethodField()
+    has_discount = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
         fields = [
-            'id', 'menu_item', 'item_name', 'menu_item_name', 'unit_price', 'quantity',
+            'id', 'menu_item', 'item_name', 'menu_item_name', 'unit_price',
+            'original_unit_price', 'has_discount', 'quantity',
             'requested_weight', 'actual_weight', 'is_weighted', 'pricing_unit',
             'total_price', 'modifiers'
         ]
+
+    def get_has_discount(self, obj):
+        return bool(
+            obj.original_unit_price is not None
+            and obj.original_unit_price > obj.unit_price
+        )
 
     def get_pricing_unit(self, obj):
         if obj.menu_item:
@@ -561,6 +569,7 @@ class OrderCreateSerializer(serializers.Serializer):
         # 3. Single-Vendor Cart & Item validation
         from decimal import Decimal
         subtotal = Decimal('0.00')
+        eligible_coupon_subtotal = Decimal('0.00')
         validated_items = []
         stock_demands = {}
         for it in data['items']:
@@ -579,6 +588,10 @@ class OrderCreateSerializer(serializers.Serializer):
             if not menu_item.is_available:
                 raise serializers.ValidationError(f"عذراً، الصنف '{menu_item.name}' غير متوفر للطلب حالياً (نفدت الكمية)")
 
+            pricing = menu_item.get_pricing_info()
+            effective_unit_price = pricing['effective_price']
+            original_unit_price = pricing['original_price'] if pricing['has_discount'] else None
+
             # Check variable weight / pricing unit
             is_weighted = (menu_item.pricing_unit in [MenuItem.PricingUnit.KG, MenuItem.PricingUnit.GRAM, MenuItem.PricingUnit.LITER]) or (it.get('requested_weight') is not None)
             req_weight = None
@@ -589,12 +602,12 @@ class OrderCreateSerializer(serializers.Serializer):
                 if not req_weight.is_finite() or req_weight <= Decimal('0.000'):
                     raise serializers.ValidationError("يجب أن يكون الوزن المطلوب أكبر من صفر")
                 if menu_item.pricing_unit == MenuItem.PricingUnit.GRAM:
-                    item_total = round((menu_item.base_price / Decimal('1000')) * req_weight, 2)
+                    item_total = round((effective_unit_price / Decimal('1000')) * req_weight, 2)
                 else:
-                    item_total = round(menu_item.base_price * req_weight, 2)
+                    item_total = round(effective_unit_price * req_weight, 2)
                 units_needed = req_weight
             else:
-                item_total = round(menu_item.base_price * it['quantity'], 2)
+                item_total = round(effective_unit_price * it['quantity'], 2)
                 units_needed = Decimal(str(it['quantity']))
 
             if menu_item.is_stock_tracked:
@@ -638,13 +651,17 @@ class OrderCreateSerializer(serializers.Serializer):
                 raise serializers.ValidationError(f"لا يمكن أن يكون إجمالي الصنف '{menu_item.name}' سالباً")
 
             subtotal += item_total
+            if not pricing['has_discount']:
+                eligible_coupon_subtotal += item_total
+
             validated_items.append({
                 'menu_item': menu_item,
                 'quantity': it['quantity'],
                 'requested_weight': req_weight,
                 'is_weighted': is_weighted,
                 'units_needed': units_needed,
-                'unit_price': menu_item.base_price,
+                'unit_price': effective_unit_price,
+                'original_unit_price': original_unit_price,
                 'total_price': item_total,
                 'modifiers': modifiers_list
             })
@@ -683,6 +700,7 @@ class OrderCreateSerializer(serializers.Serializer):
                 delivery_fee=delivery_fee,
                 restaurant_id=restaurant.id,
                 preview_mode=False,
+                eligible_subtotal=eligible_coupon_subtotal,
             )
 
         # Compute total after discount
@@ -706,6 +724,7 @@ class OrderCreateSerializer(serializers.Serializer):
         data['restaurant_obj'] = restaurant
         data['address_obj'] = address
         data['subtotal'] = subtotal
+        data['eligible_coupon_subtotal'] = eligible_coupon_subtotal
         data['delivery_fee'] = delivery_fee
         data['discount_amount'] = discount_amount
         data['coupon_obj'] = coupon_obj
@@ -743,6 +762,7 @@ class OrderCreateSerializer(serializers.Serializer):
                 delivery_fee=validated_data['delivery_fee'],
                 restaurant_id=restaurant.id,
                 preview_mode=False,
+                eligible_subtotal=validated_data.get('eligible_coupon_subtotal'),
             )
             base_total = max(Decimal('0.00'), validated_data['subtotal'] + validated_data['delivery_fee'] - discount_amount)
             total_amount = base_total + validated_data.get('preauth_hold_amount', Decimal('0.00')) if payment_method == Order.PaymentMethod.CARD else base_total
@@ -849,6 +869,7 @@ class OrderCreateSerializer(serializers.Serializer):
                 menu_item=item_data['menu_item'],
                 item_name=item_data['menu_item'].name,
                 unit_price=item_data['unit_price'],
+                original_unit_price=item_data.get('original_unit_price'),
                 quantity=item_data['quantity'],
                 requested_weight=item_data.get('requested_weight'),
                 actual_weight=item_data.get('requested_weight'),

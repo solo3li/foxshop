@@ -418,14 +418,31 @@ class ApiClient {
     return this.request<MenuCategory[]>('/api/v1/merchant/menus/categories/');
   }
 
-  async createCategory(data: { name: string; order?: number }) {
+  async createCategory(data: {
+    name: string;
+    order?: number;
+    discount_type?: string;
+    discount_value?: number | string;
+    discount_starts_at?: string | null;
+    discount_ends_at?: string | null;
+  }) {
     return this.request<MenuCategory>('/api/v1/merchant/menus/categories/', {
       method: 'POST',
       body: JSON.stringify(data),
     });
   }
 
-  async updateCategory(id: string, data: { name?: string; order?: number }) {
+  async updateCategory(
+    id: string,
+    data: {
+      name?: string;
+      order?: number;
+      discount_type?: string;
+      discount_value?: number | string;
+      discount_starts_at?: string | null;
+      discount_ends_at?: string | null;
+    }
+  ) {
     return this.request<MenuCategory>(`/api/v1/merchant/menus/categories/${id}/`, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -625,6 +642,7 @@ class ApiClient {
     min_order_amount: number;
     max_discount_amount?: number | null;
     first_order_only?: boolean;
+    exclude_discounted_items?: boolean;
     valid_from?: string;
     valid_to: string;
     max_usage_per_user?: number;

@@ -352,6 +352,10 @@ class SupervisorActionLog(models.Model):
         COUPON_CREATED = 'COUPON_CREATED', 'إنشاء كوبون خصم'
         COUPON_UPDATED = 'COUPON_UPDATED', 'تعديل كوبون خصم'
         COUPON_TOGGLED = 'COUPON_TOGGLED', 'تفعيل/تعطيل كوبون خصم'
+        OFFER_DISABLED = 'OFFER_DISABLED', 'إيقاف عرض متجر أو صنف'
+        BANNER_CREATED = 'BANNER_CREATED', 'إنشاء بنر إعلاني'
+        BANNER_UPDATED = 'BANNER_UPDATED', 'تعديل بنر إعلاني'
+        BANNER_TOGGLED = 'BANNER_TOGGLED', 'تفعيل/تعطيل بنر إعلاني'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='supervisor_action_logs', verbose_name="القائم بالإجراء")

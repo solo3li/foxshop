@@ -1,8 +1,49 @@
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import serializers
 from core.image_utils import build_imgproxy_url
 from .models import Restaurant, DeliveryZone, OperatingHours, StoreSector, calculate_dynamic_delivery_fee
-from apps.menus.models import MenuItem
+from apps.menus.models import MenuItem, MenuCategory
+
+
+def attach_store_offer_stats(restaurants, now=None):
+    """Attach computed_max_discount_percent & computed_has_active_offers in 1 batched query."""
+    rest_list = list(restaurants)
+    if not rest_list:
+        return rest_list
+    current = now or timezone.now()
+    rest_ids = [r.id for r in rest_list]
+    max_by_rest = {rid: 0 for rid in rest_ids}
+
+    items = (
+        MenuItem.objects.filter(
+            category__restaurant_id__in=rest_ids,
+            is_available=True,
+        )
+        .filter(
+            Q(
+                discount_disabled_by_supervisor=False,
+                discount_type__in=[MenuItem.DiscountType.PERCENT, MenuItem.DiscountType.FIXED_PRICE],
+            )
+            | Q(
+                category__discount_disabled_by_supervisor=False,
+                category__discount_type=MenuCategory.DiscountType.PERCENT,
+            )
+        )
+        .select_related('category')
+    )
+    for item in items:
+        info = item.get_pricing_info(now=current)
+        if info['has_discount']:
+            rid = item.category.restaurant_id
+            if info['discount_percent'] > max_by_rest.get(rid, 0):
+                max_by_rest[rid] = info['discount_percent']
+
+    for r in rest_list:
+        pct = max_by_rest.get(r.id, 0)
+        r.computed_max_discount_percent = pct
+        r.computed_has_active_offers = pct > 0
+    return rest_list
 
 
 class StoreSectorSerializer(serializers.ModelSerializer):
@@ -58,6 +99,8 @@ class RestaurantListSerializer(serializers.ModelSerializer):
     distance_km = serializers.SerializerMethodField(required=False)
     delivery_fee = serializers.SerializerMethodField()
     currency = serializers.CharField(source='currency_id', read_only=True)
+    has_active_offers = serializers.SerializerMethodField()
+    max_discount_percent = serializers.SerializerMethodField()
 
     class Meta:
         model = Restaurant
@@ -65,8 +108,15 @@ class RestaurantListSerializer(serializers.ModelSerializer):
             'id', 'name', 'slug', 'description', 'logo', 'cover_image',
             'store_type', 'delivery_mode',
             'rating', 'rating_count', 'delivery_fee', 'estimated_prep_time_minutes',
-            'currency', 'is_busy', 'distance_km'
+            'currency', 'is_busy', 'distance_km',
+            'has_active_offers', 'max_discount_percent',
         ]
+
+    def get_has_active_offers(self, obj):
+        return bool(getattr(obj, 'computed_has_active_offers', False))
+
+    def get_max_discount_percent(self, obj):
+        return int(getattr(obj, 'computed_max_discount_percent', 0) or 0)
 
     def get_distance_km(self, obj):
         return getattr(obj, 'computed_distance', None)
@@ -99,6 +149,8 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
     delivery_fee = serializers.SerializerMethodField()
     is_deliverable = serializers.SerializerMethodField()
     delivery_restriction_message = serializers.SerializerMethodField()
+    has_active_offers = serializers.SerializerMethodField()
+    max_discount_percent = serializers.SerializerMethodField()
 
     class Meta:
         model = Restaurant
@@ -108,9 +160,22 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
             'address_text', 'latitude', 'longitude', 'delivery_radius_km',
             'currency', 'min_order_amount', 'delivery_fee', 'estimated_prep_time_minutes',
             'rating', 'rating_count', 'is_active', 'is_busy', 'operating_hours', 'delivery_zones',
-            'is_deliverable', 'delivery_restriction_message'
+            'is_deliverable', 'delivery_restriction_message',
+            'has_active_offers', 'max_discount_percent',
         ]
         read_only_fields = ['id', 'slug', 'rating', 'rating_count']
+
+    def _ensure_offer_stats(self, obj):
+        if not hasattr(obj, 'computed_max_discount_percent'):
+            attach_store_offer_stats([obj])
+
+    def get_has_active_offers(self, obj):
+        self._ensure_offer_stats(obj)
+        return bool(getattr(obj, 'computed_has_active_offers', False))
+
+    def get_max_discount_percent(self, obj):
+        self._ensure_offer_stats(obj)
+        return int(getattr(obj, 'computed_max_discount_percent', 0) or 0)
 
     def _get_coords(self):
         request = self.context.get('request')
@@ -167,6 +232,11 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
 class SearchProductSerializer(serializers.ModelSerializer):
     price = serializers.SerializerMethodField()
     base_price = serializers.SerializerMethodField()
+    original_price = serializers.SerializerMethodField()
+    effective_price = serializers.SerializerMethodField()
+    has_discount = serializers.SerializerMethodField()
+    discount_percent = serializers.SerializerMethodField()
+    discount_source = serializers.SerializerMethodField()
     image = serializers.SerializerMethodField()
     stock_quantity = serializers.SerializerMethodField()
     weight_step = serializers.SerializerMethodField()
@@ -183,12 +253,18 @@ class SearchProductSerializer(serializers.ModelSerializer):
         model = MenuItem
         fields = [
             'id', 'name', 'description', 'base_price', 'price',
+            'original_price', 'effective_price', 'has_discount', 'discount_percent', 'discount_source',
             'image', 'pricing_unit', 'weight_step', 'min_order_quantity',
             'barcode', 'sku',
             'stock_quantity', 'is_stock_tracked', 'is_available', 'is_popular',
             'restaurant_id', 'restaurant_name', 'restaurant_logo', 'store_type',
             'category_id', 'category_name', 'has_required_modifiers'
         ]
+
+    def _get_pricing(self, obj):
+        if not hasattr(obj, '_cached_pricing'):
+            obj._cached_pricing = obj.get_pricing_info()
+        return obj._cached_pricing
 
     def get_restaurant_logo(self, obj):
         rest = getattr(getattr(obj, 'category', None), 'restaurant', None)
@@ -213,10 +289,25 @@ class SearchProductSerializer(serializers.ModelSerializer):
         return float(obj.min_order_quantity or 1.0)
 
     def get_price(self, obj):
-        return float(obj.base_price)
+        return float(self._get_pricing(obj)['effective_price'])
 
     def get_base_price(self, obj):
-        return str(obj.base_price)
+        return str(self._get_pricing(obj)['original_price'])
+
+    def get_original_price(self, obj):
+        return float(self._get_pricing(obj)['original_price'])
+
+    def get_effective_price(self, obj):
+        return float(self._get_pricing(obj)['effective_price'])
+
+    def get_has_discount(self, obj):
+        return bool(self._get_pricing(obj)['has_discount'])
+
+    def get_discount_percent(self, obj):
+        return int(self._get_pricing(obj)['discount_percent'])
+
+    def get_discount_source(self, obj):
+        return self._get_pricing(obj)['discount_source']
 
     def get_stock_quantity(self, obj):
         return float(obj.stock_quantity)

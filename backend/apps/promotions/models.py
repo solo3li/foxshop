@@ -22,6 +22,10 @@ class Coupon(models.Model):
     max_discount_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="الحد الأقصى للخصم (لنسبة المئوية)")
     
     first_order_only = models.BooleanField(default=False, verbose_name="للطلب الأول فقط")
+    exclude_discounted_items = models.BooleanField(
+        default=False,
+        verbose_name="استثناء الأصناف التي عليها عروض",
+    )
     is_active = models.BooleanField(default=True, verbose_name="مفعل")
     
     funded_by = models.CharField(max_length=20, choices=FundedBy.choices, default=FundedBy.PLATFORM, verbose_name="الجهة الممولة للخصم")
@@ -83,3 +87,48 @@ class CouponUsage(models.Model):
 
     def __str__(self):
         return f"{self.user.username} used {self.coupon.code} (-{self.discount_applied})"
+
+
+class PromoBanner(models.Model):
+    class TargetType(models.TextChoices):
+        NONE = 'NONE', 'عرض فقط'
+        STORE = 'STORE', 'فتح متجر'
+        SECTOR = 'SECTOR', 'تصفح قطاع'
+        COUPON = 'COUPON', 'تطبيق كوبون'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=120, verbose_name="العنوان الرئيسي")
+    subtitle = models.CharField(max_length=200, blank=True, verbose_name="النص الفرعي")
+    image = models.ImageField(upload_to='promo_banners/', null=True, blank=True, verbose_name="صورة البنر")
+    target_type = models.CharField(
+        max_length=20,
+        choices=TargetType.choices,
+        default=TargetType.NONE,
+        verbose_name="نوع التوجيه",
+    )
+    target_restaurant = models.ForeignKey(
+        'restaurants.Restaurant',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='promo_banners',
+        verbose_name="المتجر المستهدف",
+    )
+    target_sector_code = models.CharField(max_length=30, blank=True, verbose_name="رمز القطاع المستهدف")
+    coupon_code = models.CharField(max_length=50, blank=True, verbose_name="كود الكوبون (اختياري)")
+    sort_order = models.PositiveIntegerField(default=0, verbose_name="الترتيب")
+    is_active = models.BooleanField(default=True, verbose_name="مفعل")
+    starts_at = models.DateTimeField(null=True, blank=True, verbose_name="بداية العرض")
+    ends_at = models.DateTimeField(null=True, blank=True, verbose_name="نهاية العرض")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['sort_order', '-created_at']
+        verbose_name = "بنر ترويجي"
+        verbose_name_plural = "البنرات الترويجية للرئيسية"
+        indexes = [
+            models.Index(fields=['is_active', 'sort_order']),
+        ]
+
+    def __str__(self):
+        return self.title

@@ -18,12 +18,18 @@ class ModifierGroupInline(admin.StackedInline):
 
 @admin.register(MenuItem)
 class MenuItemAdmin(admin.ModelAdmin):
-    list_display = ('name', 'category', 'pricing_unit', 'base_price', 'barcode', 'sku', 'stock_quantity', 'is_stock_tracked', 'is_available', 'is_popular')
-    list_filter = ('category__restaurant__store_type', 'pricing_unit', 'is_stock_tracked', 'is_available', 'is_popular', 'category__restaurant')
+    list_display = (
+        'name', 'category', 'pricing_unit', 'base_price', 'discount_type', 'discount_value',
+        'discount_disabled_by_supervisor', 'stock_quantity', 'is_stock_tracked', 'is_available', 'is_popular'
+    )
+    list_filter = (
+        'category__restaurant__store_type', 'discount_type', 'discount_disabled_by_supervisor',
+        'pricing_unit', 'is_stock_tracked', 'is_available', 'is_popular', 'category__restaurant'
+    )
     search_fields = ('name', 'description', 'barcode', 'sku')
     inlines = [ModifierGroupInline]
 
 @admin.register(MenuCategory)
 class MenuCategoryAdmin(admin.ModelAdmin):
-    list_display = ('name', 'restaurant', 'order')
-    list_filter = ('restaurant__store_type', 'restaurant')
+    list_display = ('name', 'restaurant', 'order', 'discount_type', 'discount_value', 'discount_disabled_by_supervisor')
+    list_filter = ('restaurant__store_type', 'discount_type', 'discount_disabled_by_supervisor', 'restaurant')

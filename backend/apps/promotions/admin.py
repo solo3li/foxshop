@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Coupon, CouponUsage
+from .models import Coupon, CouponUsage, PromoBanner
 
 
 class CouponUsageInline(admin.TabularInline):
@@ -17,11 +17,19 @@ class CouponAdmin(admin.ModelAdmin):
     list_display = (
         'code', 'discount_type', 'discount_value', 'funded_by',
         'restaurant', 'min_order_amount', 'first_order_only',
-        'is_active', 'valid_from', 'valid_to'
+        'exclude_discounted_items', 'is_active', 'valid_from', 'valid_to'
     )
-    list_filter = ('discount_type', 'funded_by', 'first_order_only', 'is_active')
+    list_filter = ('discount_type', 'funded_by', 'first_order_only', 'exclude_discounted_items', 'is_active')
     search_fields = ('code', 'restaurant__name')
     inlines = [CouponUsageInline]
+
+
+@admin.register(PromoBanner)
+class PromoBannerAdmin(admin.ModelAdmin):
+    list_display = ('title', 'target_type', 'target_restaurant', 'target_sector_code', 'coupon_code', 'sort_order', 'is_active', 'starts_at', 'ends_at')
+    list_filter = ('target_type', 'is_active')
+    search_fields = ('title', 'subtitle', 'coupon_code', 'target_restaurant__name')
+    ordering = ('sort_order', '-created_at')
 
 
 @admin.register(CouponUsage)

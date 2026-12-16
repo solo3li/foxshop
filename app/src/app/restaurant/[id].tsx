@@ -31,6 +31,7 @@ import { InfoCircleSvg } from '../../components/DiscoveryIcons';
 interface CategoryWithItems {
   id: string;
   name: string;
+  activeDiscountPercent?: number;
   items: FoodItem[];
 }
 
@@ -88,6 +89,7 @@ export default function RestaurantScreen() {
             (cat: BackendMenuCategory) => ({
               id: cat.id,
               name: cat.name,
+              activeDiscountPercent: Number(cat.active_discount_percent) || 0,
               items: (cat.items || []).map((item) =>
                 mapBackendMenuItemToFoodItem(item, String(id), detailRes.data?.name)
               ),
@@ -346,6 +348,21 @@ export default function RestaurantScreen() {
                 <View style={[styles.categorySectionHeader, { backgroundColor: theme.surfaceSecondary }]}>
                   <Text style={[styles.categorySectionTitle, { color: theme.text }]}>{cat.name}</Text>
                   <Text style={[styles.categorySectionCount, { color: theme.textMuted }]}>({cat.items.length})</Text>
+                  {(cat.activeDiscountPercent || 0) > 0 && (
+                    <View
+                      style={{
+                        marginLeft: 'auto',
+                        backgroundColor: theme.isDark ? 'rgba(215, 15, 100, 0.2)' : '#FDF2F8',
+                        paddingHorizontal: 8,
+                        paddingVertical: 2,
+                        borderRadius: 6,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontFamily: 'Tajawal_700Bold', color: '#D70F64' }}>
+                        خصم {cat.activeDiscountPercent}% على القسم
+                      </Text>
+                    </View>
+                  )}
                 </View>
 
                 {cat.items.map((item) => (

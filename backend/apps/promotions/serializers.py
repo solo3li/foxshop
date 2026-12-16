@@ -1,12 +1,17 @@
 from decimal import Decimal
 from rest_framework import serializers
 from django.utils import timezone
-from .models import Coupon
+from core.image_utils import build_imgproxy_url
+from .models import Coupon, PromoBanner
 
 
 class ValidateCouponInputSerializer(serializers.Serializer):
     code = serializers.CharField(max_length=50)
     subtotal = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0.01'))
+    eligible_subtotal = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal('0.00'),
+        required=False, allow_null=True, default=None,
+    )
     delivery_fee = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, default=Decimal('0.00'))
     restaurant_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     preview_mode = serializers.BooleanField(required=False, default=False)
@@ -36,6 +41,7 @@ class CouponDetailSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'code', 'discount_type', 'type_display', 'discount_value',
             'min_order_amount', 'max_discount_amount', 'first_order_only',
+            'exclude_discounted_items',
             'is_active', 'valid_from', 'valid_to', 'max_usage_per_user',
             'total_usage_limit', 'usage_count', 'remaining_total_uses',
             'funded_by', 'restaurant', 'restaurant_name',
@@ -59,6 +65,7 @@ class MerchantCouponSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'code', 'discount_type', 'type_display', 'discount_value',
             'min_order_amount', 'max_discount_amount', 'first_order_only',
+            'exclude_discounted_items',
             'is_active', 'valid_from', 'valid_to', 'max_usage_per_user',
             'total_usage_limit', 'usage_count', 'remaining_total_uses',
             'funded_by', 'restaurant', 'restaurant_name',
@@ -104,3 +111,47 @@ class MerchantCouponSerializer(serializers.ModelSerializer):
 class SupervisorCouponWriteSerializer(MerchantCouponSerializer):
     class Meta(MerchantCouponSerializer.Meta):
         read_only_fields = ['id', 'restaurant_name', 'usage_count', 'remaining_total_uses']
+
+
+class PromoBannerSerializer(serializers.ModelSerializer):
+    target_restaurant_name = serializers.CharField(source='target_restaurant.name', read_only=True, default=None)
+    target_type_display = serializers.CharField(source='get_target_type_display', read_only=True)
+    is_currently_active = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PromoBanner
+        fields = [
+            'id', 'title', 'subtitle', 'image', 'target_type', 'target_type_display',
+            'target_restaurant', 'target_restaurant_name', 'target_sector_code',
+            'coupon_code', 'sort_order', 'is_active', 'starts_at', 'ends_at',
+            'is_currently_active', 'created_at',
+        ]
+        read_only_fields = ['id', 'target_restaurant_name', 'target_type_display', 'is_currently_active', 'created_at']
+
+    def get_is_currently_active(self, obj):
+        if not obj.is_active:
+            return False
+        now = timezone.now()
+        if obj.starts_at and now < obj.starts_at:
+            return False
+        if obj.ends_at and now > obj.ends_at:
+            return False
+        return True
+
+    def validate_coupon_code(self, value):
+        return (value or '').strip().upper()
+
+    def validate(self, attrs):
+        starts_at = attrs.get('starts_at', getattr(self.instance, 'starts_at', None))
+        ends_at = attrs.get('ends_at', getattr(self.instance, 'ends_at', None))
+        if starts_at and ends_at and ends_at <= starts_at:
+            raise serializers.ValidationError({'ends_at': 'تاريخ نهاية البنر يجب أن يكون بعد تاريخ البداية.'})
+        return attrs
+
+    def to_representation(self, instance):
+        ret = super().to_representation(instance)
+        request = self.context.get('request')
+        raw = ret.get('image')
+        if raw:
+            ret['image'] = build_imgproxy_url(raw, request=request, width=1200, height=520, quality=80)
+        return ret

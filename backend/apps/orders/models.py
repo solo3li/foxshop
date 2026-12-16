@@ -212,6 +212,13 @@ class OrderItem(models.Model):
     menu_item = models.ForeignKey(MenuItem, on_delete=models.SET_NULL, null=True)
     item_name = models.CharField(max_length=200)
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    original_unit_price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="سعر الوحدة قبل الخصم",
+    )
     quantity = models.PositiveIntegerField(default=1)
     requested_weight = models.DecimalField(max_digits=8, decimal_places=3, null=True, blank=True, verbose_name="الوزن المطلوب")
     actual_weight = models.DecimalField(max_digits=8, decimal_places=3, null=True, blank=True, verbose_name="الوزن الفعلي")

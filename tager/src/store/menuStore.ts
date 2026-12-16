@@ -13,6 +13,13 @@ export interface ModifierGroupPayload {
   modifiers: Array<{ id?: string; name: string; price_delta: number; is_available?: boolean; sort_order?: number }>;
 }
 
+export interface CategoryDiscountFields {
+  discount_type?: 'NONE' | 'PERCENT' | string;
+  discount_value?: number | string;
+  discount_starts_at?: string | null;
+  discount_ends_at?: string | null;
+}
+
 interface MenuState {
   categories: MenuCategory[];
   items: MenuItem[];
@@ -23,8 +30,8 @@ interface MenuState {
 
   setSelectedCategoryId: (id: string | null) => void;
   fetchCategories: () => Promise<void>;
-  createCategory: (name: string, order?: number) => Promise<boolean>;
-  updateCategory: (id: string, name: string, order?: number) => Promise<boolean>;
+  createCategory: (name: string, order?: number, discount?: CategoryDiscountFields) => Promise<boolean>;
+  updateCategory: (id: string, name: string, order?: number, discount?: CategoryDiscountFields) => Promise<boolean>;
   deleteCategory: (id: string) => Promise<boolean>;
 
   fetchMenuItems: () => Promise<void>;
@@ -65,8 +72,8 @@ export const useMenuStore = create<MenuState>((set, get) => ({
     }
   },
 
-  createCategory: async (name, order = 0) => {
-    const res = await api.createCategory({ name, order });
+  createCategory: async (name, order = 0, discount) => {
+    const res = await api.createCategory({ name, order, ...(discount || {}) });
     if (res.data) {
       const next = [...get().categories, res.data].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
       set({ categories: next, error: null });
@@ -79,8 +86,11 @@ export const useMenuStore = create<MenuState>((set, get) => ({
     return false;
   },
 
-  updateCategory: async (id, name, order) => {
-    const payload: { name: string; order?: number } = { name };
+  updateCategory: async (id, name, order, discount) => {
+    const payload: { name: string; order?: number } & CategoryDiscountFields = {
+      name,
+      ...(discount || {}),
+    };
     if (order !== undefined) {
       payload.order = order;
     }
@@ -90,6 +100,7 @@ export const useMenuStore = create<MenuState>((set, get) => ({
         .categories.map((c) => (c.id === id ? res.data! : c))
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
       set({ categories: next, error: null });
+      await get().fetchMenuItems();
       toast.success('تم تحديث التصنيف بنجاح');
       return true;
     }

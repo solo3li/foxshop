@@ -24,6 +24,7 @@ class CustomerValidateCouponView(APIView):
         serializer.is_valid(raise_exception=True)
         code = serializer.validated_data['code'].strip().upper()
         subtotal = serializer.validated_data['subtotal']
+        eligible_subtotal = serializer.validated_data.get('eligible_subtotal')
         delivery_fee = serializer.validated_data.get('delivery_fee', Decimal('0.00'))
         restaurant_id = serializer.validated_data.get('restaurant_id')
         preview_mode = bool(serializer.validated_data.get('preview_mode', False))
@@ -41,6 +42,7 @@ class CustomerValidateCouponView(APIView):
                 delivery_fee=delivery_fee,
                 restaurant_id=restaurant_id,
                 preview_mode=preview_mode,
+                eligible_subtotal=eligible_subtotal,
             )
         except drf_serializers.ValidationError as exc:
             detail = exc.detail

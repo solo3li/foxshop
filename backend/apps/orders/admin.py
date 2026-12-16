@@ -16,11 +16,11 @@ class OrderItemInline(admin.StackedInline):
     model = OrderItem
     extra = 0
     readonly_fields = (
-        'item_name', 'unit_price', 'quantity', 'requested_weight',
+        'item_name', 'unit_price', 'original_unit_price', 'quantity', 'requested_weight',
         'actual_weight', 'is_weighted', 'total_price', 'get_modifiers_display'
     )
     fields = (
-        ('item_name', 'unit_price', 'quantity', 'total_price'),
+        ('item_name', 'unit_price', 'original_unit_price', 'quantity', 'total_price'),
         ('is_weighted', 'requested_weight', 'actual_weight'),
         'get_modifiers_display'
     )

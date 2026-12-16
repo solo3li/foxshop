@@ -51,6 +51,7 @@ export const PromotionsPage: React.FC = () => {
     min_order_amount: '30',
     max_discount_amount: '30',
     first_order_only: false,
+    exclude_discounted_items: false,
     valid_days: '30',
     max_usage_per_user: '1',
     total_usage_limit: '',
@@ -129,6 +130,7 @@ export const PromotionsPage: React.FC = () => {
         min_order_amount: minOrder,
         max_discount_amount: maxDiscount,
         first_order_only: formData.first_order_only,
+        exclude_discounted_items: formData.exclude_discounted_items,
         valid_to: validToDate.toISOString(),
         max_usage_per_user: parseInt(formData.max_usage_per_user) || 1,
         total_usage_limit: parsedTotalLimit,
@@ -146,6 +148,7 @@ export const PromotionsPage: React.FC = () => {
           min_order_amount: '30',
           max_discount_amount: '30',
           first_order_only: false,
+          exclude_discounted_items: false,
           valid_days: '30',
           max_usage_per_user: '1',
           total_usage_limit: '',
@@ -603,8 +606,8 @@ export const PromotionsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* First order only checkbox */}
-              <div className="pt-2">
+              {/* First order only & exclude discounted items checkboxes */}
+              <div className="pt-2 space-y-2">
                 <label className="flex items-center gap-2.5 cursor-pointer bg-slate-50 p-3 rounded-xl border border-slate-200">
                   <input
                     type="checkbox"
@@ -615,6 +618,19 @@ export const PromotionsPage: React.FC = () => {
                   <div>
                     <span className="text-xs font-bold text-slate-800">مخصص للطلب الأول فقط (عملاء جدد)</span>
                     <p className="text-[11px] text-slate-500">لن يتمكن أي عميل لديه طلب سابق من استخدام هذا الكوبون</p>
+                  </div>
+                </label>
+
+                <label className="flex items-center gap-2.5 cursor-pointer bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={formData.exclude_discounted_items}
+                    onChange={(e) => setFormData({ ...formData, exclude_discounted_items: e.target.checked })}
+                    className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-slate-800">استثناء المنتجات التي عليها عروض خصم</span>
+                    <p className="text-[11px] text-slate-500">يطبق الكوبون فقط على الأصناف غير المشمولة بخصم حالي</p>
                   </div>
                 </label>
               </div>

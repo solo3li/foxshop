@@ -91,6 +91,22 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
                 />
               </View>
             ) : null}
+
+            {restaurant.hasActiveOffers && (restaurant.maxDiscountPercent || 0) > 0 ? (
+              <View
+                style={[
+                  styles.offerTagPill,
+                  {
+                    backgroundColor: theme.isDark ? 'rgba(24, 24, 27, 0.9)' : 'rgba(255, 255, 255, 0.95)',
+                    borderColor: theme.borderSubtle,
+                  },
+                ]}
+              >
+                <Text style={[styles.offerTagText, { color: theme.primary }]}>
+                  عروض حتى {restaurant.maxDiscountPercent}%
+                </Text>
+              </View>
+            ) : null}
           </View>
 
             <View style={styles.infoContainer}>
@@ -192,6 +208,19 @@ const styles = StyleSheet.create({
   storeLogoImg: {
     width: '100%',
     height: '100%',
+  },
+  offerTagPill: {
+    position: 'absolute',
+    bottom: 10,
+    right: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  offerTagText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_700Bold',
   },
   heartBtn: {
     position: 'absolute',

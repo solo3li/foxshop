@@ -23,13 +23,14 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { SupervisorCouponItem, SupervisorCouponsResponse } from '../types';
-import { formatDateOnlyEG, formatEGP } from '../utils/format';
+import { formatDateEG, formatEGP } from '../utils/format';
+import { OffersAndBannersPanel } from './OffersAndBannersPanel';
 
 interface CouponsManagementProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-type ScopeTab = 'platform' | 'stores' | 'all';
+type ScopeTab = 'platform' | 'stores' | 'all' | 'offers' | 'banners';
 type StatusFilter = 'all' | 'active' | 'inactive' | 'expired';
 
 export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }) => {
@@ -64,6 +65,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
     valid_days: '30',
     valid_to_date: '',
     first_order_only: false,
+    exclude_discounted_items: false,
     is_active: true,
   });
 
@@ -75,7 +77,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
   const loadCoupons = useCallback(async () => {
     setLoading(true);
     const res = await api.getCoupons({
-      scope: scopeTab,
+      scope: scopeTab === 'offers' || scopeTab === 'banners' ? 'all' : scopeTab,
       status: statusFilter,
       funded_by: fundedFilter,
       restaurant_id: scopeTab === 'platform' ? undefined : storeFilter || undefined,
@@ -133,6 +135,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
       valid_days: '30',
       valid_to_date: d.toISOString().slice(0, 10),
       first_order_only: false,
+      exclude_discounted_items: false,
       is_active: true,
     });
     setShowModal(true);
@@ -156,6 +159,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
       valid_days: '30',
       valid_to_date: isoDate,
       first_order_only: Boolean(coupon.first_order_only),
+      exclude_discounted_items: Boolean(coupon.exclude_discounted_items),
       is_active: Boolean(coupon.is_active),
     });
     setShowModal(true);
@@ -212,6 +216,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
         min_order_amount: minOrder,
         max_discount_amount: maxDisc,
         first_order_only: form.first_order_only,
+        exclude_discounted_items: form.exclude_discounted_items,
         valid_to: validToIso,
         max_usage_per_user: maxPerUser,
         total_usage_limit: totalLimit,
@@ -235,6 +240,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
         min_order_amount: minOrder,
         max_discount_amount: maxDisc,
         first_order_only: form.first_order_only,
+        exclude_discounted_items: form.exclude_discounted_items,
         valid_to: validToIso,
         max_usage_per_user: maxPerUser,
         total_usage_limit: totalLimit,
@@ -372,9 +378,34 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
             >
               الكل ({summary?.total ?? 0})
             </button>
+
+            <button
+              type="button"
+              onClick={() => setScopeTab('offers')}
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition ${
+                scopeTab === 'offers'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              عروض المتاجر والخصومات
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setScopeTab('banners')}
+              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition ${
+                scopeTab === 'banners'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              البنرات الترويجية
+            </button>
           </div>
 
           {/* Search + Dropdowns */}
+          {(scopeTab !== 'offers' && scopeTab !== 'banners') && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
@@ -423,10 +454,12 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
               <option value="expired">منتهي / مستنفد</option>
             </select>
           </div>
+          )}
         </div>
 
-        {/* Coupons List Table */}
-        {loading && !data ? (
+        {scopeTab === 'offers' || scopeTab === 'banners' ? (
+          <OffersAndBannersPanel mode={scopeTab} onNotify={onNotify} />
+        ) : loading && !data ? (
           <div className="flex items-center justify-center py-16">
             <Loader2 className="w-6 h-6 animate-spin text-primary" />
           </div>
@@ -555,7 +588,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
                         <span className="text-slate-400">الصلاحية حتى:</span>
                         <span className="font-semibold text-slate-700 flex items-center gap-1">
                           <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                          {c.valid_to ? formatDateOnlyEG(c.valid_to) : '—'}
+                          {c.valid_to ? formatDateEG(c.valid_to, 'date') : '—'}
                         </span>
                       </div>
                     </div>
@@ -819,6 +852,15 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
                   onChange={(e) => setForm({ ...form, first_order_only: e.target.checked })}
                 />
                 <span className="font-bold text-slate-700">للطلب الأول فقط</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+                <input
+                  type="checkbox"
+                  checked={form.exclude_discounted_items}
+                  onChange={(e) => setForm({ ...form, exclude_discounted_items: e.target.checked })}
+                />
+                <span className="font-bold text-slate-700">استثناء الأصناف المخفضة</span>
               </label>
 
               <label className="flex items-center gap-2 cursor-pointer bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">

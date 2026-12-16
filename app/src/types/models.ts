@@ -38,6 +38,10 @@ export type FoodItem = {
   name: string;
   description: string;
   price: number;
+  originalPrice?: number;
+  hasDiscount?: boolean;
+  discountPercent?: number;
+  discountSource?: 'ITEM' | 'CATEGORY' | null;
   image: string;
   restaurantId?: string;
   restaurantName?: string;
@@ -70,4 +74,18 @@ export type Restaurant = {
   distanceKm?: number | null;
   store_type?: StoreType;
   delivery_mode?: string;
+  hasActiveOffers?: boolean;
+  maxDiscountPercent?: number;
+};
+
+export type PromoBanner = {
+  id: string;
+  title: string;
+  subtitle?: string;
+  image?: string | null;
+  target_type: 'NONE' | 'STORE' | 'SECTOR' | 'COUPON';
+  target_restaurant?: string | null;
+  target_restaurant_name?: string | null;
+  target_sector_code?: string;
+  coupon_code?: string;
 };

@@ -154,6 +154,39 @@ export default function CartScreen() {
   }, [targetRestaurantId, selectedAddress?.latitude, selectedAddress?.longitude]);
 
   const subtotal = getTotalPrice();
+  const { itemsDiscountSavings, eligibleSubtotal } = React.useMemo(() => {
+    let savings = 0;
+    let eligible = 0;
+    for (const item of items) {
+      const effectiveBase =
+        item.basePrice !== undefined ? Number(item.basePrice) : Number(item.price) || 0;
+      const modifiersDelta = (item.selectedModifiers || []).reduce(
+        (sum, m) => sum + (Number(m.price_delta) || 0),
+        0
+      );
+      const effLine = computeLineTotal(
+        effectiveBase,
+        modifiersDelta,
+        item.quantity,
+        item.pricing_unit
+      );
+      if (item.hasDiscount && item.originalPrice && item.originalPrice > effectiveBase) {
+        const origLine = computeLineTotal(
+          Number(item.originalPrice),
+          modifiersDelta,
+          item.quantity,
+          item.pricing_unit
+        );
+        savings += Math.max(0, origLine - effLine);
+      } else {
+        eligible += effLine;
+      }
+    }
+    return {
+      itemsDiscountSavings: Number(savings.toFixed(2)),
+      eligibleSubtotal: Number(eligible.toFixed(2)),
+    };
+  }, [items]);
   const deliveryFee =
     storeDetail?.delivery_fee !== undefined && storeDetail?.delivery_fee !== null
       ? roundDeliveryFee(storeDetail.delivery_fee)
@@ -192,7 +225,7 @@ export default function CartScreen() {
       return;
     }
 
-    const validationKey = `${appliedCoupon.code}:${subtotal}:${deliveryFee}:${targetRestaurantId || ''}`;
+    const validationKey = `${appliedCoupon.code}:${subtotal}:${eligibleSubtotal}:${deliveryFee}:${targetRestaurantId || ''}`;
     if (lastValidatedKeyRef.current === validationKey || !isAuthenticated) {
       return;
     }
@@ -203,6 +236,7 @@ export default function CartScreen() {
         const res = await orderService.validateCoupon({
           code: appliedCoupon.code,
           subtotal,
+          eligible_subtotal: eligibleSubtotal,
           delivery_fee: deliveryFee,
           restaurant_id: targetRestaurantId || undefined,
         });
@@ -226,7 +260,7 @@ export default function CartScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [subtotal, deliveryFee, appliedCoupon?.code, isAuthenticated, targetRestaurantId]);
+  }, [subtotal, eligibleSubtotal, deliveryFee, appliedCoupon?.code, isAuthenticated, targetRestaurantId]);
 
   const applyCouponCode = async (codeToApply: string) => {
     if (!isAuthenticated) {
@@ -248,12 +282,13 @@ export default function CartScreen() {
       const res = await orderService.validateCoupon({
         code,
         subtotal,
+        eligible_subtotal: eligibleSubtotal,
         delivery_fee: deliveryFee,
         restaurant_id: targetRestaurantId || undefined,
       });
 
       if (res.data && res.data.valid) {
-        lastValidatedKeyRef.current = `${res.data.code}:${subtotal}:${deliveryFee}:${targetRestaurantId || ''}`;
+        lastValidatedKeyRef.current = `${res.data.code}:${subtotal}:${eligibleSubtotal}:${deliveryFee}:${targetRestaurantId || ''}`;
         setAppliedCoupon(res.data);
         setCouponError(null);
       } else {
@@ -608,6 +643,31 @@ export default function CartScreen() {
                           )
                         )}
                       </Text>
+                      {item.hasDiscount &&
+                      item.originalPrice &&
+                      item.originalPrice >
+                        (item.basePrice !== undefined ? Number(item.basePrice) : Number(item.price) || 0) ? (
+                        <Text
+                          style={{
+                            fontSize: 11.5,
+                            fontFamily: 'Tajawal_500Medium',
+                            color: theme.textMuted,
+                            textDecorationLine: 'line-through',
+                          }}
+                        >
+                          {formatCurrency(
+                            computeLineTotal(
+                              Number(item.originalPrice),
+                              (item.selectedModifiers || []).reduce(
+                                (sum, m) => sum + (Number(m.price_delta) || 0),
+                                0
+                              ),
+                              item.quantity,
+                              item.pricing_unit
+                            )
+                          )}
+                        </Text>
+                      ) : null}
                       {unitLabel ? (
                         <Text style={[styles.itemUnitLabel, { color: theme.textMuted }]}>
                           {unitLabel}
@@ -983,6 +1043,17 @@ export default function CartScreen() {
                 {deliveryFee === 0 ? 'مجاناً' : formatCurrency(deliveryFee)}
               </Text>
             </View>
+
+            {itemsDiscountSavings > 0 ? (
+              <View style={styles.summaryRow}>
+                <Text style={[styles.discountLabel, { color: theme.success }]}>
+                  توفير عروض المنتجات
+                </Text>
+                <Text style={[styles.discountValue, { color: theme.success }]}>
+                  -{formatCurrency(itemsDiscountSavings)}
+                </Text>
+              </View>
+            ) : null}
 
             {appliedCoupon && discountAmount > 0 ? (
               <View style={styles.summaryRow}>

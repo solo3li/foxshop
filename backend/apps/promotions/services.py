@@ -14,6 +14,7 @@ def validate_coupon_eligibility(
     delivery_fee: Decimal = Decimal('0.00'),
     restaurant_id=None,
     preview_mode: bool = False,
+    eligible_subtotal: Decimal | None = None,
 ) -> tuple[Decimal, str | None]:
     """
     Shared single source of truth for coupon eligibility & discount calculation.
@@ -54,10 +55,18 @@ def validate_coupon_eligibility(
         if has_previous_order:
             raise serializers.ValidationError({'coupon_code': 'هذا الكوبون مخصص للعملاء الجدد وللطلب الأول فقط'})
 
-    if subtotal < coupon.min_order_amount:
+    effective_subtotal = Decimal(str(subtotal))
+    if coupon.exclude_discounted_items and eligible_subtotal is not None:
+        effective_subtotal = Decimal(str(eligible_subtotal))
+        if effective_subtotal <= Decimal('0.00'):
+            raise serializers.ValidationError({
+                'coupon_code': 'هذا الكوبون لا يسري على المنتجات التي عليها عروض خصم، ولا توجد أصناف أخرى بالسلة'
+            })
+
+    if effective_subtotal < coupon.min_order_amount:
         raise serializers.ValidationError({
-            'coupon_code': f'الحد الأدنى لقيمة الطلب لتطبيق هذا الكوبون هو {coupon.min_order_amount}'
+            'coupon_code': f'الحد الأدنى لقيمة الأصناف المؤهلة لتطبيق هذا الكوبون هو {coupon.min_order_amount}'
         })
 
-    discount_amount = coupon.calculate_discount(subtotal, delivery_fee)
+    discount_amount = coupon.calculate_discount(effective_subtotal, delivery_fee)
     return discount_amount, preview_note

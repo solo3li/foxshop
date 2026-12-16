@@ -1,5 +1,5 @@
 import { api } from './api';
-import { Restaurant, FoodItem, StoreType } from '../types/models';
+import { Restaurant, FoodItem, StoreType, PromoBanner } from '../types/models';
 import { normalizeMediaUrl } from '../utils/media';
 import { roundDeliveryFee } from '../constants/config';
 
@@ -22,6 +22,8 @@ export interface BackendRestaurant {
   distance_km: number | null;
   store_type?: string;
   delivery_mode?: string;
+  has_active_offers?: boolean;
+  max_discount_percent?: number;
 }
 
 export interface BackendModifier {
@@ -53,6 +55,11 @@ export interface BackendMenuItem {
   description: string;
   base_price: string | number;
   price?: string | number;
+  original_price?: number;
+  effective_price?: number;
+  has_discount?: boolean;
+  discount_percent?: number;
+  discount_source?: 'ITEM' | 'CATEGORY' | null;
   image: string | null;
   is_available: boolean;
   is_popular: boolean;
@@ -71,6 +78,7 @@ export interface BackendMenuCategory {
   id: string;
   name: string;
   order: number;
+  active_discount_percent?: number;
   items: BackendMenuItem[];
 }
 
@@ -138,6 +146,8 @@ export interface HomeFeedResponse {
   sectors: BackendStoreSector[];
   stores: BackendRestaurant[];
   quick_products: UniversalSearchProduct[];
+  banners?: PromoBanner[];
+  deals?: UniversalSearchProduct[];
   cached?: boolean;
 }
 
@@ -292,6 +302,8 @@ export function mapBackendRestaurantToModel(r: BackendRestaurant): Restaurant {
     distanceKm: r.distance_km,
     store_type: (r.store_type as StoreType) || 'RESTAURANT',
     delivery_mode: r.delivery_mode,
+    hasActiveOffers: Boolean(r.has_active_offers),
+    maxDiscountPercent: Number(r.max_discount_percent) || 0,
   };
 }
 
@@ -324,11 +336,19 @@ export function mapBackendMenuItemToFoodItem(
       modifierGroups?.some((g) => g.is_required || g.min_selections > 0)
   );
 
+  const effectivePrice = Number(item.effective_price ?? item.price ?? item.base_price) || 0;
+  const originalPrice = Number(item.original_price ?? item.base_price ?? effectivePrice) || effectivePrice;
+  const hasDiscount = Boolean(item.has_discount && originalPrice > effectivePrice);
+
   return {
     id: item.id,
     name: item.name,
     description: item.description || '',
-    price: Number(item.price ?? item.base_price) || 0,
+    price: effectivePrice,
+    originalPrice,
+    hasDiscount,
+    discountPercent: hasDiscount ? (Number(item.discount_percent) || 0) : 0,
+    discountSource: item.discount_source ?? null,
     image: sanitizeImageUrl(item.image) || '',
     restaurantId: restaurantId || searchItem.restaurant_id,
     restaurantName: restaurantName || searchItem.restaurant_name,

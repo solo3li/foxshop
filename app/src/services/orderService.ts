@@ -232,6 +232,7 @@ export const orderService = {
   async validateCoupon(params: {
     code: string;
     subtotal: number;
+    eligible_subtotal?: number;
     delivery_fee?: number;
     restaurant_id?: string;
   }): Promise<ApiResponse<ValidateCouponResult>> {

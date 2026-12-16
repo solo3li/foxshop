@@ -199,6 +199,24 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
             {unitLabel ? <Text style={[styles.unitLabel, { color: theme.textSecondary }]}>{unitLabel}</Text> : null}
           </Text>
 
+          {Boolean(item.hasDiscount && item.originalPrice && item.originalPrice > item.price) && (
+            <>
+              <Text style={[styles.originalPriceText, { color: theme.textMuted }]}>
+                {formatCurrency(item.originalPrice!)}
+              </Text>
+              {(item.discountPercent || 0) > 0 && (
+                <View
+                  style={[
+                    styles.discountChip,
+                    { backgroundColor: theme.isDark ? 'rgba(215, 15, 100, 0.2)' : '#FDF2F8' },
+                  ]}
+                >
+                  <Text style={styles.discountChipText}>-{item.discountPercent}%</Text>
+                </View>
+              )}
+            </>
+          )}
+
           {Boolean(
             item.is_stock_tracked &&
               item.stock_quantity !== undefined &&
@@ -429,6 +447,21 @@ const styles = StyleSheet.create({
   price: {
     fontSize: 15,
     fontFamily: 'Tajawal_700Bold',
+  },
+  originalPriceText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_500Medium',
+    textDecorationLine: 'line-through',
+  },
+  discountChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  discountChipText: {
+    fontSize: 10.5,
+    fontFamily: 'Tajawal_700Bold',
+    color: '#D70F64',
   },
   unitLabel: {
     fontSize: 12,

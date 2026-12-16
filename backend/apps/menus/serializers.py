@@ -1,3 +1,4 @@
+from decimal import Decimal
 from rest_framework import serializers
 from core.image_utils import build_imgproxy_url
 from .models import MenuCategory, MenuItem, ModifierGroup, Modifier
@@ -87,16 +88,95 @@ class MenuItemSerializer(serializers.ModelSerializer):
     store_type = serializers.CharField(source='category.restaurant.store_type', read_only=True)
     currency = serializers.CharField(source='category.restaurant.currency_id', read_only=True)
     category_name = serializers.CharField(source='category.name', read_only=True)
+    original_price = serializers.SerializerMethodField()
+    effective_price = serializers.SerializerMethodField()
+    has_discount = serializers.SerializerMethodField()
+    discount_percent = serializers.SerializerMethodField()
+    discount_source = serializers.SerializerMethodField()
+    is_discount_active = serializers.SerializerMethodField()
 
     class Meta:
         model = MenuItem
         fields = [
             'id', 'category', 'category_name', 'restaurant_id', 'restaurant_name', 'restaurant_logo',
-            'store_type', 'currency', 'name', 'description', 'base_price', 'image',
-            'pricing_unit', 'weight_step', 'min_order_quantity',
+            'store_type', 'currency', 'name', 'description', 'base_price',
+            'original_price', 'effective_price', 'has_discount', 'discount_percent',
+            'discount_source', 'is_discount_active',
+            'discount_type', 'discount_value', 'discount_starts_at', 'discount_ends_at',
+            'discount_disabled_by_supervisor',
+            'image', 'pricing_unit', 'weight_step', 'min_order_quantity',
             'barcode', 'sku', 'stock_quantity', 'is_stock_tracked',
             'is_available', 'is_popular', 'modifier_groups'
         ]
+        read_only_fields = ['id', 'discount_disabled_by_supervisor']
+
+    def _get_pricing(self, obj):
+        if not hasattr(obj, '_cached_pricing'):
+            obj._cached_pricing = obj.get_pricing_info()
+        return obj._cached_pricing
+
+    def get_original_price(self, obj):
+        return float(self._get_pricing(obj)['original_price'])
+
+    def get_effective_price(self, obj):
+        return float(self._get_pricing(obj)['effective_price'])
+
+    def get_has_discount(self, obj):
+        return bool(self._get_pricing(obj)['has_discount'])
+
+    def get_discount_percent(self, obj):
+        return int(self._get_pricing(obj)['discount_percent'])
+
+    def get_discount_source(self, obj):
+        return self._get_pricing(obj)['discount_source']
+
+    def get_is_discount_active(self, obj):
+        return bool(self._get_pricing(obj)['has_discount'])
+
+    def validate(self, attrs):
+        discount_type = attrs.get(
+            'discount_type',
+            getattr(self.instance, 'discount_type', MenuItem.DiscountType.NONE),
+        )
+        discount_value = attrs.get(
+            'discount_value',
+            getattr(self.instance, 'discount_value', Decimal('0.00')),
+        )
+        base_price = attrs.get(
+            'base_price',
+            getattr(self.instance, 'base_price', Decimal('0.00')),
+        )
+        starts_at = attrs.get(
+            'discount_starts_at',
+            getattr(self.instance, 'discount_starts_at', None),
+        )
+        ends_at = attrs.get(
+            'discount_ends_at',
+            getattr(self.instance, 'discount_ends_at', None),
+        )
+
+        if discount_type == MenuItem.DiscountType.NONE:
+            attrs['discount_value'] = Decimal('0.00')
+        elif discount_type == MenuItem.DiscountType.PERCENT:
+            val = Decimal(str(discount_value or 0))
+            if val <= Decimal('0.00') or val >= Decimal('100.00'):
+                raise serializers.ValidationError({
+                    'discount_value': 'نسبة الخصم يجب أن تكون أكبر من 0% وأقل من 100%.'
+                })
+        elif discount_type == MenuItem.DiscountType.FIXED_PRICE:
+            val = Decimal(str(discount_value or 0))
+            bp = Decimal(str(base_price or 0))
+            if val <= Decimal('0.00') or val >= bp:
+                raise serializers.ValidationError({
+                    'discount_value': 'سعر العرض الخاص يجب أن يكون أكبر من صفر وأقل من السعر الأساسي.'
+                })
+
+        if starts_at and ends_at and ends_at <= starts_at:
+            raise serializers.ValidationError({
+                'discount_ends_at': 'تاريخ نهاية العرض يجب أن يكون بعد تاريخ البداية.'
+            })
+
+        return attrs
 
     def get_modifier_groups(self, obj):
         groups = obj.get_all_modifier_groups()
@@ -131,11 +211,60 @@ class MenuCategorySerializer(serializers.ModelSerializer):
     items_count = serializers.SerializerMethodField()
     modifier_group_ids = serializers.SerializerMethodField()
     modifier_groups_count = serializers.SerializerMethodField()
+    active_discount_percent = serializers.SerializerMethodField()
 
     class Meta:
         model = MenuCategory
-        fields = ['id', 'restaurant', 'name', 'order', 'items_count', 'modifier_group_ids', 'modifier_groups_count']
-        read_only_fields = ['id', 'restaurant', 'items_count', 'modifier_group_ids', 'modifier_groups_count']
+        fields = [
+            'id', 'restaurant', 'name', 'order', 'items_count',
+            'modifier_group_ids', 'modifier_groups_count',
+            'discount_type', 'discount_value', 'discount_starts_at',
+            'discount_ends_at', 'discount_disabled_by_supervisor',
+            'active_discount_percent',
+        ]
+        read_only_fields = [
+            'id', 'restaurant', 'items_count', 'modifier_group_ids',
+            'modifier_groups_count', 'discount_disabled_by_supervisor',
+            'active_discount_percent',
+        ]
+
+    def get_active_discount_percent(self, obj):
+        pct = obj.get_active_discount_percent()
+        return float(pct) if pct is not None else 0.0
+
+    def validate(self, attrs):
+        discount_type = attrs.get(
+            'discount_type',
+            getattr(self.instance, 'discount_type', MenuCategory.DiscountType.NONE),
+        )
+        discount_value = attrs.get(
+            'discount_value',
+            getattr(self.instance, 'discount_value', Decimal('0.00')),
+        )
+        starts_at = attrs.get(
+            'discount_starts_at',
+            getattr(self.instance, 'discount_starts_at', None),
+        )
+        ends_at = attrs.get(
+            'discount_ends_at',
+            getattr(self.instance, 'discount_ends_at', None),
+        )
+
+        if discount_type == MenuCategory.DiscountType.NONE:
+            attrs['discount_value'] = Decimal('0.00')
+        elif discount_type == MenuCategory.DiscountType.PERCENT:
+            val = Decimal(str(discount_value or 0))
+            if val <= Decimal('0.00') or val >= Decimal('100.00'):
+                raise serializers.ValidationError({
+                    'discount_value': 'نسبة خصم التصنيف يجب أن تكون أكبر من 0% وأقل من 100%.'
+                })
+
+        if starts_at and ends_at and ends_at <= starts_at:
+            raise serializers.ValidationError({
+                'discount_ends_at': 'تاريخ نهاية خصم التصنيف يجب أن يكون بعد تاريخ البداية.'
+            })
+
+        return attrs
 
     def get_items_count(self, obj):
         annotated = getattr(obj, 'items_count', None)
@@ -152,7 +281,12 @@ class MenuCategorySerializer(serializers.ModelSerializer):
 
 class MenuCategoryWithItemsSerializer(serializers.ModelSerializer):
     items = MenuItemSerializer(many=True, read_only=True)
+    active_discount_percent = serializers.SerializerMethodField()
 
     class Meta:
         model = MenuCategory
-        fields = ['id', 'name', 'order', 'items']
+        fields = ['id', 'name', 'order', 'active_discount_percent', 'items']
+
+    def get_active_discount_percent(self, obj):
+        pct = obj.get_active_discount_percent()
+        return float(pct) if pct is not None else 0.0

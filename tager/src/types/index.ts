@@ -166,6 +166,16 @@ export interface MenuItem {
   name: string;
   description: string;
   base_price: number | string;
+  original_price?: number;
+  effective_price?: number;
+  has_discount?: boolean;
+  discount_percent?: number;
+  discount_source?: 'ITEM' | 'CATEGORY' | null;
+  discount_type?: 'NONE' | 'PERCENT' | 'FIXED_PRICE' | string;
+  discount_value?: number | string;
+  discount_starts_at?: string | null;
+  discount_ends_at?: string | null;
+  discount_disabled_by_supervisor?: boolean;
   pricing_unit?: 'PIECE' | 'KG' | 'GRAM' | 'LITER' | string;
   weight_step?: number | string;
   min_order_quantity?: number | string;
@@ -224,6 +234,12 @@ export interface MenuCategory {
   items_count?: number;
   modifier_group_ids?: string[];
   modifier_groups_count?: number;
+  discount_type?: 'NONE' | 'PERCENT' | string;
+  discount_value?: number | string;
+  discount_starts_at?: string | null;
+  discount_ends_at?: string | null;
+  discount_disabled_by_supervisor?: boolean;
+  active_discount_percent?: number;
   items?: MenuItem[];
 }
 
@@ -276,6 +292,7 @@ export interface Coupon {
   min_order_amount: number | string;
   max_discount_amount?: number | string | null;
   first_order_only: boolean;
+  exclude_discounted_items?: boolean;
   is_active: boolean;
   valid_from: string;
   valid_to: string;

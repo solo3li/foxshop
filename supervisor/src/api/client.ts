@@ -18,6 +18,10 @@ import type {
   SupervisorDriverDetailResponse,
   SupervisorCouponsResponse,
   SupervisorCouponItem,
+  SupervisorOffersResponse,
+  SupervisorOfferItem,
+  SupervisorBannersResponse,
+  SupervisorBannerItem,
 } from '../types';
 
 function resolveApiBaseUrl(): string {
@@ -994,6 +998,7 @@ class SupervisorApiClient {
     min_order_amount: number;
     max_discount_amount?: number | null;
     first_order_only?: boolean;
+    exclude_discounted_items?: boolean;
     valid_from?: string;
     valid_to: string;
     max_usage_per_user?: number;
@@ -1019,6 +1024,7 @@ class SupervisorApiClient {
       min_order_amount: number;
       max_discount_amount: number | null;
       first_order_only: boolean;
+      exclude_discounted_items: boolean;
       valid_to: string;
       max_usage_per_user: number;
       total_usage_limit: number | null;
@@ -1041,6 +1047,67 @@ class SupervisorApiClient {
       `/api/v1/supervisor/promotions/coupons/${couponId}/toggle/`,
       {
         method: 'POST',
+      }
+    );
+  }
+
+  async getStoreOffers(params?: { restaurant_id?: string; status?: 'all' | 'active' | 'disabled'; search?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.restaurant_id) qs.set('restaurant_id', params.restaurant_id);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request<SupervisorOffersResponse>(`/api/v1/supervisor/promotions/offers/${suffix}`);
+  }
+
+  async toggleStoreOffer(payload: { target_kind: 'ITEM' | 'CATEGORY'; target_id: string; disable?: boolean }) {
+    return this.request<{ message: string; offer: SupervisorOfferItem }>(
+      '/api/v1/supervisor/promotions/offers/toggle/',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async getPromoBanners() {
+    return this.request<SupervisorBannersResponse>('/api/v1/supervisor/promotions/banners/');
+  }
+
+  async createPromoBanner(payload: FormData) {
+    return this.request<{ message: string; banner: SupervisorBannerItem }>(
+      '/api/v1/supervisor/promotions/banners/',
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+  }
+
+  async updatePromoBanner(bannerId: string, payload: FormData) {
+    return this.request<{ message: string; banner: SupervisorBannerItem }>(
+      `/api/v1/supervisor/promotions/banners/${bannerId}/`,
+      {
+        method: 'PATCH',
+        body: payload,
+      }
+    );
+  }
+
+  async togglePromoBanner(bannerId: string) {
+    return this.request<{ message: string; banner: SupervisorBannerItem }>(
+      `/api/v1/supervisor/promotions/banners/${bannerId}/toggle/`,
+      {
+        method: 'POST',
+      }
+    );
+  }
+
+  async deletePromoBanner(bannerId: string) {
+    return this.request<{ message: string }>(
+      `/api/v1/supervisor/promotions/banners/${bannerId}/`,
+      {
+        method: 'DELETE',
       }
     );
   }

@@ -8,7 +8,9 @@ import {
   Animated,
   Platform,
   RefreshControl,
+  Alert,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import { notificationService } from '../../services/notificationService';
@@ -27,7 +29,8 @@ import { storage } from '../../services/storage';
 import { useRouter } from 'expo-router';
 import { ChevronLeft, ChevronDown, MapPin, Search, RotateCcw } from 'lucide-react-native';
 import { useTheme } from '../../hooks/use-theme';
-import { Restaurant, FoodCategory, FoodItem } from '../../types/models';
+import { Restaurant, FoodCategory, FoodItem, PromoBanner } from '../../types/models';
+import { normalizeMediaUrl } from '../../utils/media';
 import { SECTORS, SectorKey } from '../../constants/sectors';
 import { useAuthStore } from '../../store/authStore';
 import { useAddressStore } from '../../store/addressStore';
@@ -156,6 +159,17 @@ export default function HomeScreen() {
       .map((p) => mapBackendMenuItemToFoodItem(p, p.restaurant_id, p.restaurant_name));
   }, [activeFeed?.quick_products]);
 
+  const homeBanners: PromoBanner[] = useMemo(() => {
+    return Array.isArray(activeFeed?.banners) ? activeFeed!.banners! : [];
+  }, [activeFeed?.banners]);
+
+  const allDealProducts: FoodItem[] = useMemo(() => {
+    if (!activeFeed?.deals) return [];
+    return activeFeed.deals
+      .filter((p) => p.id && p.restaurant_id && p.is_available !== false)
+      .map((p) => mapBackendMenuItemToFoodItem(p, p.restaurant_id, p.restaurant_name));
+  }, [activeFeed?.deals]);
+
   const sectorFilterCategories = useMemo(() => {
     return dynamicSectors.map((sec) => ({
       id: sec.code,
@@ -221,6 +235,38 @@ export default function HomeScreen() {
     );
     return matching.slice(0, 4);
   }, [allQuickProducts, selectedSector]);
+
+  const dealProducts = useMemo(() => {
+    if (selectedSector === 'ALL') return allDealProducts.slice(0, 10);
+    return allDealProducts
+      .filter((p) => (p.storeType || 'RESTAURANT') === selectedSector)
+      .slice(0, 10);
+  }, [allDealProducts, selectedSector]);
+
+  const handleBannerPress = (banner: PromoBanner) => {
+    if (banner.target_type === 'STORE' && banner.target_restaurant) {
+      router.push(`/restaurant/${banner.target_restaurant}` as any);
+      return;
+    }
+    if (banner.target_type === 'SECTOR' && banner.target_sector_code) {
+      setSelectedSector(banner.target_sector_code);
+      return;
+    }
+    if (banner.target_type === 'COUPON' && banner.coupon_code) {
+      const msg = `استخدم كود الكوبون: ${banner.coupon_code} في السلة للاستفادة من العرض.`;
+      if (Platform.OS === 'web') {
+        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+          navigator.clipboard.writeText(banner.coupon_code).catch(() => {});
+        }
+        window.alert(msg);
+      } else {
+        Alert.alert('كود الخصم', msg, [
+          { text: 'حسناً', style: 'cancel' },
+          { text: 'الذهاب للسلة', onPress: () => router.push('/(tabs)/carts' as any) },
+        ]);
+      }
+    }
+  };
 
   const visibleStores = useMemo(
     () => filteredRestaurants.slice(0, visibleStoreCount),
@@ -382,6 +428,78 @@ export default function HomeScreen() {
             </View>
           )}
 
+          {/* Promo Banners (Restrained Horizontal Strip) */}
+          {homeBanners.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.promoBannersList}
+              style={{ marginBottom: 18 }}
+            >
+              {homeBanners.map((banner) => {
+                const bannerImg = banner.image ? normalizeMediaUrl(banner.image) : '';
+                return (
+                  <TouchableOpacity
+                    key={banner.id}
+                    activeOpacity={0.88}
+                    onPress={() => handleBannerPress(banner)}
+                    style={[
+                      styles.promoBannerCard,
+                      {
+                        backgroundColor: theme.surfaceSecondary,
+                        borderColor: theme.borderSubtle,
+                      },
+                    ]}
+                  >
+                    {bannerImg ? (
+                      <ExpoImage
+                        source={{ uri: bannerImg }}
+                        style={styles.promoBannerImage}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        transition={150}
+                      />
+                    ) : null}
+                    <View
+                      style={[
+                        styles.promoBannerContent,
+                        bannerImg
+                          ? { backgroundColor: 'rgba(15, 23, 42, 0.56)' }
+                          : { backgroundColor: 'transparent' },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.promoBannerTitle,
+                          { color: bannerImg ? '#FFFFFF' : theme.text },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {banner.title}
+                      </Text>
+                      {banner.subtitle ? (
+                        <Text
+                          style={[
+                            styles.promoBannerSubtitle,
+                            { color: bannerImg ? 'rgba(255,255,255,0.88)' : theme.textSecondary },
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {banner.subtitle}
+                        </Text>
+                      ) : null}
+                      {banner.target_type === 'COUPON' && banner.coupon_code ? (
+                        <View style={styles.promoBannerCodePill}>
+                          <Text style={styles.promoBannerCodeText}>كود: {banner.coupon_code}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
+
           {/* Section: Popular Stores */}
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>{currentSectorDef.popularTitle}</Text>
@@ -418,6 +536,36 @@ export default function HomeScreen() {
                 <RestaurantCard key={restaurant.id} restaurant={restaurant} horizontal index={index} />
               ))}
             </ScrollView>
+          )}
+
+          {/* Section: Active Deals Near You */}
+          {dealProducts.length > 0 && (
+            <View style={{ marginBottom: 20 }}>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                  أقوى العروض القريبة منك
+                </Text>
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
+              >
+                {dealProducts.map((item) => (
+                  <FoodItemCard
+                    key={item.id}
+                    item={item}
+                    containerStyle={{
+                      width: 300,
+                      marginBottom: 0,
+                      borderWidth: 1,
+                      borderColor: theme.borderSubtle,
+                      borderRadius: 16,
+                    }}
+                  />
+                ))}
+              </ScrollView>
+            </View>
           )}
 
           {/* Section: All / Local Favorite Stores */}
@@ -803,5 +951,54 @@ const styles = StyleSheet.create({
   loadMoreText: {
     fontSize: 14,
     fontFamily: 'Tajawal_700Bold',
+  },
+  promoBannersList: {
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  promoBannerCard: {
+    width: 286,
+    height: 124,
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+    position: 'relative',
+    justifyContent: 'flex-end',
+  },
+  promoBannerImage: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  promoBannerContent: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    padding: 14,
+  },
+  promoBannerTitle: {
+    fontSize: 15,
+    fontFamily: 'Tajawal_700Bold',
+    textAlign: 'left',
+  },
+  promoBannerSubtitle: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_500Medium',
+    marginTop: 2,
+    textAlign: 'left',
+  },
+  promoBannerCodePill: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  promoBannerCodeText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_700Bold',
+    color: '#D70F64',
   },
 });

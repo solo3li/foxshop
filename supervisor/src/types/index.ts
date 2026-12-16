@@ -981,6 +981,7 @@ export interface SupervisorCouponItem {
   valid_to: string | null;
   max_usage_per_user: number;
   total_usage_limit: number | null;
+  exclude_discounted_items?: boolean;
   usage_count: number;
   remaining_total_uses: number | null;
   total_discount_given: number;
@@ -998,4 +999,65 @@ export interface SupervisorCouponsResponse {
   };
   restaurants: Array<{ id: string; name: string }>;
   coupons: SupervisorCouponItem[];
+}
+
+export interface SupervisorOfferItem {
+  target_kind: 'ITEM' | 'CATEGORY';
+  target_id: string;
+  name: string;
+  category_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  original_price: number | null;
+  effective_price: number | null;
+  discount_type: string;
+  discount_value: number;
+  discount_percent: number;
+  starts_at: string | null;
+  ends_at: string | null;
+  is_effective_active: boolean;
+  discount_disabled_by_supervisor: boolean;
+  is_available: boolean;
+}
+
+export interface SupervisorOffersResponse {
+  summary: {
+    total_offers: number;
+    active_item_offers: number;
+    active_category_offers: number;
+    disabled_offers: number;
+    stores_with_offers: number;
+  };
+  restaurants: Array<{ id: string; name: string }>;
+  offers: SupervisorOfferItem[];
+}
+
+export interface SupervisorBannerItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string | null;
+  target_type: 'NONE' | 'STORE' | 'SECTOR' | 'COUPON';
+  target_type_display: string;
+  target_restaurant: string | null;
+  target_restaurant_name: string | null;
+  target_sector_code: string;
+  coupon_code: string;
+  sort_order: number;
+  is_active: boolean;
+  starts_at: string | null;
+  ends_at: string | null;
+  is_currently_active: boolean;
+  created_at: string;
+}
+
+export interface SupervisorBannersResponse {
+  summary: {
+    total: number;
+    active_now: number;
+    inactive: number;
+  };
+  banners: SupervisorBannerItem[];
+  restaurants: Array<{ id: string; name: string }>;
+  sectors: Array<{ code: string; name: string }>;
 }

@@ -437,6 +437,23 @@ export default function ItemDetailScreen() {
             <Text style={[styles.basePrice, { color: theme.text }]}>
               {formatCurrency(item.price)}
             </Text>
+            {item.hasDiscount && item.originalPrice && item.originalPrice > item.price ? (
+              <>
+                <Text style={[styles.originalPriceDetail, { color: theme.textMuted }]}>
+                  {formatCurrency(item.originalPrice)}
+                </Text>
+                {(item.discountPercent || 0) > 0 ? (
+                  <View
+                    style={[
+                      styles.discountChipDetail,
+                      { backgroundColor: theme.isDark ? 'rgba(215, 15, 100, 0.2)' : '#FDF2F8' },
+                    ]}
+                  >
+                    <Text style={styles.discountChipDetailText}>وفر {item.discountPercent}%</Text>
+                  </View>
+                ) : null}
+              </>
+            ) : null}
             {unitLabel ? (
               <Text style={[styles.unitLabel, { color: theme.textSecondary }]}>{unitLabel}</Text>
             ) : null}
@@ -813,6 +830,23 @@ const styles = StyleSheet.create({
   basePrice: {
     fontSize: 19,
     fontFamily: 'Tajawal_700Bold',
+  },
+  originalPriceDetail: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_500Medium',
+    textDecorationLine: 'line-through',
+    marginLeft: 6,
+  },
+  discountChipDetail: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginLeft: 4,
+  },
+  discountChipDetailText: {
+    fontSize: 11.5,
+    fontFamily: 'Tajawal_700Bold',
+    color: '#D70F64',
   },
   unitLabel: {
     fontSize: 13,

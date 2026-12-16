@@ -3,6 +3,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db.models import Q, prefetch_related_objects
 from django.core.cache import cache
+from django.utils import timezone
 import hashlib
 import logging
 import re
@@ -11,9 +12,12 @@ from .models import Restaurant, DeliveryZone, OperatingHours, StoreSector, haver
 from .serializers import (
     RestaurantListSerializer, RestaurantDetailSerializer,
     OperatingHoursSerializer, SearchProductSerializer,
-    StoreSectorSerializer, DeliveryZoneSerializer
+    StoreSectorSerializer, DeliveryZoneSerializer,
+    attach_store_offer_stats,
 )
-from apps.menus.models import MenuItem
+from apps.menus.models import MenuItem, MenuCategory
+from apps.promotions.models import PromoBanner
+from apps.promotions.serializers import PromoBannerSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -272,7 +276,9 @@ class CustomerSearchView(APIView):
             'shared_modifier_groups',
             'category__modifier_groups',
         )
-        stores_data = RestaurantListSerializer(deliverable_stores[:20], many=True, context={'request': request}).data
+        top_stores = list(deliverable_stores[:20])
+        attach_store_offer_stats(top_stores)
+        stores_data = RestaurantListSerializer(top_stores, many=True, context={'request': request}).data
         products_data = SearchProductSerializer(deliverable_products, many=True, context={'request': request}).data
 
         response_data = {
@@ -338,7 +344,8 @@ class CustomerRestaurantListView(generics.ListAPIView):
             resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
             return resp
 
-        queryset = self.filter_queryset(self.get_queryset())
+        queryset = list(self.filter_queryset(self.get_queryset()))
+        attach_store_offer_stats(queryset)
         serializer = self.get_serializer(queryset, many=True)
         data = serializer.data
         cache.set(cache_key, data, 120)
@@ -591,13 +598,28 @@ class CustomerHomeFeedView(APIView):
         else:
             deliverable_stores = list(stores_qs[:30])
 
+        now = timezone.now()
+        attach_store_offer_stats(deliverable_stores, now=now)
         stores_data = RestaurantListSerializer(
             deliverable_stores, many=True, context={'request': request}
+        ).data
+
+        # Active home promo banners
+        banners_qs = (
+            PromoBanner.objects.select_related('target_restaurant')
+            .filter(is_active=True)
+            .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+            .filter(Q(ends_at__isnull=True) | Q(ends_at__gte=now))
+            .order_by('sort_order', '-created_at')[:10]
+        )
+        banners_data = PromoBannerSerializer(
+            banners_qs, many=True, context={'request': request}
         ).data
 
         # Pick up to 3 popular/available products per sector (max 24 total) for 0ms client-side filtering
         deliverable_ids = [s.id for s in deliverable_stores]
         quick_items = []
+        deal_items = []
         if deliverable_ids:
             items_qs = (
                 MenuItem.objects.filter(
@@ -618,14 +640,46 @@ class CustomerHomeFeedView(APIView):
                 if len(quick_items) >= 24:
                     break
 
+            deal_candidates = (
+                MenuItem.objects.filter(
+                    is_available=True,
+                    category__restaurant_id__in=deliverable_ids,
+                )
+                .filter(
+                    Q(
+                        discount_disabled_by_supervisor=False,
+                        discount_type__in=[MenuItem.DiscountType.PERCENT, MenuItem.DiscountType.FIXED_PRICE],
+                    )
+                    | Q(
+                        category__discount_disabled_by_supervisor=False,
+                        category__discount_type=MenuCategory.DiscountType.PERCENT,
+                    )
+                )
+                .select_related('category', 'category__restaurant')
+                .prefetch_related('modifier_groups', 'shared_modifier_groups', 'category__modifier_groups')[:80]
+            )
+            active_deals = []
+            for item in deal_candidates:
+                pricing = item.get_pricing_info(now=now)
+                if pricing['has_discount']:
+                    item._cached_pricing = pricing
+                    active_deals.append((pricing['discount_percent'], bool(item.is_popular), item))
+            active_deals.sort(key=lambda t: (-t[0], -int(t[1])))
+            deal_items = [t[2] for t in active_deals[:16]]
+
         quick_products_data = SearchProductSerializer(
             quick_items, many=True, context={'request': request}
+        ).data
+        deals_data = SearchProductSerializer(
+            deal_items, many=True, context={'request': request}
         ).data
 
         payload = {
             'sectors': sectors_data,
             'stores': stores_data,
             'quick_products': quick_products_data,
+            'banners': banners_data,
+            'deals': deals_data,
             'cached': False,
         }
         cache.set(cache_key, dict(payload, cached=True), 120)

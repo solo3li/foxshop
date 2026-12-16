@@ -23,6 +23,20 @@ import { formatEGP } from '../utils/format';
 import { ModifierLibraryTab, LinkModifiersModal } from './ModifierLibraryTab';
 import type { MenuItem, MenuCategory } from '../types';
 
+const toLocalDateTimeInput = (iso?: string | null): string => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+const fromLocalDateTimeInput = (val: string): string | null => {
+  if (!val.trim()) return null;
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
 const getDefaultWeightParams = (unit: string) => {
   switch (unit) {
     case 'KG':
@@ -113,6 +127,7 @@ export const MenuManager: React.FC = () => {
     { type: 'category'; category: MenuCategory } | { type: 'item'; item: MenuItem } | null
   >(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [onlyDiscounted, setOnlyDiscounted] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // Category Modal State
@@ -120,6 +135,10 @@ export const MenuManager: React.FC = () => {
   const [editingCategory, setEditingCategory] = useState<MenuCategory | null>(null);
   const [categoryName, setCategoryName] = useState('');
   const [categoryOrder, setCategoryOrder] = useState(0);
+  const [categoryDiscountType, setCategoryDiscountType] = useState<'NONE' | 'PERCENT'>('NONE');
+  const [categoryDiscountValue, setCategoryDiscountValue] = useState('');
+  const [categoryDiscountStartsAt, setCategoryDiscountStartsAt] = useState('');
+  const [categoryDiscountEndsAt, setCategoryDiscountEndsAt] = useState('');
   const [categorySubmitting, setCategorySubmitting] = useState(false);
 
   // Item Modal State
@@ -129,6 +148,10 @@ export const MenuManager: React.FC = () => {
     name: '',
     description: '',
     base_price: '',
+    discount_type: 'NONE',
+    discount_value: '',
+    discount_starts_at: '',
+    discount_ends_at: '',
     category: '',
     pricing_unit: 'PIECE',
     weight_step: '1',
@@ -167,6 +190,10 @@ export const MenuManager: React.FC = () => {
     setEditingCategory(null);
     setCategoryName('');
     setCategoryOrder(categories.length);
+    setCategoryDiscountType('NONE');
+    setCategoryDiscountValue('');
+    setCategoryDiscountStartsAt('');
+    setCategoryDiscountEndsAt('');
     setIsCategoryModalOpen(true);
   };
 
@@ -175,6 +202,12 @@ export const MenuManager: React.FC = () => {
     setEditingCategory(cat);
     setCategoryName(cat.name);
     setCategoryOrder(cat.order || 0);
+    setCategoryDiscountType(cat.discount_type === 'PERCENT' ? 'PERCENT' : 'NONE');
+    setCategoryDiscountValue(
+      cat.discount_value && Number(cat.discount_value) > 0 ? String(cat.discount_value) : ''
+    );
+    setCategoryDiscountStartsAt(toLocalDateTimeInput(cat.discount_starts_at));
+    setCategoryDiscountEndsAt(toLocalDateTimeInput(cat.discount_ends_at));
     setIsCategoryModalOpen(true);
   };
 
@@ -182,12 +215,27 @@ export const MenuManager: React.FC = () => {
     e.preventDefault();
     if (!categoryName.trim()) return;
 
+    const discountPayload = {
+      discount_type: categoryDiscountType,
+      discount_value:
+        categoryDiscountType === 'PERCENT' ? Number(categoryDiscountValue || 0) : 0,
+      discount_starts_at:
+        categoryDiscountType === 'PERCENT' ? fromLocalDateTimeInput(categoryDiscountStartsAt) : null,
+      discount_ends_at:
+        categoryDiscountType === 'PERCENT' ? fromLocalDateTimeInput(categoryDiscountEndsAt) : null,
+    };
+
     setCategorySubmitting(true);
     let success = false;
     if (editingCategory) {
-      success = await updateCategory(editingCategory.id, categoryName.trim(), categoryOrder);
+      success = await updateCategory(
+        editingCategory.id,
+        categoryName.trim(),
+        categoryOrder,
+        discountPayload
+      );
     } else {
-      success = await createCategory(categoryName.trim(), categoryOrder);
+      success = await createCategory(categoryName.trim(), categoryOrder, discountPayload);
     }
     setCategorySubmitting(false);
 
@@ -211,6 +259,10 @@ export const MenuManager: React.FC = () => {
       name: '',
       description: '',
       base_price: '',
+      discount_type: 'NONE',
+      discount_value: '',
+      discount_starts_at: '',
+      discount_ends_at: '',
       category: selectedCategoryId || categories[0]?.id || '',
       pricing_unit: 'PIECE',
       weight_step: '1',
@@ -238,6 +290,11 @@ export const MenuManager: React.FC = () => {
       name: item.name,
       description: item.description || '',
       base_price: String(item.base_price),
+      discount_type: item.discount_type || 'NONE',
+      discount_value:
+        item.discount_value && Number(item.discount_value) > 0 ? String(item.discount_value) : '',
+      discount_starts_at: toLocalDateTimeInput(item.discount_starts_at),
+      discount_ends_at: toLocalDateTimeInput(item.discount_ends_at),
       category: (item.category || item.category_id || '') as string,
       pricing_unit: unit,
       weight_step: String(item.weight_step ?? defaults.weight_step),
@@ -328,6 +385,13 @@ export const MenuManager: React.FC = () => {
       name: itemForm.name.trim(),
       description: itemForm.description.trim(),
       base_price: itemForm.base_price,
+      discount_type: itemForm.discount_type,
+      discount_value:
+        itemForm.discount_type === 'NONE' ? 0 : Number(itemForm.discount_value || 0),
+      discount_starts_at:
+        itemForm.discount_type === 'NONE' ? null : fromLocalDateTimeInput(itemForm.discount_starts_at),
+      discount_ends_at:
+        itemForm.discount_type === 'NONE' ? null : fromLocalDateTimeInput(itemForm.discount_ends_at),
       category: itemForm.category,
       pricing_unit: itemForm.pricing_unit,
       weight_step:
@@ -377,6 +441,8 @@ export const MenuManager: React.FC = () => {
     setTogglingId(null);
   };
 
+  const discountedItemsCount = items.filter((item) => Boolean(item.has_discount)).length;
+
   const filteredItems = items.filter((item) => {
     const q = searchQuery.toLowerCase();
     const matchesSearch =
@@ -384,8 +450,9 @@ export const MenuManager: React.FC = () => {
 
     const itemCatId = (item.category || item.category_id) as string;
     const matchesCategory = selectedCategoryId ? itemCatId === selectedCategoryId : true;
+    const matchesOffer = onlyDiscounted ? Boolean(item.has_discount) : true;
 
-    return matchesSearch && matchesCategory;
+    return matchesSearch && matchesCategory && matchesOffer;
   });
 
   const previewUrl = normalizeMediaUrl(itemForm.image);
@@ -460,11 +527,14 @@ export const MenuManager: React.FC = () => {
         <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
           <button
             type="button"
-            onClick={() => setSelectedCategoryId(null)}
+            onClick={() => {
+              setSelectedCategoryId(null);
+              setOnlyDiscounted(false);
+            }}
             className={`
               px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1.5
               ${
-                selectedCategoryId === null
+                selectedCategoryId === null && !onlyDiscounted
                   ? 'bg-primary text-white shadow-sm'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }
@@ -473,10 +543,28 @@ export const MenuManager: React.FC = () => {
             <span>جميع الأصناف</span>
             <span
               className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-                selectedCategoryId === null ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+                selectedCategoryId === null && !onlyDiscounted ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
               }`}
             >
               {items.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOnlyDiscounted((v) => !v)}
+            className={`
+              px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 border
+              ${
+                onlyDiscounted
+                  ? 'bg-rose-50 text-primary border-primary/30'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+              }
+            `}
+          >
+            <span>أصناف عليها عروض</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white border border-slate-200 text-slate-700">
+              {discountedItemsCount}
             </span>
           </button>
 
@@ -496,6 +584,20 @@ export const MenuManager: React.FC = () => {
                 `}
               >
                 <span>{cat.name}</span>
+                {(cat.active_discount_percent ?? 0) > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                      isSelected ? 'bg-white/20 text-white' : 'bg-rose-50 text-primary border border-rose-200'
+                    }`}
+                  >
+                    -{cat.active_discount_percent}%
+                  </span>
+                )}
+                {cat.discount_disabled_by_supervisor && (
+                  <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                    موقوف رقابياً
+                  </span>
+                )}
                 <span
                   className={`px-1.5 py-0.5 rounded-full text-[10px] ${
                     isSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
@@ -633,15 +735,32 @@ export const MenuManager: React.FC = () => {
                       <p className="text-xs text-slate-500 line-clamp-2 mt-1">{item.description}</p>
 
                       <div className="flex items-center justify-between flex-wrap gap-1.5 mt-2">
-                        <span className="text-xs font-black text-primary">
-                          {formatEGP(item.base_price)}
-                          {isWeighted && (
-                            <span className="text-[10px] font-bold text-slate-500">
-                              {' '}
-                              / {getUnitShortLabel(item.pricing_unit)}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-black text-primary">
+                            {formatEGP(item.has_discount && item.effective_price !== undefined ? item.effective_price : item.base_price)}
+                            {isWeighted && (
+                              <span className="text-[10px] font-bold text-slate-500">
+                                {' '}
+                                / {getUnitShortLabel(item.pricing_unit)}
+                              </span>
+                            )}
+                          </span>
+                          {item.has_discount && item.original_price && item.effective_price !== undefined && item.original_price > item.effective_price && (
+                            <>
+                              <span className="text-[11px] font-semibold text-slate-400 line-through">
+                                {formatEGP(item.original_price)}
+                              </span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-primary border border-rose-200">
+                                -{item.discount_percent}%{item.discount_source === 'CATEGORY' ? ' (قسم)' : ''}
+                              </span>
+                            </>
+                          )}
+                          {item.discount_disabled_by_supervisor && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                              الخصم موقوف من الإشراف
                             </span>
                           )}
-                        </span>
+                        </div>
 
                         <div className="flex items-center gap-1 flex-wrap">
                           {isWeighted && (
@@ -800,6 +919,71 @@ export const MenuManager: React.FC = () => {
                 </span>
               </div>
 
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-slate-700">خصم جماعي على أصناف القسم</span>
+                  {editingCategory?.discount_disabled_by_supervisor && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                      موقوف من الإشراف
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">حالة الخصم</label>
+                    <select
+                      value={categoryDiscountType}
+                      onChange={(e) => setCategoryDiscountType(e.target.value as 'NONE' | 'PERCENT')}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary"
+                    >
+                      <option value="NONE">بدون خصم</option>
+                      <option value="PERCENT">نسبة مئوية (%)</option>
+                    </select>
+                  </div>
+
+                  {categoryDiscountType === 'PERCENT' && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">نسبة الخصم (%)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        step="1"
+                        required
+                        placeholder="مثال: 15"
+                        value={categoryDiscountValue}
+                        onChange={(e) => setCategoryDiscountValue(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {categoryDiscountType === 'PERCENT' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">تاريخ البداية (اختياري)</label>
+                      <input
+                        type="datetime-local"
+                        value={categoryDiscountStartsAt}
+                        onChange={(e) => setCategoryDiscountStartsAt(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">تاريخ الانتهاء (اختياري)</label>
+                      <input
+                        type="datetime-local"
+                        value={categoryDiscountEndsAt}
+                        onChange={(e) => setCategoryDiscountEndsAt(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -890,6 +1074,92 @@ export const MenuManager: React.FC = () => {
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
                   />
                 </div>
+              </div>
+
+              {/* Item Discount Controls */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="text-xs font-extrabold text-slate-700">العروض والخصم على الصنف</span>
+                  {editingItem?.discount_disabled_by_supervisor && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                      موقوف حالياً من الإشراف
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">نوع الخصم</label>
+                    <select
+                      value={itemForm.discount_type}
+                      onChange={(e) => setItemForm({ ...itemForm, discount_type: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary"
+                    >
+                      <option value="NONE">بدون خصم (أو يطبق خصم القسم)</option>
+                      <option value="PERCENT">خصم بنسبة مئوية (%)</option>
+                      <option value="FIXED_PRICE">سعر عرض خاص (ج.م)</option>
+                    </select>
+                  </div>
+
+                  {itemForm.discount_type !== 'NONE' && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        {itemForm.discount_type === 'PERCENT' ? 'نسبة الخصم (%)' : 'سعر العرض النهائي (ج.م)'}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max={itemForm.discount_type === 'PERCENT' ? '99' : undefined}
+                        required
+                        placeholder={itemForm.discount_type === 'PERCENT' ? 'مثال: 20' : 'مثال: 85'}
+                        value={itemForm.discount_value}
+                        onChange={(e) => setItemForm({ ...itemForm, discount_value: e.target.value })}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {itemForm.discount_type !== 'NONE' && (() => {
+                  const bp = parseFloat(itemForm.base_price) || 0;
+                  const dv = parseFloat(itemForm.discount_value) || 0;
+                  const finalP =
+                    itemForm.discount_type === 'PERCENT'
+                      ? Math.max(0, bp * (1 - dv / 100))
+                      : dv;
+                  const pct = bp > 0 && finalP < bp ? Math.round(((bp - finalP) / bp) * 100) : 0;
+                  return (
+                    <div className="space-y-2.5">
+                      {bp > 0 && dv > 0 && finalP < bp && (
+                        <div className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                          <span>سعر البيع بعد الخصم: {formatEGP(finalP)}</span>
+                          <span>توفير {pct}%</span>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">بداية العرض (اختياري)</label>
+                          <input
+                            type="datetime-local"
+                            value={itemForm.discount_starts_at}
+                            onChange={(e) => setItemForm({ ...itemForm, discount_starts_at: e.target.value })}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">نهاية العرض (اختياري)</label>
+                          <input
+                            type="datetime-local"
+                            value={itemForm.discount_ends_at}
+                            onChange={(e) => setItemForm({ ...itemForm, discount_ends_at: e.target.value })}
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Multi-vertical: Pricing Unit & Stock Tracking */}
