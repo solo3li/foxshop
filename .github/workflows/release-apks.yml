@@ -101,6 +101,39 @@ jobs:
           EOF
           fi
 
+      - name: Configure resilient Gradle mirrors and timeouts
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/init.d/mirrors.gradle
+          beforeSettings { settings ->
+              settings.pluginManagement {
+                  repositories {
+                      maven {
+                          name = 'GoogleMavenCentralMirror'
+                          url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+                      }
+                      mavenCentral()
+                      google()
+                      gradlePluginPortal()
+                  }
+              }
+          }
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven {
+                          name = 'GoogleMavenCentralMirror'
+                          url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+                      }
+                  }
+              }
+          }
+          EOF
+          cat << 'EOF' >> ~/.gradle/gradle.properties
+          systemProp.org.gradle.internal.http.connectionTimeout=60000
+          systemProp.org.gradle.internal.http.socketTimeout=60000
+          EOF
+
       - name: Build ${{ matrix.abi }} APK locally with EAS
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -108,8 +141,18 @@ jobs:
           EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
           HATLY_ANDROID_ABI: ${{ matrix.abi }}
         run: |
-          eas build --platform android --profile preview --local --non-interactive --output ${{ matrix.app.name }}-${{ matrix.abi }}.apk || \
-          (echo "Retrying EAS local build after transient failure..." && sleep 10 && eas build --platform android --profile preview --local --non-interactive --output ${{ matrix.app.name }}-${{ matrix.abi }}.apk)
+          for attempt in 1 2 3; do
+            echo "=== EAS local build attempt $attempt/3 for ${{ matrix.app.name }} (${{ matrix.abi }}) ==="
+            if eas build --platform android --profile preview --local --non-interactive --output ${{ matrix.app.name }}-${{ matrix.abi }}.apk; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Attempt $attempt failed; clearing Gradle negative cache and retrying..."
+              rm -rf ~/.gradle/caches/modules-2 ~/.gradle/daemon || true
+              sleep $((attempt * 15))
+            fi
+          done
+          exit 1
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
