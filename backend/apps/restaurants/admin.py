@@ -200,7 +200,7 @@ class RestaurantAdmin(admin.ModelAdmin):
     form = RestaurantAdminForm
     list_display = (
         'name', 'store_type_badge', 'delivery_mode', 'owner',
-        'currency', 'delivery_fee', 'delivery_radius_km', 'rating',
+        'currency', 'commission_rate', 'delivery_fee', 'delivery_radius_km', 'rating',
         'is_active', 'is_busy'
     )
     list_filter = ('sector', 'store_type', 'delivery_mode', 'currency', 'is_active', 'is_busy')
@@ -230,10 +230,12 @@ class RestaurantAdmin(admin.ModelAdmin):
                 'delivery_zones',
             )
         }),
-        ('الإعدادات التشغيلية والمالية (Operations & Finance)', {
+        ('الإعدادات التشغيلية والمالية والضريبية (Operations & Finance)', {
             'fields': (
                 ('currency', 'min_order_amount'),
                 ('delivery_fee', 'estimated_prep_time_minutes'),
+                ('commission_rate', 'tax_number'),
+                ('commercial_register', 'payout_bank_details'),
             )
         }),
         ('التقييمات والإحصائيات (Ratings & Stats)', {

@@ -45,6 +45,7 @@ urlpatterns = [
         path('orders/', include('apps.orders.urls_merchant')),
         path('promotions/', include('apps.promotions.urls_merchant')),
         path('settlements/', include('apps.deliveries.urls_merchant_settlement')),
+        path('invoices/', include('apps.payments.urls_merchant_invoices')),
     ])),
 
     path('api/v1/driver/', include([
@@ -52,7 +53,9 @@ urlpatterns = [
         path('', include('apps.deliveries.urls_driver')),
     ])),
 
+    path('api/v1/supervisor/invoices/', include('apps.payments.urls_supervisor_invoices')),
     path('api/v1/supervisor/', include('apps.deliveries.urls_supervisor')),
+    path('api/v1/deliveries/supervisor/invoices/', include('apps.payments.urls_supervisor_invoices')),
     path('api/v1/deliveries/supervisor/', include('apps.deliveries.urls_supervisor')),
 ]
 

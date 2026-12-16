@@ -36,6 +36,7 @@ const TAB_TITLES: Record<TagerTab, { title: string; icon: React.ComponentType<{ 
   hours: { title: 'ساعات العمل الأسبوعية', icon: Clock },
   promotions: { title: 'العروض وكوبونات الخصم', icon: Tag },
   settlements: { title: 'تسوية شفتات الكباتن النقدية', icon: Receipt },
+  invoices: { title: 'الفواتير وكشف الحساب الدوري', icon: FileText },
   support: { title: 'مركز الدعم الفني والمساعدة', icon: Headphones },
   analytics: { title: 'تقارير المبيعات والأداء', icon: BarChart3 },
   settings: { title: 'إعدادات المتجر والتشغيل', icon: Settings },

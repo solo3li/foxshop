@@ -14,6 +14,7 @@ import {
   Route,
   Package,
   Loader2,
+  Receipt,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -36,13 +37,14 @@ const OrdersManagement = lazy(() => import('./components/OrdersManagement').then
 const DriversRoster = lazy(() => import('./components/DriversRoster').then((m) => ({ default: m.DriversRoster })));
 const CashManagement = lazy(() => import('./components/CashManagement').then((m) => ({ default: m.CashManagement })));
 const SettlementRoutesPanel = lazy(() => import('./components/SettlementRoutesPanel').then((m) => ({ default: m.SettlementRoutesPanel })));
+const VendorInvoicesPanel = lazy(() => import('./components/VendorInvoicesPanel').then((m) => ({ default: m.VendorInvoicesPanel })));
 const SupportDesk = lazy(() => import('./components/SupportDesk').then((m) => ({ default: m.SupportDesk })));
 const PendingApprovals = lazy(() => import('./components/PendingApprovals').then((m) => ({ default: m.PendingApprovals })));
 const SupervisorsManagement = lazy(() => import('./components/SupervisorsManagement').then((m) => ({ default: m.SupervisorsManagement })));
 const AuditLogViewer = lazy(() => import('./components/AuditLogViewer').then((m) => ({ default: m.AuditLogViewer })));
 const OpsAnalytics = lazy(() => import('./components/OpsAnalytics').then((m) => ({ default: m.OpsAnalytics })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'invoices' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 const TAB_SUBTITLES: Record<TabId, string> = {
   radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
@@ -50,6 +52,7 @@ const TAB_SUBTITLES: Record<TabId, string> = {
   dispatch: 'تعيين وتوزيع الطلبات على الكباتن يدوياً وآلياً',
   cash: 'مراقبة ومعالجة الكاش والتسويات المباشرة',
   settlements: 'تتبع رحلات تصفية العهد للمتاجر لحظياً',
+  invoices: 'توليد واعتماد الفواتير الدورية ومراجعة إيصالات السداد للمتاجر',
   drivers: 'مراجعة وتفعيل حسابات الكباتن',
   support: 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار',
   approvals: 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف',
@@ -310,6 +313,7 @@ export function App() {
       badgeColor: totalCashActionsCount > 0 ? 'bg-rose-500 text-white' : undefined,
     },
     { id: 'settlements', label: 'تصفية العهد', icon: Route },
+    ...(canApproveCash ? [{ id: 'invoices' as TabId, label: 'فواتير المتاجر', icon: Receipt }] : []),
     {
       id: 'drivers',
       label: 'سجل الكباتن',
@@ -417,6 +421,7 @@ export function App() {
                 }}
               />
             )}
+            {activeTab === 'invoices' && canApproveCash && <VendorInvoicesPanel onNotify={notify} />}
             {activeTab === 'dispatch' && (
               <DispatchBoard
                 orders={liveOrders}

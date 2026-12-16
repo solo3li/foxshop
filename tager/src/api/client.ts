@@ -11,6 +11,8 @@ import type {
   UnsettledDriver,
   PaginatedResponse,
   MerchantAnalyticsResponse,
+  VendorInvoiceItem,
+  PlatformFinanceInfo,
 } from '../types';
 
 const resolveApiBaseUrl = (): string => {
@@ -555,6 +557,38 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ token: token || '' }),
     });
+  }
+
+  // --- Merchant Accounting & Invoices ---
+  async getMerchantInvoices(statusFilter?: string) {
+    const qs = statusFilter && statusFilter !== 'ALL' ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    return this.request<{
+      invoices: VendorInvoiceItem[];
+      summary: {
+        total_due_from_vendor: number;
+        total_payable_to_vendor: number;
+        total_paid: number;
+        pending_count: number;
+      };
+      platform_finance: PlatformFinanceInfo;
+    }>(`/api/v1/merchant/invoices/${qs}`);
+  }
+
+  async getMerchantInvoiceDetail(invoiceId: string) {
+    return this.request<{ invoice: VendorInvoiceItem; platform_finance: PlatformFinanceInfo }>(
+      `/api/v1/merchant/invoices/${invoiceId}/`
+    );
+  }
+
+  async submitInvoicePayment(invoiceId: string, formData: FormData | Record<string, any>) {
+    const isFormData = typeof FormData !== 'undefined' && formData instanceof FormData;
+    return this.request<{ message: string; invoice: VendorInvoiceItem }>(
+      `/api/v1/merchant/invoices/${invoiceId}/submit-payment/`,
+      {
+        method: 'POST',
+        body: isFormData ? formData : JSON.stringify(formData),
+      }
+    );
   }
 }
 

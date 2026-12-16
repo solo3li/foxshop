@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>فاتورة رقم {{ invoice.invoice_number }}</title>
+  <style>
+    body { font-family: Tahoma, Arial, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px; }
+    .sheet { max-width: 860px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
+    .title { font-size: 22px; font-weight: 800; color: #D70F64; margin: 0 0 6px 0; }
+    .meta { font-size: 13px; color: #475569; line-height: 1.7; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+    .box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; font-size: 13px; line-height: 1.8; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 13px; }
+    th, td { border: 1px solid #e2e8f0; padding: 9px 10px; text-align: right; }
+    th { background: #f1f5f9; font-weight: bold; }
+    .total-row { background: #fdf2f8; font-weight: 800; font-size: 15px; }
+    .actions { max-width: 860px; margin: 0 auto 16px auto; display: flex; gap: 10px; }
+    .btn { background: #0f172a; color: #fff; border: none; padding: 9px 18px; border-radius: 8px; cursor: pointer; font-weight: bold; text-decoration: none; font-size: 13px; }
+    .btn-pink { background: #D70F64; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .sheet { border: none; box-shadow: none; padding: 0; }
+      .actions { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="actions">
+    <button class="btn btn-pink" onclick="window.print()">🖨️ طباعة / حفظ PDF</button>
+    <a class="btn" href="{% url 'admin:payments_vendorinvoice_change' invoice.pk %}">العودة للفاتورة</a>
+  </div>
+  <div class="sheet">
+    <div class="header">
+      <div>
+        <h1 class="title">{{ platform_setting.platform_legal_name|default:"هاتلي لخدمات التوصيل" }}</h1>
+        <div class="meta">
+          {% if platform_setting.platform_tax_number %}الرقم الضريبي للمنصة: {{ platform_setting.platform_tax_number }}<br>{% endif %}
+          حالة الفاتورة: <strong>{{ invoice.get_status_display }}</strong><br>
+          اتجاه التسوية: <strong>{{ invoice.get_direction_display }}</strong>
+        </div>
+      </div>
+      <div style="text-align: left;" class="meta">
+        <strong style="font-size: 16px; color: #0f172a;">#{{ invoice.invoice_number }}</strong><br>
+        الفترة: {{ invoice.start_date }} ← {{ invoice.end_date }}<br>
+        تاريخ الإنشاء: {{ invoice.created_at|date:"Y-m-d H:i" }}
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="box">
+        <strong>بيانات الشريك / المتجر:</strong><br>
+        الاسم: {{ invoice.restaurant.name }}<br>
+        {% if invoice.restaurant.tax_number %}الرقم الضريبي: {{ invoice.restaurant.tax_number }}<br>{% endif %}
+        {% if invoice.restaurant.commercial_register %}السجل التجاري: {{ invoice.restaurant.commercial_register }}<br>{% endif %}
+        {% if invoice.restaurant.payout_bank_details %}حساب التحويل: {{ invoice.restaurant.payout_bank_details }}{% endif %}
+      </div>
+      <div class="box">
+        <strong>بيانات التحصيل للمنصة (عند سداد العمولات):</strong><br>
+        {% if platform_setting.platform_bank_name %}البنك: {{ platform_setting.platform_bank_name }}<br>{% endif %}
+        {% if platform_setting.platform_bank_account %}الحساب / IBAN: {{ platform_setting.platform_bank_account }}<br>{% endif %}
+        {% if platform_setting.platform_instapay_address %}InstaPay: {{ platform_setting.platform_instapay_address }}{% endif %}
+      </div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>البيان المحاسبي</th>
+          <th>التفاصيل / العدد</th>
+          <th>المبلغ ({{ invoice.currency }})</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>مبيعات الطلبات النقدية (الكاش - قبضها المتجر)</td>
+          <td>{{ invoice.cod_orders_count }} طلب</td>
+          <td>{{ invoice.cod_gross_sales }}</td>
+        </tr>
+        <tr>
+          <td>مبيعات الطلبات الإلكترونية (Card / Wallet - قبضتها المنصة)</td>
+          <td>{{ invoice.online_orders_count }} طلب</td>
+          <td>+{{ invoice.online_gross_sales }}</td>
+        </tr>
+        <tr>
+          <td>إجمالي مبيعات الفترة</td>
+          <td>{{ invoice.orders_count }} طلب</td>
+          <td><strong>{{ invoice.total_gross_sales }}</strong></td>
+        </tr>
+        <tr>
+          <td>عمولة المنصة ({{ invoice.commission_rate }}%)</td>
+          <td>من إجمالي المبيعات</td>
+          <td>-{{ invoice.commission_amount }}</td>
+        </tr>
+        {% if invoice.already_deducted_commission > 0 %}
+        <tr>
+          <td>عمولات مخصومة مسبقاً من المحفظة (أسطول المتجر)</td>
+          <td>تُخصم من عمولة الفاتورة منعاً للازدواج</td>
+          <td>+{{ invoice.already_deducted_commission }}</td>
+        </tr>
+        {% endif %}
+        {% if invoice.vat_amount > 0 %}
+        <tr>
+          <td>ضريبة القيمة المضافة على العمولة ({{ invoice.vat_rate }}%)</td>
+          <td>على صافي العمولة ({{ invoice.net_commission }})</td>
+          <td>-{{ invoice.vat_amount }}</td>
+        </tr>
+        {% endif %}
+        {% if invoice.platform_coupon_credits > 0 %}
+        <tr>
+          <td>تعويض كوبونات ممولة من المنصة</td>
+          <td>يُضاف لرصيد المتجر</td>
+          <td>+{{ invoice.platform_coupon_credits }}</td>
+        </tr>
+        {% endif %}
+        {% if invoice.returns_deductions > 0 %}
+        <tr>
+          <td>مرتجعات محملة على المتجر</td>
+          <td>OrderReturn (MERCHANT)</td>
+          <td>-{{ invoice.returns_deductions }}</td>
+        </tr>
+        {% endif %}
+        {% for adj in invoice.adjustments.all %}
+        <tr>
+          <td>تسوية يدوية: {{ adj.title }}</td>
+          <td>إضافة/خصم إداري</td>
+          <td>{{ adj.amount }}</td>
+        </tr>
+        {% endfor %}
+        <tr class="total-row">
+          <td colspan="2">الصافي النهائي للفاتورة ({{ invoice.get_direction_display }})</td>
+          <td>{{ invoice.net_amount }} {{ invoice.currency }}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    {% if orders %}
+    <h3 style="font-size: 15px; margin: 18px 0 8px 0;">كشف الطلبات المشمولة ({{ orders|length }} طلب)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>رقم الطلب</th>
+          <th>التاريخ</th>
+          <th>وسيلة الدفع</th>
+          <th>قيمة المنتجات</th>
+          <th>الخصم</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td>#{{ o.order_number }}</td>
+          <td>{{ o.created_at|date:"Y-m-d H:i" }}</td>
+          <td>{{ o.get_payment_method_display }}</td>
+          <td>{{ o.subtotal }} {{ o.currency }}</td>
+          <td>{{ o.discount_amount }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</body>
+</html>

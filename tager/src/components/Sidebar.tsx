@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   Receipt,
   Tag,
+  FileText,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useOrderStore } from '../store/orderStore';
@@ -98,6 +99,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'settlements',
       label: 'تسوية الكباتن',
       icon: Receipt,
+      badge: null,
+    },
+    {
+      id: 'invoices',
+      label: 'الفواتير والمحاسبة',
+      icon: FileText,
       badge: null,
     },
     {

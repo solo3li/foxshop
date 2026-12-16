@@ -1,0 +1,80 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label='payments' %}">المدفوعات والمحافظ</a>
+  &rsaquo; <a href="{% url 'admin:payments_vendorinvoice_changelist' %}">فواتير ومحاسبة المتاجر</a>
+  &rsaquo; توليد فواتير جديدة
+</div>
+{% endblock %}
+
+{% block content %}
+<div style="max-width: 760px; margin: 20px auto; background: #fff; padding: 26px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); direction: rtl;">
+  <h2 style="margin-top: 0; color: #0f172a; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px;">
+    🧾 توليد فواتير محاسبية للمتاجر والمطاعم (فترة مخصصة)
+  </h2>
+  <p style="color: #475569; font-size: 13px; margin-bottom: 18px;">
+    يتم تجميع الطلبات المسلمة (<strong>DELIVERED</strong>) غير المفوترة مسبقاً خلال الفترة المحددة وإصدار <strong>مسودة فاتورة (DRAFT)</strong> لمراجعتها وتخصيصها قبل إرسالها للتاجر.
+  </p>
+
+  <form method="post">
+    {% csrf_token %}
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px;">
+      <div>
+        <label style="display: block; font-weight: bold; margin-bottom: 6px;">من تاريخ (Start Date) *</label>
+        <input type="date" name="start_date" value="{{ default_start_date }}" required style="width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px;">
+      </div>
+      <div>
+        <label style="display: block; font-weight: bold; margin-bottom: 6px;">إلى تاريخ (End Date) *</label>
+        <input type="date" name="end_date" value="{{ default_end_date }}" required style="width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px;">
+      </div>
+    </div>
+
+    <div style="margin-bottom: 16px;">
+      <label style="display: block; font-weight: bold; margin-bottom: 6px;">المتجر / المطعم المستهدف</label>
+      <select name="restaurant_id" style="width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        <option value="ALL">جميع المتاجر النشطة التي لديها طلبات غير مفوترة</option>
+        {% for r in restaurants %}
+          <option value="{{ r.id }}">
+            {{ r.name }} {% if r.commission_rate != None %}(عمولة خاصة: {{ r.commission_rate }}%){% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px;">
+      <div>
+        <label style="display: block; font-weight: bold; margin-bottom: 6px;">تخصيص نسبة العمولة % (اختياري)</label>
+        <input type="number" step="0.01" min="0" max="100" name="commission_rate" placeholder="افتراضي: {{ default_comm }}% أو نسبة المتجر" style="width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px;">
+      </div>
+      <div>
+        <label style="display: block; font-weight: bold; margin-bottom: 6px;">تخصيص نسبة الضريبة VAT % (اختياري)</label>
+        <input type="number" step="0.01" min="0" max="100" name="vat_rate" placeholder="افتراضي: {{ default_vat }}%" style="width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px;">
+      </div>
+    </div>
+
+    <div style="margin-bottom: 16px;">
+      <label style="display: inline-flex; align-items: center; gap: 8px; font-weight: bold; cursor: pointer;">
+        <input type="checkbox" name="is_visible_to_merchant" value="1" checked>
+        إظهار الفاتورة في لوحة التاجر فور اعتماد إصدارها (اتركه غير محدد لإبقائها فاتورة إدارة داخلية فقط)
+      </label>
+    </div>
+
+    <div style="margin-bottom: 20px;">
+      <label style="display: block; font-weight: bold; margin-bottom: 6px;">ملاحظات الإدارة</label>
+      <textarea name="admin_notes" rows="2" placeholder="أي ملاحظات محاسبية للفترة..." style="width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px;"></textarea>
+    </div>
+
+    <div style="display: flex; gap: 12px;">
+      <button type="submit" style="background: #D70F64; color: #fff; border: none; padding: 11px 22px; border-radius: 8px; font-weight: bold; cursor: pointer;">
+        ⚡ توليد مسودات الفواتير الآن
+      </button>
+      <a href="{% url 'admin:payments_vendorinvoice_changelist' %}" style="background: #f1f5f9; color: #334155; padding: 11px 18px; border-radius: 8px; text-decoration: none; font-weight: bold;">
+        رجوع
+      </a>
+    </div>
+  </form>
+</div>
+{% endblock %}

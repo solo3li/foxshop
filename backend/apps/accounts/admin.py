@@ -27,14 +27,29 @@ class AddressAdmin(admin.ModelAdmin):
 
 @admin.register(PlatformSetting)
 class PlatformSettingAdmin(admin.ModelAdmin):
-    list_display = ('__str__', 'default_search_radius_km', 'cod_max_ceiling', 'platform_commission_percent', 'updated_at')
+    list_display = ('__str__', 'default_search_radius_km', 'cod_max_ceiling', 'platform_commission_percent', 'commission_vat_percent', 'updated_at')
     fieldsets = (
         ('مفاتيح Google Maps (إدخال يدوي)', {
             'description': 'قم بوضع مفتاح Google Maps هنا ليتم تطبيقه على كافة خدمات الخرائط والمسافات فوراً.',
             'fields': ('google_maps_server_key', 'google_maps_client_key')
         }),
-        ('إعدادات المنصة الافتراضية', {
-            'fields': ('default_search_radius_km', 'cod_max_ceiling', 'platform_commission_percent')
+        ('إعدادات المنصة والعمولات الافتراضية', {
+            'fields': (
+                'default_search_radius_km',
+                'cod_max_ceiling',
+                'supervisor_max_settlement_limit',
+                'platform_commission_percent',
+                'commission_vat_percent',
+            )
+        }),
+        ('بيانات المنصة الضريبية والتحصيل في الفواتير', {
+            'fields': (
+                'platform_legal_name',
+                'platform_tax_number',
+                'platform_bank_name',
+                'platform_bank_account',
+                'platform_instapay_address',
+            )
         }),
     )
 

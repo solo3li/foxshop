@@ -375,6 +375,17 @@ class Restaurant(models.Model):
     min_order_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00, verbose_name="الحد الأدنى للطلب")
     delivery_fee = models.DecimalField(max_digits=10, decimal_places=2, default=15.00, verbose_name="رسوم التوصيل الأساسية")
     estimated_prep_time_minutes = models.PositiveIntegerField(default=25, verbose_name="متوسط وقت التجهيز والتحضير بالدقائق")
+    commission_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="نسبة عمولة المنصة الخاصة %",
+        help_text="اتركه فارغاً لتطبيق النسبة الافتراضية من إعدادات المنصة"
+    )
+    tax_number = models.CharField(max_length=80, blank=True, default='', verbose_name="الرقم الضريبي للمتجر")
+    commercial_register = models.CharField(max_length=80, blank=True, default='', verbose_name="السجل التجاري")
+    payout_bank_details = models.CharField(max_length=255, blank=True, default='', verbose_name="بيانات التحويل البنكي / InstaPay للمتجر")
     
     delivery_zones = models.ManyToManyField(
         DeliveryZone,

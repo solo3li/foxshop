@@ -508,3 +508,85 @@ export interface OpsAnalyticsData {
     created_at: string;
   }>;
 }
+
+export type VendorInvoiceDirection = 'PAYABLE_TO_VENDOR' | 'DUE_FROM_VENDOR' | 'BALANCED';
+export type VendorInvoiceStatus = 'DRAFT' | 'ISSUED' | 'UNDER_REVIEW' | 'PAID' | 'CANCELLED';
+
+export interface VendorInvoiceAdjustmentItem {
+  id: string;
+  title: string;
+  amount: number;
+  created_at?: string | null;
+}
+
+export interface VendorInvoiceOrderLine {
+  id: string;
+  order_number: string;
+  payment_method: string;
+  subtotal: number;
+  delivery_fee: number;
+  discount_amount: number;
+  coupon_funded_by: string;
+  total_amount: number;
+  is_commission_deducted: boolean;
+  created_at?: string | null;
+}
+
+export interface VendorInvoiceItem {
+  id: string;
+  invoice_number: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  restaurant_store_type?: string;
+  restaurant_tax_number?: string;
+  restaurant_commercial_register?: string;
+  restaurant_payout_bank_details?: string;
+  start_date: string;
+  end_date: string;
+  currency: string;
+  orders_count: number;
+  cod_orders_count: number;
+  online_orders_count: number;
+  cod_gross_sales: number;
+  online_gross_sales: number;
+  total_gross_sales: number;
+  commission_rate: number;
+  commission_amount: number;
+  already_deducted_commission: number;
+  net_commission: number;
+  vat_rate: number;
+  vat_amount: number;
+  returns_deductions: number;
+  platform_coupon_credits: number;
+  adjustments_total: number;
+  net_amount: number;
+  abs_net_amount: number;
+  direction: VendorInvoiceDirection;
+  direction_display: string;
+  status: VendorInvoiceStatus;
+  status_display: string;
+  is_visible_to_merchant: boolean;
+  payment_method_used?: string;
+  payment_method_display?: string;
+  payment_reference?: string;
+  payment_receipt_url?: string | null;
+  merchant_notes?: string;
+  admin_notes?: string;
+  rejection_reason?: string;
+  issued_at?: string | null;
+  submitted_at?: string | null;
+  paid_at?: string | null;
+  created_at?: string | null;
+  adjustments: VendorInvoiceAdjustmentItem[];
+  orders?: VendorInvoiceOrderLine[];
+}
+
+export interface PlatformFinanceInfo {
+  platform_commission_percent: number;
+  commission_vat_percent: number;
+  platform_legal_name: string;
+  platform_tax_number: string;
+  platform_bank_name: string;
+  platform_bank_account: string;
+  platform_instapay_address: string;
+}

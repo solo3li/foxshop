@@ -749,9 +749,9 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
   return (
     <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm grid grid-cols-1 lg:grid-cols-4">
-      {/* Map Main Canvas (3 columns on large screen) */}
-      <div className="lg:col-span-3 relative h-[540px] lg:h-[680px] w-full bg-slate-100">
-        <div ref={mapContainerRef} className="w-full h-full" />
+      {/* Map Main Canvas (3 columns on large screen, isolated stacking context below drawer/modals) */}
+      <div className="lg:col-span-3 relative isolate z-0 overflow-hidden h-[500px] sm:h-[580px] lg:h-[680px] w-full bg-slate-100">
+        <div ref={mapContainerRef} className="w-full h-full z-0" />
 
         {/* Top Floating Controls (horizontally scrollable on narrow screens) */}
         <div className="absolute top-3 right-3 left-3 z-[400] flex items-center gap-2 overflow-x-auto pb-1">
@@ -1126,7 +1126,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
           <button
             type="button"
             onClick={handleToggleCameraMode}
-            className="absolute bottom-20 left-4 z-[400] bg-white/95 hover:bg-white backdrop-blur-sm px-3.5 py-2 rounded-xl border border-slate-200 shadow-md text-xs font-extrabold text-primary flex items-center gap-1.5 transition"
+            className="absolute bottom-24 left-3 z-[400] bg-white/95 hover:bg-white backdrop-blur-sm px-3.5 py-2 rounded-xl border border-slate-200 shadow-md text-xs font-extrabold text-primary flex items-center gap-1.5 transition"
             title="التبديل بين وضع القيادة والمسار الكامل"
           >
             <Navigation className="w-3.5 h-3.5" />
@@ -1134,8 +1134,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
           </button>
         )}
 
-        {/* Complete Map Legend (All Marker States) */}
-        <div className="absolute bottom-3 left-3 right-14 sm:right-auto z-[400] bg-white/95 backdrop-blur-sm px-3 py-2 rounded-xl border border-slate-200 shadow-md text-[11px] text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1">
+        {/* Complete Map Legend (clear of bottom-left zoom controls) */}
+        <div className="absolute bottom-3 left-14 right-3 sm:right-auto z-[400] bg-white/95 backdrop-blur-sm px-3 py-2 rounded-xl border border-slate-200 shadow-md text-[11px] text-slate-700 flex items-center gap-x-3 gap-y-1 overflow-x-auto sm:flex-wrap max-w-full sm:max-w-[calc(100%-13rem)]">
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
             <span>متاح</span>

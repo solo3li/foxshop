@@ -48,6 +48,14 @@ class Order(models.Model):
     is_weight_confirmed = models.BooleanField(default=False, verbose_name="تم اعتماد الأوزان الفعلية")
     is_settled_with_merchant = models.BooleanField(default=False, verbose_name="تمت تسوية الكاش مع التاجر")
     is_commission_deducted = models.BooleanField(default=False, verbose_name="تم خصم عمولة المنصة")
+    vendor_invoice = models.ForeignKey(
+        'payments.VendorInvoice',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='orders',
+        verbose_name="الفاتورة المحاسبية المرتبطة",
+    )
 
     # Coupon & Promotions Tracking
     coupon = models.ForeignKey(

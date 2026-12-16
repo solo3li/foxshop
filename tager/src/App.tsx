@@ -18,6 +18,7 @@ import {
   Settings,
   Receipt,
   Tag,
+  FileText,
   MoreHorizontal,
   X,
   RefreshCw,
@@ -51,6 +52,9 @@ const SettingsPage = lazy(() =>
 const DriverSettlementsView = lazy(() =>
   import('./components/DriverSettlementsView').then((m) => ({ default: m.DriverSettlementsView }))
 );
+const MerchantInvoicesView = lazy(() =>
+  import('./components/MerchantInvoicesView').then((m) => ({ default: m.MerchantInvoicesView }))
+);
 const PromotionsPage = lazy(() =>
   import('./components/PromotionsPage').then((m) => ({ default: m.PromotionsPage }))
 );
@@ -78,6 +82,7 @@ const MORE_TABS: Array<{
   { id: 'promotions', label: 'العروض والكوبونات', icon: Tag },
   { id: 'hours', label: 'ساعات العمل', icon: Clock },
   { id: 'settlements', label: 'تسوية الكباتن', icon: Receipt },
+  { id: 'invoices', label: 'الفواتير والمحاسبة', icon: FileText },
   { id: 'support', label: 'الدعم الفني', icon: Headphones },
   { id: 'settings', label: 'إعدادات المتجر', icon: Settings },
 ];
@@ -267,6 +272,7 @@ export function App() {
             {activeTab === 'hours' && <OperatingHoursManager />}
             {activeTab === 'promotions' && <PromotionsPage />}
             {activeTab === 'settlements' && <DriverSettlementsView />}
+            {activeTab === 'invoices' && <MerchantInvoicesView />}
             {activeTab === 'support' && <SupportCenter />}
             {activeTab === 'analytics' && <AnalyticsDashboard />}
             {activeTab === 'settings' && <SettingsPage />}

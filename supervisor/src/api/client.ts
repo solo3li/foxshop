@@ -10,6 +10,8 @@ import type {
   PendingApprovalItem,
   DeliveryZoneItem,
   OpsAnalyticsData,
+  VendorInvoiceItem,
+  PlatformFinanceInfo,
 } from '../types';
 
 function resolveApiBaseUrl(): string {
@@ -692,6 +694,118 @@ class SupervisorApiClient {
       method: 'POST',
       body: JSON.stringify({ token: token || '' }),
     });
+  }
+
+  // --- Vendor Accounting & Invoices ---
+  async getInvoices(params?: { status?: string; direction?: string; restaurant_id?: string; q?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.status && params.status !== 'ALL') qs.set('status', params.status);
+    if (params?.direction && params.direction !== 'ALL') qs.set('direction', params.direction);
+    if (params?.restaurant_id && params.restaurant_id !== 'ALL') qs.set('restaurant_id', params.restaurant_id);
+    if (params?.q) qs.set('q', params.q);
+    const query = qs.toString();
+    return this.request<{
+      invoices: VendorInvoiceItem[];
+      summary: {
+        total_count: number;
+        draft_count: number;
+        under_review_count: number;
+        due_from_vendors_total: number;
+        payable_to_vendors_total: number;
+      };
+      restaurants: Array<{ id: string; name: string; commission_rate: number | null; currency: string; is_active: boolean }>;
+      platform_finance: PlatformFinanceInfo;
+    }>(`/api/v1/supervisor/invoices/${query ? `?${query}` : ''}`);
+  }
+
+  async generateInvoices(payload: {
+    start_date: string;
+    end_date: string;
+    restaurant_id?: string | null;
+    commission_rate?: string | number | null;
+    vat_rate?: string | number | null;
+    is_visible_to_merchant?: boolean;
+    admin_notes?: string;
+  }) {
+    return this.request<{
+      message: string;
+      created_count: number;
+      skipped_count: number;
+      invoices: VendorInvoiceItem[];
+    }>('/api/v1/supervisor/invoices/generate/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getInvoiceDetail(invoiceId: string) {
+    return this.request<{ invoice: VendorInvoiceItem; platform_finance: PlatformFinanceInfo }>(
+      `/api/v1/supervisor/invoices/${invoiceId}/`
+    );
+  }
+
+  async updateDraftInvoice(
+    invoiceId: string,
+    payload: {
+      commission_rate?: number | string;
+      vat_rate?: number | string;
+      is_visible_to_merchant?: boolean;
+      admin_notes?: string;
+    }
+  ) {
+    return this.request<{ message: string; invoice: VendorInvoiceItem }>(
+      `/api/v1/supervisor/invoices/${invoiceId}/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async deleteDraftInvoice(invoiceId: string) {
+    return this.request<{ message: string }>(`/api/v1/supervisor/invoices/${invoiceId}/`, {
+      method: 'DELETE',
+    });
+  }
+
+  async addInvoiceAdjustment(invoiceId: string, payload: { title: string; amount: number | string }) {
+    return this.request<{ message: string; invoice: VendorInvoiceItem }>(
+      `/api/v1/supervisor/invoices/${invoiceId}/adjustments/`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async deleteInvoiceAdjustment(invoiceId: string, adjId: string) {
+    return this.request<{ message: string; invoice: VendorInvoiceItem }>(
+      `/api/v1/supervisor/invoices/${invoiceId}/adjustments/${adjId}/`,
+      { method: 'DELETE' }
+    );
+  }
+
+  async issueInvoice(invoiceId: string, isVisibleToMerchant?: boolean) {
+    return this.request<{ message: string; invoice: VendorInvoiceItem }>(
+      `/api/v1/supervisor/invoices/${invoiceId}/issue/`,
+      {
+        method: 'POST',
+        body: JSON.stringify(
+          isVisibleToMerchant !== undefined ? { is_visible_to_merchant: isVisibleToMerchant } : {}
+        ),
+      }
+    );
+  }
+
+  async reviewInvoicePayment(invoiceId: string, payload: FormData | Record<string, any>) {
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    return this.request<{ message: string; invoice: VendorInvoiceItem }>(
+      `/api/v1/supervisor/invoices/${invoiceId}/review-payment/`,
+      {
+        method: 'POST',
+        body: isFormData ? payload : JSON.stringify(payload),
+      }
+    );
   }
 }
 

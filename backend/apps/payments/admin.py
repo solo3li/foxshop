@@ -8,7 +8,16 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
-from .models import Currency, DriverPayout, PayoutCycle, Transaction, VendorPayout, Wallet
+from .models import (
+    Currency,
+    DriverPayout,
+    PayoutCycle,
+    Transaction,
+    VendorInvoice,
+    VendorInvoiceAdjustment,
+    VendorPayout,
+    Wallet,
+)
 
 
 def export_csv_helper(filename, headers, rows):
@@ -299,3 +308,296 @@ class DriverPayoutAdmin(admin.ModelAdmin):
             ])
         filename = f"driver_payouts_{timezone.now().strftime('%Y%m%d_%H%M%S')}"
         return export_csv_helper(filename, headers, rows)
+
+
+class VendorInvoiceAdjustmentInline(admin.TabularInline):
+    model = VendorInvoiceAdjustment
+    extra = 1
+    fields = ('title', 'amount', 'created_by', 'created_at')
+    readonly_fields = ('created_by', 'created_at')
+
+
+@admin.register(VendorInvoice)
+class VendorInvoiceAdmin(admin.ModelAdmin):
+    change_list_template = 'admin/payments/vendorinvoice/change_list.html'
+    list_display = (
+        'invoice_number',
+        'restaurant',
+        'period_display',
+        'orders_count',
+        'cod_gross_sales',
+        'online_gross_sales',
+        'commission_rate',
+        'net_commission',
+        'vat_amount',
+        'net_amount_display',
+        'direction',
+        'status_badge',
+        'is_visible_to_merchant',
+        'print_link',
+    )
+    list_filter = ('status', 'direction', 'is_visible_to_merchant', 'restaurant__store_type', 'start_date')
+    search_fields = ('invoice_number', 'restaurant__name', 'payment_reference')
+    readonly_fields = (
+        'invoice_number',
+        'orders_count',
+        'cod_orders_count',
+        'online_orders_count',
+        'cod_gross_sales',
+        'online_gross_sales',
+        'total_gross_sales',
+        'commission_amount',
+        'already_deducted_commission',
+        'net_commission',
+        'vat_amount',
+        'returns_deductions',
+        'platform_coupon_credits',
+        'adjustments_total',
+        'net_amount',
+        'direction',
+        'receipt_preview',
+        'issued_at',
+        'submitted_at',
+        'paid_at',
+        'created_at',
+        'updated_at',
+    )
+    fieldsets = (
+        ('بيانات الفاتورة والفترة', {
+            'fields': (
+                ('invoice_number', 'restaurant', 'currency'),
+                ('start_date', 'end_date'),
+                ('status', 'direction', 'is_visible_to_merchant'),
+            )
+        }),
+        ('تخصيص النسب والملخص المالي (يتحدث الحساب تلقائياً عند الحفظ)', {
+            'fields': (
+                ('commission_rate', 'vat_rate'),
+                ('orders_count', 'cod_orders_count', 'online_orders_count'),
+                ('cod_gross_sales', 'online_gross_sales', 'total_gross_sales'),
+                ('commission_amount', 'already_deducted_commission', 'net_commission'),
+                ('vat_amount', 'returns_deductions', 'platform_coupon_credits', 'adjustments_total'),
+                'net_amount',
+            )
+        }),
+        ('التحويل البنكي / InstaPay وإيصال السداد', {
+            'fields': (
+                ('payment_method_used', 'payment_reference'),
+                ('payment_receipt', 'receipt_preview'),
+                'merchant_notes',
+                'admin_notes',
+                'rejection_reason',
+                ('issued_at', 'submitted_at', 'paid_at'),
+            )
+        }),
+    )
+    inlines = [VendorInvoiceAdjustmentInline]
+    actions = [
+        'action_recalculate_drafts',
+        'action_issue_invoices',
+        'action_mark_paid',
+        'action_export_invoices_csv',
+    ]
+
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                'generate/',
+                self.admin_site.admin_view(self.generate_invoices_view),
+                name='payments_vendorinvoice_generate',
+            ),
+            path(
+                '<path:object_id>/print/',
+                self.admin_site.admin_view(self.print_invoice_view),
+                name='payments_vendorinvoice_print',
+            ),
+        ]
+        return custom_urls + urls
+
+    def generate_invoices_view(self, request):
+        from datetime import date, timedelta
+        from apps.accounts.models import PlatformSetting
+        from apps.restaurants.models import Restaurant
+        from .invoice_service import generate_vendor_invoices
+
+        ps = PlatformSetting.get_settings()
+        today = timezone.now().date()
+        default_start = (today - timedelta(days=7)).isoformat()
+        default_end = today.isoformat()
+
+        if request.method == 'POST':
+            try:
+                start_d = date.fromisoformat(request.POST.get('start_date'))
+                end_d = date.fromisoformat(request.POST.get('end_date'))
+                rest_id = request.POST.get('restaurant_id')
+                if rest_id == 'ALL' or not rest_id:
+                    rest_id = None
+                comm = request.POST.get('commission_rate')
+                vat = request.POST.get('vat_rate')
+                visible = request.POST.get('is_visible_to_merchant') == '1'
+                notes = request.POST.get('admin_notes', '')
+                created, _ = generate_vendor_invoices(
+                    start_date=start_d,
+                    end_date=end_d,
+                    restaurant_id=rest_id,
+                    commission_rate_override=comm if comm else None,
+                    vat_rate_override=vat if vat else None,
+                    is_visible_to_merchant=visible,
+                    admin_notes=notes,
+                    created_by=request.user,
+                )
+                if created:
+                    self.message_user(
+                        request,
+                        f"تم توليد {len(created)} مسودة فاتورة بنجاح للفترة ({start_d} → {end_d}).",
+                        level=messages.SUCCESS,
+                    )
+                else:
+                    self.message_user(
+                        request,
+                        "لا توجد طلبات مسلمة غير مفوترة خلال هذه الفترة.",
+                        level=messages.WARNING,
+                    )
+                return redirect('admin:payments_vendorinvoice_changelist')
+            except Exception as exc:
+                self.message_user(request, f"تعذر توليد الفواتير: {exc}", level=messages.ERROR)
+
+        context = {
+            **self.admin_site.each_context(request),
+            'title': 'توليد فواتير المتاجر والمطاعم',
+            'restaurants': Restaurant.objects.order_by('name'),
+            'default_comm': ps.platform_commission_percent,
+            'default_vat': getattr(ps, 'commission_vat_percent', Decimal('0.00')),
+            'default_start_date': default_start,
+            'default_end_date': default_end,
+        }
+        return render(request, 'admin/payments/generate_invoices.html', context)
+
+    def print_invoice_view(self, request, object_id):
+        from apps.accounts.models import PlatformSetting
+        from apps.orders.models import Order
+
+        inv = get_object_or_404(
+            VendorInvoice.objects.select_related('restaurant').prefetch_related('adjustments'),
+            pk=object_id,
+        )
+        orders = Order.objects.filter(vendor_invoice=inv).order_by('created_at')
+        return render(request, 'admin/payments/vendor_invoice_print.html', {
+            'invoice': inv,
+            'orders': orders,
+            'platform_setting': PlatformSetting.get_settings(),
+        })
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if obj.status == VendorInvoice.Status.DRAFT:
+            from .invoice_service import recalculate_vendor_invoice
+            recalculate_vendor_invoice(obj)
+
+    def save_formset(self, request, form, formset, change):
+        instances = formset.save(commit=False)
+        for inst in instances:
+            if isinstance(inst, VendorInvoiceAdjustment) and not inst.created_by_id:
+                inst.created_by = request.user
+            inst.save()
+        for deleted in formset.deleted_objects:
+            deleted.delete()
+        formset.save_m2m()
+        if form.instance and form.instance.status == VendorInvoice.Status.DRAFT:
+            from .invoice_service import recalculate_vendor_invoice
+            recalculate_vendor_invoice(form.instance)
+
+    def delete_model(self, request, obj):
+        from apps.orders.models import Order
+        Order.objects.filter(vendor_invoice=obj).update(vendor_invoice=None)
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        from apps.orders.models import Order
+        Order.objects.filter(vendor_invoice__in=queryset).update(vendor_invoice=None)
+        super().delete_queryset(request, queryset)
+
+    @admin.display(description="الفترة")
+    def period_display(self, obj):
+        return f"{obj.start_date} ← {obj.end_date}"
+
+    @admin.display(description="صافي الفاتورة", ordering='net_amount')
+    def net_amount_display(self, obj):
+        color = '#059669' if obj.net_amount >= 0 else '#dc2626'
+        return format_html('<strong style="color: {};">{} {}</strong>', color, obj.net_amount, obj.currency)
+
+    @admin.display(description="الحالة", ordering='status')
+    def status_badge(self, obj):
+        styles = {
+            VendorInvoice.Status.DRAFT: ('#f1f5f9', '#475569'),
+            VendorInvoice.Status.ISSUED: ('#fef3c7', '#b45309'),
+            VendorInvoice.Status.UNDER_REVIEW: ('#dbeafe', '#1d4ed8'),
+            VendorInvoice.Status.PAID: ('#dcfce7', '#15803d'),
+            VendorInvoice.Status.CANCELLED: ('#fee2e2', '#b91c1c'),
+        }
+        bg, fg = styles.get(obj.status, ('#f1f5f9', '#334155'))
+        return format_html(
+            '<span style="background:{};color:{};padding:3px 9px;border-radius:10px;font-weight:bold;font-size:11px;white-space:nowrap;">{}</span>',
+            bg, fg, obj.get_status_display(),
+        )
+
+    @admin.display(description="معاينة الإيصال")
+    def receipt_preview(self, obj):
+        if not obj.payment_receipt:
+            return "لا يوجد إيصال مرفق"
+        return format_html('<a href="{0}" target="_blank"><img src="{0}" style="max-height:140px;border-radius:6px;border:1px solid #e2e8f0;" /></a>', obj.payment_receipt.url)
+
+    @admin.display(description="طباعة")
+    def print_link(self, obj):
+        url = reverse('admin:payments_vendorinvoice_print', args=[obj.pk])
+        return format_html('<a class="button" href="{}" target="_blank" style="padding:3px 8px;font-size:11px;">🖨️ طباعة</a>', url)
+
+    @admin.action(description="🔄 إعادة احتساب المسودات المحددة")
+    def action_recalculate_drafts(self, request, queryset):
+        from .invoice_service import recalculate_vendor_invoice
+        count = 0
+        for inv in queryset.filter(status=VendorInvoice.Status.DRAFT):
+            recalculate_vendor_invoice(inv)
+            count += 1
+        self.message_user(request, f"تمت إعادة احتساب {count} مسودة بنجاح.", level=messages.SUCCESS)
+
+    @admin.action(description="📤 اعتماد وإصدار الفواتير المحددة للتاجر (مع إرسال FCM)")
+    def action_issue_invoices(self, request, queryset):
+        from .invoice_service import issue_vendor_invoice
+        count = 0
+        for inv in queryset.filter(status=VendorInvoice.Status.DRAFT):
+            issue_vendor_invoice(inv, actor=request.user)
+            count += 1
+        self.message_user(request, f"تم إصدار {count} فاتورة بنجاح.", level=messages.SUCCESS)
+
+    @admin.action(description="✅ اعتماد تمام السداد/التحصيل (PAID)")
+    def action_mark_paid(self, request, queryset):
+        from .invoice_service import review_vendor_invoice_payment
+        count = 0
+        for inv in queryset.filter(status__in=[VendorInvoice.Status.ISSUED, VendorInvoice.Status.UNDER_REVIEW]):
+            review_vendor_invoice_payment(inv, actor=request.user, action='approve')
+            count += 1
+        self.message_user(request, f"تم اعتماد سداد {count} فاتورة بنجاح.", level=messages.SUCCESS)
+
+    @admin.action(description="📥 تصدير الفواتير المحددة إلى CSV")
+    def action_export_invoices_csv(self, request, queryset):
+        headers = [
+            'رقم الفاتورة', 'المتجر', 'من', 'إلى', 'طلبات كاش', 'مبيعات كاش',
+            'طلبات إلكترونية', 'مبيعات إلكترونية', 'إجمالي المبيعات',
+            'نسبة العمولة %', 'صافي العمولة', 'نسبة الضريبة %', 'الضريبة VAT',
+            'خصم المرتجعات', 'تعويض كوبونات', 'تسويات يدوية', 'صافي الفاتورة',
+            'الاتجاه', 'الحالة', 'المرجع',
+        ]
+        rows = []
+        for inv in queryset.select_related('restaurant'):
+            rows.append([
+                inv.invoice_number, inv.restaurant.name, inv.start_date, inv.end_date,
+                inv.cod_orders_count, inv.cod_gross_sales,
+                inv.online_orders_count, inv.online_gross_sales, inv.total_gross_sales,
+                inv.commission_rate, inv.net_commission, inv.vat_rate, inv.vat_amount,
+                inv.returns_deductions, inv.platform_coupon_credits, inv.adjustments_total,
+                inv.net_amount, inv.get_direction_display(), inv.get_status_display(),
+                inv.payment_reference or '-',
+            ])
+        return export_csv_helper(f"vendor_invoices_{timezone.now().strftime('%Y%m%d_%H%M%S')}", headers, rows)

@@ -95,6 +95,12 @@ class PlatformSetting(models.Model):
     cod_max_ceiling = models.DecimalField(max_digits=10, decimal_places=2, default=500.00, help_text="الحد الأقصى لمديونية الكاش المسموحة للكابتن")
     supervisor_max_settlement_limit = models.DecimalField(max_digits=10, decimal_places=2, default=500.00, help_text="الحد الأقصى المسموح للسوبر فايزر بتسويته مباشرة دون اعتماد المدير")
     platform_commission_percent = models.DecimalField(max_digits=5, decimal_places=2, default=15.00, help_text="نسبة عمولة المنصة الافتراضية %")
+    commission_vat_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0.00, verbose_name="نسبة ضريبة القيمة المضافة على العمولة %", help_text="مثال: 0 أو 14 — يُخصم/يُضاف على صافي عمولة المنصة في الفاتورة")
+    platform_legal_name = models.CharField(max_length=150, blank=True, default='هاتلي لخدمات التوصيل', verbose_name="الاسم التجاري/القانوني للمنصة في الفواتير")
+    platform_tax_number = models.CharField(max_length=80, blank=True, default='', verbose_name="الرقم الضريبي للمنصة")
+    platform_bank_name = models.CharField(max_length=120, blank=True, default='', verbose_name="اسم البنك لتحصيل فواتير العمولات")
+    platform_bank_account = models.CharField(max_length=120, blank=True, default='', verbose_name="رقم الحساب البنكي / IBAN للمنصة")
+    platform_instapay_address = models.CharField(max_length=120, blank=True, default='', verbose_name="حساب InstaPay للمنصة")
     updated_at = models.DateTimeField(auto_now=True)
 
     CACHE_KEY = "foxshop_platform_settings"
