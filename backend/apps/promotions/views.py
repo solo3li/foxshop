@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.generics import ListCreateAPIView
 from django.utils import timezone
 from django.db import models
-from django.db.models import Count
+from django.db.models import Count, F, Q
 from decimal import Decimal
 from .models import Coupon, CouponUsage
 from .serializers import (
@@ -12,7 +12,7 @@ from .serializers import (
     CouponDetailSerializer,
     MerchantCouponSerializer
 )
-from apps.orders.models import Order
+from .services import validate_coupon_eligibility
 from apps.restaurants.models import Restaurant
 
 
@@ -26,50 +26,42 @@ class CustomerValidateCouponView(APIView):
         subtotal = serializer.validated_data['subtotal']
         delivery_fee = serializer.validated_data.get('delivery_fee', Decimal('0.00'))
         restaurant_id = serializer.validated_data.get('restaurant_id')
+        preview_mode = bool(serializer.validated_data.get('preview_mode', False))
 
-        now = timezone.now()
-        try:
-            coupon = Coupon.objects.select_related('restaurant').get(
-                code=code,
-                is_active=True,
-                valid_from__lte=now,
-                valid_to__gte=now
-            )
-        except Coupon.DoesNotExist:
+        coupon = Coupon.objects.select_related('restaurant').annotate(usage_count=Count('usages')).filter(code=code).first()
+        if not coupon:
             return Response({'error': 'كوبون الخصم غير صالح أو منتهي الصلاحية'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Store-specific coupon validation
-        if coupon.restaurant:
-            if not restaurant_id or str(coupon.restaurant.id) != str(restaurant_id):
-                return Response({
-                    'error': f'هذا الكوبون خاص بـ "{coupon.restaurant.name}" فقط وغير متاح لهذا الطلب'
-                }, status=status.HTTP_400_BAD_REQUEST)
+        from rest_framework import serializers as drf_serializers
+        try:
+            discount_amount, preview_note = validate_coupon_eligibility(
+                coupon=coupon,
+                user=request.user,
+                subtotal=subtotal,
+                delivery_fee=delivery_fee,
+                restaurant_id=restaurant_id,
+                preview_mode=preview_mode,
+            )
+        except drf_serializers.ValidationError as exc:
+            detail = exc.detail
+            if isinstance(detail, dict):
+                first_val = next(iter(detail.values()), 'كوبون الخصم غير صالح')
+                msg = first_val[0] if isinstance(first_val, list) and first_val else str(first_val)
+            elif isinstance(detail, list) and detail:
+                msg = str(detail[0])
+            else:
+                msg = str(detail)
+            return Response({'error': msg}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Check usage per user
-        usage_count = CouponUsage.objects.filter(coupon=coupon, user=request.user).count()
-        if usage_count >= coupon.max_usage_per_user:
-            return Response({'error': 'لقد استنفدت الحد الأقصى المسموح لاستخدام هذا الكوبون'}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Check first order only
-        if coupon.first_order_only:
-            has_orders = Order.objects.filter(customer=request.user, status=Order.Status.DELIVERED).exists()
-            if has_orders:
-                return Response({'error': 'هذا الكوبون مخصص للعملاء الجدد وللطلب الأول فقط'}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Check minimum order requirement
-        if subtotal < coupon.min_order_amount:
-            return Response({
-                'error': f'الحد الأدنى لقيمة الطلب لتطبيق هذا الكوبون هو {coupon.min_order_amount}'
-            }, status=status.HTTP_400_BAD_REQUEST)
-
-        discount_amount = coupon.calculate_discount(subtotal, delivery_fee)
         return Response({
             'valid': True,
             'code': coupon.code,
             'discount_type': coupon.discount_type,
+            'is_free_delivery': coupon.discount_type == Coupon.DiscountTypes.FREE_DELIVERY,
             'discount_amount': discount_amount,
             'final_subtotal': max(Decimal('0.00'), subtotal - discount_amount),
-            'coupon': CouponDetailSerializer(coupon).data
+            'note': preview_note,
+            'coupon': CouponDetailSerializer(coupon).data,
         }, status=status.HTTP_200_OK)
 
 
@@ -80,8 +72,11 @@ class CustomerListCouponsView(APIView):
         now = timezone.now()
         restaurant_id = request.query_params.get('restaurant_id')
 
-        qs = Coupon.objects.select_related('restaurant').filter(
-            is_active=True, valid_from__lte=now, valid_to__gte=now
+        qs = (
+            Coupon.objects.select_related('restaurant')
+            .annotate(usage_count=Count('usages'))
+            .filter(is_active=True, valid_from__lte=now, valid_to__gte=now)
+            .filter(Q(total_usage_limit__isnull=True) | Q(usage_count__lt=F('total_usage_limit')))
         )
         if restaurant_id:
             qs = qs.filter(models.Q(restaurant__isnull=True) | models.Q(restaurant_id=restaurant_id))

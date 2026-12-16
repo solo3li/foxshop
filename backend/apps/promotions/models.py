@@ -37,6 +37,11 @@ class Coupon(models.Model):
     valid_from = models.DateTimeField(default=timezone.now)
     valid_to = models.DateTimeField()
     max_usage_per_user = models.PositiveIntegerField(default=1)
+    total_usage_limit = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="الحد الأقصى الإجمالي للاستخدام (اختياري)",
+    )
 
     class Meta:
         indexes = [

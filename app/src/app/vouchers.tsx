@@ -114,9 +114,17 @@ export default function VouchersScreen() {
     try {
       const res = await promotionService.validateCoupon(trimmed, 100);
       if (res.data && res.data.valid) {
+        const isFreeDel = res.data.is_free_delivery || res.data.discount_type === 'FREE_DELIVERY' || res.data.coupon?.discount_type === 'FREE_DELIVERY';
+        const maxDel = Number(res.data.coupon?.discount_value || 0);
+        const storeNote = res.data.note ? ` (${res.data.note})` : '';
+        const msg = isFreeDel
+          ? (maxDel > 0
+              ? `كوبون صالح! يمنحك خصم توصيل مجاني حتى ${maxDel} ${CURRENCY}${storeNote}`
+              : `كوبون صالح! يمنحك توصيل مجاني بالكامل عند الطلب${storeNote}`)
+          : `كوبون صالح! يمنحك خصماً بقيمة ${res.data.discount_amount} ${CURRENCY} عند الاستخدام${storeNote}`;
         setValidationResult({
           success: true,
-          message: `كوبون صالح! يمنحك خصماً بقيمة ${res.data.discount_amount} ${CURRENCY} عند الاستخدام`,
+          message: msg,
           discount: res.data.discount_amount,
         });
       } else {
@@ -391,6 +399,15 @@ export default function VouchersScreen() {
                       <Calendar size={12} color="#6B7280" />
                       <Text style={styles.conditionText}>
                         ينتهي في: {formatDate(coupon.valid_to)}
+                      </Text>
+                    </View>
+                  )}
+
+                  {coupon.remaining_total_uses !== undefined && coupon.remaining_total_uses !== null && (
+                    <View style={styles.conditionRow}>
+                      <Ticket size={12} color={theme.primary} />
+                      <Text style={[styles.conditionText, { color: theme.primary }]}>
+                        متبقي {coupon.remaining_total_uses} استخدام متاح
                       </Text>
                     </View>
                   )}

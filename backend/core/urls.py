@@ -57,8 +57,10 @@ urlpatterns = [
     ])),
 
     path('api/v1/supervisor/invoices/', include('apps.payments.urls_supervisor_invoices')),
+    path('api/v1/supervisor/promotions/', include('apps.promotions.urls_supervisor')),
     path('api/v1/supervisor/', include('apps.deliveries.urls_supervisor')),
     path('api/v1/deliveries/supervisor/invoices/', include('apps.payments.urls_supervisor_invoices')),
+    path('api/v1/deliveries/supervisor/promotions/', include('apps.promotions.urls_supervisor')),
     path('api/v1/deliveries/supervisor/', include('apps.deliveries.urls_supervisor')),
 ]
 

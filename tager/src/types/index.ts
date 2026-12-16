@@ -280,7 +280,9 @@ export interface Coupon {
   valid_from: string;
   valid_to: string;
   max_usage_per_user: number;
+  total_usage_limit?: number | null;
   usage_count: number;
+  remaining_total_uses?: number | null;
   funded_by: 'PLATFORM' | 'MERCHANT';
   restaurant?: string;
   restaurant_name?: string;

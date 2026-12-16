@@ -958,3 +958,44 @@ export interface SupervisorDriverDetailResponse {
   }>;
   zones: Array<{ id: string; name: string }>;
 }
+
+export interface SupervisorCouponItem {
+  id: string;
+  code: string;
+  discount_type: 'PERCENT' | 'FLAT' | 'FREE_DELIVERY';
+  type_display: string;
+  discount_value: number;
+  min_order_amount: number;
+  max_discount_amount: number | null;
+  first_order_only: boolean;
+  is_active: boolean;
+  is_expired: boolean;
+  is_exhausted: boolean;
+  is_effective_active: boolean;
+  funded_by: 'PLATFORM' | 'MERCHANT';
+  funded_by_display: string;
+  restaurant: string | null;
+  restaurant_name: string | null;
+  scope: 'PLATFORM' | 'STORE';
+  valid_from: string | null;
+  valid_to: string | null;
+  max_usage_per_user: number;
+  total_usage_limit: number | null;
+  usage_count: number;
+  remaining_total_uses: number | null;
+  total_discount_given: number;
+}
+
+export interface SupervisorCouponsResponse {
+  summary: {
+    total: number;
+    active_effective: number;
+    platform_count: number;
+    stores_count: number;
+    total_usages: number;
+    total_discount_given: number;
+    expired_or_exhausted: number;
+  };
+  restaurants: Array<{ id: string; name: string }>;
+  coupons: SupervisorCouponItem[];
+}

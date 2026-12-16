@@ -349,6 +349,9 @@ class SupervisorActionLog(models.Model):
         STORE_STATUS_TOGGLED = 'STORE_STATUS_TOGGLED', 'تفعيل/تعطيل حساب متجر'
         STORE_SETTINGS_UPDATED = 'STORE_SETTINGS_UPDATED', 'تعديل الإعدادات التجارية لمتجر'
         FINANCE_SETTINGS_UPDATED = 'FINANCE_SETTINGS_UPDATED', 'تعديل بيانات التحصيل و InstaPay'
+        COUPON_CREATED = 'COUPON_CREATED', 'إنشاء كوبون خصم'
+        COUPON_UPDATED = 'COUPON_UPDATED', 'تعديل كوبون خصم'
+        COUPON_TOGGLED = 'COUPON_TOGGLED', 'تفعيل/تعطيل كوبون خصم'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='supervisor_action_logs', verbose_name="القائم بالإجراء")

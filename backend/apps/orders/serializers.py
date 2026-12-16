@@ -669,35 +669,21 @@ class OrderCreateSerializer(serializers.Serializer):
         coupon_obj = None
         discount_amount = Decimal('0.00')
         if coupon_code:
-            from apps.promotions.models import Coupon, CouponUsage
-            from django.utils import timezone
-            now = timezone.now()
-            try:
-                coupon_obj = Coupon.objects.get(code=coupon_code, is_active=True, valid_from__lte=now, valid_to__gte=now)
-            except Coupon.DoesNotExist:
+            from apps.promotions.models import Coupon
+            from apps.promotions.services import validate_coupon_eligibility
+
+            coupon_obj = Coupon.objects.select_related('restaurant').filter(code=coupon_code).first()
+            if not coupon_obj:
                 raise serializers.ValidationError({"coupon_code": "كوبون الخصم غير صالح أو منتهي الصلاحية"})
 
-            # Store specific validation
-            if coupon_obj.restaurant_id and coupon_obj.restaurant_id != restaurant.id:
-                store_title = coupon_obj.restaurant.name if coupon_obj.restaurant else "متجر آخر"
-                raise serializers.ValidationError({"coupon_code": f"هذا الكوبون صالح فقط للطلب من {store_title}"})
-
-            # Usage limit per user
-            usage_count = CouponUsage.objects.filter(coupon=coupon_obj, user=user).count()
-            if usage_count >= coupon_obj.max_usage_per_user:
-                raise serializers.ValidationError({"coupon_code": "لقد استنفدت الحد الأقصى المسموح لاستخدام هذا الكوبون"})
-
-            # First order only
-            if coupon_obj.first_order_only:
-                has_delivered = Order.objects.filter(customer=user, status=Order.Status.DELIVERED).exists()
-                if has_delivered:
-                    raise serializers.ValidationError({"coupon_code": "هذا الكوبون مخصص للعملاء الجدد وللطلب الأول فقط"})
-
-            # Minimum order amount
-            if subtotal < coupon_obj.min_order_amount:
-                raise serializers.ValidationError({"coupon_code": f"الحد الأدنى لقيمة الطلب لتطبيق هذا الكوبون هو {coupon_obj.min_order_amount} {restaurant.currency}"})
-
-            discount_amount = coupon_obj.calculate_discount(subtotal, delivery_fee)
+            discount_amount, _ = validate_coupon_eligibility(
+                coupon=coupon_obj,
+                user=user,
+                subtotal=subtotal,
+                delivery_fee=delivery_fee,
+                restaurant_id=restaurant.id,
+                preview_mode=False,
+            )
 
         # Compute total after discount
         base_total = max(Decimal('0.00'), subtotal + delivery_fee - discount_amount)
@@ -740,6 +726,27 @@ class OrderCreateSerializer(serializers.Serializer):
         payment_method = validated_data['payment_method']
         total_amount = validated_data['total_amount']
         stock_demands = validated_data.get('stock_demands') or {}
+
+        # Atomic row-level lock for coupon limits & first-order check against race conditions
+        discount_amount = validated_data.get('discount_amount', Decimal('0.00'))
+        if coupon is not None:
+            from apps.accounts.models import User as AccountUser
+            from apps.promotions.models import Coupon
+            from apps.promotions.services import validate_coupon_eligibility
+
+            AccountUser.objects.select_for_update().get(pk=user.pk)
+            coupon = Coupon.objects.select_for_update().get(pk=coupon.pk)
+            discount_amount, _ = validate_coupon_eligibility(
+                coupon=coupon,
+                user=user,
+                subtotal=validated_data['subtotal'],
+                delivery_fee=validated_data['delivery_fee'],
+                restaurant_id=restaurant.id,
+                preview_mode=False,
+            )
+            base_total = max(Decimal('0.00'), validated_data['subtotal'] + validated_data['delivery_fee'] - discount_amount)
+            total_amount = base_total + validated_data.get('preauth_hold_amount', Decimal('0.00')) if payment_method == Order.PaymentMethod.CARD else base_total
+            validated_data['discount_amount'] = discount_amount
 
         # Atomic inventory lock & deduction for stock-tracked items
         has_tracked_stock = False

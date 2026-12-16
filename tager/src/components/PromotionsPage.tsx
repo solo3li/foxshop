@@ -53,6 +53,7 @@ export const PromotionsPage: React.FC = () => {
     first_order_only: false,
     valid_days: '30',
     max_usage_per_user: '1',
+    total_usage_limit: '',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -111,6 +112,14 @@ export const PromotionsPage: React.FC = () => {
     const validToDate = new Date();
     validToDate.setDate(validToDate.getDate() + days);
 
+    const parsedTotalLimit = formData.total_usage_limit.trim()
+      ? parseInt(formData.total_usage_limit, 10)
+      : null;
+    if (parsedTotalLimit !== null && (isNaN(parsedTotalLimit) || parsedTotalLimit < 1)) {
+      setFormError('السقف الإجمالي للكوبون يجب أن يكون 1 على الأقل أو يترك فارغاً');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const res = await api.createCoupon({
@@ -122,6 +131,7 @@ export const PromotionsPage: React.FC = () => {
         first_order_only: formData.first_order_only,
         valid_to: validToDate.toISOString(),
         max_usage_per_user: parseInt(formData.max_usage_per_user) || 1,
+        total_usage_limit: parsedTotalLimit,
       });
 
       if (res.data) {
@@ -138,6 +148,7 @@ export const PromotionsPage: React.FC = () => {
           first_order_only: false,
           valid_days: '30',
           max_usage_per_user: '1',
+          total_usage_limit: '',
         });
       } else {
         setFormError(res.error || 'تعذر إنشاء الكوبون');
@@ -401,7 +412,8 @@ export const PromotionsPage: React.FC = () => {
                   عدد مرات الاستخدام:
                 </span>
                 <span className="font-black text-slate-800 bg-white border border-slate-200 px-2.5 py-0.5 rounded-lg shadow-sm">
-                  {coupon.usage_count || 0} مرة
+                  {coupon.usage_count || 0}
+                  {coupon.total_usage_limit ? ` / ${coupon.total_usage_limit}` : ' مرة'}
                 </span>
               </div>
             </div>
@@ -556,6 +568,36 @@ export const PromotionsPage: React.FC = () => {
                     min="1"
                     value={formData.valid_days}
                     onChange={(e) => setFormData({ ...formData, valid_days: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-sm font-semibold"
+                  />
+                </div>
+              </div>
+
+              {/* Per-user limit & optional total coupon usage cap */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    الحد الأقصى لكل عميل
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={formData.max_usage_per_user}
+                    onChange={(e) => setFormData({ ...formData, max_usage_per_user: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-sm font-semibold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    السقف الإجمالي للكوبون (اختياري)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="بلا حد إجمالي"
+                    value={formData.total_usage_limit}
+                    onChange={(e) => setFormData({ ...formData, total_usage_limit: e.target.value })}
                     className="w-full px-3.5 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-sm font-semibold"
                   />
                 </div>

@@ -628,6 +628,7 @@ class ApiClient {
     valid_from?: string;
     valid_to: string;
     max_usage_per_user?: number;
+    total_usage_limit?: number | null;
   }) {
     return this.request<Coupon>('/api/v1/merchant/promotions/coupons/', {
       method: 'POST',

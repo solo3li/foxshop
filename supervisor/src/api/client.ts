@@ -16,6 +16,8 @@ import type {
   SupervisorStoresAnalyticsResponse,
   SupervisorStoreDetailResponse,
   SupervisorDriverDetailResponse,
+  SupervisorCouponsResponse,
+  SupervisorCouponItem,
 } from '../types';
 
 function resolveApiBaseUrl(): string {
@@ -965,6 +967,82 @@ class SupervisorApiClient {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  }
+
+  // Coupons & Promotions (Platform + Stores)
+  async getCoupons(params?: {
+    scope?: 'all' | 'platform' | 'stores';
+    status?: 'all' | 'active' | 'inactive' | 'expired';
+    funded_by?: 'all' | 'PLATFORM' | 'MERCHANT';
+    restaurant_id?: string;
+    search?: string;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.scope && params.scope !== 'all') qs.set('scope', params.scope);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.funded_by && params.funded_by !== 'all') qs.set('funded_by', params.funded_by);
+    if (params?.restaurant_id) qs.set('restaurant_id', params.restaurant_id);
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request<SupervisorCouponsResponse>(`/api/v1/supervisor/promotions/coupons/${suffix}`);
+  }
+
+  async createCoupon(payload: {
+    code: string;
+    discount_type: 'PERCENT' | 'FLAT' | 'FREE_DELIVERY';
+    discount_value: number;
+    min_order_amount: number;
+    max_discount_amount?: number | null;
+    first_order_only?: boolean;
+    valid_from?: string;
+    valid_to: string;
+    max_usage_per_user?: number;
+    total_usage_limit?: number | null;
+    funded_by?: 'PLATFORM' | 'MERCHANT';
+    restaurant?: string | null;
+    is_active?: boolean;
+  }) {
+    return this.request<{ message: string; coupon: SupervisorCouponItem }>(
+      '/api/v1/supervisor/promotions/coupons/',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async updateCoupon(
+    couponId: string,
+    payload: Partial<{
+      discount_type: 'PERCENT' | 'FLAT' | 'FREE_DELIVERY';
+      discount_value: number;
+      min_order_amount: number;
+      max_discount_amount: number | null;
+      first_order_only: boolean;
+      valid_to: string;
+      max_usage_per_user: number;
+      total_usage_limit: number | null;
+      funded_by: 'PLATFORM' | 'MERCHANT';
+      restaurant: string | null;
+      is_active: boolean;
+    }>
+  ) {
+    return this.request<{ message: string; coupon: SupervisorCouponItem }>(
+      `/api/v1/supervisor/promotions/coupons/${couponId}/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async toggleCoupon(couponId: string) {
+    return this.request<{ id: string; code: string; is_active: boolean; message: string; coupon: SupervisorCouponItem }>(
+      `/api/v1/supervisor/promotions/coupons/${couponId}/toggle/`,
+      {
+        method: 'POST',
+      }
+    );
   }
 }
 
