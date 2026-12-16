@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import { api } from '../api/client';
+import { unregisterTagerWebPush } from '../utils/webPush';
 import type { User, Restaurant } from '../types';
 
 interface AuthState {
@@ -238,6 +239,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     logout: () => {
+      unregisterTagerWebPush();
       api.setToken(null);
       set({
         token: null,

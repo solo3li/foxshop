@@ -3,11 +3,7 @@ import { api } from '../services/api';
 import { storage } from '../services/storage';
 import { calculateDistanceKm, LatLng } from '../utils/navigationUtils';
 import { startBackgroundLocationTracking, stopBackgroundLocationTracking } from '../services/locationService';
-import {
-  startIndependentOfferService,
-  stopIndependentOfferService,
-  syncIndependentOfferService,
-} from '../services/offerBackgroundService';
+import { syncOfferCredentials } from '../services/offerBackgroundService';
 
 export type ShiftStatus = 'ONLINE' | 'BREAK' | 'OFFLINE';
 
@@ -84,11 +80,10 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           isUpdating: false,
           shiftError: null,
         });
+        syncOfferCredentials(Boolean(res.data.is_online));
         if (res.data.is_online) {
-          startIndependentOfferService();
           startBackgroundLocationTracking();
         } else {
-          stopIndependentOfferService();
           stopBackgroundLocationTracking();
         }
         return true;
@@ -199,7 +194,7 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
             lastLatitude: finalLat,
             lastLongitude: finalLon,
           });
-          syncIndependentOfferService(isOnline);
+          syncOfferCredentials(isOnline);
           if (isOnline) {
             startBackgroundLocationTracking();
           }

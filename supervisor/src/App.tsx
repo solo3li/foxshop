@@ -28,6 +28,7 @@ import { LoginModal } from './components/LoginModal';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { centrifugo } from './api/centrifugo';
+import { registerSupervisorWebPush, unregisterSupervisorWebPush } from './utils/webPush';
 
 const RadarMap = lazy(() => import('./components/RadarMap').then((m) => ({ default: m.RadarMap })));
 const DispatchBoard = lazy(() => import('./components/DispatchBoard').then((m) => ({ default: m.DispatchBoard })));
@@ -161,6 +162,13 @@ export function App() {
   useEffect(() => {
     if (!userId || !api.getToken()) return;
 
+    void registerSupervisorWebPush((payload) => {
+      const notif = payload?.notification || payload?.data || {};
+      toast(notif.title || 'إشعار غرفة العمليات', {
+        description: notif.body || '',
+      });
+    });
+
     centrifugo.connect(String(userId));
     const offConn = centrifugo.onConnectionChange(setWsConnected);
 
@@ -269,6 +277,7 @@ export function App() {
   };
 
   const handleLogout = () => {
+    unregisterSupervisorWebPush();
     api.logout();
     centrifugo.close();
     setCurrentUser(null);

@@ -1031,6 +1031,19 @@ class DriverRequestAssistanceView(APIView):
             'reason': reason,
         })
         publish_centrifugo_event("support_desk_updates", "NEW_TICKET", {'ticket_id': str(ticket.id)})
+        from apps.notifications.services import send_fcm_to_supervisors
+        send_fcm_to_supervisors(
+            title=f"طلب كابتن مساعد للطلب #{order.order_number} 🤝",
+            body=f"الكابتن {request.user.get_full_name() or request.user.username} طلب {count} مساعد",
+            data={
+                'event': 'ASSISTANCE_REQUEST_CREATED',
+                'assistance_request_id': str(ar.id),
+                'ticket_id': str(ticket.id),
+                'order_number': order.order_number,
+                'url': '/',
+            },
+            priority='high',
+        )
 
         return Response({
             'message': 'تم إرسال طلب المساعدة للمشرف للمراجعة والموافقة',

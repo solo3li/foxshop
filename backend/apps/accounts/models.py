@@ -3,6 +3,12 @@ from django.contrib.auth.models import AbstractUser
 from django.core.cache import cache
 import uuid
 
+try:
+    from django.contrib.gis.db import models as gis_models
+    HAS_GIS_MODELS = True
+except Exception:
+    HAS_GIS_MODELS = False
+
 class User(AbstractUser):
     class Roles(models.TextChoices):
         CUSTOMER = 'CUSTOMER', 'عميل'
@@ -113,3 +119,74 @@ class PlatformSetting(models.Model):
 
     def __str__(self):
         return "إعدادات المنصة و Google Maps"
+
+
+if HAS_GIS_MODELS:
+    class OsmAddressPoint(models.Model):
+        """Egypt OSM & Overture buildings (points + footprints) and POIs for sub-5ms PostGIS reverse geocoding."""
+        kind = models.CharField(max_length=24)  # 'building', 'poi', 'overture_building', 'overture_poi'
+        housenumber = models.CharField(max_length=40, blank=True, default='')
+        name = models.CharField(max_length=255, blank=True, default='')
+        street = models.CharField(max_length=255, blank=True, default='')
+        district = models.CharField(max_length=128, blank=True, default='')
+        city = models.CharField(max_length=128, blank=True, default='')
+        geom = gis_models.PointField(srid=4326, spatial_index=True)
+        poly_geom = gis_models.GeometryField(srid=4326, null=True, blank=True, spatial_index=True)
+
+        class Meta:
+            db_table = 'accounts_osm_address'
+            indexes = [
+                models.Index(fields=['kind']),
+            ]
+
+
+class VerifiedDeliveryAddress(models.Model):
+    """Self-healing archive of coordinates & addresses verified by completed order deliveries."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    street = models.CharField(max_length=255)
+    building_number = models.CharField(max_length=50, blank=True, default='')
+    district = models.CharField(max_length=128, blank=True, default='')
+    city = models.CharField(max_length=128, blank=True, default='')
+    landmark = models.CharField(max_length=255, blank=True, default='')
+    latitude = models.FloatField(db_index=True)
+    longitude = models.FloatField(db_index=True)
+    delivery_count = models.PositiveIntegerField(default=1)
+    last_delivered_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'accounts_verified_address'
+        indexes = [
+            models.Index(fields=['latitude', 'longitude']),
+            models.Index(fields=['-delivery_count', '-last_delivered_at']),
+        ]
+
+    def __str__(self):
+        bldg = f"عمارة {self.building_number}، " if self.building_number else ""
+        return f"{bldg}{self.street} ({self.delivery_count}x)"
+
+
+if HAS_GIS_MODELS:
+
+    class OsmStreetSegment(models.Model):
+        """Egypt OSM named streets (including residential lanes & walkways) as LineStrings."""
+        name = models.CharField(max_length=255)
+        highway_class = models.CharField(max_length=40, blank=True, default='')
+        geom = gis_models.LineStringField(srid=4326, spatial_index=True)
+
+        class Meta:
+            db_table = 'accounts_osm_street'
+
+    class OsmPlaceArea(models.Model):
+        """Egypt OSM neighborhoods, quarters, commercial areas, cities, and governorates."""
+        name = models.CharField(max_length=255)
+        place_type = models.CharField(max_length=32, db_index=True)
+        admin_level = models.SmallIntegerField(null=True, blank=True)
+        center = gis_models.PointField(srid=4326, spatial_index=True)
+        geom = gis_models.GeometryField(srid=4326, null=True, blank=True, spatial_index=True)
+
+        class Meta:
+            db_table = 'accounts_osm_place'
+            indexes = [
+                models.Index(fields=['place_type']),
+            ]

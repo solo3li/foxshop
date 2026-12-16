@@ -56,7 +56,7 @@ class DevicePushToken(models.Model):
         on_delete=models.CASCADE,
         related_name='push_tokens',
     )
-    token = models.CharField(max_length=255, unique=True)
+    token = models.CharField(max_length=512, unique=True)
     platform = models.CharField(max_length=20, choices=Platform.choices, default=Platform.ANDROID)
     device_name = models.CharField(max_length=120, blank=True)
     is_active = models.BooleanField(default=True)

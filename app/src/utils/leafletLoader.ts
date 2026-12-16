@@ -1,42 +1,79 @@
-// Lightweight singleton loader for Leaflet (OpenStreetMap) on Web
+import { API_BASE_URL } from '../services/api';
+
+// Singleton loader for local pinned Leaflet + MinIO-cached OSM PNG raster tiles
 let leafletPromise: Promise<any> | null = null;
+
+function ensureCss(href: string, id: string) {
+  if (document.getElementById(id) || document.querySelector(`link[href="${href}"]`)) return;
+  const link = document.createElement('link');
+  link.id = id;
+  link.rel = 'stylesheet';
+  link.href = href;
+  document.head.appendChild(link);
+}
+
+function loadScriptOnce(src: string, checkGlobal?: () => boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (checkGlobal && checkGlobal()) {
+      resolve();
+      return;
+    }
+    const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
+    if (existing) {
+      if (checkGlobal && checkGlobal()) {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () => reject(new Error(`Failed loading ${src}`)));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`Failed loading ${src}`));
+    document.head.appendChild(script);
+  });
+}
+
+export function getOsmTileUrl(): string {
+  const base = API_BASE_URL.replace(/\/$/, '');
+  return `${base}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
+}
+
+export function getMapVendorBaseUrl(): string {
+  return `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/map-vendor`;
+}
+
+export function attachOsmTileLayer(L: any, map: any): any {
+  return L.tileLayer(getOsmTileUrl(), {
+    maxZoom: 19,
+    crossOrigin: 'anonymous',
+  }).addTo(map);
+}
 
 export function loadLeaflet(): Promise<any> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.reject(new Error('Leaflet requires browser DOM'));
   }
-  if ((window as any).L) {
-    return Promise.resolve((window as any).L);
+  const win = window as any;
+  if (win.L && typeof win.L.map === 'function') {
+    return Promise.resolve(win.L);
   }
   if (leafletPromise) return leafletPromise;
 
-  leafletPromise = new Promise((resolve, reject) => {
-    if (!document.querySelector('link[href*="leaflet"]')) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-      document.head.appendChild(link);
-    }
+  const vendorBase = getMapVendorBaseUrl();
 
-    const existing = document.querySelector('script[src*="leaflet"]') as HTMLScriptElement | null;
-    if (existing) {
-      existing.addEventListener('load', () => resolve((window as any).L));
-      existing.addEventListener('error', () => reject(new Error('Failed to load Leaflet')));
-      return;
-    }
+  leafletPromise = (async () => {
+    ensureCss(`${vendorBase}/leaflet.css`, 'hatly-leaflet-css');
+    await loadScriptOnce(`${vendorBase}/leaflet.js`, () => Boolean(win.L?.map));
 
-    const script = document.createElement('script');
-    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-    script.async = true;
-    script.onload = () => {
-      if ((window as any).L) resolve((window as any).L);
-      else reject(new Error('Leaflet loaded but window.L missing'));
-    };
-    script.onerror = () => {
-      leafletPromise = null;
-      reject(new Error('Failed to load Leaflet script'));
-    };
-    document.head.appendChild(script);
+    if (!win.L) throw new Error('Leaflet loaded but window.L missing');
+    return win.L;
+  })().catch((err) => {
+    leafletPromise = null;
+    throw err;
   });
 
   return leafletPromise;

@@ -74,7 +74,7 @@ def fn_order_auto_dispatch_flow(ctx: inngest.ContextSync) -> dict:
                 logger.warning(f"Failed to send delivery/offers.broadcasted event: {e}")
             return {"status": "broadcasted", "offers_count": len(offers), "order_id": str(order.id)}
         else:
-            from apps.notifications.services import publish_centrifugo_event
+            from apps.notifications.services import publish_centrifugo_event, send_fcm_to_supervisors
             alert_payload = {
                 'type': 'DISPATCH_FAILED_ALERT',
                 'order_id': str(order.id),
@@ -84,6 +84,17 @@ def fn_order_auto_dispatch_flow(ctx: inngest.ContextSync) -> dict:
             }
             publish_centrifugo_event("supervisor:operations", "DISPATCH_FAILED_ALERT", alert_payload)
             publish_centrifugo_event("admin:alerts", "dispatch_alert", alert_payload)
+            send_fcm_to_supervisors(
+                title=f"تعيين يدوي مطلوب #{order.order_number} 🚨",
+                body=alert_payload['message'],
+                data={
+                    'event': 'DISPATCH_FAILED_ALERT',
+                    'order_id': str(order.id),
+                    'order_number': order.order_number,
+                    'url': '/',
+                },
+                priority='high',
+            )
             return {"status": "no_candidates"}
 
     return ctx.step.run("broadcast-candidate-drivers", _start_broadcast)
@@ -156,7 +167,8 @@ def fn_driver_offer_timeout_handler(ctx: inngest.ContextSync) -> dict:
                 return {"status": "re_broadcasted", "batch": batch + 1, "offers_count": len(offers)}
 
         # Fallback: Alert Operations Admin
-        from apps.notifications.services import publish_centrifugo_event
+        from apps.notifications.services import publish_centrifugo_event, send_fcm_to_supervisors
+        msg_text = f"فشلت محاولات التعيين التنافسي ({batch} دفعات). يرجى التعيين اليدوي من الإدارة فوراً."
         publish_centrifugo_event(
             "admin:alerts",
             "dispatch_alert",
@@ -164,8 +176,19 @@ def fn_driver_offer_timeout_handler(ctx: inngest.ContextSync) -> dict:
                 'type': 'DISPATCH_FAILED_ALERT',
                 'order_id': str(order.id),
                 'order_number': order.order_number,
-                'message': f"فشلت محاولات التعيين التنافسي ({batch} دفعات). يرجى التعيين اليدوي من الإدارة فوراً."
+                'message': msg_text,
             }
+        )
+        send_fcm_to_supervisors(
+            title=f"فشل التعيين الآلي للطلب #{order.order_number} 🚨",
+            body=msg_text,
+            data={
+                'event': 'DISPATCH_FAILED_ALERT',
+                'order_id': str(order.id),
+                'order_number': order.order_number,
+                'url': '/',
+            },
+            priority='high',
         )
         return {"status": "manual_dispatch_required"}
 

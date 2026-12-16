@@ -538,6 +538,24 @@ class ApiClient {
   public async get<T = any>(endpoint: string) {
     return this.request<T>(endpoint, { method: 'GET' });
   }
+
+  public async registerPushDevice(token: string, deviceName: string) {
+    return this.request<{ status: string; platform: string }>('/api/v1/notifications/register-device/', {
+      method: 'POST',
+      body: JSON.stringify({
+        token,
+        platform: 'web',
+        device_name: deviceName,
+      }),
+    });
+  }
+
+  public async unregisterPushDevice(token?: string) {
+    return this.request<{ status: string }>('/api/v1/notifications/unregister-device/', {
+      method: 'POST',
+      body: JSON.stringify({ token: token || '' }),
+    });
+  }
 }
 
 export const api = new ApiClient();

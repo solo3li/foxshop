@@ -20,6 +20,7 @@ import {
   registerDriverPushToken,
   handleOfferActionResponse,
   startOfferRealtimeListener,
+  startFcmForegroundOfferFallback,
   ACTION_ACCEPT_OFFER,
   ACTION_REJECT_OFFER,
 } from '../services/pushOfferService';
@@ -83,6 +84,9 @@ export default function RootLayout() {
       centrifugo.connect(userId);
       registerDriverPushToken();
       const stopRealtimeListener = startOfferRealtimeListener(userId);
+      const stopFcmFallback = startFcmForegroundOfferFallback(() => {
+        useTripStore.getState().fetchCurrentTrip();
+      });
       const appStateSub = AppState.addEventListener('change', (nextState) => {
         if (nextState === 'active') {
           centrifugo.connect(userId);
@@ -92,6 +96,7 @@ export default function RootLayout() {
       });
       return () => {
         stopRealtimeListener();
+        stopFcmFallback();
         appStateSub.remove();
       };
     } else {

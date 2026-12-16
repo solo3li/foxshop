@@ -223,24 +223,33 @@ class GeocodeSearchView(APIView):
         from .place_search import ensure_places_seeded, search_places_redis, index_places_batch
 
         coord_suffix = f"{round(customer_coords[0], 2)}:{round(customer_coords[1], 2)}" if customer_coords else "eg"
-        cache_key = f"geocode_search:eg_v2:{coord_suffix}:{hashlib.md5(q.lower().encode('utf-8')).hexdigest()}"
+        cache_key = f"geocode_search:eg_v3:{coord_suffix}:{hashlib.md5(q.lower().encode('utf-8')).hexdigest()}"
 
         meili_results = search_places_meilisearch(
             q,
             lat=customer_coords[0] if customer_coords else None,
             lng=customer_coords[1] if customer_coords else None,
             limit=8,
+            matching_strategy='all',
         )
-        if meili_results:
-            raw_results = meili_results
-            is_cached = True
-        else:
+        raw_results = list(meili_results)
+        is_cached = len(meili_results) >= 2
+
+        if len(raw_results) < 4:
             ensure_places_seeded()
             redis_results = search_places_redis(q, limit=8)
-            raw_results = list(redis_results)
-            is_cached = len(redis_results) >= 4
+            seen_labels = {r['display_name'] for r in raw_results}
+            for item in redis_results:
+                if item.get('display_name') not in seen_labels:
+                    raw_results.append(item)
+                    seen_labels.add(item.get('display_name'))
+                    if len(raw_results) >= 8:
+                        break
+            if len(raw_results) >= 4:
+                is_cached = True
 
-        if not meili_results and len(raw_results) < 4:
+        # Only skip external OSM lookup when strict all-word local matching already found solid hits
+        if len(raw_results) < 2:
             ext_results = cache.get(cache_key)
             if ext_results is None:
                 ext_results = []
@@ -320,6 +329,16 @@ class GeocodeSearchView(APIView):
                     if len(raw_results) >= 8:
                         break
 
+        # Final graceful fallback to relaxed multi-word matching only when strict + external yielded nothing
+        if not raw_results:
+            raw_results = search_places_meilisearch(
+                q,
+                lat=customer_coords[0] if customer_coords else None,
+                lng=customer_coords[1] if customer_coords else None,
+                limit=6,
+                matching_strategy='last',
+            )
+
         # Evaluate against active DeliveryZone polygons and prioritize customer's current polygon
         from apps.restaurants.models import DeliveryZone
         all_active_zones = list(DeliveryZone.objects.filter(is_active=True))
@@ -393,6 +412,9 @@ class DriverCheckStatusView(APIView):
 
 
 _tile_session = None
+_tile_s3_client = None
+_TILE_L1_REDIS_TTL = 86400        # 24 hours in Redis RAM (fast hot viewport cache)
+_TILE_L2_MINIO_TTL = 7776000      # 90 days persistent cache in MinIO + HTTP Cache-Control
 
 
 def _get_tile_session():
@@ -407,44 +429,115 @@ def _get_tile_session():
     return _tile_session
 
 
+def _get_tile_minio():
+    global _tile_s3_client
+    from django.conf import settings
+
+    endpoint = getattr(settings, 'AWS_S3_ENDPOINT_URL', None) or ''
+    key_id = getattr(settings, 'AWS_ACCESS_KEY_ID', None) or ''
+    secret = getattr(settings, 'AWS_SECRET_ACCESS_KEY', None) or ''
+    bucket = getattr(settings, 'AWS_STORAGE_BUCKET_NAME', None) or 'foxshop-media'
+    if not (endpoint and key_id and secret and bucket):
+        return None, None
+    if _tile_s3_client is None:
+        import boto3
+        from botocore.config import Config
+        _tile_s3_client = boto3.client(
+            's3',
+            endpoint_url=endpoint,
+            aws_access_key_id=key_id,
+            aws_secret_access_key=secret,
+            config=Config(connect_timeout=2, read_timeout=4, retries={'max_attempts': 1}),
+        )
+    return _tile_s3_client, bucket
+
+
 class OsmTileProxyView(APIView):
-    """Cached OpenStreetMap tile proxy so Android/iOS WebViews never get 403 blocked."""
+    """Two-tier cached OpenStreetMap PNG tile proxy (Redis L1 24h + MinIO L2 90d)."""
     permission_classes = [permissions.AllowAny]
 
     def get(self, request, z, x, y):
+        from datetime import datetime, timezone
         from django.core.cache import cache
         from django.http import HttpResponse
 
-        if z < 0 or z > 20 or x < 0 or y < 0:
+        if z < 0 or z > 19 or x < 0 or y < 0:
             return HttpResponse(status=400)
 
-        cache_key = f"osm_tile:{z}:{x}:{y}"
+        cache_key = f"osm_tile:v2:{z}:{x}:{y}"
         tile_bytes = cache.get(cache_key)
+        cache_hit_src = 'REDIS' if tile_bytes is not None else 'MISS'
+
+        stale_bytes = None
+        minio_key = f"map-tiles/{z}/{x}/{y}.png"
+        if tile_bytes is None:
+            s3_client, bucket = _get_tile_minio()
+            if s3_client and bucket:
+                try:
+                    obj = s3_client.get_object(Bucket=bucket, Key=minio_key)
+                    body_bytes = obj['Body'].read()
+                    if body_bytes and len(body_bytes) > 100:
+                        last_mod = obj.get('LastModified')
+                        age_sec = (
+                            (datetime.now(timezone.utc) - last_mod).total_seconds()
+                            if last_mod is not None else 0
+                        )
+                        if age_sec <= _TILE_L2_MINIO_TTL:
+                            tile_bytes = body_bytes
+                            cache_hit_src = 'MINIO'
+                            cache.set(cache_key, tile_bytes, timeout=_TILE_L1_REDIS_TTL)
+                        else:
+                            stale_bytes = body_bytes
+                except Exception:
+                    pass
+
         if tile_bytes is None:
             try:
                 resp = _get_tile_session().get(
                     f"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
                     timeout=6,
                 )
-                if resp.status_code != 200:
+                if resp.status_code == 200 and len(resp.content) > 100:
+                    tile_bytes = resp.content
+                    cache_hit_src = 'ORIGIN'
+                    cache.set(cache_key, tile_bytes, timeout=_TILE_L1_REDIS_TTL)
+                    s3_client, bucket = _get_tile_minio()
+                    if s3_client and bucket:
+                        try:
+                            s3_client.put_object(
+                                Bucket=bucket,
+                                Key=minio_key,
+                                Body=tile_bytes,
+                                ContentType='image/png',
+                                CacheControl=f'public, max-age={_TILE_L2_MINIO_TTL}',
+                            )
+                        except Exception:
+                            pass
+                elif stale_bytes is not None:
+                    tile_bytes = stale_bytes
+                    cache_hit_src = 'MINIO_STALE'
+                else:
                     return HttpResponse(status=resp.status_code)
-                tile_bytes = resp.content
-                cache.set(cache_key, tile_bytes, timeout=604800)  # 7 days
             except Exception:
-                return HttpResponse(status=502)
+                if stale_bytes is not None:
+                    tile_bytes = stale_bytes
+                    cache_hit_src = 'MINIO_STALE'
+                else:
+                    return HttpResponse(status=502)
 
         http_resp = HttpResponse(tile_bytes, content_type='image/png')
-        http_resp['Cache-Control'] = 'public, max-age=604800'
+        http_resp['Cache-Control'] = f'public, max-age={_TILE_L2_MINIO_TTL}'
         http_resp['Access-Control-Allow-Origin'] = '*'
+        http_resp['X-Tile-Cache'] = cache_hit_src
         return http_resp
 
 
 class ReverseGeocodeView(APIView):
-    """Cached Arabic reverse geocoding via Nominatim with official User-Agent."""
+    """Local-first Arabic reverse geocoding (PostGIS buildings/streets/areas + OSRM + Meilisearch) with ~1.1m cache."""
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        from django.core.cache import cache
+        from .map_styles import local_reverse_geocode
 
         lat_raw = request.query_params.get('lat')
         lng_raw = request.query_params.get('lng')
@@ -454,24 +547,77 @@ class ReverseGeocodeView(APIView):
         except (TypeError, ValueError):
             return Response({'display_name': ''}, status=status.HTTP_400_BAD_REQUEST)
 
-        cache_key = f"revgeo:v1:{round(lat, 5)}:{round(lng, 5)}"
+        # ~1.1m precision (5 decimal places) resolves individual buildings cleanly
+        cache_key = f"revgeo:v4:{round(lat, 5)}:{round(lng, 5)}"
         cached = cache.get(cache_key)
-        if cached is not None:
-            return Response({'display_name': cached, 'cached': True})
+        if isinstance(cached, dict):
+            return Response({**cached, 'cached': True})
+        if isinstance(cached, str) and cached:
+            return Response({'display_name': cached, 'cached': True, 'source': 'cache'})
 
-        display_name = ''
-        try:
-            resp = _get_tile_session().get(
-                'https://nominatim.openstreetmap.org/reverse',
-                params={'format': 'json', 'lat': lat, 'lon': lng, 'accept-language': 'ar'},
-                timeout=6,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                display_name = (data.get('display_name') or '').strip()
-                if display_name:
-                    cache.set(cache_key, display_name, timeout=86400)
-        except Exception:
-            pass
+        geo = local_reverse_geocode(lat, lng)
+        if geo.get('display_name'):
+            cache.set(cache_key, geo, timeout=2592000)  # 30 days
 
-        return Response({'display_name': display_name, 'cached': False})
+        return Response({**geo, 'cached': False})
+
+
+def _resolve_public_origin(request) -> str:
+    host = request.get_host()
+    scheme = 'https' if request.is_secure() else request.scheme
+    if scheme == 'http' and host.endswith('.nip.io') and ':' not in host:
+        scheme = 'https'
+    return f"{scheme}://{host}"
+
+
+class MapStyleView(APIView):
+    """Serves dynamic MapLibre Style v8 JSON pointing to self-hosted Martin PMTiles & Arabic Tajawal fonts."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, theme='light'):
+        from django.http import JsonResponse
+        from .map_styles import build_maplibre_style
+
+        clean_theme = 'dark' if str(theme).lower() == 'dark' else 'light'
+        origin = _resolve_public_origin(request)
+        style_doc = build_maplibre_style(clean_theme, origin)
+        resp = JsonResponse(style_doc)
+        resp['Cache-Control'] = 'public, max-age=300'
+        resp['Access-Control-Allow-Origin'] = '*'
+        return resp
+
+
+_ALLOWED_MAP_VENDOR_FILES = {
+    'leaflet.css': 'text/css; charset=utf-8',
+    'leaflet.js': 'application/javascript; charset=utf-8',
+    'maplibre-gl.css': 'text/css; charset=utf-8',
+    'maplibre-gl.js': 'application/javascript; charset=utf-8',
+    'leaflet-maplibre-gl.js': 'application/javascript; charset=utf-8',
+    'mapbox-gl-rtl-text.js': 'application/javascript; charset=utf-8',
+    'ofm.json': 'application/json; charset=utf-8',
+    'ofm.png': 'image/png',
+    'ofm@2x.json': 'application/json; charset=utf-8',
+    'ofm@2x.png': 'image/png',
+}
+
+
+class MapVendorAssetView(APIView):
+    """Serves pinned local browser bundles for Leaflet + MapLibre GL JS + RTL shaping (zero external CDN needed)."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, filename):
+        from django.conf import settings
+        from django.http import HttpResponse
+
+        content_type = _ALLOWED_MAP_VENDOR_FILES.get(filename)
+        if not content_type:
+            return HttpResponse(status=404)
+
+        asset_path = settings.BASE_DIR / 'static' / 'map-vendor' / filename
+        if not asset_path.is_file():
+            return HttpResponse(status=404)
+
+        resp = HttpResponse(asset_path.read_bytes(), content_type=content_type)
+        resp['Cache-Control'] = 'public, max-age=2592000'
+        resp['Access-Control-Allow-Origin'] = '*'
+        return resp

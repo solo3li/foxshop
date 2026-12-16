@@ -5,6 +5,11 @@ import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import { api } from './api';
 import { centrifugo } from './centrifugo';
+import {
+  registerDriverWebPush,
+  getStoredDriverWebPushToken,
+  deleteDriverBrowserWebPushSubscription,
+} from './webPush';
 
 export const OFFER_CHANNEL_ID = 'offers_urgent';
 export const OFFER_CATEGORY_ID = 'OFFER_ACTIONS';
@@ -14,16 +19,34 @@ export const BACKGROUND_NOTIFICATION_TASK = 'BACKGROUND_DRIVER_OFFER_PUSH_TASK';
 
 const notifiedOfferIds = new Set<string>();
 
-// Ensure foreground notifications show banner + play sound
+// Ensure foreground notifications show banner + play sound for normal alerts,
+// while suppressing duplicate tray banners for urgent offers handled by the in-app Offer Modal
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: true,
-    }),
+    handleNotification: async (notification) => {
+      const data = notification?.request?.content?.data as Record<string, any> | undefined;
+      const evt = String(data?.event || '');
+      const isUrgentOffer =
+        evt === 'NEW_DELIVERY_OFFER' ||
+        evt === 'RETURN_OFFER' ||
+        Boolean(data?.offer_id || data?.return_id);
+      if (isUrgentOffer) {
+        return {
+          shouldShowAlert: false,
+          shouldShowBanner: false,
+          shouldShowList: false,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+        };
+      }
+      return {
+        shouldShowAlert: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+      };
+    },
   });
 }
 
@@ -206,8 +229,35 @@ export function startOfferRealtimeListener(userId: string): () => void {
   };
 }
 
+export function startFcmForegroundOfferFallback(onOffer: () => void): () => void {
+  if (Platform.OS === 'web') return () => {};
+  const sub = Notifications.addNotificationReceivedListener((notification) => {
+    const data = notification?.request?.content?.data as Record<string, any> | undefined;
+    const evt = String(data?.event || '');
+    if (
+      evt === 'NEW_DELIVERY_OFFER' ||
+      evt === 'RETURN_OFFER' ||
+      data?.offer_id ||
+      data?.return_id
+    ) {
+      onOffer();
+    }
+  });
+  return () => sub.remove();
+}
+
 export async function registerDriverPushToken(): Promise<string | null> {
-  if (Platform.OS === 'web') return null;
+  if (Platform.OS === 'web') {
+    return registerDriverWebPush({
+      onToken: async (webToken) => {
+        await api.post('/api/v1/notifications/register-device/', {
+          token: webToken,
+          platform: 'web',
+          device_name: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 100) : 'Web Browser',
+        });
+      },
+    });
+  }
 
   try {
     await setupOfferNotificationChannelAndCategory();
@@ -233,14 +283,34 @@ export async function registerDriverPushToken(): Promise<string | null> {
       Constants?.expoConfig?.extra?.eas?.projectId ||
       (Constants as any)?.easConfig?.projectId;
 
-    try {
-      const expoToken = await Notifications.getExpoPushTokenAsync(
-        projectId ? { projectId } : undefined
-      );
-      pushToken = expoToken.data;
-    } catch {
-      const devToken = await Notifications.getDevicePushTokenAsync();
-      pushToken = typeof devToken.data === 'string' ? devToken.data : null;
+    if (Platform.OS === 'android') {
+      // Prefer direct native FCM token on Android so backend sends via FCM HTTP v1 directly
+      try {
+        const devToken = await Notifications.getDevicePushTokenAsync();
+        pushToken = typeof devToken.data === 'string' ? devToken.data : null;
+      } catch {
+        pushToken = null;
+      }
+      if (!pushToken) {
+        try {
+          const expoToken = await Notifications.getExpoPushTokenAsync(
+            projectId ? { projectId } : undefined
+          );
+          pushToken = expoToken.data;
+        } catch {
+          pushToken = null;
+        }
+      }
+    } else {
+      try {
+        const expoToken = await Notifications.getExpoPushTokenAsync(
+          projectId ? { projectId } : undefined
+        );
+        pushToken = expoToken.data;
+      } catch {
+        const devToken = await Notifications.getDevicePushTokenAsync();
+        pushToken = typeof devToken.data === 'string' ? devToken.data : null;
+      }
     }
 
     if (pushToken) {
@@ -254,5 +324,21 @@ export async function registerDriverPushToken(): Promise<string | null> {
   } catch (err) {
     console.warn('[pushOfferService] Token registration failed:', err);
     return null;
+  }
+}
+
+export async function unregisterDriverPushToken(): Promise<void> {
+  try {
+    if (Platform.OS === 'web') {
+      const webToken = getStoredDriverWebPushToken() || '';
+      if (webToken) {
+        await api.post('/api/v1/notifications/unregister-device/', { token: webToken });
+      }
+      await deleteDriverBrowserWebPushSubscription();
+      return;
+    }
+    await api.post('/api/v1/notifications/unregister-device/', {});
+  } catch {
+    // Ignore logout cleanup error
   }
 }

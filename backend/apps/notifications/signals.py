@@ -2,6 +2,7 @@ from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 from apps.orders.models import Order
 from .models import Notification
+from .services import send_fcm_push_notification_async
 
 STATUS_NOTIFICATIONS = {
     Order.Status.PENDING: {
@@ -64,7 +65,7 @@ def notify_order_status_change(sender, instance, created, **kwargs):
                 restaurant_name=restaurant_name
             )
 
-            Notification.objects.create(
+            notif = Notification.objects.create(
                 user=instance.customer,
                 title=title,
                 message=message,
@@ -77,3 +78,62 @@ def notify_order_status_change(sender, instance, created, **kwargs):
                     'restaurant_name': restaurant_name
                 }
             )
+            try:
+                send_fcm_push_notification_async(
+                    user_id=instance.customer_id,
+                    title=title,
+                    body=message,
+                    data={
+                        'event': 'ORDER_STATUS_CHANGED',
+                        'notification_id': str(notif.id),
+                        'order_id': str(instance.id),
+                        'order_number': instance.order_number,
+                        'status': instance.status,
+                        'url': '/orders',
+                    },
+                    channel_id='orders_updates',
+                    priority='high' if instance.status in (
+                        Order.Status.CONFIRMED,
+                        Order.Status.ON_THE_WAY,
+                        Order.Status.DELIVERED,
+                        Order.Status.CANCELLED,
+                    ) else 'default',
+                )
+            except Exception:
+                pass
+
+    # Notify Merchant owner on new order or cancellation
+    owner_id = getattr(instance.restaurant, 'owner_id', None) if instance.restaurant_id else None
+    if owner_id and owner_id != instance.customer_id:
+        restaurant_name = instance.restaurant.name if instance.restaurant else 'المتجر'
+        try:
+            if created and instance.status in (Order.Status.PENDING, Order.Status.CONFIRMED):
+                send_fcm_push_notification_async(
+                    user_id=owner_id,
+                    title=f"طلب جديد #{instance.order_number} 🛎️",
+                    body=f"{restaurant_name} • الإجمالي {instance.total_amount} {instance.currency} بانتظار التأكيد",
+                    data={
+                        'event': 'NEW_ORDER',
+                        'order_id': str(instance.id),
+                        'order_number': instance.order_number,
+                        'status': instance.status,
+                        'url': '/',
+                    },
+                    priority='high',
+                )
+            elif prev_status and prev_status != instance.status and instance.status == Order.Status.CANCELLED:
+                send_fcm_push_notification_async(
+                    user_id=owner_id,
+                    title=f"تم إلغاء الطلب #{instance.order_number} ❌",
+                    body=f"تم إلغاء الطلب في {restaurant_name}",
+                    data={
+                        'event': 'ORDER_CANCELLED',
+                        'order_id': str(instance.id),
+                        'order_number': instance.order_number,
+                        'status': instance.status,
+                        'url': '/',
+                    },
+                    priority='high',
+                )
+        except Exception:
+            pass

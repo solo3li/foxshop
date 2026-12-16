@@ -20,21 +20,18 @@
     },
     "android": {
       "package": "com.hatly.driver",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
         "ACCESS_BACKGROUND_LOCATION",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_LOCATION",
-        "FOREGROUND_SERVICE_DATA_SYNC",
         "RECORD_AUDIO",
         "CAMERA",
         "READ_MEDIA_IMAGES",
         "POST_NOTIFICATIONS",
-        "USE_FULL_SCREEN_INTENT",
-        "WAKE_LOCK",
         "VIBRATE",
-        "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
         "RECEIVE_BOOT_COMPLETED"
       ],
       "adaptiveIcon": {
@@ -104,7 +101,7 @@
         }
       ],
       "./plugins/withApkSplits",
-      "./plugins/withOfferForegroundService",
+      "./plugins/withOfferFcmService",
       "expo-asset",
       "expo-sqlite",
       "@maplibre/maplibre-react-native"

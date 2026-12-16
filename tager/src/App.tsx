@@ -4,7 +4,9 @@ import { useOrderStore } from './store/orderStore';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { LoginPage } from './components/LoginPage';
+import { toast } from 'sonner';
 import { centrifugo } from './api/centrifugo';
+import { registerTagerWebPush } from './utils/webPush';
 import type { TagerTab } from './types';
 import {
   Package,
@@ -116,6 +118,13 @@ export function App() {
   // Real-time Centrifugo order updates + debounced fetchLiveOrders (300ms)
   useEffect(() => {
     if (!isAuthenticated) return;
+
+    void registerTagerWebPush((payload) => {
+      const notif = payload?.notification || payload?.data || {};
+      toast(notif.title || 'إشعار متجر جديد', {
+        description: notif.body || '',
+      });
+    });
 
     fetchLiveOrders();
 

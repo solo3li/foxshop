@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MapPin, Crosshair, Map as MapIcon, ShieldCheck } from 'lucide-react-native';
 import { useTheme } from '../hooks/use-theme';
+import { api } from '../services/api';
 import { useAddressStore } from '../store/addressStore';
 import { getCurrentCoordinates } from '../utils/location';
 import { LocationPickerModal } from './LocationPickerModal';
@@ -28,23 +29,11 @@ export const MandatoryAddressGate: React.FC = () => {
 
   const reverseGeocodeStreet = async (lat: number, lng: number): Promise<string> => {
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=ar`
+      const res = await api.get<{ display_name?: string }>(
+        `/api/v1/auth/reverse-geocode/?lat=${lat}&lng=${lng}`
       );
-      if (res.ok) {
-        const data = await res.json();
-        const addr = data?.address || {};
-        const parts = [
-          addr.road || addr.street || addr.pedestrian || addr.neighbourhood,
-          addr.suburb || addr.city_district || addr.quarter,
-          addr.city || addr.town || addr.state,
-        ].filter(Boolean);
-        if (parts.length > 0) {
-          return parts.join('، ');
-        }
-        if (data?.display_name) {
-          return String(data.display_name).split(',').slice(0, 3).join('، ').trim();
-        }
+      if (res.data?.display_name) {
+        return res.data.display_name;
       }
     } catch {
       // Fallback to generic label

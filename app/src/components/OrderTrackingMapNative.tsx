@@ -40,7 +40,8 @@ interface OrderTrackingMapNativeProps {
 }
 
 function buildOsmStyle() {
-  const tileUrl = `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
+  const base = API_BASE_URL.replace(/\/$/, '');
+  const tileUrl = `${base}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
   return {
     version: 8 as const,
     sources: {
@@ -96,6 +97,7 @@ function getBoundsFromLatLngs(pts: [number, number][]): [number, number, number,
 }
 
 export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
+  isDark = false,
   cameraMode,
   cameraToggleSeq,
   isHeadingToStore = false,

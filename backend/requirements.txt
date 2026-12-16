@@ -25,4 +25,6 @@ pytest-mock>=3.14.0
 Pillow>=10.0.0
 whitenoise>=6.8.0
 django-jazzmin>=3.0.0
+osmium>=4.0.0
 
+google-auth>=2.29.0

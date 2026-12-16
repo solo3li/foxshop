@@ -7,6 +7,104 @@ logger = logging.getLogger(__name__)
 
 PLACES_INDEX_UID = 'places'
 
+# Bidirectional Arabic <-> English OSM place synonyms so queries like "مول فاليو" find "Value Mall"
+_PLACE_SYNONYM_GROUPS = [
+    ('مول', 'mall'),
+    ('سنتر', 'center', 'centre'),
+    ('بلازا', 'plaza'),
+    ('بارك', 'park'),
+    ('جاردن', 'garden'),
+    ('جاردنز', 'gardens'),
+    ('تاور', 'برج', 'tower'),
+    ('تاورز', 'towers'),
+    ('بوابة', 'gate'),
+    ('ماركت', 'سوق', 'market'),
+    ('سوبرماركت', 'supermarket'),
+    ('هايبر', 'hyper'),
+    ('كافيه', 'cafe'),
+    ('مطعم', 'restaurant'),
+    ('صيدلية', 'pharmacy'),
+    ('مستشفى', 'hospital'),
+    ('عيادة', 'clinic'),
+    ('مدرسة', 'school'),
+    ('جامعة', 'university'),
+    ('اكاديمية', 'academy'),
+    ('كلية', 'college'),
+    ('مسجد', 'جامع', 'mosque'),
+    ('كنيسة', 'church'),
+    ('نادي', 'كلوب', 'club'),
+    ('بنك', 'bank'),
+    ('فندق', 'hotel'),
+    ('محطة', 'station'),
+    ('مطار', 'airport'),
+    ('ميدان', 'سكوير', 'square'),
+    ('شارع', 'street'),
+    ('طريق', 'road'),
+    ('محور', 'axis'),
+    ('كمبوند', 'compound'),
+    ('فاليو', 'value', 'valeo'),
+    ('مون', 'moon'),
+    ('يارد', 'yard'),
+    ('داون', 'down'),
+    ('تاون', 'town'),
+    ('سيتي', 'city'),
+    ('ستار', 'star'),
+    ('ستارز', 'stars'),
+    ('جراند', 'grand'),
+    ('رويال', 'royal'),
+    ('فاميلي', 'family'),
+    ('اوبن', 'open'),
+    ('اير', 'air'),
+    ('واتر', 'water'),
+    ('واي', 'way'),
+    ('جولف', 'golf'),
+    ('هيلز', 'hills'),
+    ('فيو', 'view'),
+    ('بوينت', 'point'),
+    ('وان', 'one'),
+    ('كورنر', 'corner'),
+    ('ديستريكت', 'district'),
+    ('زيرو', 'zero'),
+    ('كايرو', 'cairo'),
+    ('فيستيفال', 'festival'),
+    ('تيفولي', 'tivoli'),
+    ('دوم', 'dome'),
+    ('كونكورد', 'concord'),
+    ('بورتو', 'porto'),
+    ('اركان', 'arkan'),
+    ('جاليريا', 'galleria'),
+    ('كابيتال', 'capital'),
+    ('سوديك', 'sodic'),
+    ('اعمار', 'emaar'),
+    ('ماونتن', 'mountain'),
+    ('بالم', 'palm'),
+    ('دار', 'dar'),
+    ('مصر', 'misr'),
+    ('الشروق', 'شروق', 'shorouk'),
+    ('مدينتي', 'madinaty'),
+    ('الرحاب', 'رحاب', 'rehab'),
+    ('التجمع', 'تجمع', 'tagamoa'),
+    ('المعادي', 'معادي', 'maadi'),
+    ('الزمالك', 'زمالك', 'zamalek'),
+    ('اكتوبر', 'october'),
+    ('زايد', 'zayed'),
+    ('العبور', 'عبور', 'obour'),
+    ('بدر', 'badr'),
+]
+
+
+def _build_synonyms_map() -> dict[str, list[str]]:
+    synonyms: dict[str, list[str]] = {}
+    for group in _PLACE_SYNONYM_GROUPS:
+        for term in group:
+            others = [other for other in group if other != term]
+            existing = synonyms.get(term, [])
+            for o in others:
+                if o not in existing:
+                    existing.append(o)
+            synonyms[term] = existing
+    return synonyms
+
 
 def get_meili_config():
     url = (os.environ.get('MEILISEARCH_URL') or 'http://meilisearch:7700').rstrip('/')
@@ -35,6 +133,7 @@ def ensure_places_index():
                 'sortableAttributes': ['priority', '_geo'],
                 'rankingRules': ['words', 'typo', 'proximity', 'attribute', 'sort', 'exactness'],
                 'typoTolerance': {'enabled': True, 'minWordSizeForTypos': {'oneTypo': 4, 'twoTypos': 8}},
+                'synonyms': _build_synonyms_map(),
             },
             timeout=10,
         )
@@ -79,7 +178,13 @@ def index_places_meilisearch(docs: list) -> bool:
         return False
 
 
-def search_places_meilisearch(query: str, lat: float = None, lng: float = None, limit: int = 8) -> list:
+def search_places_meilisearch(
+    query: str,
+    lat: float = None,
+    lng: float = None,
+    limit: int = 8,
+    matching_strategy: str = 'all',
+) -> list:
     q = (query or '').strip()
     if len(q) < 2:
         return []
@@ -87,10 +192,12 @@ def search_places_meilisearch(query: str, lat: float = None, lng: float = None, 
     payload = {
         'q': q,
         'limit': limit,
+        'matchingStrategy': matching_strategy,
         'attributesToRetrieve': ['display_name', 'lat', 'lng', 'source'],
     }
     if lat is not None and lng is not None:
-        payload['sort'] = ['priority:desc', f'_geoPoint({float(lat)}, {float(lng)}):asc']
+        # Geo proximity comes before priority so a nearby mall beats a distant city centroid
+        payload['sort'] = [f'_geoPoint({float(lat)}, {float(lng)}):asc', 'priority:desc']
     else:
         payload['sort'] = ['priority:desc']
 

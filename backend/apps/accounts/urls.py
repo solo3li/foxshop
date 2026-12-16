@@ -6,6 +6,8 @@ from .views import (
     LoginView, ProfileView, ChangePasswordView, AddressViewSet, PublicPlatformConfigView, GeocodeSearchView,
     OsmTileProxyView,
     ReverseGeocodeView,
+    MapStyleView,
+    MapVendorAssetView,
 )
 
 router = DefaultRouter()
@@ -24,6 +26,8 @@ urlpatterns = [
     path('config/', PublicPlatformConfigView.as_view(), name='platform-config'),
     path('geocode-search/', GeocodeSearchView.as_view(), name='geocode-search'),
     path('tiles/<int:z>/<int:x>/<int:y>.png', OsmTileProxyView.as_view(), name='osm-tile-proxy'),
+    path('map-style/<str:theme>.json', MapStyleView.as_view(), name='map-style'),
+    path('map-vendor/<str:filename>', MapVendorAssetView.as_view(), name='map-vendor-asset'),
     path('reverse-geocode/', ReverseGeocodeView.as_view(), name='reverse-geocode'),
     path('', include(router.urls)),
 ]

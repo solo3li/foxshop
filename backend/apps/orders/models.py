@@ -135,6 +135,12 @@ class Order(models.Model):
             status=new_status,
             note=note or f"تغيرت الحالة من {old_status} إلى {new_status}"
         )
+        if new_status == self.Status.DELIVERED:
+            try:
+                from apps.accounts.verified_archive import record_verified_delivery
+                record_verified_delivery(self)
+            except Exception:
+                pass
         try:
             from apps.notifications.services import publish_centrifugo_event
             payload = {

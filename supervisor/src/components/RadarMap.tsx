@@ -18,8 +18,13 @@ import {
 } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { API_BASE_URL } from '../api/client';
 import type { DriverRadarItem } from '../types';
 import { escapeHtml, formatEGP, formatVehicleType } from '../utils/format';
+
+if (typeof window !== 'undefined') {
+  (window as any).L = L;
+}
 
 const DEFAULT_CENTER: [number, number] = [30.1200, 31.6100]; // Cairo / Al-Shorouk fallback
 
@@ -315,7 +320,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const apiBase = API_BASE_URL.replace(/\/$/, '');
+    L.tileLayer(`${apiBase}/api/v1/auth/tiles/{z}/{x}/{y}.png`, {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map);

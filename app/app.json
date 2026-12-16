@@ -13,6 +13,7 @@
     },
     "android": {
       "package": "com.hatly.customer",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
@@ -33,6 +34,13 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-notifications",
+        {
+          "color": "#D70F64",
+          "defaultChannel": "orders_updates"
+        }
+      ],
       [
         "expo-splash-screen",
         {

@@ -86,3 +86,18 @@ class UnregisterDevicePushTokenView(APIView):
         else:
             DevicePushToken.objects.filter(user=request.user).update(is_active=False)
         return Response({'status': 'unregistered'})
+
+
+class FcmWebConfigView(APIView):
+    """GET /api/v1/notifications/web-config/ — Public Firebase Web Push configuration + VAPID key."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from django.conf import settings
+        vapid_key = (getattr(settings, 'FCM_WEB_VAPID_KEY', '') or '').strip()
+        web_config = dict(getattr(settings, 'FIREBASE_WEB_CONFIG', {}) or {})
+        return Response({
+            'enabled': bool(vapid_key and web_config.get('apiKey') and web_config.get('appId')),
+            'vapid_key': vapid_key,
+            'config': web_config,
+        })

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { api } from '../services/api';
 import { storage } from '../services/storage';
-import { stopIndependentOfferService } from '../services/offerBackgroundService';
+import { syncOfferCredentials, clearOfferCredentials } from '../services/offerBackgroundService';
 import { stopBackgroundLocationTracking } from '../services/locationService';
 import { useSoundStore } from './soundStore';
 
@@ -142,7 +142,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
         error: null,
       });
 
-      // Fetch full driver profile
+      // Fetch full driver profile & sync native FCM credentials
+      void syncOfferCredentials(false);
       get().fetchProfile();
       return true;
     },
@@ -179,9 +180,15 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     logout: async () => {
+      try {
+        const { unregisterDriverPushToken } = await import('../services/pushOfferService');
+        await unregisterDriverPushToken();
+      } catch {
+        // ignore push unregister failure
+      }
       api.setCachedToken(null);
       await Promise.allSettled([
-        stopIndependentOfferService(),
+        clearOfferCredentials(),
         stopBackgroundLocationTracking(),
         storage.removeItem('foxshop_driver_access_token'),
         storage.removeItem('foxshop_driver_refresh_token'),
@@ -223,6 +230,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
             isAuthenticated: true,
             isInitialized: true,
           });
+          void syncOfferCredentials(false);
           get().fetchProfile();
         } else {
           set({ isInitialized: true });

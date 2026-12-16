@@ -31,7 +31,7 @@ import {
   BackendStoreSector,
   BackendDeliveryZone,
 } from '../services/restaurantService';
-import { loadLeaflet } from '../utils/leafletLoader';
+import { loadLeaflet, attachOsmTileLayer } from '../utils/leafletLoader';
 import { DEFAULT_COORDINATES } from '../constants/config';
 import { CreativeLocationPin } from '../components/CreativeLocationPin';
 
@@ -156,10 +156,7 @@ export default function PartnerApplyScreen() {
           zoomControl: true,
         });
 
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap',
-          maxZoom: 19,
-        }).addTo(map);
+        attachOsmTileLayer(L, map);
 
         map.on('moveend', () => {
           const center = map.getCenter();

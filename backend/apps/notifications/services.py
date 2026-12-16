@@ -1,13 +1,83 @@
+import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
+import os
+import sys
 import requests
 import jwt
 from django.conf import settings
+from django.core.cache import cache
+from django.db import close_old_connections
 from datetime import datetime, timezone, timedelta
 
 logger = logging.getLogger(__name__)
 
 _centrifugo_session = requests.Session()
+_fcm_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix='fcm-push')
+_FCM_SCOPES = ['https://www.googleapis.com/auth/firebase.messaging']
+_FCM_TOKEN_CACHE_KEY = 'fcm:v1:access_token'
+_fcm_creds_cache = None
+
+
+def _get_fcm_v1_auth():
+    """Returns (project_id, oauth2_bearer_token) using Firebase Service Account JSON (cached 45m)."""
+    global _fcm_creds_cache
+    cached = cache.get(_FCM_TOKEN_CACHE_KEY)
+    if isinstance(cached, dict) and cached.get('project_id') and cached.get('token'):
+        return cached['project_id'], cached['token']
+
+    try:
+        from google.oauth2 import service_account
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+    except ImportError:
+        logger.warning("google-auth is not installed; cannot authenticate with FCM HTTP v1")
+        return None, None
+
+    if _fcm_creds_cache is None:
+        raw_json = (getattr(settings, 'FCM_SERVICE_ACCOUNT_JSON', '') or '').strip()
+        file_path = (getattr(settings, 'FCM_SERVICE_ACCOUNT_FILE', '') or '').strip()
+        info = None
+        if raw_json:
+            try:
+                if not raw_json.startswith('{'):
+                    raw_json = base64.b64decode(raw_json).decode('utf-8')
+                info = json.loads(raw_json)
+            except Exception as e:
+                logger.warning(f"Invalid FCM_SERVICE_ACCOUNT_JSON: {e}")
+        if info is not None:
+            _fcm_creds_cache = service_account.Credentials.from_service_account_info(info, scopes=_FCM_SCOPES)
+        elif file_path and os.path.isfile(file_path):
+            _fcm_creds_cache = service_account.Credentials.from_service_account_file(file_path, scopes=_FCM_SCOPES)
+        else:
+            return None, None
+
+    try:
+        _fcm_creds_cache.refresh(GoogleAuthRequest())
+        project_id = _fcm_creds_cache.project_id
+        token = _fcm_creds_cache.token
+        if project_id and token:
+            cache.set(_FCM_TOKEN_CACHE_KEY, {'project_id': project_id, 'token': token}, timeout=2700)
+            return project_id, token
+    except Exception as e:
+        logger.warning(f"Failed refreshing FCM HTTP v1 OAuth2 token: {e}")
+        _fcm_creds_cache = None
+    return None, None
+
+
+def _stringify_fcm_data(data: dict) -> dict[str, str]:
+    clean: dict[str, str] = {}
+    for k, v in (data or {}).items():
+        if v is None:
+            continue
+        key = str(k)
+        if isinstance(v, (dict, list)):
+            clean[key] = json.dumps(v, ensure_ascii=False)
+        elif isinstance(v, bool):
+            clean[key] = 'true' if v else 'false'
+        else:
+            clean[key] = str(v)
+    return clean
 
 def generate_centrifugo_connection_token(user_id):
     """Generates an HMAC-SHA256 connection JWT for Centrifugo v5 client"""
@@ -58,17 +128,21 @@ def send_fcm_push_notification(
     category_id=None,
     channel_id='default',
     priority='high',
+    data_only=False,
+    ttl_seconds=None,
 ):
     """
-    Sends real background push notifications via Expo Push API (handles both Android FCM
-    and iOS APNs) and/or legacy FCM if configured, with action category & urgent channel support.
+    Sends push notifications via Expo Push API or FCM HTTP v1 directly.
+    When data_only=True, Android tokens receive a high-priority data-only payload so
+    HatlyFirebaseMessagingService always wakes even when the app is killed and renders
+    the native heads-up notification with Accept/Reject buttons cleanly without polling.
     """
     from .models import DevicePushToken
 
-    tokens = list(
-        DevicePushToken.objects.filter(user_id=user_id, is_active=True).values_list('token', flat=True)
+    token_rows = list(
+        DevicePushToken.objects.filter(user_id=user_id, is_active=True).values_list('token', 'platform')
     )
-    if not tokens:
+    if not token_rows:
         logger.info(f"[Push Skip - No registered device token] To User: {user_id} | Title: {title}")
         return False
 
@@ -76,7 +150,7 @@ def send_fcm_push_notification(
     raw_fcm_tokens = []
     payload_data = dict(data or {})
 
-    for tok in tokens:
+    for tok, platform in token_rows:
         if tok.startswith('ExponentPushToken[') or tok.startswith('ExpoPushToken['):
             msg = {
                 'to': tok,
@@ -93,7 +167,7 @@ def send_fcm_push_notification(
                 msg['categoryId'] = category_id
             expo_messages.append(msg)
         else:
-            raw_fcm_tokens.append(tok)
+            raw_fcm_tokens.append((tok, (platform or 'android').lower()))
 
     sent_any = False
     if expo_messages:
@@ -116,32 +190,170 @@ def send_fcm_push_notification(
         except Exception as e:
             logger.warning(f"Expo Push API failed for user {user_id}: {e}")
 
-    fcm_key = getattr(settings, 'FCM_SERVER_KEY', None)
-    if raw_fcm_tokens and fcm_key:
-        try:
-            resp = _centrifugo_session.post(
-                'https://fcm.googleapis.com/fcm/send',
-                json={
-                    'registration_ids': raw_fcm_tokens,
-                    'priority': 'high',
-                    'notification': {
-                        'title': title,
-                        'body': body,
-                        'sound': 'default',
-                        'android_channel_id': channel_id or 'default',
-                        'click_action': category_id or 'FLUTTER_NOTIFICATION_CLICK',
-                    },
-                    'data': payload_data,
-                },
-                headers={'Authorization': f'key={fcm_key}', 'Content-Type': 'application/json'},
-                timeout=3.0,
-            )
-            if resp.status_code == 200:
-                sent_any = True
-        except Exception as e:
-            logger.warning(f"FCM push failed for user {user_id}: {e}")
+    if raw_fcm_tokens:
+        project_id, bearer = _get_fcm_v1_auth()
+        if project_id and bearer:
+            fcm_url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+            fcm_headers = {
+                'Authorization': f'Bearer {bearer}',
+                'Content-Type': 'application/json',
+            }
+            string_data = _stringify_fcm_data(payload_data)
+            android_prio = 'HIGH' if priority == 'high' else 'NORMAL'
+            android_ttl = f"{max(1, int(ttl_seconds))}s" if ttl_seconds else None
+            for tok, platform in raw_fcm_tokens:
+                try:
+                    use_android_data_only = bool(data_only and platform == 'android')
+                    if use_android_data_only:
+                        data_only_map = dict(string_data)
+                        data_only_map['title'] = str(title or '')
+                        data_only_map['body'] = str(body or '')
+                        data_only_map['channel_id'] = str(channel_id or 'offers_urgent')
+                        if category_id:
+                            data_only_map['category_id'] = str(category_id)
+                        data_only_map['urgent'] = 'true' if priority == 'high' else 'false'
+                        android_cfg = {'priority': android_prio}
+                        if android_ttl:
+                            android_cfg['ttl'] = android_ttl
+                        message_body = {
+                            'token': tok,
+                            'data': data_only_map,
+                            'android': android_cfg,
+                        }
+                    else:
+                        android_cfg = {
+                            'priority': android_prio,
+                            'notification': {
+                                'channel_id': channel_id or 'default',
+                                'sound': 'default',
+                                'click_action': category_id or 'FLUTTER_NOTIFICATION_CLICK',
+                            },
+                        }
+                        if android_ttl:
+                            android_cfg['ttl'] = android_ttl
+                        message_body = {
+                            'token': tok,
+                            'notification': {
+                                'title': title,
+                                'body': body,
+                            },
+                            'data': string_data,
+                            'android': android_cfg,
+                            'apns': {
+                                'headers': {
+                                    'apns-priority': '10' if priority == 'high' else '5',
+                                },
+                                'payload': {
+                                    'aps': {
+                                        'sound': 'default',
+                                        **({'category': category_id} if category_id else {}),
+                                    },
+                                },
+                            },
+                            'webpush': {
+                                'headers': {
+                                    'Urgency': 'high' if priority == 'high' else 'normal',
+                                },
+                                'notification': {
+                                    'title': title,
+                                    'body': body,
+                                    'icon': '/favicon.png',
+                                    'badge': '/favicon.png',
+                                    'dir': 'rtl',
+                                    'lang': 'ar',
+                                    'requireInteraction': priority == 'high',
+                                },
+                                'fcm_options': {
+                                    'link': str(payload_data.get('url') or '/'),
+                                },
+                            },
+                        }
+                    v1_payload = {'message': message_body}
+                    resp = _centrifugo_session.post(fcm_url, json=v1_payload, headers=fcm_headers, timeout=4.0)
+                    if resp.status_code == 200:
+                        sent_any = True
+                    elif resp.status_code == 404 or 'UNREGISTERED' in resp.text:
+                        DevicePushToken.objects.filter(token=tok).update(is_active=False)
+                        logger.info(f"Deactivated unregistered FCM token for user {user_id}")
+                    else:
+                        logger.warning(f"FCM HTTP v1 push failed ({resp.status_code}) for user {user_id}: {resp.text[:300]}")
+                except Exception as e:
+                    logger.warning(f"FCM HTTP v1 push failed for user {user_id}: {e}")
 
     return sent_any
+
+
+def _run_fcm_async_job(kwargs):
+    close_old_connections()
+    try:
+        send_fcm_push_notification(**kwargs)
+    except Exception as exc:
+        logger.warning(f"Async FCM dispatch failed: {exc}")
+    finally:
+        close_old_connections()
+
+
+def send_fcm_push_notification_async(
+    user_id,
+    title,
+    body,
+    data=None,
+    category_id=None,
+    channel_id='default',
+    priority='high',
+    data_only=False,
+    ttl_seconds=None,
+):
+    """Non-blocking wrapper for send_fcm_push_notification in request handlers."""
+    kwargs = {
+        'user_id': user_id,
+        'title': title,
+        'body': body,
+        'data': data,
+        'category_id': category_id,
+        'channel_id': channel_id,
+        'priority': priority,
+        'data_only': data_only,
+        'ttl_seconds': ttl_seconds,
+    }
+    if os.getenv('PYTEST_CURRENT_TEST') or 'pytest' in sys.modules:
+        return send_fcm_push_notification(**kwargs)
+    _fcm_executor.submit(_run_fcm_async_job, kwargs)
+    return True
+
+
+def send_fcm_to_supervisors(
+    title,
+    body,
+    data=None,
+    priority='high',
+    channel_id='default',
+):
+    """Send FCM push notifications to all active supervisors/ops managers who registered a device."""
+    from .models import DevicePushToken
+
+    supervisor_ids = list(
+        DevicePushToken.objects.filter(
+            is_active=True,
+            user__is_active=True,
+            user__role__in=['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'],
+        )
+        .values_list('user_id', flat=True)
+        .distinct()
+    )
+    if not supervisor_ids:
+        return False
+
+    for uid in supervisor_ids:
+        send_fcm_push_notification_async(
+            user_id=uid,
+            title=title,
+            body=body,
+            data=data,
+            channel_id=channel_id,
+            priority=priority,
+        )
+    return True
 
 
 def notify_driver_approved(driver_user):

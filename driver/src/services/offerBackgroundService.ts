@@ -1,17 +1,16 @@
-import { AppState, NativeModules, Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { api } from './api';
 import { storage } from './storage';
 
 interface HatlyOfferNativeModule {
-  startService: (baseUrl: string, accessToken: string, refreshToken: string) => Promise<boolean>;
   updateCredentials: (
     baseUrl: string,
     accessToken: string,
     refreshToken: string,
     isOnline: boolean
   ) => void;
-  stopService: () => Promise<boolean>;
-  isRunning: () => Promise<boolean>;
+  clearCredentials: () => Promise<boolean>;
+  openAppNotificationSettings: () => Promise<boolean>;
 }
 
 const nativeModule: HatlyOfferNativeModule | undefined =
@@ -29,49 +28,40 @@ async function readTokens() {
   };
 }
 
-export async function startIndependentOfferService(): Promise<boolean> {
-  if (Platform.OS !== 'android' || !nativeModule) return false;
-  if (AppState.currentState !== 'active') return false;
-
-  try {
-    const { baseUrl, accessToken, refreshToken } = await readTokens();
-    if (!baseUrl || !accessToken) return false;
-    return await nativeModule.startService(baseUrl, accessToken, refreshToken);
-  } catch (err) {
-    console.warn('[offerBackgroundService] Failed to start service:', err);
-    return false;
-  }
-}
-
-export async function syncIndependentOfferService(isOnline: boolean): Promise<void> {
+/**
+ * Syncs JWT credentials with the native Android HatlyFirebaseMessagingService &
+ * HatlyOfferActionReceiver so background FCM Accept/Reject buttons & token rotation work.
+ */
+export async function syncOfferCredentials(isOnline: boolean): Promise<void> {
   if (Platform.OS !== 'android' || !nativeModule) return;
 
   try {
     const { baseUrl, accessToken, refreshToken } = await readTokens();
-    nativeModule.updateCredentials(baseUrl, accessToken, refreshToken, isOnline);
-
-    if (!isOnline || !accessToken) {
-      await nativeModule.stopService();
+    if (!baseUrl || !accessToken) {
+      await nativeModule.clearCredentials();
       return;
     }
-
-    if (AppState.currentState === 'active') {
-      const running = await nativeModule.isRunning();
-      if (!running) {
-        await nativeModule.startService(baseUrl, accessToken, refreshToken);
-      }
-    }
+    nativeModule.updateCredentials(baseUrl, accessToken, refreshToken, isOnline);
   } catch (err) {
-    console.warn('[offerBackgroundService] Failed to sync service:', err);
+    console.warn('[offerBackgroundService] Failed to sync native FCM credentials:', err);
   }
 }
 
-export async function stopIndependentOfferService(): Promise<void> {
+export async function clearOfferCredentials(): Promise<void> {
   if (Platform.OS !== 'android' || !nativeModule) return;
 
   try {
-    await nativeModule.stopService();
+    await nativeModule.clearCredentials();
   } catch (err) {
-    console.warn('[offerBackgroundService] Failed to stop service:', err);
+    console.warn('[offerBackgroundService] Failed to clear native FCM credentials:', err);
+  }
+}
+
+export async function openAppNotificationSettings(): Promise<boolean> {
+  if (Platform.OS !== 'android' || !nativeModule?.openAppNotificationSettings) return false;
+  try {
+    return await nativeModule.openAppNotificationSettings();
+  } catch {
+    return false;
   }
 }

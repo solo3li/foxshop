@@ -1,5 +1,9 @@
 import logging
-from apps.notifications.services import publish_centrifugo_event
+from apps.notifications.services import (
+    publish_centrifugo_event,
+    send_fcm_push_notification_async,
+    send_fcm_to_supervisors,
+)
 from core.image_utils import _is_https_request
 
 logger = logging.getLogger(__name__)
@@ -61,6 +65,43 @@ def broadcast_ticket_message(ticket_message, request=None):
         # Also notify general support channel for staff/supervisor monitoring
         publish_centrifugo_event("support:inbox", "new_message", data)
 
+        try:
+            preview = (ticket_message.message_text or 'تم إرسال مرفق جديد').strip()[:140]
+            if str(sender.id) != str(ticket.user_id):
+                send_fcm_push_notification_async(
+                    user_id=ticket.user_id,
+                    title=f"رد جديد من الدعم الفني #{ticket.ticket_number} 💬",
+                    body=preview,
+                    data={
+                        'event': 'SUPPORT_NEW_MESSAGE',
+                        'ticket_id': str(ticket.id),
+                        'ticket_number': ticket.ticket_number,
+                        'url': f'/support/{ticket.id}',
+                    },
+                    channel_id='orders_updates',
+                    priority='high',
+                )
+            else:
+                first_msg_id = (
+                    ticket.messages.order_by('created_at')
+                    .values_list('id', flat=True)
+                    .first()
+                )
+                if first_msg_id != ticket_message.id:
+                    send_fcm_to_supervisors(
+                        title=f"رسالة دعم جديدة #{ticket.ticket_number}",
+                        body=f"{data['sender_name']}: {preview}",
+                        data={
+                            'event': 'SUPPORT_NEW_MESSAGE',
+                            'ticket_id': str(ticket.id),
+                            'ticket_number': ticket.ticket_number,
+                            'url': '/',
+                        },
+                        priority='high',
+                    )
+        except Exception as exc:
+            logger.warning(f"Failed sending support message FCM push: {exc}")
+
     return True
 
 
@@ -84,4 +125,35 @@ def broadcast_ticket_event(ticket, event_type, request=None):
     publish_centrifugo_event(f"support:ticket_{ticket.id}", event_type, data)
     publish_centrifugo_event(f"support:user_{ticket.user_id}", event_type, data)
     publish_centrifugo_event("support:inbox", event_type, data)
+
+    try:
+        if event_type == 'ticket_created':
+            send_fcm_to_supervisors(
+                title=f"تذكرة دعم جديدة #{ticket.ticket_number}",
+                body=f"{data['user_name']} • {ticket.subject}"[:160],
+                data={
+                    'event': 'SUPPORT_TICKET_CREATED',
+                    'ticket_id': str(ticket.id),
+                    'ticket_number': ticket.ticket_number,
+                    'url': '/',
+                },
+                priority='high',
+            )
+        elif event_type == 'ticket_status_changed':
+            send_fcm_push_notification_async(
+                user_id=ticket.user_id,
+                title=f"تحديث حالة التذكرة #{ticket.ticket_number}",
+                body=f"الحالة الحالية: {data['status_display']}",
+                data={
+                    'event': 'SUPPORT_TICKET_STATUS',
+                    'ticket_id': str(ticket.id),
+                    'ticket_number': ticket.ticket_number,
+                    'status': ticket.status,
+                    'url': f'/support/{ticket.id}',
+                },
+                channel_id='orders_updates',
+                priority='default',
+            )
+    except Exception as exc:
+        logger.warning(f"Failed sending support event FCM push: {exc}")
     return True

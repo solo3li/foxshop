@@ -184,6 +184,22 @@ IMAGE_COMPRESSION_ENABLED = os.getenv('IMAGE_COMPRESSION_ENABLED', '1') == '1'
 IMGPROXY_ENABLED = os.getenv('IMGPROXY_ENABLED', '1') == '1'
 IMGPROXY_PUBLIC_URL = os.getenv('IMGPROXY_PUBLIC_URL', '')
 
+# Firebase Cloud Messaging (HTTP v1 API via Service Account + Web Push VAPID)
+FCM_SERVICE_ACCOUNT_FILE = os.getenv(
+    'FCM_SERVICE_ACCOUNT_FILE',
+    str(BASE_DIR / 'firebase-service-account.json'),
+)
+FCM_SERVICE_ACCOUNT_JSON = os.getenv('FCM_SERVICE_ACCOUNT_JSON', '')
+FCM_WEB_VAPID_KEY = os.getenv('FCM_WEB_VAPID_KEY', '')
+FIREBASE_WEB_CONFIG = {
+    'apiKey': os.getenv('FIREBASE_WEB_API_KEY', 'AIzaSyAPPSxLOvssh-3pMEEc0517b4nHbcguhvU'),
+    'authDomain': os.getenv('FIREBASE_WEB_AUTH_DOMAIN', 'hatly-2921e.firebaseapp.com'),
+    'projectId': os.getenv('FIREBASE_PROJECT_ID', 'hatly-2921e'),
+    'storageBucket': os.getenv('FIREBASE_STORAGE_BUCKET', 'hatly-2921e.firebasestorage.app'),
+    'messagingSenderId': os.getenv('FIREBASE_MESSAGING_SENDER_ID', '925972697036'),
+    'appId': os.getenv('FIREBASE_WEB_APP_ID', '1:925972697036:web:826d74331cadead9a51769'),
+}
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # REST Framework

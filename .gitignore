@@ -1,6 +1,7 @@
-# OSRM map data (large binaries)
+# OSRM & Map Vector Tiles data (large binaries)
 osrm-data/
 osrm_data/
+tiles-data/
 *.osm.pbf
 *.osrm*
 
@@ -8,6 +9,10 @@ osrm_data/
 **/__pycache__/
 *.py[cod]
 *.pyo
+
+# Secrets (never commit private Admin SDK / service account keys)
+firebase-service-account*.json
+*-firebase-adminsdk-*.json
 
 # OS / Editor
 .DS_Store

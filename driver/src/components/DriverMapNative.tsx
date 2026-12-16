@@ -60,13 +60,6 @@ function buildMapStyle(isDark: boolean) {
     },
     layers: [
       {
-        id: 'map-bg',
-        type: 'background' as const,
-        paint: {
-          'background-color': '#F5F7FA',
-        },
-      },
-      {
         id: 'basemap-tiles',
         type: 'raster' as const,
         source: 'basemap',

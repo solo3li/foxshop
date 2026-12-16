@@ -129,8 +129,8 @@ def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1
         publish_centrifugo_event(f"orders:driver_{driver.id}", "NEW_DELIVERY_OFFER", {'trip': trip_data, **trip_data})
         # Publish to direct driver channel
         publish_centrifugo_event(f"driver_{driver.id}", "dispatch_offer", trip_data)
-        from apps.notifications.services import send_fcm_push_notification
-        send_fcm_push_notification(
+        from apps.notifications.services import send_fcm_push_notification_async
+        send_fcm_push_notification_async(
             user_id=driver.id,
             title=f"طلب توصيل جديد #{order.order_number} 🚀",
             body=f"{order.restaurant.name if order.restaurant else 'المتجر'} • أرباحك {driver_earnings} ج.م ({dist} كم)",
@@ -144,6 +144,8 @@ def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1
             category_id='OFFER_ACTIONS',
             channel_id='offers_urgent',
             priority='high',
+            data_only=True,
+            ttl_seconds=timeout_seconds,
         )
         logger.info(f"Broadcasted offer {offer.id} to driver {driver.username} (Batch {batch_number}, Dist: {dist}km, Manual: {is_manual})")
 
@@ -248,8 +250,8 @@ def broadcast_assistant_offers(trip, candidate_drivers_with_dist, batch_number=1
         }
         publish_centrifugo_event(f"orders:driver_{driver.id}", "NEW_DELIVERY_OFFER", {'trip': trip_data, **trip_data})
         publish_centrifugo_event(f"driver_{driver.id}", "dispatch_offer", trip_data)
-        from apps.notifications.services import send_fcm_push_notification
-        send_fcm_push_notification(
+        from apps.notifications.services import send_fcm_push_notification_async
+        send_fcm_push_notification_async(
             user_id=driver.id,
             title=f"طلب مساعدة كابتن #{order.order_number} 🤝",
             body=f"مساعدة القائد {leader_name} في {order.restaurant.name} • أرباحك {assistant_fee} ج.م",
@@ -264,6 +266,8 @@ def broadcast_assistant_offers(trip, candidate_drivers_with_dist, batch_number=1
             category_id='OFFER_ACTIONS',
             channel_id='offers_urgent',
             priority='high',
+            data_only=True,
+            ttl_seconds=timeout_seconds,
         )
     return created_offers
 
@@ -283,6 +287,19 @@ def request_trip_assistance(trip, count=1):
             'restaurant_name': trip.order.restaurant.name if trip.order.restaurant else '',
             'message': f"الطلب #{trip.order.order_number} يحتاج إلى كابتن مساعد ولا يوجد كباتن متاحون حالياً.",
         })
+        from apps.notifications.services import send_fcm_to_supervisors
+        send_fcm_to_supervisors(
+            title=f"مطلوب كابتن مساعد للطلب #{trip.order.order_number} ⚠️",
+            body=f"{trip.order.restaurant.name if trip.order.restaurant else 'المتجر'} • لا يوجد كباتن متاحون للتعيين الآلي.",
+            data={
+                'event': 'ASSISTANT_DISPATCH_REQUIRED',
+                'trip_id': str(trip.id),
+                'order_id': str(trip.order_id),
+                'order_number': trip.order.order_number,
+                'url': '/',
+            },
+            priority='high',
+        )
         broadcast_team_updated(trip)
         return []
 
@@ -543,6 +560,19 @@ def handle_driver_timeout_or_rejection(trip_id, driver_id):
     }
     publish_centrifugo_event("supervisor:operations", "DISPATCH_FAILED_ALERT", alert_payload)
     publish_centrifugo_event("admin:alerts", "dispatch_alert", alert_payload)
+    from apps.notifications.services import send_fcm_to_supervisors
+    send_fcm_to_supervisors(
+        title=f"فشل التعيين الآلي للطلب #{trip.order.order_number} 🚨",
+        body=alert_payload['message'],
+        data={
+            'event': 'DISPATCH_FAILED_ALERT',
+            'trip_id': str(trip.id),
+            'order_id': str(trip.order_id),
+            'order_number': trip.order.order_number,
+            'url': '/',
+        },
+        priority='high',
+    )
     logger.critical(f"Trip {trip.id} requires MANUAL dispatch after {trip.dispatch_attempts} failed attempts.")
 
 

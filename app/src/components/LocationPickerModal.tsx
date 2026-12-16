@@ -28,7 +28,7 @@ import {
 } from 'lucide-react-native';
 import { api, API_BASE_URL } from '../services/api';
 import { restaurantService, BackendDeliveryZone } from '../services/restaurantService';
-import { loadLeaflet } from '../utils/leafletLoader';
+import { loadLeaflet, attachOsmTileLayer, getMapVendorBaseUrl, getOsmTileUrl } from '../utils/leafletLoader';
 import { Address } from '../services/orderService';
 import { useAddressStore } from '../store/addressStore';
 import { CreativeLocationPin } from './CreativeLocationPin';
@@ -69,6 +69,20 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const lastGeocodedRef = useRef<{ lat: number; lng: number } | null>(null);
   const hasUserMovedMapRef = useRef<boolean>(false);
   const isManualAddressRef = useRef<boolean>(false);
+  const isManualBuildingRef = useRef<boolean>(false);
+  const isProgrammaticMoveRef = useRef<boolean>(false);
+  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const beginProgrammaticMove = () => {
+    isProgrammaticMoveRef.current = true;
+    if (programmaticTimerRef.current) {
+      clearTimeout(programmaticTimerRef.current);
+    }
+    programmaticTimerRef.current = setTimeout(() => {
+      isProgrammaticMoveRef.current = false;
+      programmaticTimerRef.current = null;
+    }, 350);
+  };
 
   const [step, setStep] = useState<'map' | 'details'>('map');
   const [mapReady, setMapReady] = useState(false);
@@ -199,6 +213,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         setSelectedCoords({ lat, lng });
         lastGeocodedRef.current = { lat, lng };
         isManualAddressRef.current = Boolean(editingAddress.street);
+        isManualBuildingRef.current = Boolean(editingAddress.building_number);
         setStreetAddress(editingAddress.street || '');
         setBuildingNumber(editingAddress.building_number || '');
         setFloor(editingAddress.floor || '');
@@ -213,6 +228,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         }
       } else {
         isManualAddressRef.current = false;
+        isManualBuildingRef.current = false;
         setStreetAddress('');
         setBuildingNumber('');
         setFloor('');
@@ -287,26 +303,18 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     lastGeocodedRef.current = { lat, lng };
     setIsGeocoding(true);
     try {
-      const apiResp = await api.get<{ display_name?: string }>(
+      const apiResp = await api.get<{
+        display_name?: string;
+        house_number?: string;
+      }>(
         `/api/v1/auth/reverse-geocode/?lat=${lat}&lng=${lng}`
       );
       if (reqId !== geocodeReqIdRef.current) return;
       if (apiResp.data?.display_name && !isManualAddressRef.current) {
         setStreetAddress(apiResp.data.display_name);
-        return;
       }
-
-      if (Platform.OS === 'web') {
-        const resp = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=ar`
-        );
-        if (reqId !== geocodeReqIdRef.current) return;
-        if (resp.ok) {
-          const data = await resp.json();
-          if (reqId === geocodeReqIdRef.current && data?.display_name && !isManualAddressRef.current) {
-            setStreetAddress(data.display_name);
-          }
-        }
+      if (!isManualBuildingRef.current) {
+        setBuildingNumber((apiResp.data?.house_number || '').trim());
       }
     } catch {
       // keep existing street input
@@ -400,14 +408,22 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         attributionControl: false,
       });
 
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-      }).addTo(map);
+      attachOsmTileLayer(L, map);
 
       mapInstanceRef.current = map;
 
-      t1 = setTimeout(() => { if (!cancelled) map.invalidateSize({ animate: false }); }, 150);
-      t2 = setTimeout(() => { if (!cancelled) map.invalidateSize({ animate: false }); }, 450);
+      t1 = setTimeout(() => {
+        if (!cancelled) {
+          beginProgrammaticMove();
+          map.invalidateSize({ pan: false, animate: false });
+        }
+      }, 150);
+      t2 = setTimeout(() => {
+        if (!cancelled) {
+          beginProgrammaticMove();
+          map.invalidateSize({ pan: false, animate: false });
+        }
+      }, 450);
 
       let lastW = 0;
       let lastH = 0;
@@ -422,17 +438,25 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             lastW = w;
             lastH = h;
           }
-          map.invalidateSize({ animate: false });
+          beginProgrammaticMove();
+          map.invalidateSize({ pan: false, animate: false });
         });
         ro.observe(mapContainerRef.current);
       }
 
       map.on('movestart', () => {
+        if (isProgrammaticMoveRef.current) return;
         hasUserMovedMapRef.current = true;
+        isManualAddressRef.current = false;
+        isManualBuildingRef.current = false;
       });
 
       map.on('moveend', () => {
         if (cancelled) return;
+        if (isProgrammaticMoveRef.current) {
+          isProgrammaticMoveRef.current = false;
+          return;
+        }
         const c = map.getCenter();
         if (c) {
           const pos = { lat: c.lat, lng: c.lng };
@@ -474,6 +498,10 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       if (geocodeDebounceRef.current) {
         clearTimeout(geocodeDebounceRef.current);
         geocodeDebounceRef.current = null;
+      }
+      if (programmaticTimerRef.current) {
+        clearTimeout(programmaticTimerRef.current);
+        programmaticTimerRef.current = null;
       }
       if (ro) ro.disconnect();
       mapPolygonsRef.current.forEach((p) => {
@@ -570,12 +598,14 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }
     const map = mapInstanceRef.current;
     if (!map) return;
+    beginProgrammaticMove();
     if (mapEngineRef.current === 'google') {
       if (map.getZoom && map.getZoom() !== zoom) {
         map.setZoom(zoom);
       }
       map.setCenter({ lat, lng });
     } else if (map.setView) {
+      map.invalidateSize({ pan: false, animate: false });
       map.setView([lat, lng], zoom, { animate: false });
     }
   };
@@ -622,10 +652,13 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         if (!silent && firstValid && results.length === 1) {
           const targetPos = { lat: Number(firstValid.lat), lng: Number(firstValid.lng) };
           lastGeocodedRef.current = targetPos;
+          isManualAddressRef.current = true;
+          isManualBuildingRef.current = false;
           panMapTo(targetPos.lat, targetPos.lng, 16);
           setSelectedCoords(targetPos);
           setStreetAddress(firstValid.display_name || qText);
           checkZoneForCoords(targetPos.lat, targetPos.lng);
+          reverseGeocode(targetPos.lat, targetPos.lng);
           setShowSearchResults(false);
         }
       } else {
@@ -682,11 +715,14 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     if (item.is_in_zone === false) return;
     const targetPos = { lat: Number(item.lat), lng: Number(item.lng) };
     lastGeocodedRef.current = targetPos;
+    isManualAddressRef.current = true;
+    isManualBuildingRef.current = false;
     panMapTo(targetPos.lat, targetPos.lng, 16);
     setSelectedCoords(targetPos);
     setStreetAddress(item.display_name);
     setShowSearchResults(false);
     checkZoneForCoords(targetPos.lat, targetPos.lng);
+    reverseGeocode(targetPos.lat, targetPos.lng);
   };
 
   const handleSaveAddress = async () => {
@@ -729,10 +765,11 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
   const nativeHtml = useMemo(() => {
     if (Platform.OS === 'web') return '';
-    const tileUrl = `${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
+    const vendorBase = getMapVendorBaseUrl();
+    const tileUrl = getOsmTileUrl();
     return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
-      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <link rel="stylesheet" href="${vendorBase}/leaflet.css"/>
+      <script src="${vendorBase}/leaflet.js"></script>
       <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head>
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${selectedCoords.lat},${selectedCoords.lng}],16);
@@ -754,7 +791,12 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             zoneLayers.push(poly);
           });
         };
-        window.__panTo = function(lat,lng,z){ isProgrammatic = true; map.setView([lat,lng], z||16, {animate:false}); setTimeout(function(){isProgrammatic=false;},250); };
+        window.__panTo = function(lat,lng,z){ isProgrammatic = true; map.invalidateSize({pan:false,animate:false}); map.setView([lat,lng], z||16, {animate:false}); setTimeout(function(){isProgrammatic=false;},350); };
+        var syncViewport = function(){ isProgrammatic = true; map.invalidateSize({pan:false,animate:false}); setTimeout(function(){isProgrammatic=false;},250); };
+        window.addEventListener('resize', syncViewport);
+        if (typeof ResizeObserver !== 'undefined') {
+          new ResizeObserver(syncViewport).observe(document.getElementById('map'));
+        }
         map.on('moveend', function(){
           if (isProgrammatic) return;
           var c = map.getCenter();
@@ -904,6 +946,8 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                       const data = JSON.parse(event.nativeEvent.data);
                       if (data.type === 'move' && typeof data.lat === 'number' && typeof data.lng === 'number') {
                         hasUserMovedMapRef.current = true;
+                        isManualAddressRef.current = false;
+                        isManualBuildingRef.current = false;
                         setSelectedCoords({ lat: data.lat, lng: data.lng });
                         scheduleReverseGeocode(data.lat, data.lng);
                       }
@@ -1161,7 +1205,10 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   placeholder="14"
                   placeholderTextColor="#9CA3AF"
                   value={buildingNumber}
-                  onChangeText={setBuildingNumber}
+                  onChangeText={(val) => {
+                    isManualBuildingRef.current = true;
+                    setBuildingNumber(val);
+                  }}
                   style={[styles.inputField, { outlineStyle: 'none' } as any]}
                 />
               </View>
@@ -1259,6 +1306,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingBottom: 10,
     backgroundColor: '#FFFFFF',
+    position: 'relative',
+    zIndex: 1000,
   },
   searchBox: {
     flexDirection: 'row',
@@ -1281,12 +1330,21 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   searchDropdown: {
-    maxHeight: 200,
-    marginTop: 6,
+    position: 'absolute',
+    top: 48,
+    left: 16,
+    right: 16,
+    maxHeight: 220,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#E5E7EB',
+    zIndex: 1001,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    elevation: 8,
   },
   searchResultRow: {
     flexDirection: 'row',

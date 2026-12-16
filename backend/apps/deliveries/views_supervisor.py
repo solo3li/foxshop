@@ -755,6 +755,20 @@ class SupervisorManualDispatchView(APIView):
             }
             publish_centrifugo_event(f"orders:driver_{driver.id}", "NEW_ASSIGNED_TRIP", {'trip': trip_data, **trip_data})
             publish_centrifugo_event(f"driver_{driver.id}", "assigned_trip", trip_data)
+            from apps.notifications.services import send_fcm_push_notification_async
+            send_fcm_push_notification_async(
+                user_id=driver.id,
+                title=f"تم إسناد طلب #{order.order_number} لك 🛵",
+                body=f"{trip_data['restaurant_name'] or 'المتجر'} • أرباحك {driver_earnings} ج.م",
+                data={
+                    'event': 'NEW_ASSIGNED_TRIP',
+                    'trip_id': str(trip.id),
+                    'order_id': str(order.id),
+                    'order_number': order.order_number,
+                },
+                channel_id='offers_urgent',
+                priority='high',
+            )
 
             driver_name = driver.get_full_name() or driver.username
             publish_centrifugo_event(

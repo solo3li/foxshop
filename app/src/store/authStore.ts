@@ -3,6 +3,7 @@ import { api } from '../services/api';
 import { storage } from '../services/storage';
 import { DEFAULT_COORDINATES } from '../constants/config';
 import { useAddressStore } from './addressStore';
+import { unregisterCustomerPushToken } from '../services/pushNotifications';
 
 export interface User {
   id: string;
@@ -245,6 +246,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
   },
 
   logout: async () => {
+    await unregisterCustomerPushToken();
     await storage.removeItem('foxshop_access_token');
     await storage.removeItem('foxshop_refresh_token');
     await storage.removeItem('foxshop_user');

@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, Platform, ActivityIndicator }
 import polyline from '@mapbox/polyline';
 import { DEFAULT_COORDINATES } from '../constants/config';
 import { API_BASE_URL } from '../services/api';
-import { loadLeaflet } from '../utils/leafletLoader';
+import { loadLeaflet, attachOsmTileLayer, getMapVendorBaseUrl, getOsmTileUrl } from '../utils/leafletLoader';
 
 import { OrderTrackingMapNative } from './mapNativeLoader';
 import {
@@ -175,11 +175,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       attributionControl: false,
     });
 
-    const tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-
-    L.tileLayer(tileUrl, {
-      maxZoom: 19,
-    }).addTo(map);
+    attachOsmTileLayer(L, map);
 
     mapInstanceRef.current = map;
 
@@ -510,13 +506,15 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
     const dLat = driverLocation?.latitude || 0;
     const dLng = driverLocation?.longitude || 0;
     const dHead = driverLocation?.heading || 0;
+    const vendorBase = getMapVendorBaseUrl();
+    const tileUrl = getOsmTileUrl();
     return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
-      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <link rel="stylesheet" href="${vendorBase}/leaflet.css"/>
+      <script src="${vendorBase}/leaflet.js"></script>
       <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}.foxshop-slim-pin{background:transparent;border:none;}</style></head>
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${rLat},${rLng}],14);
-        L.tileLayer('${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+        L.tileLayer('${tileUrl}',{maxZoom:19}).addTo(map);
         var restMarker = null, custMarker = null, drvMarker = null, asstMarkers = [], leadLine = null, tailLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [];
         var hasFitted = false;
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}

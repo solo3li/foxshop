@@ -38,8 +38,12 @@ import {
 } from 'lucide-react-native';
 
 import { DriverMapNative, NativeWebView } from './mapNativeLoader';
+import {
+  getMapVendorBaseUrl,
+  getOsmTileUrl,
+  loadLeafletWithMapLibre,
+} from '../utils/leafletLoader';
 
-const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const MAP_FONT_FAMILY = "'Tajawal', system-ui, -apple-system, sans-serif";
 const TAJAWAL_FONT_CSS = 'https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800&display=swap';
 
@@ -364,20 +368,21 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
   const latestDriverRef = useRef({ lat: dLat, lng: dLng, heading: dHeading, isMoving: dIsMoving, hasCoord: hasDriverCoord, mode: cameraMode });
   latestDriverRef.current = { lat: dLat, lng: dLng, heading: dHeading, isMoving: dIsMoving, hasCoord: hasDriverCoord, mode: cameraMode };
 
-  // Helper to apply tile layer & instant CSS dark-mode filter on Web Leaflet (zero API-key dependency)
+  // Helper to apply Light OSM / Dark OSM tile theme on Web Leaflet
   const applyWebTileTheme = useCallback((L: any, map: any, dark: boolean) => {
     webTileIsDarkRef.current = dark;
 
     const containerEl = webMapContainerRef.current;
     if (containerEl) {
-      containerEl.style.backgroundColor = dark ? '#0B1120' : '#F5F7FA';
+      containerEl.style.backgroundColor = dark ? '#0B1120' : '#F4F5F7';
       containerEl.classList.toggle('foxshop-dark-map', dark);
     }
 
     if (!webTileLayerRef.current) {
-      const tileLayer = L.tileLayer(OSM_TILE_URL, { maxZoom: 19 });
-      tileLayer.addTo(map);
-      webTileLayerRef.current = tileLayer;
+      webTileLayerRef.current = L.tileLayer(getOsmTileUrl(), {
+        maxZoom: 19,
+        crossOrigin: 'anonymous',
+      }).addTo(map);
     }
   }, []);
 
@@ -399,9 +404,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
       styleEl.textContent = `
         .foxshop-slim-pin { background: transparent !important; border: none !important; }
         .foxshop-dark-map .leaflet-container { background: #0B1120 !important; }
-        .foxshop-dark-map .leaflet-tile-pane {
-          filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);
-        }
+        .foxshop-dark-map .leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%); }
         .foxshop-dark-map .leaflet-popup-content-wrapper,
         .foxshop-dark-map .leaflet-popup-tip {
           background: #1E293B !important;
@@ -428,18 +431,10 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
       if (mounted) setIsLeafletReady(true);
     };
 
-    if (!(window as any).L) {
-      if (!document.querySelector('link[href*="leaflet.css"]')) {
-        const link = document.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-        document.head.appendChild(link);
-      }
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-      script.async = true;
-      script.onload = () => mounted && initLeaflet();
-      document.body.appendChild(script);
+    if (!(window as any).L || typeof (window as any).L.map !== 'function') {
+      loadLeafletWithMapLibre()
+        .then(() => mounted && initLeaflet())
+        .catch(() => {});
     } else {
       initLeaflet();
     }
@@ -759,51 +754,40 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     isDark,
   };
 
-  // Native WebView HTML (Leaflet 2D with Light/Dark tiles + split fast/full update functions)
+  // Native WebView HTML (Leaflet + MinIO-cached OSM Carto PNG tiles + split fast/full updates)
   const nativeHtml = useMemo(() => {
     if (Platform.OS === 'web') return '';
     const initDark = isDark;
-    const initBg = initDark ? '#0B1120' : '#F5F7FA';
-    const backendFallbackUrl = `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
+    const initBg = initDark ? '#0B1120' : '#F4F5F7';
+    const vendorBase = getMapVendorBaseUrl();
+    const tileUrl = getOsmTileUrl();
     return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
-      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+      <link rel="stylesheet" href="${vendorBase}/leaflet.css"/>
       <link rel="stylesheet" href="${TAJAWAL_FONT_CSS}"/>
-      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <script src="${vendorBase}/leaflet.js"></script>
       <style>
         html,body,#map{margin:0;padding:0;width:100%;height:100%;background:${initBg};font-family:${MAP_FONT_FAMILY};}
         .foxshop-slim-pin{background:transparent !important;border:none !important;}
         .dark-map .leaflet-container{background:#0B1120 !important;}
-        .dark-map .leaflet-tile-pane{filter:invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);}
+        .dark-map .leaflet-tile-pane{filter:invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);}
         .dark-map .leaflet-popup-content-wrapper,.dark-map .leaflet-popup-tip{background:#1E293B !important;color:#F8FAFC !important;border:1px solid #334155 !important;}
       </style></head>
       <body class="${initDark ? 'dark-map' : ''}"><div id="map"></div><script>
-        var PRIMARY_TILES = '${backendFallbackUrl}';
-        var FALLBACK_TILES = '${OSM_TILE_URL}';
+        var OSM_TILES = '${tileUrl}';
         var FONT_STACK = "${MAP_FONT_FAMILY}";
         var currentDark = ${initDark ? 'true' : 'false'};
         var tileLayer = null;
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${dLat},${dLng}],15);
         function applyTileTheme(dark) {
           currentDark = !!dark;
-          var bg = currentDark ? '#0B1120' : '#F5F7FA';
+          var bg = currentDark ? '#0B1120' : '#F4F5F7';
           document.documentElement.style.background = bg;
           document.body.style.background = bg;
           document.getElementById('map').style.background = bg;
           if (currentDark) document.body.classList.add('dark-map');
           else document.body.classList.remove('dark-map');
           if (!tileLayer) {
-            var errCnt = 0, fellBack = false;
-            var tl = L.tileLayer(PRIMARY_TILES, {maxZoom:19});
-            tl.on('tileerror', function(){
-              errCnt++;
-              if (!fellBack && errCnt >= 4 && tileLayer === tl) {
-                fellBack = true;
-                map.removeLayer(tl);
-                tileLayer = L.tileLayer(FALLBACK_TILES, {maxZoom:19}).addTo(map);
-              }
-            });
-            tl.addTo(map);
-            tileLayer = tl;
+            tileLayer = L.tileLayer(OSM_TILES, {maxZoom:19}).addTo(map);
           }
         }
         applyTileTheme(currentDark);

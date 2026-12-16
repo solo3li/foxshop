@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from core.image_utils import build_imgproxy_url
 from .models import Order, OrderItem
 from .serializers import OrderDetailSerializer, OrderCreateSerializer
-from apps.notifications.services import publish_centrifugo_event
+from apps.notifications.services import publish_centrifugo_event, send_fcm_push_notification_async
 from apps.payments.models import Wallet, Transaction
 
 ACTIVE_ORDER_STATUSES = [
@@ -329,7 +329,6 @@ class MerchantUpdateOrderStatusView(APIView):
                 _refund_or_release_order(order, note_prefix="استرداد قيمة الطلب المرفوض/الملغي من المتجر")
                 try:
                     from apps.deliveries.models import DeliveryTrip, DeliveryOffer
-                    from apps.notifications.services import publish_centrifugo_event
                     DeliveryOffer.objects.filter(
                         order=order,
                         status=DeliveryOffer.Status.PENDING,
@@ -354,6 +353,19 @@ class MerchantUpdateOrderStatusView(APIView):
                                     'order_number': order.order_number,
                                     'reason': reason or 'تم إلغاء الطلب من المتجر',
                                 },
+                            )
+                            send_fcm_push_notification_async(
+                                user_id=assigned_driver.id,
+                                title=f"تم إلغاء الرحلة #{order.order_number} ❌",
+                                body=reason or 'قام المتجر بإلغاء الطلب',
+                                data={
+                                    'event': 'TRIP_CANCELLED',
+                                    'trip_id': str(trip.id),
+                                    'order_id': str(order.id),
+                                    'order_number': order.order_number,
+                                },
+                                channel_id='offers_urgent',
+                                priority='high',
                             )
                 except Exception:
                     pass

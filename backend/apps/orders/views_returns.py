@@ -12,7 +12,11 @@ from core.image_utils import build_imgproxy_url
 from apps.accounts.models import User
 from apps.deliveries.models import DriverProfile
 from apps.deliveries.osrm_service import get_driving_route
-from apps.notifications.services import publish_centrifugo_event, send_fcm_push_notification
+from apps.notifications.services import (
+    publish_centrifugo_event,
+    send_fcm_push_notification,
+    send_fcm_push_notification_async,
+)
 from apps.orders.models import OrderReturn, OrderReturnAssistant
 from apps.orders.serializers import OrderReturnSerializer
 from apps.support.models import SupportTicket
@@ -140,7 +144,7 @@ class SupportCreateReturnView(APIView):
                     'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
                 },
             )
-            send_fcm_push_notification(
+            send_fcm_push_notification_async(
                 user_id=driver_user.id,
                 title=f"مهمة إرجاع أوردر #{order.order_number}",
                 body=f"استلام من العميل ← {order.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
@@ -154,6 +158,8 @@ class SupportCreateReturnView(APIView):
                 category_id='OFFER_ACTIONS',
                 channel_id='offers_urgent',
                 priority='high',
+                data_only=True,
+                ttl_seconds=60,
             )
 
         return Response(
@@ -231,7 +237,7 @@ class SupervisorAssignReturnDriverView(APIView):
                 'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
             },
         )
-        send_fcm_push_notification(
+        send_fcm_push_notification_async(
             user_id=driver_user.id,
             title=f"مهمة إرجاع أوردر #{ret.order.order_number}",
             body=f"استلام من العميل ← {ret.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
@@ -245,6 +251,8 @@ class SupervisorAssignReturnDriverView(APIView):
             category_id='OFFER_ACTIONS',
             channel_id='offers_urgent',
             priority='high',
+            data_only=True,
+            ttl_seconds=60,
         )
         return Response({'message': 'تم إرسال عرض الإرجاع للكابتن بنجاح', 'return': serialized})
 
@@ -813,7 +821,7 @@ class SupervisorOrderCreateReturnView(APIView):
                     'expires_at': (timezone.now() + timedelta(seconds=60)).isoformat(),
                 },
             )
-            send_fcm_push_notification(
+            send_fcm_push_notification_async(
                 user_id=driver_user.id,
                 title=f"مهمة إرجاع أوردر #{order.order_number}",
                 body=f"استلام من العميل ← {order.restaurant.name} • أرباحك {ret.driver_earnings} ج.م",
@@ -827,6 +835,8 @@ class SupervisorOrderCreateReturnView(APIView):
                 category_id='OFFER_ACTIONS',
                 channel_id='offers_urgent',
                 priority='high',
+                data_only=True,
+                ttl_seconds=60,
             )
 
         return Response(
@@ -902,6 +912,19 @@ class DriverReturnRequestAssistanceView(APIView):
             'is_return': True,
         })
         publish_centrifugo_event("support_desk_updates", "NEW_TICKET", {'ticket_id': str(ticket.id)})
+        from apps.notifications.services import send_fcm_to_supervisors
+        send_fcm_to_supervisors(
+            title=f"طلب مساعدة مرتجع #{ret.order.order_number} 🤝",
+            body=f"الكابتن {request.user.get_full_name() or request.user.username} طلب {count} مساعد",
+            data={
+                'event': 'ASSISTANCE_REQUEST_CREATED',
+                'assistance_request_id': str(ar.id),
+                'ticket_id': str(ticket.id),
+                'order_number': ret.order.order_number,
+                'url': '/',
+            },
+            priority='high',
+        )
 
         return Response({
             'message': 'تم إرسال طلب المساعدة للمشرف للمراجعة والموافقة',

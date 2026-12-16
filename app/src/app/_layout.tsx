@@ -1,12 +1,14 @@
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { I18nManager, LogBox, Platform } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { useFonts } from 'expo-font';
 import { Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold } from '@expo-google-fonts/tajawal';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useFavoriteStore } from '../store/favoriteStore';
+import { registerCustomerPushToken } from '../services/pushNotifications';
 
 // Ignore non-fatal development navigation and deprecation warnings
 LogBox.ignoreLogs([
@@ -72,13 +74,37 @@ export default function RootLayout() {
     Tajawal_700Bold,
   });
 
+  const router = useRouter();
   const loadStoredAuth = useAuthStore((state) => state.loadStoredAuth);
   const loadFavorites = useFavoriteStore((state) => state.loadFavorites);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const userId = useAuthStore((state) => state.user?.id);
 
   useEffect(() => {
     loadStoredAuth();
     loadFavorites();
   }, [loadStoredAuth, loadFavorites]);
+
+  useEffect(() => {
+    if (isAuthenticated && userId) {
+      registerCustomerPushToken();
+    }
+  }, [isAuthenticated, userId]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !isAuthenticated) return;
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data as Record<string, any> | undefined;
+      if (data?.ticket_id) {
+        router.push(`/support/${data.ticket_id}` as any);
+      } else if (data?.order_id) {
+        router.replace('/(tabs)/orders' as any);
+      } else {
+        router.push('/notifications' as any);
+      }
+    });
+    return () => sub.remove();
+  }, [isAuthenticated, router]);
 
   useEffect(() => {
     if (loaded || error) {
