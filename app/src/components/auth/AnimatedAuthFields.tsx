@@ -304,11 +304,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 13,
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     height: 50,
+    gap: 10,
   },
   leadingIcon: {
-    marginEnd: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   input: {
     flex: 1,

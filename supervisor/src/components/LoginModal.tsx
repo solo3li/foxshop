@@ -46,8 +46,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
 
   const usernameError = (touched.username || submitted) ? validateIdentifier(username) : null;
   const passwordError = (touched.password || submitted) ? validatePassword(password) : null;
-  const isUsernameValid = !validateIdentifier(username);
-  const isPasswordValid = !validatePassword(password);
+  const isUsernameValid = !error && !validateIdentifier(username);
+  const isPasswordValid = !error && !validatePassword(password);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

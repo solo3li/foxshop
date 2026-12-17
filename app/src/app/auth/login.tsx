@@ -56,8 +56,8 @@ export default function LoginScreen() {
 
   const usernameError = (touched.username || submitted) ? validateLoginIdentifier(username) : null;
   const passwordError = (touched.password || submitted) ? validateLoginPassword(password) : null;
-  const isUsernameValid = Boolean(username.trim()) && !validateLoginIdentifier(username);
-  const isPasswordValid = Boolean(password) && !validateLoginPassword(password);
+  const isUsernameValid = !error && Boolean(username.trim()) && !validateLoginIdentifier(username);
+  const isPasswordValid = !error && Boolean(password) && !validateLoginPassword(password);
 
   const handleLogin = async () => {
     setSubmitted(true);
