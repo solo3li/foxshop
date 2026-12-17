@@ -114,9 +114,13 @@ export default function RootLayout() {
         handleOfferActionResponse(actionId, data, notifId, () => {
           useTripStore.getState().fetchCurrentTrip();
         });
+      } else if (data?.ticket_id) {
+        router.push(`/support/${data.ticket_id}` as any);
       } else if (data?.offer_id || data?.return_id || data?.trip_id) {
         useTripStore.getState().fetchCurrentTrip();
         router.replace('/(tabs)' as any);
+      } else if (data?.url && data.url !== '/') {
+        router.push(String(data.url) as any);
       }
     });
     return () => sub.remove();

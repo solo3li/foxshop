@@ -79,6 +79,47 @@ def _stringify_fcm_data(data: dict) -> dict[str, str]:
             clean[key] = str(v)
     return clean
 
+
+def get_public_api_base() -> str:
+    return (
+        os.getenv('PUBLIC_API_BASE_URL')
+        or os.getenv('API_PUBLIC_URL')
+        or 'https://api-foxshop.169.58.32.179.nip.io'
+    ).strip().rstrip('/')
+
+
+def get_brand_logo_url() -> str:
+    custom = (os.getenv('HATLY_PUBLIC_LOGO_URL') or '').strip()
+    if custom:
+        return custom
+    return f"{get_public_api_base()}/static/hatly-logo.png"
+
+
+def resolve_store_logo_url(restaurant) -> str:
+    """Resolve store logo (or cover) as an absolute 256x256 PNG URL, falling back to Hatly logo."""
+    if not restaurant:
+        return get_brand_logo_url()
+    img_field = getattr(restaurant, 'logo', None) or getattr(restaurant, 'cover_image', None)
+    if not img_field:
+        return get_brand_logo_url()
+    try:
+        raw_url = str(img_field.url or '').strip()
+    except Exception:
+        return get_brand_logo_url()
+    if not raw_url:
+        return get_brand_logo_url()
+
+    from core.image_utils import _resolve_imgproxy_source, clean_image_url
+    cleaned = clean_image_url(raw_url) or raw_url
+    source = _resolve_imgproxy_source(cleaned)
+    api_base = get_public_api_base()
+    if source and getattr(settings, 'IMGPROXY_ENABLED', True):
+        b64 = base64.urlsafe_b64encode(source.encode('utf-8')).decode('ascii').rstrip('=')
+        return f"{api_base}/imgproxy/insecure/rs:fit:256:256/q:85/format:png/{b64}"
+    if cleaned.startswith(('http://', 'https://')):
+        return cleaned
+    return f"{api_base}{cleaned if cleaned.startswith('/') else f'/{cleaned}'}"
+
 def generate_centrifugo_connection_token(user_id):
     """Generates an HMAC-SHA256 connection JWT for Centrifugo v5 client"""
     payload = {
@@ -143,6 +184,7 @@ def send_fcm_push_notification(
     priority='high',
     data_only=False,
     ttl_seconds=None,
+    image_url=None,
 ):
     """
     Sends push notifications via Expo Push API or FCM HTTP v1 directly.
@@ -162,6 +204,9 @@ def send_fcm_push_notification(
     expo_messages = []
     raw_fcm_tokens = []
     payload_data = dict(data or {})
+    resolved_image_url = (image_url or payload_data.get('image_url') or get_brand_logo_url()).strip()
+    if resolved_image_url:
+        payload_data['image_url'] = resolved_image_url
     resolved_channel, android_sound, ios_sound = _resolve_channel_sounds(channel_id)
 
     for tok, platform in token_rows:
@@ -177,6 +222,8 @@ def send_fcm_push_notification(
                 '_displayInForeground': True,
                 'interruptionLevel': 'timeSensitive' if priority == 'high' else 'active',
             }
+            if resolved_image_url:
+                msg['richContent'] = {'image': resolved_image_url}
             if category_id:
                 msg['categoryId'] = category_id
             expo_messages.append(msg)
@@ -235,35 +282,44 @@ def send_fcm_push_notification(
                             'android': android_cfg,
                         }
                     else:
+                        android_notif = {
+                            'channel_id': resolved_channel,
+                            'sound': android_sound,
+                            'color': '#D70F64',
+                            'click_action': category_id or 'FLUTTER_NOTIFICATION_CLICK',
+                        }
+                        if resolved_image_url:
+                            android_notif['image'] = resolved_image_url
                         android_cfg = {
                             'priority': android_prio,
-                            'notification': {
-                                'channel_id': resolved_channel,
-                                'sound': android_sound,
-                                'click_action': category_id or 'FLUTTER_NOTIFICATION_CLICK',
-                            },
+                            'notification': android_notif,
                         }
                         if android_ttl:
                             android_cfg['ttl'] = android_ttl
+                        apns_cfg = {
+                            'headers': {
+                                'apns-priority': '10' if priority == 'high' else '5',
+                            },
+                            'payload': {
+                                'aps': {
+                                    'sound': ios_sound,
+                                    'mutable-content': 1,
+                                    **({'category': category_id} if category_id else {}),
+                                },
+                            },
+                        }
+                        if resolved_image_url:
+                            apns_cfg['fcm_options'] = {'image': resolved_image_url}
                         message_body = {
                             'token': tok,
                             'notification': {
                                 'title': title,
                                 'body': body,
+                                **({'image': resolved_image_url} if resolved_image_url else {}),
                             },
                             'data': string_data,
                             'android': android_cfg,
-                            'apns': {
-                                'headers': {
-                                    'apns-priority': '10' if priority == 'high' else '5',
-                                },
-                                'payload': {
-                                    'aps': {
-                                        'sound': ios_sound,
-                                        **({'category': category_id} if category_id else {}),
-                                    },
-                                },
-                            },
+                            'apns': apns_cfg,
                             'webpush': {
                                 'headers': {
                                     'Urgency': 'high' if priority == 'high' else 'normal',
@@ -271,8 +327,8 @@ def send_fcm_push_notification(
                                 'notification': {
                                     'title': title,
                                     'body': body,
-                                    'icon': '/favicon.png',
-                                    'badge': '/favicon.png',
+                                    'icon': resolved_image_url or '/hatly-logo.png',
+                                    'badge': '/notification-badge.png',
                                     'dir': 'rtl',
                                     'lang': 'ar',
                                     'requireInteraction': priority == 'high',
@@ -317,6 +373,7 @@ def send_fcm_push_notification_async(
     priority='high',
     data_only=False,
     ttl_seconds=None,
+    image_url=None,
 ):
     """Non-blocking wrapper for send_fcm_push_notification in request handlers."""
     kwargs = {
@@ -329,6 +386,7 @@ def send_fcm_push_notification_async(
         'priority': priority,
         'data_only': data_only,
         'ttl_seconds': ttl_seconds,
+        'image_url': image_url,
     }
     if os.getenv('PYTEST_CURRENT_TEST') or 'pytest' in sys.modules:
         return send_fcm_push_notification(**kwargs)

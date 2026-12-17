@@ -356,6 +356,7 @@ class SupervisorActionLog(models.Model):
         BANNER_CREATED = 'BANNER_CREATED', 'إنشاء بنر إعلاني'
         BANNER_UPDATED = 'BANNER_UPDATED', 'تعديل بنر إعلاني'
         BANNER_TOGGLED = 'BANNER_TOGGLED', 'تفعيل/تعطيل بنر إعلاني'
+        PUSH_NOTIFICATION_SENT = 'PUSH_NOTIFICATION_SENT', 'إرسال إشعار جماعي أو موجه'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='supervisor_action_logs', verbose_name="القائم بالإجراء")

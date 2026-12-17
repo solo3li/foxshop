@@ -1,5 +1,7 @@
 import logging
+from apps.notifications.models import Notification
 from apps.notifications.services import (
+    get_brand_logo_url,
     publish_centrifugo_event,
     send_fcm_push_notification_async,
     send_fcm_to_supervisors,
@@ -67,19 +69,35 @@ def broadcast_ticket_message(ticket_message, request=None):
 
         try:
             preview = (ticket_message.message_text or 'تم إرسال مرفق جديد').strip()[:140]
+            brand_logo = get_brand_logo_url()
             if str(sender.id) != str(ticket.user_id):
+                notif_title = f"رد من الدعم الفني — تذكرة #{ticket.ticket_number}"
+                notif = Notification.objects.create(
+                    user_id=ticket.user_id,
+                    title=notif_title,
+                    message=preview,
+                    notification_type=Notification.NotificationType.SUPPORT,
+                    data={
+                        'ticket_id': str(ticket.id),
+                        'ticket_number': ticket.ticket_number,
+                        'image_url': brand_logo,
+                        'url': f'/support/{ticket.id}',
+                    },
+                )
                 send_fcm_push_notification_async(
                     user_id=ticket.user_id,
-                    title=f"رد جديد من الدعم الفني #{ticket.ticket_number} 💬",
+                    title=notif_title,
                     body=preview,
                     data={
                         'event': 'SUPPORT_NEW_MESSAGE',
+                        'notification_id': str(notif.id),
                         'ticket_id': str(ticket.id),
                         'ticket_number': ticket.ticket_number,
                         'url': f'/support/{ticket.id}',
                     },
-                    channel_id='orders_updates_v2',
+                    channel_id='general_alerts_v2',
                     priority='high',
+                    image_url=brand_logo,
                 )
             else:
                 first_msg_id = (
@@ -95,6 +113,7 @@ def broadcast_ticket_message(ticket_message, request=None):
                             'event': 'SUPPORT_NEW_MESSAGE',
                             'ticket_id': str(ticket.id),
                             'ticket_number': ticket.ticket_number,
+                            'image_url': brand_logo,
                             'url': '/',
                         },
                         priority='high',
@@ -127,6 +146,7 @@ def broadcast_ticket_event(ticket, event_type, request=None):
     publish_centrifugo_event("support:inbox", event_type, data)
 
     try:
+        brand_logo = get_brand_logo_url()
         if event_type == 'ticket_created':
             send_fcm_to_supervisors(
                 title=f"تذكرة دعم جديدة #{ticket.ticket_number}",
@@ -135,24 +155,42 @@ def broadcast_ticket_event(ticket, event_type, request=None):
                     'event': 'SUPPORT_TICKET_CREATED',
                     'ticket_id': str(ticket.id),
                     'ticket_number': ticket.ticket_number,
+                    'image_url': brand_logo,
                     'url': '/',
                 },
                 priority='high',
             )
         elif event_type == 'ticket_status_changed':
+            notif_title = f"تحديث تذكرة الدعم #{ticket.ticket_number}"
+            notif_body = f"تم تحديث الحالة إلى: {data['status_display']}"
+            notif = Notification.objects.create(
+                user_id=ticket.user_id,
+                title=notif_title,
+                message=notif_body,
+                notification_type=Notification.NotificationType.SUPPORT,
+                data={
+                    'ticket_id': str(ticket.id),
+                    'ticket_number': ticket.ticket_number,
+                    'status': ticket.status,
+                    'image_url': brand_logo,
+                    'url': f'/support/{ticket.id}',
+                },
+            )
             send_fcm_push_notification_async(
                 user_id=ticket.user_id,
-                title=f"تحديث حالة التذكرة #{ticket.ticket_number}",
-                body=f"الحالة الحالية: {data['status_display']}",
+                title=notif_title,
+                body=notif_body,
                 data={
                     'event': 'SUPPORT_TICKET_STATUS',
+                    'notification_id': str(notif.id),
                     'ticket_id': str(ticket.id),
                     'ticket_number': ticket.ticket_number,
                     'status': ticket.status,
                     'url': f'/support/{ticket.id}',
                 },
-                channel_id='orders_updates_v2',
+                channel_id='general_alerts_v2',
                 priority='high',
+                image_url=brand_logo,
             )
     except Exception as exc:
         logger.warning(f"Failed sending support event FCM push: {exc}")

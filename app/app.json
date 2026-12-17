@@ -37,6 +37,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/notification-icon.png",
           "color": "#D70F64",
           "defaultChannel": "orders_updates_v2",
           "sounds": [

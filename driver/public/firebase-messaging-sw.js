@@ -21,10 +21,11 @@ messaging.onBackgroundMessage((payload) => {
   if (!title && !body) return;
 
   const targetUrl = data.url || '/';
+  const brandIcon = data.image_url || notif.image || notif.icon || '/hatly-logo.png';
   self.registration.showNotification(title, {
     body,
-    icon: notif.icon || '/favicon.png',
-    badge: '/favicon.png',
+    icon: brandIcon,
+    badge: '/notification-badge.png',
     dir: 'rtl',
     lang: 'ar',
     data: { ...data, url: targetUrl },

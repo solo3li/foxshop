@@ -1061,3 +1061,40 @@ export interface SupervisorBannersResponse {
   restaurants: Array<{ id: string; name: string }>;
   sectors: Array<{ code: string; name: string }>;
 }
+
+export interface SupervisorPushUserOption {
+  id: string;
+  username: string;
+  full_name: string;
+  phone_number: string;
+  role: 'CUSTOMER' | 'DRIVER' | 'MERCHANT' | string;
+}
+
+export interface SupervisorPushCampaignItem {
+  id: string;
+  audience_type: 'ALL_CUSTOMERS' | 'ALL_DRIVERS' | 'ALL_MERCHANTS' | 'SINGLE_USER';
+  audience_display: string;
+  target_user: string | null;
+  target_user_name: string | null;
+  target_user_username: string | null;
+  notification_type: 'order' | 'promo' | 'support' | 'system';
+  type_display: string;
+  title: string;
+  body: string;
+  target_url: string;
+  image_url: string | null;
+  recipients_count: number;
+  sender_name: string;
+  created_at: string;
+}
+
+export interface SupervisorPushBroadcastsResponse {
+  summary: {
+    total_campaigns: number;
+    total_recipients: number;
+    active_customer_devices: number;
+    active_driver_devices: number;
+    active_merchant_devices: number;
+  };
+  campaigns: SupervisorPushCampaignItem[];
+}

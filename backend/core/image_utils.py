@@ -176,6 +176,7 @@ def build_imgproxy_url(
     width: int = 600,
     height: int = 600,
     quality: int = 75,
+    output_format: str = 'webp',
 ) -> str | None:
     """
     Wrap an image URL with imgproxy resizing & WebP compression when serving HTTP requests.
@@ -205,4 +206,4 @@ def build_imgproxy_url(
 
     b64_source = base64.urlsafe_b64encode(source.encode('utf-8')).decode('ascii').rstrip('=')
     base = _resolve_imgproxy_base(request)
-    return f'{base}/insecure/rs:fit:{width}:{height}/q:{quality}/format:webp/{b64_source}'
+    return f'{base}/insecure/rs:fit:{width}:{height}/q:{quality}/format:{output_format}/{b64_source}'

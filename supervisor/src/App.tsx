@@ -17,6 +17,7 @@ import {
   Receipt,
   Store,
   Ticket,
+  Megaphone,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -43,13 +44,14 @@ const SettlementRoutesPanel = lazy(() => import('./components/SettlementRoutesPa
 const VendorInvoicesPanel = lazy(() => import('./components/VendorInvoicesPanel').then((m) => ({ default: m.VendorInvoicesPanel })));
 const StoresManagement = lazy(() => import('./components/StoresManagement').then((m) => ({ default: m.StoresManagement })));
 const CouponsManagement = lazy(() => import('./components/CouponsManagement').then((m) => ({ default: m.CouponsManagement })));
+const PushNotificationsPanel = lazy(() => import('./components/PushNotificationsPanel').then((m) => ({ default: m.PushNotificationsPanel })));
 const SupportDesk = lazy(() => import('./components/SupportDesk').then((m) => ({ default: m.SupportDesk })));
 const PendingApprovals = lazy(() => import('./components/PendingApprovals').then((m) => ({ default: m.PendingApprovals })));
 const SupervisorsManagement = lazy(() => import('./components/SupervisorsManagement').then((m) => ({ default: m.SupervisorsManagement })));
 const AuditLogViewer = lazy(() => import('./components/AuditLogViewer').then((m) => ({ default: m.AuditLogViewer })));
 const OpsAnalytics = lazy(() => import('./components/OpsAnalytics').then((m) => ({ default: m.OpsAnalytics })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'invoices' | 'coupons' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'invoices' | 'coupons' | 'notifications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 const TAB_SUBTITLES: Record<TabId, string> = {
   radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
@@ -60,6 +62,7 @@ const TAB_SUBTITLES: Record<TabId, string> = {
   stores: 'دليل ومراقبة المتاجر وإحصائيات المبيعات والعمولات والجودة',
   invoices: 'توليد واعتماد الفواتير الدورية ومراجعة إيصالات السداد للمتاجر',
   coupons: 'إدارة كوبونات المنصة ومراقبة والتحكم في كوبونات المتاجر',
+  notifications: 'إنشاء وإرسال إشعارات Push ومركز الإشعارات للعملاء والكباتن والتجار',
   drivers: 'مراجعة وتفعيل حسابات الكباتن',
   support: 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار',
   approvals: 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف',
@@ -351,6 +354,7 @@ export function App() {
     { id: 'settlements', label: 'تصفية العهد', icon: Route },
     { id: 'stores', label: 'المتاجر والإحصائيات', icon: Store },
     { id: 'coupons', label: 'الكوبونات والعروض', icon: Ticket },
+    { id: 'notifications', label: 'إرسال الإشعارات', icon: Megaphone },
     ...(canApproveCash ? [{ id: 'invoices' as TabId, label: 'فواتير المتاجر', icon: Receipt }] : []),
     {
       id: 'drivers',
@@ -524,6 +528,7 @@ export function App() {
               />
             )}
             {activeTab === 'coupons' && <CouponsManagement onNotify={notify} />}
+            {activeTab === 'notifications' && <PushNotificationsPanel onNotify={notify} />}
             {activeTab === 'dispatch' && (
               <DispatchBoard
                 orders={liveOrders}

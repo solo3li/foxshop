@@ -6,6 +6,7 @@ class Notification(models.Model):
     class NotificationType(models.TextChoices):
         ORDER = 'order', 'تحديث طلب'
         PROMO = 'promo', 'عرض ترويجي'
+        SUPPORT = 'support', 'الدعم الفني'
         SYSTEM = 'system', 'إشعار نظام'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -68,3 +69,54 @@ class DevicePushToken(models.Model):
 
     def __str__(self):
         return f"{self.user.username} ({self.platform})"
+
+
+class PushBroadcastCampaign(models.Model):
+    class AudienceType(models.TextChoices):
+        ALL_CUSTOMERS = 'ALL_CUSTOMERS', 'كل العملاء'
+        ALL_DRIVERS = 'ALL_DRIVERS', 'كل الكباتن'
+        ALL_MERCHANTS = 'ALL_MERCHANTS', 'كل التجار'
+        SINGLE_USER = 'SINGLE_USER', 'مستخدم محدد'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='sent_push_campaigns',
+        verbose_name='المرسل (المشرف)',
+    )
+    audience_type = models.CharField(
+        max_length=25,
+        choices=AudienceType.choices,
+        default=AudienceType.ALL_CUSTOMERS,
+        verbose_name='الجمهور المستهدف',
+    )
+    target_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='targeted_push_campaigns',
+        verbose_name='المستخدم المستهدف',
+    )
+    notification_type = models.CharField(
+        max_length=20,
+        choices=Notification.NotificationType.choices,
+        default=Notification.NotificationType.PROMO,
+        verbose_name='نوع الإشعار',
+    )
+    title = models.CharField(max_length=150, verbose_name='عنوان الإشعار')
+    body = models.TextField(verbose_name='نص الإشعار')
+    target_url = models.CharField(max_length=160, blank=True, default='/', verbose_name='مسار التوجيه')
+    image = models.ImageField(upload_to='push_notifications/', null=True, blank=True, verbose_name='صورة الإشعار')
+    recipients_count = models.PositiveIntegerField(default=0, verbose_name='عدد المستلمين')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'حملة إشعار Push'
+        verbose_name_plural = 'حملات الإشعارات المرسلة'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.title} ({self.get_audience_type_display()})"

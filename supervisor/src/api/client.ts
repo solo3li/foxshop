@@ -22,6 +22,9 @@ import type {
   SupervisorOfferItem,
   SupervisorBannersResponse,
   SupervisorBannerItem,
+  SupervisorPushBroadcastsResponse,
+  SupervisorPushCampaignItem,
+  SupervisorPushUserOption,
 } from '../types';
 
 function resolveApiBaseUrl(): string {
@@ -1108,6 +1111,28 @@ class SupervisorApiClient {
       `/api/v1/supervisor/promotions/banners/${bannerId}/`,
       {
         method: 'DELETE',
+      }
+    );
+  }
+
+  async getPushBroadcasts() {
+    return this.request<SupervisorPushBroadcastsResponse>('/api/v1/supervisor/notifications/broadcast/');
+  }
+
+  async searchPushUsers(search: string, role?: string) {
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set('search', search.trim());
+    if (role) qs.set('role', role);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request<{ users: SupervisorPushUserOption[] }>(`/api/v1/supervisor/notifications/users/${suffix}`);
+  }
+
+  async sendPushBroadcast(payload: FormData) {
+    return this.request<{ message: string; campaign: SupervisorPushCampaignItem }>(
+      '/api/v1/supervisor/notifications/broadcast/',
+      {
+        method: 'POST',
+        body: payload,
       }
     );
   }

@@ -52,6 +52,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/notification-icon.png",
           "color": "#D70F64",
           "defaultChannel": "offers_urgent_v2",
           "sounds": [

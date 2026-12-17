@@ -2,36 +2,36 @@ from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 from apps.orders.models import Order
 from .models import Notification
-from .services import send_fcm_push_notification_async
+from .services import resolve_store_logo_url, send_fcm_push_notification_async
 
 STATUS_NOTIFICATIONS = {
     Order.Status.PENDING: {
-        'title': 'تم استلام طلبك #{order_number} ⏳',
-        'message': 'طلبك من {restaurant_name} تم إرساله وبانتظار موافقة المتجر.',
+        'title': 'تم استلام طلبك #{order_number}',
+        'message': 'طلبك من {restaurant_name} وصل وبانتظار تأكيد المتجر.',
     },
     Order.Status.CONFIRMED: {
-        'title': 'تم تأكيد طلبك #{order_number} ✅',
-        'message': 'وافق {restaurant_name} على طلبك وسيتم البدء في تحضيره فوراً.',
+        'title': 'تم تأكيد طلبك #{order_number}',
+        'message': 'وافق {restaurant_name} على طلبك وسيبدأ التجهيز حالاً.',
     },
     Order.Status.PREPARING: {
-        'title': 'طلبك قيد التحضير الآن 👨‍🍳',
-        'message': 'يقوم طهاة {restaurant_name} بإعداد طلبك الطازج واللذيذ.',
+        'title': 'جاري تحضير طلبك #{order_number}',
+        'message': 'يعمل فريق {restaurant_name} على تجهيز طلبك الآن.',
     },
     Order.Status.READY_FOR_PICKUP: {
-        'title': 'طلبك جاهز للاستلام 📦',
+        'title': 'طلبك جاهز للاستلام #{order_number}',
         'message': 'طلبك جاهز في {restaurant_name} وبانتظار استلام الكابتن.',
     },
     Order.Status.ON_THE_WAY: {
-        'title': 'الكابتن في طريقه إليك! 🛵',
-        'message': 'الكابتن استلم طلبك من {restaurant_name} وهو في الطريق إلى عنوانك الآن.',
+        'title': 'طلبك في الطريق إليك!',
+        'message': 'استلم الكابتن طلبك من {restaurant_name} ومتجه إلى عنوانك.',
     },
     Order.Status.DELIVERED: {
-        'title': 'تم توصيل طلبك بنجاح 🎉',
-        'message': 'شكراً لطلبك من {restaurant_name}! بالهناء والشفاء ونتمنى لك وجبة شهية.',
+        'title': 'تم توصيل طلبك بنجاح',
+        'message': 'نتمنى لك تجربة رائعة مع طلبك من {restaurant_name} عبر هاتلي.',
     },
     Order.Status.CANCELLED: {
-        'title': 'تم إلغاء طلبك #{order_number} ❌',
-        'message': 'نأسف، تم إلغاء طلبك من {restaurant_name}. إذا تم الخصم فسيتم رد المبلغ لمحفظتك.',
+        'title': 'تم إلغاء الطلب #{order_number}',
+        'message': 'نأسف، تم إلغاء طلبك من {restaurant_name}. إذا تم الدفع أونلاين فسيُرد للمحفظة.',
     },
 }
 
@@ -65,6 +65,7 @@ def notify_order_status_change(sender, instance, created, **kwargs):
                 restaurant_name=restaurant_name
             )
 
+            store_logo_url = resolve_store_logo_url(instance.restaurant)
             notif = Notification.objects.create(
                 user=instance.customer,
                 title=title,
@@ -75,7 +76,10 @@ def notify_order_status_change(sender, instance, created, **kwargs):
                     'order_id': str(instance.id),
                     'order_number': instance.order_number,
                     'status': instance.status,
-                    'restaurant_name': restaurant_name
+                    'restaurant_id': str(instance.restaurant_id) if instance.restaurant_id else None,
+                    'restaurant_name': restaurant_name,
+                    'image_url': store_logo_url,
+                    'url': '/orders',
                 }
             )
             try:
@@ -93,6 +97,7 @@ def notify_order_status_change(sender, instance, created, **kwargs):
                     },
                     channel_id='orders_updates_v2',
                     priority='high',
+                    image_url=store_logo_url,
                 )
             except Exception:
                 pass
@@ -101,11 +106,12 @@ def notify_order_status_change(sender, instance, created, **kwargs):
     owner_id = getattr(instance.restaurant, 'owner_id', None) if instance.restaurant_id else None
     if owner_id and owner_id != instance.customer_id:
         restaurant_name = instance.restaurant.name if instance.restaurant else 'المتجر'
+        store_logo_url = resolve_store_logo_url(instance.restaurant)
         try:
             if created and instance.status in (Order.Status.PENDING, Order.Status.CONFIRMED):
                 send_fcm_push_notification_async(
                     user_id=owner_id,
-                    title=f"طلب جديد #{instance.order_number} 🛎️",
+                    title=f"طلب جديد #{instance.order_number}",
                     body=f"{restaurant_name} • الإجمالي {instance.total_amount} {instance.currency} بانتظار التأكيد",
                     data={
                         'event': 'NEW_ORDER',
@@ -115,11 +121,12 @@ def notify_order_status_change(sender, instance, created, **kwargs):
                         'url': '/',
                     },
                     priority='high',
+                    image_url=store_logo_url,
                 )
             elif prev_status and prev_status != instance.status and instance.status == Order.Status.CANCELLED:
                 send_fcm_push_notification_async(
                     user_id=owner_id,
-                    title=f"تم إلغاء الطلب #{instance.order_number} ❌",
+                    title=f"تم إلغاء الطلب #{instance.order_number}",
                     body=f"تم إلغاء الطلب في {restaurant_name}",
                     data={
                         'event': 'ORDER_CANCELLED',
@@ -129,6 +136,7 @@ def notify_order_status_change(sender, instance, created, **kwargs):
                         'url': '/',
                     },
                     priority='high',
+                    image_url=store_logo_url,
                 )
         except Exception:
             pass

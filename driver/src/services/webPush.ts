@@ -135,7 +135,8 @@ export async function registerDriverWebPush(options?: {
             .then((reg) =>
               reg?.showNotification(title, {
                 body,
-                icon: '/favicon.png',
+                icon: payload?.data?.image_url || notif.image || notif.icon || '/hatly-logo.png',
+                badge: '/notification-badge.png',
                 dir: 'rtl',
                 lang: 'ar',
                 data: payload?.data || {},

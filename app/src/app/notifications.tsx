@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -6,25 +6,61 @@ import {
   StyleSheet,
   ActivityIndicator,
   RefreshControl,
+  ScrollView,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { ArrowRight, CheckCheck, Trash2, ShoppingBag, Tag, Bell, ChevronLeft, Copy, Check } from 'lucide-react-native';
+import {
+  CheckCheck,
+  Trash2,
+  ShoppingBag,
+  Tag,
+  Bell,
+  ChevronLeft,
+  Copy,
+  Check,
+  MessageSquare,
+} from 'lucide-react-native';
 import { BackButton } from '../components/BackButton';
 import { useTheme } from '../hooks/use-theme';
 import { NotificationBellSvg } from '../components/DiscoveryIcons';
 import { notificationService, BackendNotification } from '../services/notificationService';
 import { useAuthStore } from '../store/authStore';
+import { normalizeMediaUrl } from '../utils/media';
 
 interface AppNotification {
   id: string;
-  type: 'order' | 'promo' | 'system';
+  type: 'order' | 'promo' | 'support' | 'system';
   title: string;
   message: string;
   time: string;
+  bucket: 'اليوم' | 'الأمس' | 'سابقاً';
   isRead: boolean;
   orderId?: string;
+  ticketId?: string;
+  targetUrl?: string;
+  imageUrl?: string;
+}
+
+type NotificationListRow =
+  | { kind: 'header'; id: string; label: string }
+  | { kind: 'item'; id: string; item: AppNotification };
+
+function resolveDayBucket(isoStr: string): 'اليوم' | 'الأمس' | 'سابقاً' {
+  try {
+    const d = new Date(isoStr);
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startItem = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const diffDays = Math.round((startToday - startItem) / (1000 * 60 * 60 * 24));
+    if (diffDays <= 0) return 'اليوم';
+    if (diffDays === 1) return 'الأمس';
+    return 'سابقاً';
+  } catch {
+    return 'سابقاً';
+  }
 }
 
 function formatTimestamp(isoStr: string): string {
@@ -61,10 +97,11 @@ export default function NotificationsScreen() {
   const { isAuthenticated } = useAuthStore();
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [filter, setFilter] = useState<'all' | 'order' | 'promo'>('all');
+  const [filter, setFilter] = useState<'all' | 'order' | 'support' | 'promo'>('all');
   const [isLoading, setIsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const handleCopyCode = (notifId: string, code: string) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -84,15 +121,24 @@ export default function NotificationsScreen() {
     try {
       const res = await notificationService.getNotifications();
       if (res.data?.notifications) {
-        const mapped: AppNotification[] = res.data.notifications.map((n: BackendNotification) => ({
-          id: n.id,
-          type: n.notification_type,
-          title: n.title,
-          message: n.message,
-          time: formatTimestamp(n.created_at),
-          isRead: n.is_read,
-          orderId: n.order || undefined,
-        }));
+        const mapped: AppNotification[] = res.data.notifications.map((n: BackendNotification) => {
+          const dataObj = n.data && typeof n.data === 'object' ? n.data : {};
+          const rawImg = n.image_url || dataObj.image_url || '';
+          const normImg = rawImg ? normalizeMediaUrl(String(rawImg)) : '';
+          return {
+            id: n.id,
+            type: n.notification_type,
+            title: n.title,
+            message: n.message,
+            time: formatTimestamp(n.created_at),
+            bucket: resolveDayBucket(n.created_at),
+            isRead: n.is_read,
+            orderId: n.order || (dataObj.order_id ? String(dataObj.order_id) : undefined),
+            ticketId: n.ticket_id || (dataObj.ticket_id ? String(dataObj.ticket_id) : undefined),
+            targetUrl: dataObj.url ? String(dataObj.url) : undefined,
+            imageUrl: normImg || undefined,
+          };
+        });
         setNotifications(mapped);
       } else {
         setNotifications([]);
@@ -137,32 +183,70 @@ export default function NotificationsScreen() {
         await notificationService.markAsRead(item.id);
       }
     }
-    if (item.orderId) {
+    if (item.ticketId) {
+      router.push(`/support/${item.ticketId}` as any);
+    } else if (item.orderId) {
       router.push('/(tabs)/orders' as any);
+    } else if (item.targetUrl && item.targetUrl !== '/') {
+      router.push(item.targetUrl as any);
     }
   };
 
-  const filteredList = notifications.filter((n) => {
-    if (filter === 'all') return true;
-    return n.type === filter;
-  });
+  const filteredList = useMemo(
+    () =>
+      notifications.filter((n) => {
+        if (filter === 'all') return true;
+        return n.type === filter;
+      }),
+    [notifications, filter]
+  );
 
-  const getTypeIcon = (type: AppNotification['type']) => {
+  const groupedRows = useMemo<NotificationListRow[]>(() => {
+    const rows: NotificationListRow[] = [];
+    let currentBucket: string | null = null;
+    for (const item of filteredList) {
+      if (item.bucket !== currentBucket) {
+        currentBucket = item.bucket;
+        rows.push({ kind: 'header', id: `hdr:${item.bucket}`, label: item.bucket });
+      }
+      rows.push({ kind: 'item', id: item.id, item });
+    }
+    return rows;
+  }, [filteredList]);
+
+  const getTypeVisual = (type: AppNotification['type']) => {
     switch (type) {
       case 'order':
         return {
-          icon: <ShoppingBag size={18} color={theme.text} strokeWidth={1.8} />,
-          bg: theme.surfaceSecondary,
+          icon: <ShoppingBag size={18} color="#D70F64" strokeWidth={1.9} />,
+          miniIcon: <ShoppingBag size={10} color="#FFFFFF" strokeWidth={2.2} />,
+          bg: theme.isDark ? 'rgba(215, 15, 100, 0.16)' : '#FDF2F8',
+          badgeColor: '#D70F64',
+          label: 'الطلبات',
+        };
+      case 'support':
+        return {
+          icon: <MessageSquare size={18} color="#0284C7" strokeWidth={1.9} />,
+          miniIcon: <MessageSquare size={10} color="#FFFFFF" strokeWidth={2.2} />,
+          bg: theme.isDark ? 'rgba(2, 132, 199, 0.18)' : '#EFF6FF',
+          badgeColor: '#0284C7',
+          label: 'الدعم الفني',
         };
       case 'promo':
         return {
-          icon: <Tag size={18} color={theme.text} strokeWidth={1.8} />,
-          bg: theme.surfaceSecondary,
+          icon: <Tag size={18} color="#059669" strokeWidth={1.9} />,
+          miniIcon: <Tag size={10} color="#FFFFFF" strokeWidth={2.2} />,
+          bg: theme.isDark ? 'rgba(5, 150, 105, 0.18)' : '#ECFDF5',
+          badgeColor: '#059669',
+          label: 'العروض',
         };
       default:
         return {
-          icon: <Bell size={18} color={theme.text} strokeWidth={1.8} />,
+          icon: <Bell size={18} color={theme.textSecondary} strokeWidth={1.9} />,
+          miniIcon: <Bell size={10} color="#FFFFFF" strokeWidth={2.2} />,
           bg: theme.surfaceSecondary,
+          badgeColor: '#64748B',
+          label: 'النظام',
         };
     }
   };
@@ -213,10 +297,16 @@ export default function NotificationsScreen() {
 
       {/* Clean Filter Pills */}
       {notifications.length > 0 && (
-        <View style={styles.filtersRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filtersRow}
+          style={{ flexGrow: 0 }}
+        >
           {[
             { id: 'all' as const, label: `الكل (${notifications.length})` },
             { id: 'order' as const, label: `الطلبات (${notifications.filter((n) => n.type === 'order').length})` },
+            { id: 'support' as const, label: `الدعم (${notifications.filter((n) => n.type === 'support').length})` },
             { id: 'promo' as const, label: `العروض (${notifications.filter((n) => n.type === 'promo').length})` },
           ].map((tab) => {
             const active = filter === tab.id;
@@ -226,7 +316,11 @@ export default function NotificationsScreen() {
                 onPress={() => setFilter(tab.id)}
                 style={[
                   styles.filterPill,
-                  { backgroundColor: active ? theme.primary : theme.surfaceSecondary },
+                  {
+                    backgroundColor: active ? theme.primary : theme.surfaceSecondary,
+                    borderColor: active ? theme.primary : theme.borderSubtle,
+                    borderWidth: 1,
+                  },
                 ]}
                 activeOpacity={0.8}
               >
@@ -236,7 +330,7 @@ export default function NotificationsScreen() {
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
       )}
 
       {/* List / Loading / Clean Empty State */}
@@ -246,11 +340,12 @@ export default function NotificationsScreen() {
         </View>
       ) : (
         <FlashList
-          data={filteredList}
-          keyExtractor={(item: any) => item.id}
+          data={groupedRows}
+          keyExtractor={(row: NotificationListRow) => row.id}
+          getItemType={(row: NotificationListRow) => row.kind}
           contentContainerStyle={[
             styles.listContent,
-            filteredList.length === 0 && { flex: 1, justifyContent: 'center' },
+            groupedRows.length === 0 && { flex: 1, justifyContent: 'center' },
           ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -272,15 +367,28 @@ export default function NotificationsScreen() {
               <Text style={[styles.emptyTitle, { color: theme.text }]}>لا توجد إشعارات</Text>
               <Text style={[styles.emptySubtitle, { color: theme.textSecondary }]}>
                 {isAuthenticated
-                  ? 'ستظهر هنا تنبيهات الطلبات والعروض الجديدة فور وصولها'
+                  ? 'ستظهر هنا تنبيهات الطلبات، تذاكر الدعم، والعروض فور وصولها'
                   : 'سجّل الدخول لمتابعة إشعارات طلباتك وعروضك الخاصة'}
               </Text>
             </View>
           }
-          renderItem={({ item }) => {
-            const typeVisual = getTypeIcon(item.type);
+          renderItem={({ item: row }) => {
+            if (row.kind === 'header') {
+              return (
+                <View style={styles.sectionHeaderWrap}>
+                  <Text style={[styles.sectionHeaderText, { color: theme.textMuted }]}>
+                    {row.label}
+                  </Text>
+                </View>
+              );
+            }
+
+            const item = row.item;
+            const typeVisual = getTypeVisual(item.type);
             const promoCode = item.type === 'promo' ? extractPromoCode(item.title, item.message) : null;
             const isCopied = copiedId === item.id;
+            const showAvatar = Boolean(item.imageUrl && !brokenImages[item.id]);
+
             return (
               <TouchableOpacity
                 activeOpacity={0.85}
@@ -293,12 +401,47 @@ export default function NotificationsScreen() {
                         ? 'rgba(215, 15, 100, 0.08)'
                         : '#FFF9FB'
                       : theme.card,
+                    borderColor: !item.isRead
+                      ? theme.isDark
+                        ? 'rgba(215, 15, 100, 0.35)'
+                        : '#FBCFE8'
+                      : theme.borderSubtle,
                   },
                 ]}
               >
                 <View style={styles.cardRow}>
-                  <View style={[styles.iconWrapper, { backgroundColor: typeVisual.bg }]}>
-                    {typeVisual.icon}
+                  <View style={styles.avatarContainer}>
+                    <View
+                      style={[
+                        styles.iconWrapper,
+                        {
+                          backgroundColor: showAvatar ? theme.surfaceSecondary : typeVisual.bg,
+                          borderColor: theme.borderSubtle,
+                        },
+                      ]}
+                    >
+                      {showAvatar ? (
+                        <ExpoImage
+                          source={{ uri: item.imageUrl }}
+                          style={styles.avatarImg}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          onError={() =>
+                            setBrokenImages((prev) => ({ ...prev, [item.id]: true }))
+                          }
+                        />
+                      ) : (
+                        typeVisual.icon
+                      )}
+                    </View>
+                    <View
+                      style={[
+                        styles.miniTypeBadge,
+                        { backgroundColor: typeVisual.badgeColor, borderColor: theme.card },
+                      ]}
+                    >
+                      {typeVisual.miniIcon}
+                    </View>
                   </View>
 
                   <View style={styles.textContainer}>
@@ -316,7 +459,13 @@ export default function NotificationsScreen() {
                     </Text>
 
                     <View style={styles.cardFooterRow}>
-                      <Text style={[styles.cardTime, { color: theme.textMuted }]}>{item.time}</Text>
+                      <View style={styles.metaLeftGroup}>
+                        <Text style={[styles.cardTime, { color: theme.textMuted }]}>{item.time}</Text>
+                        <Text style={[styles.metaSep, { color: theme.textMuted }]}>•</Text>
+                        <Text style={[styles.categoryChipText, { color: typeVisual.badgeColor }]}>
+                          {typeVisual.label}
+                        </Text>
+                      </View>
                       {promoCode && (
                         <TouchableOpacity
                           style={[
@@ -341,14 +490,21 @@ export default function NotificationsScreen() {
                           </Text>
                         </TouchableOpacity>
                       )}
-                      {item.orderId && (
+                      {item.ticketId ? (
+                        <View style={styles.orderLinkRow}>
+                          <Text style={[styles.orderLinkText, { color: '#0284C7' }]}>
+                            فتح التذكرة
+                          </Text>
+                          <ChevronLeft size={14} color="#0284C7" />
+                        </View>
+                      ) : item.orderId ? (
                         <View style={styles.orderLinkRow}>
                           <Text style={[styles.orderLinkText, { color: theme.primary }]}>
                             متابعة الطلب
                           </Text>
                           <ChevronLeft size={14} color={theme.primary} />
                         </View>
-                      )}
+                      ) : null}
                     </View>
                   </View>
                 </View>
@@ -446,25 +602,62 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   notificationCard: {
-    borderRadius: 18,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+  },
+  sectionHeaderWrap: {
+    paddingTop: 6,
+    paddingBottom: 2,
+  },
+  sectionHeaderText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_700Bold',
+    textAlign: 'left',
   },
   cardRow: {
     flexDirection: 'row',
     gap: 12,
     alignItems: 'flex-start',
   },
+  avatarContainer: {
+    position: 'relative',
+  },
   iconWrapper: {
-    width: 44,
-    height: 44,
+    width: 46,
+    height: 46,
     borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  avatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  miniTypeBadge: {
+    position: 'absolute',
+    bottom: -3,
+    right: -3,
+    width: 19,
+    height: 19,
+    borderRadius: 9.5,
+    borderWidth: 2,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  metaLeftGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  metaSep: {
+    fontSize: 10,
+  },
+  categoryChipText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_700Bold',
   },
   textContainer: {
     flex: 1,

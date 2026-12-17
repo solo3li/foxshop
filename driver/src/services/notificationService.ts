@@ -4,9 +4,11 @@ export interface DriverNotification {
   id: string;
   title: string;
   message: string;
-  notification_type: 'order' | 'promo' | 'system';
+  notification_type: 'order' | 'promo' | 'support' | 'system';
   order: string | null;
   order_number: string | null;
+  ticket_id?: string | null;
+  image_url?: string | null;
   data: Record<string, any>;
   is_read: boolean;
   created_at: string;

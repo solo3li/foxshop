@@ -7,7 +7,9 @@ import {
   RefreshControl,
   Alert,
   Platform,
+  ScrollView,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -20,6 +22,7 @@ import {
   DriverNotificationResponse,
 } from '../services/notificationService';
 import { NotificationsSkeleton } from '../components/Skeleton';
+import { normalizeMediaUrl } from '../utils/media';
 import {
   ArrowRight,
   Bell,
@@ -30,6 +33,7 @@ import {
   Info,
   Clock,
   ChevronLeft,
+  MessageSquare,
 } from 'lucide-react-native';
 
 const NOTIFICATIONS_QUERY_KEY = ['driver-notifications'] as const;
@@ -64,7 +68,26 @@ function formatRelativeTime(iso?: string): string {
   }
 }
 
+function resolveDayBucket(isoStr?: string): 'اليوم' | 'الأمس' | 'سابقاً' {
+  if (!isoStr) return 'سابقاً';
+  try {
+    const d = new Date(isoStr);
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startItem = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const diffDays = Math.round((startToday - startItem) / (1000 * 60 * 60 * 24));
+    if (diffDays <= 0) return 'اليوم';
+    if (diffDays === 1) return 'الأمس';
+    return 'سابقاً';
+  } catch {
+    return 'سابقاً';
+  }
+}
+
 function getNavigationTarget(item: DriverNotification): string | null {
+  const ticketId = item.ticket_id || item.data?.ticket_id;
+  if (ticketId) return `/support/${ticketId}`;
+
   const tripId = item.data?.trip_id || item.data?.trip;
   if (tripId) return `/trip/${tripId}`;
 
@@ -74,6 +97,9 @@ function getNavigationTarget(item: DriverNotification): string | null {
   if (item.order || item.order_number || item.notification_type === 'order') {
     return '/(tabs)/trips';
   }
+
+  const targetUrl = item.data?.url;
+  if (targetUrl && targetUrl !== '/') return String(targetUrl);
   return null;
 }
 
@@ -85,12 +111,20 @@ interface NotificationRowProps {
 
 const NotificationRow = React.memo<NotificationRowProps>(({ item, colors, onPress }) => {
   const timeText = useMemo(() => formatRelativeTime(item.created_at), [item.created_at]);
+  const [imgFailed, setImgFailed] = useState(false);
+  const avatarUrl = useMemo(() => {
+    const raw = item.image_url || item.data?.image_url || '';
+    return raw ? normalizeMediaUrl(String(raw)) : '';
+  }, [item.image_url, item.data]);
   const hasTarget = Boolean(getNavigationTarget(item));
+  const ticketId = item.ticket_id || item.data?.ticket_id;
 
   const renderIcon = () => {
     switch (item.notification_type) {
       case 'order':
         return <Package size={20} color={colors.primary} />;
+      case 'support':
+        return <MessageSquare size={20} color="#0284C7" />;
       case 'promo':
         return <Tag size={20} color={colors.secondary} />;
       default:
@@ -106,17 +140,30 @@ const NotificationRow = React.memo<NotificationRowProps>(({ item, colors, onPres
         styles.notificationItem,
         {
           backgroundColor: item.is_read ? colors.card : colors.primaryLight,
-          borderColor: colors.border,
+          borderColor: item.is_read ? colors.border : colors.primary + '40',
         },
       ]}
     >
       <View
         style={[
           styles.iconContainer,
-          { backgroundColor: item.is_read ? colors.surface : colors.card },
+          {
+            backgroundColor: item.is_read ? colors.surface : colors.card,
+            borderColor: colors.border,
+          },
         ]}
       >
-        {renderIcon()}
+        {avatarUrl && !imgFailed ? (
+          <ExpoImage
+            source={{ uri: avatarUrl }}
+            style={styles.avatarImg}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          renderIcon()
+        )}
       </View>
 
       <View style={styles.itemTextCol}>
@@ -152,7 +199,14 @@ const NotificationRow = React.memo<NotificationRowProps>(({ item, colors, onPres
             </Text>
           </View>
 
-          {item.order_number ? (
+          {ticketId ? (
+            <View style={styles.orderRefRow}>
+              <Text style={[styles.orderRef, { color: '#0284C7', fontFamily: Fonts.bold }]}>
+                فتح تذكرة الدعم
+              </Text>
+              <ChevronLeft size={14} color="#0284C7" />
+            </View>
+          ) : item.order_number ? (
             <View style={styles.orderRefRow}>
               <Text style={[styles.orderRef, { color: colors.primary, fontFamily: Fonts.bold }]}>
                 طلب #{item.order_number}
@@ -170,11 +224,18 @@ const NotificationRow = React.memo<NotificationRowProps>(({ item, colors, onPres
 
 const RowSeparator = () => <View style={styles.separator} />;
 
+type DriverFilter = 'all' | 'order' | 'support' | 'system';
+
+type DriverListRow =
+  | { kind: 'header'; id: string; label: string }
+  | { kind: 'item'; id: string; item: DriverNotification };
+
 export default function DriverNotificationsScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const colors = useThemeStore((s) => s.colors);
   const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState<DriverFilter>('all');
 
   const { data, isLoading, refetch } = useQuery<DriverNotificationResponse>({
     queryKey: NOTIFICATIONS_QUERY_KEY,
@@ -192,6 +253,30 @@ export default function DriverNotificationsScreen() {
 
   const notifications = data?.notifications ?? [];
   const unreadCount = data?.unread_count ?? 0;
+
+  const filteredNotifications = useMemo(() => {
+    if (filter === 'all') return notifications;
+    if (filter === 'system') {
+      return notifications.filter(
+        (n) => n.notification_type === 'system' || n.notification_type === 'promo'
+      );
+    }
+    return notifications.filter((n) => n.notification_type === filter);
+  }, [notifications, filter]);
+
+  const groupedRows = useMemo<DriverListRow[]>(() => {
+    const rows: DriverListRow[] = [];
+    let currentBucket: string | null = null;
+    for (const item of filteredNotifications) {
+      const bucket = resolveDayBucket(item.created_at);
+      if (bucket !== currentBucket) {
+        currentBucket = bucket;
+        rows.push({ kind: 'header', id: `hdr:${bucket}`, label: bucket });
+      }
+      rows.push({ kind: 'item', id: String(item.id), item });
+    }
+    return rows;
+  }, [filteredNotifications]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -280,14 +365,21 @@ export default function DriverNotificationsScreen() {
     );
   }, [executeClearAll]);
 
-  const renderItem = useCallback(
-    ({ item }: { item: DriverNotification }) => (
-      <NotificationRow item={item} colors={colors} onPress={handlePressNotification} />
-    ),
+  const renderRow = useCallback(
+    ({ item: row }: { item: DriverListRow }) => {
+      if (row.kind === 'header') {
+        return (
+          <Text style={[styles.sectionHeaderText, { color: colors.textMuted, fontFamily: Fonts.bold }]}>
+            {row.label}
+          </Text>
+        );
+      }
+      return <NotificationRow item={row.item} colors={colors} onPress={handlePressNotification} />;
+    },
     [colors, handlePressNotification]
   );
 
-  const keyExtractor = useCallback((item: DriverNotification) => String(item.id), []);
+  const keyExtractor = useCallback((row: DriverListRow) => row.id, []);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
@@ -355,14 +447,52 @@ export default function DriverNotificationsScreen() {
         </View>
       ) : null}
 
+      {/* Filter Pills */}
+      {notifications.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterBar}
+          style={{ flexGrow: 0, backgroundColor: colors.card, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}
+        >
+          {[
+            { id: 'all' as const, label: `الكل (${notifications.length})` },
+            { id: 'order' as const, label: `الرحلات (${notifications.filter((n) => n.notification_type === 'order').length})` },
+            { id: 'support' as const, label: `الدعم (${notifications.filter((n) => n.notification_type === 'support').length})` },
+            { id: 'system' as const, label: `التنبيهات (${notifications.filter((n) => n.notification_type === 'system' || n.notification_type === 'promo').length})` },
+          ].map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                onPress={() => setFilter(tab.id)}
+                activeOpacity={0.8}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: active ? colors.primary : colors.surface,
+                    borderColor: active ? colors.primary : colors.border,
+                  },
+                ]}
+              >
+                <Text style={{ fontSize: 12, fontFamily: Fonts.bold, color: active ? colors.white : colors.textSecondary }}>
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
       {/* Body */}
       {isLoading && !data ? (
         <NotificationsSkeleton />
       ) : (
         <FlashList
-          data={notifications}
+          data={groupedRows}
           keyExtractor={keyExtractor}
-          renderItem={renderItem}
+          getItemType={(row: DriverListRow) => row.kind}
+          renderItem={renderRow}
           ItemSeparatorComponent={RowSeparator}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.listContent}
@@ -498,11 +628,34 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   iconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  avatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  filterBar: {
+    flexDirection: 'row-reverse',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    gap: 8,
+  },
+  filterPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  sectionHeaderText: {
+    fontSize: 12,
+    textAlign: 'right',
+    paddingTop: 4,
   },
   itemTextCol: {
     flex: 1,
