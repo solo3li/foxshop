@@ -1,30 +1,51 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { User, Lock, Phone, AlertCircle, Eye, EyeOff } from 'lucide-react-native';
+import Animated, { FadeInDown, FadeOutUp, LinearTransition } from 'react-native-reanimated';
+import { User, Lock, Phone, AlertCircle, ShieldCheck } from 'lucide-react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { BackButton } from '../../components/BackButton';
+import {
+  AnimatedAuthInput,
+  AnimatedSubmitButton,
+  PasswordStrengthMeter,
+} from '../../components/auth/AnimatedAuthFields';
 import { useTheme } from '../../hooks/use-theme';
 import { useAuthStore } from '../../store/authStore';
+import {
+  normalizeDigits,
+  normalizeEgyptianPhone,
+  validateConfirmPassword,
+  validateEgyptianPhone,
+  validateNewPassword,
+  validatePersonName,
+  validateUsername,
+} from '../../utils/authValidation';
 
 export default function RegisterScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { register, isAuthenticated, isHydrated, isLoading, error, clearError } = useAuthStore();
+  const didSubmitRef = useRef(false);
+
+  const lastNameRef = useRef<TextInput>(null);
+  const usernameRef = useRef<TextInput>(null);
+  const phoneRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInput>(null);
+  const confirmPasswordRef = useRef<TextInput>(null);
 
   useEffect(() => {
-    if (isHydrated && isAuthenticated) {
+    if (isHydrated && isAuthenticated && !didSubmitRef.current) {
       router.replace('/(tabs)');
     }
   }, [isHydrated, isAuthenticated, router]);
@@ -34,25 +55,67 @@ export default function RegisterScreen() {
   const [username, setUsername] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [submitted, setSubmitted] = useState(false);
+  const [shakeKey, setShakeKey] = useState(0);
+
+  const markTouched = (field: string) => setTouched((prev) => ({ ...prev, [field]: true }));
+
+  const firstNameErr = (touched.firstName || submitted) ? validatePersonName(firstName, 'الاسم الأول', true) : null;
+  const lastNameErr = (touched.lastName || submitted) ? validatePersonName(lastName, 'اسم العائلة', false) : null;
+  const usernameErr = (touched.username || submitted) ? validateUsername(username) : null;
+  const phoneErr = (touched.phoneNumber || submitted) ? validateEgyptianPhone(phoneNumber) : null;
+  const passwordErr = (touched.password || submitted) ? validateNewPassword(password) : null;
+  const confirmErr = (touched.confirmPassword || submitted) ? validateConfirmPassword(password, confirmPassword) : null;
+
+  const isFirstNameValid = !validatePersonName(firstName, 'الاسم الأول', true);
+  const isLastNameValid = Boolean(lastName.trim()) && !validatePersonName(lastName, 'اسم العائلة', false);
+  const isUsernameValid = !validateUsername(username);
+  const isPhoneValid = !validateEgyptianPhone(phoneNumber);
+  const isPasswordValid = !validateNewPassword(password);
+  const isConfirmValid = Boolean(confirmPassword) && !validateConfirmPassword(password, confirmPassword);
+
+  const isFormReady =
+    isFirstNameValid &&
+    !validatePersonName(lastName, 'اسم العائلة', false) &&
+    isUsernameValid &&
+    isPhoneValid &&
+    isPasswordValid &&
+    isConfirmValid;
 
   const handleRegister = async () => {
-    if (!firstName.trim() || !username.trim() || !phoneNumber.trim() || !password) {
+    setSubmitted(true);
+    const hasErrors =
+      validatePersonName(firstName, 'الاسم الأول', true) ||
+      validatePersonName(lastName, 'اسم العائلة', false) ||
+      validateUsername(username) ||
+      validateEgyptianPhone(phoneNumber) ||
+      validateNewPassword(password) ||
+      validateConfirmPassword(password, confirmPassword);
+
+    if (hasErrors) {
+      setShakeKey((k) => k + 1);
       return;
     }
+
+    const e164Phone = normalizeEgyptianPhone(phoneNumber) || normalizeDigits(phoneNumber).trim();
+    didSubmitRef.current = true;
     const success = await register({
       first_name: firstName.trim(),
       last_name: lastName.trim(),
-      username: username.trim(),
-      phone_number: phoneNumber.trim(),
+      username: normalizeDigits(username).trim(),
+      phone_number: e164Phone,
       password,
     });
     if (success) {
       router.replace('/(tabs)');
+    } else {
+      didSubmitRef.current = false;
+      setShakeKey((k) => k + 1);
     }
   };
-
-  const isFormValid = firstName.trim() && username.trim() && phoneNumber.trim() && password.length >= 6;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
@@ -60,7 +123,11 @@ export default function RegisterScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.authSheet}>
             {/* Header */}
             <View style={styles.header}>
@@ -77,7 +144,7 @@ export default function RegisterScreen() {
             </View>
 
             {/* Brand & Welcome */}
-            <View style={styles.welcomeSection}>
+            <Animated.View entering={FadeInDown.duration(340)} style={styles.welcomeSection}>
               <View style={[styles.logoFrame, { borderColor: theme.borderSubtle }]}>
                 <ExpoImage
                   source={require('../../../assets/images/icon.png')}
@@ -89,140 +156,169 @@ export default function RegisterScreen() {
               <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
                 انضم إلى هاتلي واطلب كل احتياجاتك اليومية بسهولة
               </Text>
-            </View>
+            </Animated.View>
 
             {/* Error Banner */}
             {error && (
-              <View style={[styles.errorBanner, { backgroundColor: theme.errorLight }]}>
+              <Animated.View
+                entering={FadeInDown.duration(200)}
+                exiting={FadeOutUp.duration(150)}
+                style={[styles.errorBanner, { backgroundColor: theme.errorLight }]}
+              >
                 <AlertCircle size={17} color={theme.error} strokeWidth={1.85} />
                 <Text style={[styles.errorText, { color: theme.error }]}>{error}</Text>
-              </View>
+              </Animated.View>
             )}
 
             {/* Form */}
-            <View style={styles.form}>
+            <Animated.View
+              entering={FadeInDown.delay(90).duration(360)}
+              layout={LinearTransition.duration(200)}
+              style={styles.form}
+            >
               {/* First & Last Name */}
               <View style={styles.row}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.inputLabel, { color: theme.text }]}>الاسم الأول *</Text>
-                  <View
-                    style={[
-                      styles.inputContainer,
-                      { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
-                    ]}
-                  >
-                    <TextInput
-                      style={[styles.input, { color: theme.text }]}
-                      placeholder="مثال: أحمد"
-                      placeholderTextColor={theme.textMuted}
-                      value={firstName}
-                      onChangeText={(val) => { clearError(); setFirstName(val); }}
-                    />
-                  </View>
+                  <AnimatedAuthInput
+                    label="الاسم الأول"
+                    required
+                    placeholder="مثال: أحمد"
+                    value={firstName}
+                    onChangeText={(val) => {
+                      clearError();
+                      setFirstName(val);
+                    }}
+                    onBlur={() => markTouched('firstName')}
+                    error={firstNameErr}
+                    isValid={isFirstNameValid}
+                    shakeKey={shakeKey}
+                    returnKeyType="next"
+                    onSubmitEditing={() => lastNameRef.current?.focus()}
+                  />
                 </View>
                 <View style={{ width: 12 }} />
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.inputLabel, { color: theme.text }]}>اسم العائلة</Text>
-                  <View
-                    style={[
-                      styles.inputContainer,
-                      { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
-                    ]}
-                  >
-                    <TextInput
-                      style={[styles.input, { color: theme.text }]}
-                      placeholder="مثال: علي"
-                      placeholderTextColor={theme.textMuted}
-                      value={lastName}
-                      onChangeText={(val) => { clearError(); setLastName(val); }}
-                    />
-                  </View>
+                  <AnimatedAuthInput
+                    ref={lastNameRef}
+                    label="اسم العائلة"
+                    placeholder="مثال: علي"
+                    value={lastName}
+                    onChangeText={(val) => {
+                      clearError();
+                      setLastName(val);
+                    }}
+                    onBlur={() => markTouched('lastName')}
+                    error={lastNameErr}
+                    isValid={isLastNameValid}
+                    shakeKey={shakeKey}
+                    returnKeyType="next"
+                    onSubmitEditing={() => usernameRef.current?.focus()}
+                  />
                 </View>
               </View>
 
               {/* Username */}
-              <Text style={[styles.inputLabel, { color: theme.text }]}>اسم المستخدم *</Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
-                ]}
-              >
-                <User size={18} color={theme.textMuted} strokeWidth={1.8} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { color: theme.text }]}
-                  placeholder="أدخل اسم مستخدم فريد"
-                  placeholderTextColor={theme.textMuted}
-                  value={username}
-                  onChangeText={(val) => { clearError(); setUsername(val); }}
-                  autoCapitalize="none"
-                />
-              </View>
+              <AnimatedAuthInput
+                ref={usernameRef}
+                label="اسم المستخدم"
+                required
+                hint="حروف إنجليزية بدون مسافات"
+                placeholder="مثال: ahmed_ali"
+                value={username}
+                onChangeText={(val) => {
+                  clearError();
+                  setUsername(normalizeDigits(val));
+                }}
+                onBlur={() => markTouched('username')}
+                error={usernameErr}
+                isValid={isUsernameValid}
+                shakeKey={shakeKey}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="username-new"
+                returnKeyType="next"
+                onSubmitEditing={() => phoneRef.current?.focus()}
+                leftIcon={<User size={18} color={usernameErr ? theme.error : theme.textMuted} strokeWidth={1.8} />}
+              />
 
               {/* Phone Number */}
-              <Text style={[styles.inputLabel, { color: theme.text }]}>رقم الموبايل *</Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
-                ]}
-              >
-                <Phone size={18} color={theme.textMuted} strokeWidth={1.8} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { color: theme.text }]}
-                  placeholder="01XXXXXXXXX"
-                  placeholderTextColor={theme.textMuted}
-                  value={phoneNumber}
-                  onChangeText={(val) => { clearError(); setPhoneNumber(val); }}
-                  keyboardType="phone-pad"
-                />
-              </View>
+              <AnimatedAuthInput
+                ref={phoneRef}
+                label="رقم الموبايل"
+                required
+                hint="010 / 011 / 012 / 015"
+                placeholder="010xxxxxxxx"
+                value={phoneNumber}
+                onChangeText={(val) => {
+                  clearError();
+                  setPhoneNumber(normalizeDigits(val));
+                }}
+                onBlur={() => markTouched('phoneNumber')}
+                error={phoneErr}
+                isValid={isPhoneValid}
+                shakeKey={shakeKey}
+                keyboardType="phone-pad"
+                autoComplete="tel"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordRef.current?.focus()}
+                leftIcon={<Phone size={18} color={phoneErr ? theme.error : theme.textMuted} strokeWidth={1.8} />}
+              />
 
               {/* Password */}
-              <Text style={[styles.inputLabel, { color: theme.text }]}>
-                كلمة المرور (6 أحرف على الأقل) *
-              </Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
-                ]}
-              >
-                <Lock size={18} color={theme.textMuted} strokeWidth={1.8} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { color: theme.text }]}
-                  placeholder="أدخل كلمة المرور"
-                  placeholderTextColor={theme.textMuted}
-                  secureTextEntry={!showPassword}
-                  value={password}
-                  onChangeText={(val) => { clearError(); setPassword(val); }}
-                />
-                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeBtn}>
-                  {showPassword ? (
-                    <EyeOff size={18} color={theme.textMuted} strokeWidth={1.8} />
-                  ) : (
-                    <Eye size={18} color={theme.textMuted} strokeWidth={1.8} />
-                  )}
-                </TouchableOpacity>
-              </View>
+              <AnimatedAuthInput
+                ref={passwordRef}
+                label="كلمة المرور"
+                required
+                isPassword
+                hint="6 أحرف فأكثر"
+                placeholder="أدخل كلمة مرور قوية"
+                value={password}
+                onChangeText={(val) => {
+                  clearError();
+                  setPassword(val);
+                }}
+                onBlur={() => markTouched('password')}
+                error={passwordErr}
+                isValid={isPasswordValid}
+                shakeKey={shakeKey}
+                textContentType="newPassword"
+                autoComplete="password-new"
+                returnKeyType="next"
+                onSubmitEditing={() => confirmPasswordRef.current?.focus()}
+                leftIcon={<Lock size={18} color={passwordErr ? theme.error : theme.textMuted} strokeWidth={1.8} />}
+              />
+
+              <PasswordStrengthMeter password={password} />
+
+              {/* Confirm Password */}
+              <AnimatedAuthInput
+                ref={confirmPasswordRef}
+                label="تأكيد كلمة المرور"
+                required
+                isPassword
+                placeholder="أعد إدخال كلمة المرور"
+                value={confirmPassword}
+                onChangeText={(val) => {
+                  clearError();
+                  setConfirmPassword(val);
+                }}
+                onBlur={() => markTouched('confirmPassword')}
+                error={confirmErr}
+                isValid={isConfirmValid}
+                shakeKey={shakeKey}
+                textContentType="newPassword"
+                returnKeyType="go"
+                onSubmitEditing={() => void handleRegister()}
+                leftIcon={<ShieldCheck size={18} color={confirmErr ? theme.error : theme.textMuted} strokeWidth={1.8} />}
+              />
 
               {/* Submit Button */}
-              <TouchableOpacity
-                style={[
-                  styles.submitBtn,
-                  { backgroundColor: theme.primary },
-                  (!isFormValid || isLoading) && styles.submitBtnDisabled,
-                ]}
-                onPress={handleRegister}
-                disabled={!isFormValid || isLoading}
-                activeOpacity={0.86}
-              >
-                {isLoading ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.submitBtnText}>إنشاء الحساب</Text>
-                )}
-              </TouchableOpacity>
+              <AnimatedSubmitButton
+                title="إنشاء الحساب"
+                loading={isLoading}
+                dimmed={!isFormReady}
+                onPress={() => void handleRegister()}
+              />
 
               {/* Login Link */}
               <View style={styles.loginRow}>
@@ -235,7 +331,7 @@ export default function RegisterScreen() {
                   <Text style={[styles.loginLink, { color: theme.primary }]}>تسجيل الدخول</Text>
                 </TouchableOpacity>
               </View>
-            </View>
+            </Animated.View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -254,7 +350,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   guestText: { fontSize: 14, fontFamily: 'Tajawal_500Medium', paddingVertical: 6, paddingHorizontal: 4 },
-  welcomeSection: { alignItems: 'center', marginTop: 12, marginBottom: 24 },
+  welcomeSection: { alignItems: 'center', marginTop: 12, marginBottom: 22 },
   logoFrame: {
     width: 56,
     height: 56,
@@ -269,7 +365,7 @@ const styles = StyleSheet.create({
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 12,
     marginBottom: 16,
     gap: 8,
@@ -277,33 +373,6 @@ const styles = StyleSheet.create({
   errorText: { fontSize: 13, fontFamily: 'Tajawal_500Medium', flex: 1, textAlign: 'right' },
   form: { width: '100%' },
   row: { flexDirection: 'row', width: '100%' },
-  inputLabel: {
-    fontSize: 13,
-    fontFamily: 'Tajawal_700Bold',
-    marginBottom: 6,
-    textAlign: 'right',
-  },
-  inputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
-    marginBottom: 14,
-  },
-  inputIcon: { marginEnd: 10 },
-  input: { flex: 1, fontSize: 14, fontFamily: 'Tajawal_500Medium', textAlign: 'right' },
-  eyeBtn: { padding: 6 },
-  submitBtn: {
-    height: 50,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  submitBtnDisabled: { opacity: 0.48 },
-  submitBtnText: { color: '#FFFFFF', fontSize: 15, fontFamily: 'Tajawal_700Bold' },
   loginRow: {
     flexDirection: 'row',
     justifyContent: 'center',

@@ -1,21 +1,28 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TextInput,
   TouchableOpacity,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import Animated, { FadeInDown, FadeOutUp, LinearTransition } from 'react-native-reanimated';
+import * as Haptics from 'expo-haptics';
+import { Bike, Lock, User, AlertCircle, KeyRound } from 'lucide-react-native';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
-import { Bike, Lock, User, Eye, EyeOff, AlertCircle, KeyRound } from 'lucide-react-native';
+import { AnimatedAuthInput, AnimatedSubmitButton } from '../../components/auth/AnimatedAuthFields';
+import {
+  normalizeDigits,
+  validateLoginIdentifier,
+  validateLoginPassword,
+} from '../../utils/authValidation';
 
 export default function DriverLoginScreen() {
   const router = useRouter();
@@ -25,22 +32,39 @@ export default function DriverLoginScreen() {
   const error = useAuthStore((s) => s.error);
   const clearError = useAuthStore((s) => s.clearError);
 
+  const passwordRef = useRef<TextInput>(null);
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [touched, setTouched] = useState<{ username?: boolean; password?: boolean }>({});
+  const [submitted, setSubmitted] = useState(false);
+  const [shakeKey, setShakeKey] = useState(0);
+
+  const usernameError = (touched.username || submitted) ? validateLoginIdentifier(username) : null;
+  const passwordError = (touched.password || submitted) ? validateLoginPassword(password) : null;
+  const isUsernameValid = Boolean(username.trim()) && !validateLoginIdentifier(username);
+  const isPasswordValid = Boolean(password) && !validateLoginPassword(password);
 
   const handleLogin = async () => {
-    if (!username.trim() || !password.trim()) {
-      setValidationError('يرجى إدخال اسم المستخدم وكلمة المرور');
+    setSubmitted(true);
+    const uErr = validateLoginIdentifier(username);
+    const pErr = validateLoginPassword(password);
+    if (uErr || pErr) {
+      if (Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      }
+      setShakeKey((k) => k + 1);
       return;
     }
-    setValidationError(null);
-    // RootLayout handles redirecting to /(tabs) automatically once isAuthenticated becomes true
-    await login(username.trim(), password);
-  };
 
-  const displayedError = validationError || error;
+    const ok = await login(normalizeDigits(username).trim(), password);
+    if (!ok) {
+      if (Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      }
+      setShakeKey((k) => k + 1);
+    }
+  };
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
@@ -54,7 +78,7 @@ export default function DriverLoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* Brand Header */}
-          <View style={styles.header}>
+          <Animated.View entering={FadeInDown.duration(340)} style={styles.header}>
             <View style={[styles.logoContainer, { backgroundColor: colors.primary }]}>
               <Bike size={44} color={colors.white} strokeWidth={2.2} />
             </View>
@@ -64,10 +88,12 @@ export default function DriverLoginScreen() {
             <Text style={[styles.tagline, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
               بوابة الكباتن والتوصيل السريع
             </Text>
-          </View>
+          </Animated.View>
 
           {/* Login Form Card */}
-          <View
+          <Animated.View
+            entering={FadeInDown.delay(90).duration(360)}
+            layout={LinearTransition.duration(200)}
             style={[
               styles.formCard,
               Shadows.soft,
@@ -78,86 +104,70 @@ export default function DriverLoginScreen() {
               تسجيل دخول الكابتن
             </Text>
 
-            {displayedError ? (
-              <View style={[styles.errorBanner, { backgroundColor: colors.dangerLight }]}>
+            {error ? (
+              <Animated.View
+                entering={FadeInDown.duration(180)}
+                exiting={FadeOutUp.duration(140)}
+                style={[styles.errorBanner, { backgroundColor: colors.dangerLight }]}
+              >
                 <AlertCircle size={18} color={colors.danger} />
                 <Text style={[styles.errorText, { color: colors.danger, fontFamily: Fonts.medium }]}>
-                  {displayedError}
+                  {error}
                 </Text>
-              </View>
+              </Animated.View>
             ) : null}
 
-            {/* Username / Phone Input */}
-            <View style={styles.inputGroup}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                اسم المستخدم أو رقم الهاتف
-              </Text>
-              <View style={[styles.inputWrapper, { backgroundColor: colors.surface }]}>
-                <User size={20} color={colors.textSecondary} />
-                <TextInput
-                  style={[styles.input, { color: colors.text, fontFamily: Fonts.regular }]}
-                  placeholder="أدخل اسم المستخدم"
-                  placeholderTextColor={colors.textMuted}
-                  value={username}
-                  onChangeText={(val) => {
-                    setUsername(val);
-                    if (validationError) setValidationError(null);
-                    if (error) clearError();
-                  }}
-                  autoCapitalize="none"
-                  textAlign="right"
-                />
-              </View>
-            </View>
+            <AnimatedAuthInput
+              label="اسم المستخدم أو رقم الموبايل"
+              required
+              placeholder="مثال: driver1 أو 010xxxxxxxx"
+              value={username}
+              onChangeText={(val) => {
+                setUsername(normalizeDigits(val));
+                if (error) clearError();
+              }}
+              onBlur={() => setTouched((t) => ({ ...t, username: true }))}
+              error={usernameError}
+              isValid={isUsernameValid}
+              shakeKey={shakeKey}
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="username"
+              autoComplete="username"
+              returnKeyType="next"
+              onSubmitEditing={() => passwordRef.current?.focus()}
+              leadingIcon={<User size={20} color={usernameError ? colors.danger : colors.textSecondary} />}
+            />
 
-            {/* Password Input (RTL: Lock on right matching User, Eye toggle on left) */}
-            <View style={styles.inputGroup}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                كلمة المرور
-              </Text>
-              <View style={[styles.inputWrapper, { backgroundColor: colors.surface }]}>
-                <Lock size={20} color={colors.textSecondary} />
-                <TextInput
-                  style={[styles.input, { color: colors.text, fontFamily: Fonts.regular }]}
-                  placeholder="أدخل كلمة المرور"
-                  placeholderTextColor={colors.textMuted}
-                  value={password}
-                  onChangeText={(val) => {
-                    setPassword(val);
-                    if (validationError) setValidationError(null);
-                    if (error) clearError();
-                  }}
-                  secureTextEntry={!showPassword}
-                  textAlign="right"
-                />
-                <TouchableOpacity
-                  onPress={() => setShowPassword((prev) => !prev)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  {showPassword ? (
-                    <EyeOff size={20} color={colors.textSecondary} />
-                  ) : (
-                    <Eye size={20} color={colors.textSecondary} />
-                  )}
-                </TouchableOpacity>
-              </View>
-            </View>
+            <AnimatedAuthInput
+              ref={passwordRef}
+              label="كلمة المرور"
+              required
+              isPassword
+              placeholder="أدخل كلمة المرور"
+              value={password}
+              onChangeText={(val) => {
+                setPassword(val);
+                if (error) clearError();
+              }}
+              onBlur={() => setTouched((t) => ({ ...t, password: true }))}
+              error={passwordError}
+              isValid={isPasswordValid}
+              shakeKey={shakeKey}
+              textContentType="password"
+              autoComplete="password"
+              returnKeyType="go"
+              onSubmitEditing={() => void handleLogin()}
+              leadingIcon={<Lock size={20} color={passwordError ? colors.danger : colors.textSecondary} />}
+            />
 
             {/* Submit Button */}
-            <TouchableOpacity
-              onPress={handleLogin}
-              disabled={isLoading}
-              activeOpacity={0.85}
-              style={[styles.submitButton, { backgroundColor: colors.primary }]}
-            >
-              {isLoading ? (
-                <ActivityIndicator color={colors.white} />
-              ) : (
-                <Text style={[styles.submitButtonText, { color: colors.white, fontFamily: Fonts.bold }]}>
-                  تسجيل الدخول
-                </Text>
-              )}
-            </TouchableOpacity>
+            <AnimatedSubmitButton
+              title="تسجيل الدخول"
+              loading={isLoading}
+              dimmed={!isUsernameValid || !isPasswordValid}
+              onPress={() => void handleLogin()}
+            />
 
             {/* Quick Demo Fill (Development Only) */}
             {__DEV__ ? (
@@ -165,7 +175,6 @@ export default function DriverLoginScreen() {
                 onPress={() => {
                   setUsername('driver1');
                   setPassword('password123');
-                  setValidationError(null);
                   if (error) clearError();
                 }}
                 style={[styles.demoFillBtn, { backgroundColor: colors.surface }]}
@@ -192,7 +201,7 @@ export default function DriverLoginScreen() {
                 </Text>
               </Text>
             </TouchableOpacity>
-          </View>
+          </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -225,6 +234,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.md,
+    ...Shadows.brand,
   },
   appName: {
     fontSize: 28,
@@ -237,11 +247,12 @@ const styles = StyleSheet.create({
     borderRadius: Radius.xl,
     borderWidth: 1,
     padding: Spacing.xl,
-    gap: Spacing.lg,
+    gap: Spacing.md,
   },
   formTitle: {
     fontSize: 18,
     textAlign: 'center',
+    marginBottom: 4,
   },
   errorBanner: {
     flexDirection: 'row-reverse',
@@ -254,35 +265,6 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     textAlign: 'right',
-  },
-  inputGroup: {
-    gap: 6,
-  },
-  inputLabel: {
-    fontSize: 13,
-    textAlign: 'right',
-  },
-  inputWrapper: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    paddingHorizontal: Spacing.md,
-    borderRadius: Radius.lg,
-    height: 52,
-    gap: Spacing.sm,
-  },
-  input: {
-    flex: 1,
-    fontSize: 15,
-    height: '100%',
-  },
-  submitButton: {
-    height: 50,
-    borderRadius: Radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  submitButtonText: {
-    fontSize: 16,
   },
   demoFillBtn: {
     paddingVertical: 10,

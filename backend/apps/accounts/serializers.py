@@ -1,11 +1,82 @@
 import math
 import re
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 from django.contrib.auth import authenticate
 from rest_framework_simplejwt.tokens import RefreshToken
 from core.image_utils import build_imgproxy_url
 from .models import User, Address, PlatformSetting
+
+_ARABIC_DIGITS_TRANS = str.maketrans('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789')
+_EG_E164_RE = re.compile(r'^\+20(10|11|12|15)\d{8}$')
+_USERNAME_RE = re.compile(r'^[a-zA-Z0-9_.]{3,30}$')
+
+
+def normalize_digits(value: str) -> str:
+    return str(value or '').translate(_ARABIC_DIGITS_TRANS)
+
+
+def normalize_egyptian_phone(raw_value: str) -> str:
+    """Convert valid Egyptian mobile inputs (01..., +201..., 201..., 00201...) to +201XXXXXXXXX."""
+    cleaned = re.sub(r'[\s\-\(\)]+', '', normalize_digits(raw_value).strip())
+    if not cleaned:
+        return ''
+    if cleaned.startswith('0020'):
+        cleaned = '+20' + cleaned[4:]
+    elif cleaned.startswith('+200') and len(cleaned) == 14:
+        cleaned = '+20' + cleaned[4:]
+    elif cleaned.startswith('20') and len(cleaned) == 12:
+        cleaned = '+' + cleaned
+    elif cleaned.startswith('0') and len(cleaned) == 11:
+        cleaned = '+20' + cleaned[1:]
+    elif len(cleaned) == 10 and cleaned[0] == '1':
+        cleaned = '+20' + cleaned
+    return cleaned
+
+
+def validate_username_value(raw_value: str, exclude_pk=None) -> str:
+    clean = normalize_digits(raw_value).strip()
+    if not _USERNAME_RE.match(clean):
+        raise serializers.ValidationError(
+            'اسم المستخدم يجب أن يكون من 3 إلى 30 حرفاً (حروف إنجليزية وأرقام و _ أو . فقط بدون مسافات).'
+        )
+    qs = User.objects.filter(username__iexact=clean)
+    if exclude_pk is not None:
+        qs = qs.exclude(pk=exclude_pk)
+    existing = qs.first()
+    if existing:
+        if getattr(existing, 'scheduled_deletion_at', None):
+            raise serializers.ValidationError(
+                'اسم المستخدم مرتبط بحساب مجدول للحذف خلال 30 يوماً؛ يمكنك تسجيل الدخول لاستعادته.'
+            )
+        raise serializers.ValidationError('اسم المستخدم هذا مسجل مسبقاً، يرجى اختيار اسم آخر.')
+    return clean
+
+
+def validate_egyptian_phone_value(raw_value: str, required: bool = True, exclude_pk=None):
+    raw = str(raw_value or '').strip()
+    if not raw:
+        if required:
+            raise serializers.ValidationError('رقم الموبايل مطلوب.')
+        return ''
+    e164 = normalize_egyptian_phone(raw)
+    if not _EG_E164_RE.match(e164):
+        raise serializers.ValidationError(
+            'رقم الموبايل غير صحيح؛ يجب إدخال رقم مصري صحيح يبدأ بـ 010 أو 011 أو 012 أو 015 (11 رقماً).'
+        )
+    local_10 = e164[-10:]
+    qs = User.objects.filter(Q(phone_number=e164) | Q(phone_number__endswith=local_10))
+    if exclude_pk is not None:
+        qs = qs.exclude(pk=exclude_pk)
+    existing = qs.first()
+    if existing:
+        if getattr(existing, 'scheduled_deletion_at', None):
+            raise serializers.ValidationError(
+                'رقم الموبايل مرتبط بحساب مجدول للحذف خلال 30 يوماً؛ يمكنك تسجيل الدخول لاستعادته.'
+            )
+        raise serializers.ValidationError('رقم الموبايل هذا مسجل مسبقاً بحساب آخر.')
+    return e164
 
 
 class PendingAccountDeletionError(Exception):
@@ -31,26 +102,19 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'role', 'is_superuser', 'is_staff']
 
     def validate_username(self, value):
-        clean = (value or '').strip()
-        if not clean:
-            raise serializers.ValidationError('اسم المستخدم مطلوب.')
-        qs = User.objects.filter(username__iexact=clean)
-        if self.instance is not None:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise serializers.ValidationError('اسم المستخدم مستخدم بالفعل، يرجى اختيار اسم آخر.')
-        return clean
+        return validate_username_value(value, exclude_pk=self.instance.pk if self.instance else None)
 
     def validate_phone_number(self, value):
         clean = (value or '').strip()
         if not clean:
             return None
-        qs = User.objects.filter(phone_number=clean)
-        if self.instance is not None:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise serializers.ValidationError('رقم الجوال مسجل لحساب آخر.')
-        return clean
+        if self.instance is not None and clean == (self.instance.phone_number or '').strip():
+            return clean
+        return validate_egyptian_phone_value(
+            clean,
+            required=False,
+            exclude_pk=self.instance.pk if self.instance else None,
+        )
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)
@@ -70,43 +134,22 @@ class UserSerializer(serializers.ModelSerializer):
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=6)
-    phone_number = serializers.CharField(required=False, allow_blank=True, default='')
+    phone_number = serializers.CharField(required=True, allow_blank=False)
+    first_name = serializers.CharField(required=True, allow_blank=False, min_length=2)
 
     class Meta:
         model = User
         fields = ['username', 'password', 'first_name', 'last_name', 'email', 'phone_number']
         extra_kwargs = {
             'phone_number': {'validators': []},
+            'username': {'validators': []},
         }
 
     def validate_username(self, value):
-        val = value.strip()
-        existing = User.objects.filter(username__iexact=val).first()
-        if existing:
-            if getattr(existing, 'scheduled_deletion_at', None):
-                raise serializers.ValidationError("اسم المستخدم مرتبط بحساب مجدول للحذف خلال 30 يوماً؛ يمكنك تسجيل الدخول لاستعادته.")
-            raise serializers.ValidationError("اسم المستخدم هذا مسجل مسبقاً، يرجى اختيار اسم آخر")
-        return val
+        return validate_username_value(value)
 
     def validate_phone_number(self, value):
-        if value:
-            clean = str(value).strip()
-            import phonenumbers
-            from django.db.models import Q
-            try:
-                parsed = phonenumbers.parse(clean, "EG")
-                if phonenumbers.is_valid_number(parsed):
-                    clean = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
-            except Exception:
-                pass
-            digits = clean.lstrip('+0')
-            existing = User.objects.filter(Q(phone_number=clean) | Q(phone_number__endswith=digits)).first()
-            if existing:
-                if getattr(existing, 'scheduled_deletion_at', None):
-                    raise serializers.ValidationError("رقم الهاتف مرتبط بحساب مجدول للحذف خلال 30 يوماً؛ يمكنك تسجيل الدخول لاستعادته.")
-                raise serializers.ValidationError("رقم الهاتف هذا مسجل مسبقاً بحساب آخر")
-            return clean
-        return value
+        return validate_egyptian_phone_value(value, required=True)
 
     def create(self, validated_data):
         password = validated_data.pop('password')
@@ -127,12 +170,25 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 class DriverRegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=6)
+    phone_number = serializers.CharField(required=True, allow_blank=False)
+    first_name = serializers.CharField(required=True, allow_blank=False, min_length=2)
+    last_name = serializers.CharField(required=True, allow_blank=False, min_length=2)
     vehicle_type = serializers.ChoiceField(choices=['MOTORCYCLE', 'CAR', 'BICYCLE'], default='MOTORCYCLE')
     license_plate = serializers.CharField(max_length=50, required=False, allow_blank=True, default='')
 
     class Meta:
         model = User
         fields = ['username', 'password', 'first_name', 'last_name', 'email', 'phone_number', 'vehicle_type', 'license_plate']
+        extra_kwargs = {
+            'phone_number': {'validators': []},
+            'username': {'validators': []},
+        }
+
+    def validate_username(self, value):
+        return validate_username_value(value)
+
+    def validate_phone_number(self, value):
+        return validate_egyptian_phone_value(value, required=True)
 
     def create(self, validated_data):
         from apps.deliveries.models import DriverProfile
@@ -163,48 +219,48 @@ class LoginSerializer(serializers.Serializer):
     restore_account = serializers.BooleanField(required=False, default=False)
 
     def validate(self, data):
-        # Normalize Arabic-indic numerals to ASCII digits
-        arabic_digits = '٠١٢٣٤٥٦٧٨٩'
-        english_digits = '0123456789'
-        trans = str.maketrans(arabic_digits, english_digits)
-        
-        login_input = str(data.get('username', '')).strip().translate(trans)
+        login_input = normalize_digits(data.get('username', '')).strip()
         password = str(data.get('password', ''))
-        
-        # 1. Try standard Django username authentication
-        user = authenticate(username=login_input, password=password)
-        if not user and password.strip() != password:
-            user = authenticate(username=login_input, password=password.strip())
+        if not login_input or not password:
+            raise serializers.ValidationError("يرجى إدخال اسم المستخدم أو رقم الموبايل وكلمة المرور.")
 
-        # 2. If not authenticated, check case-insensitive username, email, or phone
-        if not user:
-            from django.db.models import Q
-            passwords_to_try = [password]
-            if password.strip() != password:
-                passwords_to_try.append(password.strip())
+        passwords_to_try = [password]
+        if password.strip() != password:
+            passwords_to_try.append(password.strip())
 
-            # A. Username case-insensitive
-            user_obj = User.objects.filter(username__iexact=login_input).first()
-            
-            # B. Email case-insensitive
-            if not user_obj:
-                user_obj = User.objects.filter(email__iexact=login_input).first()
+        # Collect candidate users across username, email, and normalized phone without stopping at a mismatched .first()
+        candidates = []
+        seen_ids = set()
 
-            # C. Phone number matching (exact or cleaned digits)
-            if not user_obj:
-                digits = re.sub(r'\D', '', login_input)
-                query = Q(phone_number=login_input)
-                if len(digits) >= 7:
-                    # Match by last 9 digits (standard Saudi/Egypt local number without country code or 0)
-                    query |= Q(phone_number__endswith=digits[-9:])
-                    query |= Q(phone_number__endswith=digits)
-                user_obj = User.objects.filter(query).first()
+        def _add_qs(qs):
+            for obj in qs:
+                if obj.pk not in seen_ids:
+                    seen_ids.add(obj.pk)
+                    candidates.append(obj)
 
-            if user_obj:
-                for p in passwords_to_try:
-                    if user_obj.check_password(p):
-                        user = user_obj
-                        break
+        _add_qs(User.objects.filter(username__exact=login_input))
+        _add_qs(User.objects.filter(username__iexact=login_input))
+        if '@' in login_input:
+            _add_qs(User.objects.filter(email__iexact=login_input))
+
+        digits = re.sub(r'\D', '', login_input)
+        if len(digits) >= 7:
+            normalized_eg = normalize_egyptian_phone(login_input)
+            phone_query = Q(phone_number=login_input) | Q(phone_number=normalized_eg)
+            if len(digits) >= 10:
+                phone_query |= Q(phone_number__endswith=digits[-10:])
+            else:
+                phone_query |= Q(phone_number__endswith=digits)
+            _add_qs(User.objects.filter(phone_query))
+
+        user = None
+        for cand in candidates:
+            for p in passwords_to_try:
+                if cand.check_password(p):
+                    user = cand
+                    break
+            if user is not None:
+                break
 
         if not user:
             raise serializers.ValidationError("اسم المستخدم أو كلمة المرور غير صحيحة")
@@ -261,7 +317,15 @@ class LoginSerializer(serializers.Serializer):
                         'can_restore': True,
                     })
             else:
-                raise serializers.ValidationError("تم تعطيل هذا الحساب")
+                if user.role == User.Roles.DRIVER:
+                    raise serializers.ValidationError(
+                        "حساب الكابتن قيد المراجعة والاعتماد حالياً من قِبل الإدارة، سيتم إشعارك فور تفعيله."
+                    )
+                if user.role == User.Roles.MERCHANT:
+                    raise serializers.ValidationError(
+                        "حساب المتجر قيد المراجعة والتفعيل حالياً من قِبل الإدارة."
+                    )
+                raise serializers.ValidationError("تم تعطيل هذا الحساب، يرجى التواصل مع الدعم الفني.")
 
         self.user = user
         refresh = RefreshToken.for_user(user)
@@ -322,25 +386,10 @@ class PartnerRegisterSerializer(serializers.Serializer):
     )
 
     def validate_username(self, value):
-        clean = value.strip()
-        if User.objects.filter(username__iexact=clean).exists():
-            raise serializers.ValidationError("اسم المستخدم هذا مسجل مسبقاً")
-        return clean
+        return validate_username_value(value)
 
     def validate_phone_number(self, value):
-        import phonenumbers
-        from django.db.models import Q
-        clean = value.strip()
-        try:
-            parsed = phonenumbers.parse(clean, "EG")
-            if phonenumbers.is_valid_number(parsed):
-                clean = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
-        except Exception:
-            pass
-        digits = clean.lstrip('+0')
-        if digits and User.objects.filter(Q(phone_number=clean) | Q(phone_number__endswith=digits)).exists():
-            raise serializers.ValidationError("رقم الهاتف هذا مسجل مسبقاً بحساب آخر")
-        return clean
+        return validate_egyptian_phone_value(value, required=True)
 
     def create(self, validated_data):
         from django.db import transaction

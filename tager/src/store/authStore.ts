@@ -13,6 +13,7 @@ interface AuthState {
   error: string | null;
 
   login: (credentials: { username: string; password: string }) => Promise<boolean>;
+  clearError: () => void;
   loadStoredAuth: () => Promise<void>;
   fetchRestaurant: () => Promise<void>;
   toggleStoreBusy: () => Promise<void>;
@@ -41,6 +42,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
     isAuthenticated: false,
     isLoading: typeof window !== 'undefined' && !!localStorage.getItem('tager_token'),
     error: null,
+
+    clearError: () => set({ error: null }),
 
     login: async (credentials) => {
       set({ isLoading: true, error: null });

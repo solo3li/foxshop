@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -14,27 +14,38 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { User, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, Phone, X } from 'lucide-react-native';
+import Animated, { FadeInDown, FadeOutUp, LinearTransition } from 'react-native-reanimated';
+import { User, Lock, AlertCircle, CheckCircle2, Phone, X } from 'lucide-react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useTheme } from '../../hooks/use-theme';
 import { useAuthStore } from '../../store/authStore';
 import { PasswordKeySvg } from '../../components/DiscoveryIcons';
 import { BackButton } from '../../components/BackButton';
+import { AnimatedAuthInput, AnimatedSubmitButton } from '../../components/auth/AnimatedAuthFields';
+import {
+  normalizeDigits,
+  validateLoginIdentifier,
+  validateLoginPassword,
+} from '../../utils/authValidation';
 
 export default function LoginScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { login, isAuthenticated, isHydrated, isLoading, error, clearError, pendingDeletion, clearPendingDeletion } = useAuthStore();
+  const didSubmitAuthRef = useRef(false);
+  const passwordInputRef = useRef<TextInput>(null);
 
   useEffect(() => {
-    if (isHydrated && isAuthenticated) {
+    if (isHydrated && isAuthenticated && !didSubmitAuthRef.current) {
       router.replace('/(tabs)');
     }
   }, [isHydrated, isAuthenticated, router]);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [touched, setTouched] = useState<{ username?: boolean; password?: boolean }>({});
+  const [submitted, setSubmitted] = useState(false);
+  const [shakeKey, setShakeKey] = useState(0);
 
   // Forgot Password Modal State
   const [showForgotModal, setShowForgotModal] = useState(false);
@@ -43,23 +54,40 @@ export default function LoginScreen() {
   const [recoverySuccess, setRecoverySuccess] = useState(false);
   const [recoveryError, setRecoveryError] = useState('');
 
+  const usernameError = (touched.username || submitted) ? validateLoginIdentifier(username) : null;
+  const passwordError = (touched.password || submitted) ? validateLoginPassword(password) : null;
+  const isUsernameValid = Boolean(username.trim()) && !validateLoginIdentifier(username);
+  const isPasswordValid = Boolean(password) && !validateLoginPassword(password);
+
   const handleLogin = async () => {
-    if (!username.trim() || !password) {
+    setSubmitted(true);
+    const uErr = validateLoginIdentifier(username);
+    const pErr = validateLoginPassword(password);
+    if (uErr || pErr) {
+      setShakeKey((k) => k + 1);
       return;
     }
-    const success = await login(username.trim(), password, false);
+
+    didSubmitAuthRef.current = true;
+    const cleanIdentifier = normalizeDigits(username).trim();
+    const success = await login(cleanIdentifier, password, false);
     if (success) {
       if (router.canGoBack()) {
         router.back();
       } else {
         router.replace('/(tabs)');
       }
+    } else {
+      didSubmitAuthRef.current = false;
+      setShakeKey((k) => k + 1);
     }
   };
 
   const handleRestoreAndLogin = async () => {
-    if (!username.trim() || !password) return;
-    const success = await login(username.trim(), password, true);
+    const cleanIdentifier = normalizeDigits(username).trim();
+    if (!cleanIdentifier || !password) return;
+    didSubmitAuthRef.current = true;
+    const success = await login(cleanIdentifier, password, true);
     if (success) {
       clearPendingDeletion();
       if (router.canGoBack()) {
@@ -67,6 +95,8 @@ export default function LoginScreen() {
       } else {
         router.replace('/(tabs)');
       }
+    } else {
+      didSubmitAuthRef.current = false;
     }
   };
 
@@ -105,7 +135,11 @@ export default function LoginScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.authSheet}>
             {/* Header */}
             <View style={styles.header}>
@@ -122,7 +156,7 @@ export default function LoginScreen() {
             </View>
 
             {/* Brand Logo & Welcome */}
-            <View style={styles.welcomeSection}>
+            <Animated.View entering={FadeInDown.duration(340)} style={styles.welcomeSection}>
               <View style={[styles.logoFrame, { borderColor: theme.borderSubtle }]}>
                 <ExpoImage
                   source={require('../../../assets/images/icon.png')}
@@ -132,74 +166,71 @@ export default function LoginScreen() {
               </View>
               <Text style={[styles.title, { color: theme.text }]}>تسجيل الدخول</Text>
               <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-                أهلاً بك مجدداً في هاتلي
+                أهلاً بك مجدداً في هاتلي — سجل باسم المستخدم أو الموبايل أو البريد
               </Text>
-            </View>
+            </Animated.View>
 
             {/* Error Banner */}
             {error && (
-              <View style={[styles.errorBanner, { backgroundColor: theme.errorLight }]}>
+              <Animated.View
+                entering={FadeInDown.duration(200)}
+                exiting={FadeOutUp.duration(150)}
+                style={[styles.errorBanner, { backgroundColor: theme.errorLight }]}
+              >
                 <AlertCircle size={17} color={theme.error} strokeWidth={1.85} />
                 <Text style={[styles.errorText, { color: theme.error }]}>{error}</Text>
-              </View>
+              </Animated.View>
             )}
 
             {/* Form */}
-            <View style={styles.form}>
-              {/* Username Input */}
-              <Text style={[styles.inputLabel, { color: theme.text }]}>اسم المستخدم</Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
-                ]}
-              >
-                <User size={18} color={theme.textMuted} strokeWidth={1.8} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { color: theme.text }]}
-                  placeholder="أدخل اسم المستخدم"
-                  placeholderTextColor={theme.textMuted}
-                  value={username}
-                  onChangeText={(val) => {
-                    clearError();
-                    setUsername(val);
-                  }}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-              </View>
+            <Animated.View
+              entering={FadeInDown.delay(90).duration(360)}
+              layout={LinearTransition.duration(200)}
+              style={styles.form}
+            >
+              <AnimatedAuthInput
+                label="اسم المستخدم أو رقم الموبايل"
+                required
+                placeholder="مثال: ahmed أو 010xxxxxxxx"
+                value={username}
+                onChangeText={(val) => {
+                  clearError();
+                  setUsername(normalizeDigits(val));
+                }}
+                onBlur={() => setTouched((t) => ({ ...t, username: true }))}
+                error={usernameError}
+                isValid={isUsernameValid}
+                shakeKey={shakeKey}
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="username"
+                autoComplete="username"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
+                leftIcon={<User size={18} color={usernameError ? theme.error : theme.textMuted} strokeWidth={1.8} />}
+              />
 
-              {/* Password Input */}
-              <Text style={[styles.inputLabel, { color: theme.text }]}>كلمة المرور</Text>
-              <View
-                style={[
-                  styles.inputContainer,
-                  { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
-                ]}
-              >
-                <Lock size={18} color={theme.textMuted} strokeWidth={1.8} style={styles.inputIcon} />
-                <TextInput
-                  style={[styles.input, { color: theme.text }]}
-                  placeholder="أدخل كلمة المرور"
-                  placeholderTextColor={theme.textMuted}
-                  secureTextEntry={!showPassword}
-                  value={password}
-                  onChangeText={(val) => {
-                    clearError();
-                    setPassword(val);
-                  }}
-                />
-                <TouchableOpacity
-                  onPress={() => setShowPassword(!showPassword)}
-                  style={styles.eyeBtn}
-                >
-                  {showPassword ? (
-                    <EyeOff size={18} color={theme.textMuted} strokeWidth={1.8} />
-                  ) : (
-                    <Eye size={18} color={theme.textMuted} strokeWidth={1.8} />
-                  )}
-                </TouchableOpacity>
-              </View>
+              <AnimatedAuthInput
+                ref={passwordInputRef}
+                label="كلمة المرور"
+                required
+                isPassword
+                placeholder="أدخل كلمة المرور"
+                value={password}
+                onChangeText={(val) => {
+                  clearError();
+                  setPassword(val);
+                }}
+                onBlur={() => setTouched((t) => ({ ...t, password: true }))}
+                error={passwordError}
+                isValid={isPasswordValid}
+                shakeKey={shakeKey}
+                textContentType="password"
+                autoComplete="password"
+                returnKeyType="go"
+                onSubmitEditing={() => void handleLogin()}
+                leftIcon={<Lock size={18} color={passwordError ? theme.error : theme.textMuted} strokeWidth={1.8} />}
+              />
 
               {/* Forgot Password Link */}
               <TouchableOpacity
@@ -216,22 +247,12 @@ export default function LoginScreen() {
               </TouchableOpacity>
 
               {/* Submit Button */}
-              <TouchableOpacity
-                style={[
-                  styles.submitBtn,
-                  { backgroundColor: theme.primary },
-                  (!username.trim() || !password || isLoading) && styles.submitBtnDisabled,
-                ]}
-                onPress={handleLogin}
-                disabled={!username.trim() || !password || isLoading}
-                activeOpacity={0.86}
-              >
-                {isLoading ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.submitBtnText}>تسجيل الدخول</Text>
-                )}
-              </TouchableOpacity>
+              <AnimatedSubmitButton
+                title="تسجيل الدخول"
+                loading={isLoading}
+                dimmed={!isUsernameValid || !isPasswordValid}
+                onPress={() => void handleLogin()}
+              />
 
               {/* Register Link */}
               <View style={styles.registerRow}>
@@ -244,7 +265,7 @@ export default function LoginScreen() {
                   </Text>
                 </TouchableOpacity>
               </View>
-            </View>
+            </Animated.View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
