@@ -1,4 +1,4 @@
-name: Build & Release Hatly Android APKs
+name: Build & Release Hatly Apps (Android & iOS)
 
 on:
   push:
@@ -7,17 +7,27 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: 'Release tag name (e.g., v1.0.0)'
+        description: 'Release tag name (e.g., v1.1.45)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.1.45'
         type: string
+      platforms:
+        description: 'Platforms to build'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - android
+          - ios
 
 permissions:
   contents: write
 
 jobs:
-  build-apk:
-    name: Build ${{ matrix.app.label }} (${{ matrix.abi }})
+  build-android:
+    name: Build ${{ matrix.app.label }} (${{ matrix.target.label }})
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -26,18 +36,40 @@ jobs:
           - dir: app
             name: hatly-customer
             label: Hatly Customer
-            lockfile: app/package-lock.json
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_APP
             default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-foxshop.169.58.32.179.nip.io/1
+            keystore_secret: ANDROID_KEYSTORE_BASE64_CUSTOMER
+            keystore_pass_secret: ANDROID_KEYSTORE_PASSWORD_CUSTOMER
+            key_alias_secret: ANDROID_KEY_ALIAS_CUSTOMER
+            key_pass_secret: ANDROID_KEY_PASSWORD_CUSTOMER
           - dir: driver
             name: hatly-captain
             label: Hatly Captain
-            lockfile: driver/package-lock.json
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_DRIVER
             default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-foxshop.169.58.32.179.nip.io/2
-        abi:
-          - arm64-v8a
-          - armeabi-v7a
+            keystore_secret: ANDROID_KEYSTORE_BASE64_DRIVER
+            keystore_pass_secret: ANDROID_KEYSTORE_PASSWORD_DRIVER
+            key_alias_secret: ANDROID_KEY_ALIAS_DRIVER
+            key_pass_secret: ANDROID_KEY_PASSWORD_DRIVER
+        target:
+          - id: arm64-v8a
+            label: APK arm64-v8a
+            build_type: apk
+            profile: preview
+            abi: arm64-v8a
+            suffix: -arm64-v8a.apk
+          - id: armeabi-v7a
+            label: APK armeabi-v7a
+            build_type: apk
+            profile: preview
+            abi: armeabi-v7a
+            suffix: -armeabi-v7a.apk
+          - id: aab
+            label: AAB Play Store
+            build_type: aab
+            profile: production
+            abi: ''
+            suffix: .aab
     defaults:
       run:
         working-directory: ${{ matrix.app.dir }}
@@ -50,24 +82,19 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk/25.* /usr/local/lib/android/sdk/ndk/26.* || true
           df -h
 
-      - name: Setup Node.js 20.20.2
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v5
         with:
-          node-version: '20.20.2'
-          cache: 'npm'
-          cache-dependency-path: ${{ matrix.app.lockfile }}
+          node-version: '22'
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Expo & EAS CLI
-        uses: expo/expo-github-action@v8
-        with:
-          eas-version: 16.3.3
-          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Install EAS CLI via npm
+        run: npm install -g eas-cli@16
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -76,18 +103,51 @@ jobs:
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
-          if ! grep -q '"projectId"' app.json; then
+          if [ -n "$EXPO_TOKEN" ] && ! grep -q '"projectId"' app.json; then
             eas init --non-interactive --force
           fi
 
-      - name: Generate local Android signing keystore
+      - name: Configure Android signing keystore
+        env:
+          APP_KEYSTORE_B64: ${{ secrets[matrix.app.keystore_secret] }}
+          SHARED_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          APP_KS_PASS: ${{ secrets[matrix.app.keystore_pass_secret] }}
+          SHARED_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          APP_KEY_ALIAS: ${{ secrets[matrix.app.key_alias_secret] }}
+          SHARED_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          APP_KEY_PASS: ${{ secrets[matrix.app.key_pass_secret] }}
+          SHARED_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ ! -f credentials.json ]; then
+          KEYSTORE_B64="${APP_KEYSTORE_B64:-$SHARED_KEYSTORE_B64}"
+          KS_PASS="${APP_KS_PASS:-$SHARED_KS_PASS}"
+          KEY_ALIAS="${APP_KEY_ALIAS:-$SHARED_KEY_ALIAS}"
+          KEY_PASS="${APP_KEY_PASS:-${SHARED_KEY_PASS:-$KS_PASS}}"
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "::notice::Using permanent Android keystore from GitHub Secrets for ${{ matrix.app.label }}."
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > hatly-release.keystore
+            python3 - "$KS_PASS" "$KEY_ALIAS" "$KEY_PASS" <<'PY'
+          import json, sys
+          ks_pass, key_alias, key_pass = sys.argv[1], sys.argv[2], sys.argv[3]
+          with open('credentials.json', 'w') as f:
+              json.dump({
+                  "android": {
+                      "keystore": {
+                          "keystorePath": "hatly-release.keystore",
+                          "keystorePassword": ks_pass,
+                          "keyAlias": key_alias,
+                          "keyPassword": key_pass,
+                      }
+                  }
+              }, f, indent=2)
+          PY
+          else
+            echo "::warning::Using ephemeral Android keystore — configure ANDROID_KEYSTORE_BASE64_* secrets before publishing updates to Google Play."
             keytool -genkeypair -v -storetype PKCS12 -keystore hatly-release.keystore \
               -alias hatly -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass hatlypass123 -keypass hatlypass123 \
               -dname "CN=Hatly, OU=Mobile, O=Hatly, L=Cairo, S=Cairo, C=EG"
-            cat << 'EOF' > credentials.json
+            cat <<'EOF' > credentials.json
           {
             "android": {
               "keystore": {
@@ -104,7 +164,7 @@ jobs:
       - name: Configure resilient Gradle mirrors and timeouts
         run: |
           mkdir -p ~/.gradle/init.d
-          cat << 'EOF' > ~/.gradle/init.d/mirrors.gradle
+          cat <<'EOF' > ~/.gradle/init.d/mirrors.gradle
           beforeSettings { settings ->
               settings.pluginManagement {
                   repositories {
@@ -129,21 +189,24 @@ jobs:
               }
           }
           EOF
-          cat << 'EOF' >> ~/.gradle/gradle.properties
+          cat <<'EOF' >> ~/.gradle/gradle.properties
           systemProp.org.gradle.internal.http.connectionTimeout=60000
           systemProp.org.gradle.internal.http.socketTimeout=60000
           EOF
 
-      - name: Build ${{ matrix.abi }} APK locally with EAS
+      - name: Build ${{ matrix.target.label }} locally with EAS
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
           EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
-          HATLY_ANDROID_ABI: ${{ matrix.abi }}
+          HATLY_ANDROID_BUILD_TYPE: ${{ matrix.target.build_type }}
+          HATLY_ANDROID_ABI: ${{ matrix.target.abi }}
         run: |
+          OUT_FILE="${{ matrix.app.name }}${{ matrix.target.suffix }}"
           for attempt in 1 2 3; do
-            echo "=== EAS local build attempt $attempt/3 for ${{ matrix.app.name }} (${{ matrix.abi }}) ==="
-            if eas build --platform android --profile preview --local --non-interactive --output ${{ matrix.app.name }}-${{ matrix.abi }}.apk; then
+            echo "=== EAS local build attempt $attempt/3 for ${{ matrix.app.name }} (${{ matrix.target.label }}) ==="
+            if eas build --platform android --profile "${{ matrix.target.profile }}" --local --non-interactive --output "$OUT_FILE"; then
+              ls -lh "$OUT_FILE"
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
@@ -154,22 +217,210 @@ jobs:
           done
           exit 1
 
-      - name: Upload APK artifact
+      - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.app.name }}-${{ matrix.abi }}
-          path: ${{ matrix.app.dir }}/${{ matrix.app.name }}-${{ matrix.abi }}.apk
+          name: ${{ matrix.app.name }}-${{ matrix.target.id }}
+          path: ${{ matrix.app.dir }}/${{ matrix.app.name }}${{ matrix.target.suffix }}
+
+  build-ios:
+    name: Build ${{ matrix.app.label }} (iOS IPA)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'ios' }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - dir: app
+            name: hatly-customer
+            label: Hatly Customer
+            sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_APP
+            default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-foxshop.169.58.32.179.nip.io/1
+            profile_secret: APPLE_PROVISIONING_PROFILE_BASE64_CUSTOMER
+          - dir: driver
+            name: hatly-captain
+            label: Hatly Captain
+            sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_DRIVER
+            default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-foxshop.169.58.32.179.nip.io/2
+            profile_secret: APPLE_PROVISIONING_PROFILE_BASE64_DRIVER
+    defaults:
+      run:
+        working-directory: ${{ matrix.app.dir }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Prebuild iOS native project
+        env:
+          CI: '1'
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
+        run: |
+          npx expo prebuild --platform ios --clean --no-install
+          echo "export NODE_BINARY=$(which node)" > ios/.xcode.env.local
+
+      - name: Install CocoaPods
+        run: |
+          cd ios
+          pod install --repo-update || pod install
+
+      - name: Archive & package iOS IPA (auto-signed if secrets exist, else unsigned)
+        env:
+          APP_NAME: ${{ matrix.app.name }}
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
+          APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets[matrix.app.profile_secret] }}
+          APPLE_EXPORT_METHOD: ${{ vars.APPLE_EXPORT_METHOD || 'ad-hoc' }}
+        run: |
+          set -euo pipefail
+          WORKSPACE="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          if [ -z "$WORKSPACE" ]; then
+            echo "::error::No .xcworkspace found inside ios/"
+            exit 1
+          fi
+          SCHEME="$(xcodebuild -list -json -workspace "$WORKSPACE" | python3 -c 'import json,sys; d=json.load(sys.stdin); schemes=d.get("workspace",{}).get("schemes",[]); print(next((s for s in schemes if not s.startswith("Pods-")), schemes[0] if schemes else ""))')"
+          if [ -z "$SCHEME" ]; then
+            echo "::error::Could not determine Xcode scheme for $WORKSPACE"
+            exit 1
+          fi
+          echo "Detected workspace='$WORKSPACE' scheme='$SCHEME'"
+
+          ARCHIVE_PATH="$PWD/ios/build/App.xcarchive"
+          rm -rf "$PWD/ios/build"
+          mkdir -p "$PWD/ios/build"
+
+          if [ -n "$APPLE_CERT_BASE64" ] && [ -n "$APPLE_CERT_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_PROVISIONING_PROFILE_BASE64" ]; then
+            echo "::notice::Apple signing secrets detected — building signed iOS .ipa for $APP_NAME."
+            KEYCHAIN_PATH="$RUNNER_TEMP/hatly-build.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            CERT_PATH="$RUNNER_TEMP/hatly-cert.p12"
+            PROFILE_PATH="$RUNNER_TEMP/hatly.mobileprovision"
+            cleanup() {
+              security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+              rm -f "$CERT_PATH" "$PROFILE_PATH"
+            }
+            trap cleanup EXIT
+
+            printf '%s' "$APPLE_CERT_BASE64" | base64 --decode > "$CERT_PATH"
+            printf '%s' "$APPLE_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+            PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")"
+            PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print Name' /dev/stdin <<< "$(security cms -D -i "$PROFILE_PATH")")"
+            cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+            SIGNING_IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/"/{print $2; exit}')"
+            BUNDLE_ID="$(python3 -c 'import json; print(json.load(open("app.json"))["expo"]["ios"]["bundleIdentifier"])')"
+
+            xcodebuild \
+              -workspace "$WORKSPACE" \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -archivePath "$ARCHIVE_PATH" \
+              DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
+              PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+              archive
+
+            cat <<EOF > "$PWD/ios/build/ExportOptions.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>${APPLE_EXPORT_METHOD}</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${BUNDLE_ID}</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+            xcodebuild -exportArchive \
+              -archivePath "$ARCHIVE_PATH" \
+              -exportOptionsPlist "$PWD/ios/build/ExportOptions.plist" \
+              -exportPath "$PWD/ios/build/export"
+
+            EXPORTED_IPA="$(find "$PWD/ios/build/export" -maxdepth 1 -name '*.ipa' -print -quit)"
+            cp "$EXPORTED_IPA" "$PWD/${APP_NAME}-ios.ipa"
+            ls -lh "$PWD/${APP_NAME}-ios.ipa"
+          else
+            echo "::notice::Building unsigned iOS .ipa (no Apple Developer signing secrets configured)."
+            xcodebuild \
+              -workspace "$WORKSPACE" \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -archivePath "$ARCHIVE_PATH" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              EXPANDED_CODE_SIGN_IDENTITY="" \
+              PROVISIONING_PROFILE_SPECIFIER="" \
+              DEVELOPMENT_TEAM="" \
+              archive
+
+            APP_PATH="$(find "$ARCHIVE_PATH/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
+            if [ -z "$APP_PATH" ]; then
+              echo "::error::No .app bundle produced inside $ARCHIVE_PATH/Products/Applications"
+              exit 1
+            fi
+            mkdir -p "$PWD/ios/build/Payload"
+            cp -R "$APP_PATH" "$PWD/ios/build/Payload/"
+            OUT_IPA="$PWD/${APP_NAME}-ios-unsigned.ipa"
+            (cd "$PWD/ios/build" && zip -r -y "$OUT_IPA" Payload)
+            unzip -l "$OUT_IPA" | grep -q 'Payload/.*\.app/Info\.plist$'
+            ls -lh "$OUT_IPA"
+          fi
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app.name }}-ios
+          path: ${{ matrix.app.dir }}/${{ matrix.app.name }}-ios*.ipa
 
   release:
     name: Publish GitHub Release
-    needs: [build-apk]
+    needs: [build-android, build-ios]
+    if: ${{ !cancelled() && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') && (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') && (needs.build-android.result == 'success' || needs.build-ios.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Download all APK artifacts
+      - name: Download all built artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets/
 
       - name: Resolve Release Tag
         id: tag
@@ -188,3 +439,5 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/*.apk
+            release-assets/*.aab
+            release-assets/*.ipa

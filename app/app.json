@@ -9,7 +9,22 @@
     "scheme": "hatly",
     "userInterfaceStyle": "light",
     "ios": {
-      "icon": "./assets/images/icon.png"
+      "bundleIdentifier": "com.hatly.customer",
+      "buildNumber": "1",
+      "supportsTablet": false,
+      "icon": "./assets/images/icon.png",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleDevelopmentRegion": "ar",
+        "CFBundleLocalizations": [
+          "ar",
+          "en"
+        ],
+        "NSLocationWhenInUseUsageDescription": "يحتاج تطبيق هاتلي إلى موقعك لتحديد عنوان التوصيل بدقة.",
+        "NSCameraUsageDescription": "يحتاج تطبيق هاتلي لاستخدام الكاميرا لالتقاط الصور.",
+        "NSPhotoLibraryUsageDescription": "يحتاج تطبيق هاتلي للوصول إلى الصور لرفع المرفقات والصورة الشخصية.",
+        "NSMicrophoneUsageDescription": "يحتاج تطبيق هاتلي لاستخدام الميكروفون لإرسال الرسائل الصوتية في الدعم الفني."
+      }
     },
     "android": {
       "package": "com.hatly.customer",
@@ -75,6 +90,9 @@
       [
         "expo-build-properties",
         {
+          "ios": {
+            "deploymentTarget": "16.4"
+          },
           "android": {
             "minSdkVersion": 24,
             "buildArchs": [

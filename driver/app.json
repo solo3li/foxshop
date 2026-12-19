@@ -9,13 +9,27 @@
     "scheme": "hatly-captain",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.hatly.driver",
+      "buildNumber": "1",
+      "supportsTablet": false,
       "icon": "./assets/images/icon.png",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleDevelopmentRegion": "ar",
+        "CFBundleLocalizations": [
+          "ar",
+          "en"
+        ],
         "UIBackgroundModes": [
           "location",
           "fetch",
           "remote-notification"
-        ]
+        ],
+        "NSLocationWhenInUseUsageDescription": "يحتاج تطبيق هاتلي كابتن لتتبع موقعك أثناء توصيل الطلبات.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "يحتاج تطبيق هاتلي كابتن لتتبع موقعك في الخلفية أثناء رحلات التوصيل النشطة.",
+        "NSCameraUsageDescription": "يحتاج تطبيق هاتلي كابتن لاستخدام الكاميرا لتصوير إيصالات التوريد والمستندات.",
+        "NSPhotoLibraryUsageDescription": "يحتاج تطبيق هاتلي كابتن للوصول إلى الصور لرفع إيصالات التوريد والمرفقات.",
+        "NSMicrophoneUsageDescription": "يحتاج تطبيق هاتلي كابتن لاستخدام الميكروفون لإرسال الرسائل الصوتية في الدعم الفني."
       }
     },
     "android": {
@@ -92,6 +106,9 @@
       [
         "expo-build-properties",
         {
+          "ios": {
+            "deploymentTarget": "16.0"
+          },
           "android": {
             "minSdkVersion": 24,
             "buildArchs": [

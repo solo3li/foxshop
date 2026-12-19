@@ -29,6 +29,7 @@ module.exports = function withApkSplits(config) {
   ]);
 
   return withAppBuildGradle(config, (modConfig) => {
+    const isAab = (process.env.HATLY_ANDROID_BUILD_TYPE || '').toLowerCase() === 'aab';
     const targetAbi = process.env.HATLY_ANDROID_ABI;
     const includeLine = targetAbi
       ? `include "${targetAbi}"`
@@ -51,7 +52,7 @@ module.exports = function withApkSplits(config) {
         `defaultConfig {\n        resConfigs "ar", "en"`
       );
     }
-    if (!contents.includes('splits {')) {
+    if (!isAab && !contents.includes('splits {')) {
       contents = contents.replace(
         /android\s*\{/,
         `android {${splitsBlock}`
