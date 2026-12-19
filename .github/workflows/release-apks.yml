@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: 'Release tag name (e.g., v1.1.45)'
+        description: 'Release tag name (e.g., v1.1.46)'
         required: true
-        default: 'v1.1.45'
+        default: 'v1.1.46'
         type: string
       platforms:
         description: 'Platforms to build'
@@ -82,10 +82,10 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk/25.* /usr/local/lib/android/sdk/ndk/26.* || true
           df -h
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v5
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Setup Java 17
         uses: actions/setup-java@v5
@@ -97,7 +97,7 @@ jobs:
         run: npm install -g eas-cli@16
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci --include=dev
 
       - name: Ensure EAS project is linked
         env:
@@ -250,13 +250,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v5
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci --include=dev
 
       - name: Prebuild iOS native project
         env:
@@ -285,20 +285,23 @@ jobs:
         run: |
           set -euo pipefail
           WORKSPACE="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
-          if [ -z "$WORKSPACE" ]; then
-            echo "::error::No .xcworkspace found inside ios/"
+          XCODEPROJ="$(find ios -maxdepth 1 -name '*.xcodeproj' -print -quit)"
+          if [ -z "$WORKSPACE" ] || [ -z "$XCODEPROJ" ]; then
+            echo "::error::No .xcworkspace or .xcodeproj found inside ios/"
             exit 1
           fi
-          SCHEME="$(xcodebuild -list -json -workspace "$WORKSPACE" | python3 -c 'import json,sys; d=json.load(sys.stdin); schemes=d.get("workspace",{}).get("schemes",[]); print(next((s for s in schemes if not s.startswith("Pods-")), schemes[0] if schemes else ""))')"
+          SCHEME="$(xcodebuild -list -json -project "$XCODEPROJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); schemes=d.get("project",{}).get("schemes",[]); print(schemes[0] if schemes else "")')"
           if [ -z "$SCHEME" ]; then
-            echo "::error::Could not determine Xcode scheme for $WORKSPACE"
+            echo "::error::Could not determine Xcode scheme for $XCODEPROJ"
             exit 1
           fi
-          echo "Detected workspace='$WORKSPACE' scheme='$SCHEME'"
+          echo "Detected workspace='$WORKSPACE' project='$XCODEPROJ' scheme='$SCHEME'"
 
-          ARCHIVE_PATH="$PWD/ios/build/App.xcarchive"
-          rm -rf "$PWD/ios/build"
-          mkdir -p "$PWD/ios/build"
+          # IMPORTANT: Never delete ios/build — pod install writes ReactCodegen sources into ios/build/generated/
+          OUT_DIR="$PWD/ios-build-out"
+          ARCHIVE_PATH="$OUT_DIR/App.xcarchive"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
 
           if [ -n "$APPLE_CERT_BASE64" ] && [ -n "$APPLE_CERT_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_PROVISIONING_PROFILE_BASE64" ]; then
             echo "::notice::Apple signing secrets detected — building signed iOS .ipa for $APP_NAME."
@@ -343,7 +346,7 @@ jobs:
               PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
               archive
 
-            cat <<EOF > "$PWD/ios/build/ExportOptions.plist"
+            cat <<EOF > "$OUT_DIR/ExportOptions.plist"
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -365,10 +368,10 @@ jobs:
 
             xcodebuild -exportArchive \
               -archivePath "$ARCHIVE_PATH" \
-              -exportOptionsPlist "$PWD/ios/build/ExportOptions.plist" \
-              -exportPath "$PWD/ios/build/export"
+              -exportOptionsPlist "$OUT_DIR/ExportOptions.plist" \
+              -exportPath "$OUT_DIR/export"
 
-            EXPORTED_IPA="$(find "$PWD/ios/build/export" -maxdepth 1 -name '*.ipa' -print -quit)"
+            EXPORTED_IPA="$(find "$OUT_DIR/export" -maxdepth 1 -name '*.ipa' -print -quit)"
             cp "$EXPORTED_IPA" "$PWD/${APP_NAME}-ios.ipa"
             ls -lh "$PWD/${APP_NAME}-ios.ipa"
           else
@@ -393,10 +396,10 @@ jobs:
               echo "::error::No .app bundle produced inside $ARCHIVE_PATH/Products/Applications"
               exit 1
             fi
-            mkdir -p "$PWD/ios/build/Payload"
-            cp -R "$APP_PATH" "$PWD/ios/build/Payload/"
+            mkdir -p "$OUT_DIR/Payload"
+            cp -R "$APP_PATH" "$OUT_DIR/Payload/"
             OUT_IPA="$PWD/${APP_NAME}-ios-unsigned.ipa"
-            (cd "$PWD/ios/build" && zip -r -y "$OUT_IPA" Payload)
+            (cd "$OUT_DIR" && zip -r -y "$OUT_IPA" Payload)
             unzip -l "$OUT_IPA" | grep -q 'Payload/.*\.app/Info\.plist$'
             ls -lh "$OUT_IPA"
           fi
