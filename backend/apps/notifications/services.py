@@ -560,3 +560,155 @@ def notify_driver_rejected(driver_user, reason=''):
         priority='high',
     )
     return True
+
+
+def notify_supervisors_new_store_application(restaurant, owner):
+    """Alerts supervisors in real time + via push when a store or home business applies."""
+    from django.core.cache import cache
+    from django.contrib.auth import get_user_model
+    from django.db.models import Q
+    from apps.notifications.models import Notification
+
+    cache.delete('supervisor_stats:v1')
+    try:
+        from apps.deliveries.views_stores import invalidate_supervisor_stores_cache
+        invalidate_supervisor_stores_cache()
+    except Exception:
+        pass
+
+    User = get_user_model()
+    owner_name = (owner.get_full_name() or owner.username).strip()
+    kind_display = restaurant.get_business_kind_display()
+    first_zone = restaurant.delivery_zones.filter(is_active=True).first()
+    zone_name = first_zone.name if first_zone else ''
+
+    payload = {
+        'store_id': str(restaurant.id),
+        'store_name': restaurant.name,
+        'business_kind': restaurant.business_kind,
+        'business_kind_display': kind_display,
+        'owner_name': owner_name,
+        'owner_phone': getattr(owner, 'phone_number', '') or '',
+        'zone_name': zone_name,
+        'store_type': restaurant.store_type,
+    }
+    publish_centrifugo_event('supervisor:operations', 'STORE_REGISTERED', payload)
+
+    icon = '🏠' if restaurant.business_kind == 'HOME_BASED' else '🏪'
+    title = f"طلب انضمام {kind_display} جديد {icon}"
+    body = f"تقدّم {owner_name} بطلب تسجيل «{restaurant.name}» ({kind_display}) وبانتظار مراجعتك واعتمادك."
+    sup_ids = list(
+        User.objects.filter(is_active=True)
+        .filter(
+            Q(role__in=['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'])
+            | Q(is_staff=True)
+            | Q(is_superuser=True)
+        )
+        .values_list('id', flat=True)
+    )
+    if sup_ids:
+        Notification.objects.bulk_create([
+            Notification(
+                user_id=sid,
+                title=title,
+                message=body,
+                notification_type=Notification.NotificationType.SYSTEM,
+                data={
+                    'event': 'STORE_REGISTERED',
+                    'store_id': str(restaurant.id),
+                    'business_kind': restaurant.business_kind,
+                    'url': '/?tab=store_applications',
+                },
+            )
+            for sid in sup_ids
+        ])
+    send_fcm_to_supervisors(
+        title=title,
+        body=body,
+        data={
+            'event': 'STORE_REGISTERED',
+            'store_id': str(restaurant.id),
+            'business_kind': restaurant.business_kind,
+            'url': '/?tab=store_applications',
+        },
+        channel_id='general_alerts_v2',
+        priority='high',
+    )
+    return True
+
+
+def notify_merchant_approved(restaurant):
+    """Notifies merchant owner via DB, Centrifugo, and FCM when their store is approved and activated."""
+    from apps.notifications.models import Notification
+
+    owner = restaurant.owner
+    title = "تم قبول وتفعيل متجرك بنجاح 🎉"
+    body = f"تهانينا! تمت مراجعة واعتماد «{restaurant.name}» بنجاح، يمكنك الآن دخول لوحة التاجر وإضافة منتجاتك."
+    channel = f"orders:merchant_{owner.id}"
+    data = {
+        'store_id': str(restaurant.id),
+        'store_name': restaurant.name,
+        'business_kind': restaurant.business_kind,
+        'approval_status': 'APPROVED',
+        'is_active': True,
+        'commission_rate': float(restaurant.commission_rate) if restaurant.commission_rate is not None else None,
+        'message': body,
+    }
+    Notification.objects.create(
+        user=owner,
+        title=title,
+        message=body,
+        notification_type=Notification.NotificationType.SYSTEM,
+        data={'event': 'STORE_APPROVED', 'store_id': str(restaurant.id), 'url': '/'},
+    )
+    publish_centrifugo_event(channel, 'STORE_APPROVED', data)
+    send_fcm_push_notification(
+        user_id=owner.id,
+        title=title,
+        body=body,
+        data={'event': 'STORE_APPROVED', 'store_id': str(restaurant.id), 'url': '/'},
+        channel_id='orders_urgent_v2',
+        priority='high',
+    )
+    return True
+
+
+def notify_merchant_rejected(restaurant, reason=''):
+    """Notifies merchant owner via DB, Centrifugo, and FCM when their store application is rejected."""
+    from apps.notifications.models import Notification
+
+    owner = restaurant.owner
+    clean_reason = str(reason or '').strip()
+    title = "تحديث بخصوص طلب انضمام المتجر"
+    body = (
+        f"تعذر قبول طلب انضمام «{restaurant.name}» حالياً: {clean_reason}"
+        if clean_reason
+        else f"تعذر قبول طلب انضمام «{restaurant.name}» حالياً، يرجى التواصل مع الدعم الفني لمزيد من التفاصيل."
+    )
+    channel = f"orders:merchant_{owner.id}"
+    data = {
+        'store_id': str(restaurant.id),
+        'store_name': restaurant.name,
+        'business_kind': restaurant.business_kind,
+        'approval_status': 'REJECTED',
+        'rejection_reason': clean_reason,
+        'is_active': False,
+        'message': body,
+    }
+    Notification.objects.create(
+        user=owner,
+        title=title,
+        message=body,
+        notification_type=Notification.NotificationType.SYSTEM,
+        data={'event': 'STORE_REJECTED', 'store_id': str(restaurant.id), 'reason': clean_reason},
+    )
+    publish_centrifugo_event(channel, 'STORE_REJECTED', data)
+    send_fcm_push_notification(
+        user_id=owner.id,
+        title=title,
+        body=body,
+        data={'event': 'STORE_REJECTED', 'store_id': str(restaurant.id), 'reason': clean_reason},
+        channel_id='orders_urgent_v2',
+        priority='high',
+    )
+    return True

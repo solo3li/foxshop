@@ -72,6 +72,7 @@ from apps.orders.views_returns import (
 from .views_stores import (
     SupervisorStoresListView,
     SupervisorStoresAnalyticsView,
+    SupervisorStoreApplicationsView,
     SupervisorStoreDetailView,
     SupervisorStoreActionView,
 )
@@ -89,6 +90,7 @@ urlpatterns += [
     path('settlement-routes/', SupervisorSettlementRoutesView.as_view(), name='supervisor-settlement-routes'),
     path('stores/', SupervisorStoresListView.as_view(), name='supervisor-stores-list'),
     path('stores/analytics/', SupervisorStoresAnalyticsView.as_view(), name='supervisor-stores-analytics'),
+    path('store-applications/', SupervisorStoreApplicationsView.as_view(), name='supervisor-store-applications'),
     path('stores/<uuid:store_id>/', SupervisorStoreDetailView.as_view(), name='supervisor-store-detail'),
     path('stores/<uuid:store_id>/action/', SupervisorStoreActionView.as_view(), name='supervisor-store-action'),
 ]

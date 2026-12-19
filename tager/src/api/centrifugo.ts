@@ -49,7 +49,15 @@ export class CentrifugoClient {
     this.subsMap.set(channel, sub);
   }
 
-  connect() {
+  private pendingToken: string | null = null;
+
+  connect(pendingToken?: string) {
+    const nextPending = pendingToken || null;
+    if (this.client && this.pendingToken !== nextPending) {
+      this.close();
+    }
+    this.pendingToken = nextPending;
+
     if (this.client) {
       if (this.client.state === State.Disconnected) {
         this.client.connect();
@@ -64,7 +72,8 @@ export class CentrifugoClient {
     this.client = new Centrifuge(wsUrl, {
       getToken: async () => {
         try {
-          const tokenRes = await api.get<{ token?: string }>('/api/v1/realtime/token/');
+          const headers = this.pendingToken ? { 'X-Pending-Token': this.pendingToken } : undefined;
+          const tokenRes = await api.get<{ token?: string }>('/api/v1/realtime/token/', headers);
           return tokenRes.data?.token || '';
         } catch (err) {
           console.warn('[Centrifugo] Could not fetch connection token:', err);

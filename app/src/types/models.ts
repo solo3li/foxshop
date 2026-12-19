@@ -74,6 +74,9 @@ export type Restaurant = {
   distanceKm?: number | null;
   store_type?: StoreType;
   delivery_mode?: string;
+  businessKind?: 'COMMERCIAL_STORE' | 'HOME_BASED';
+  businessKindDisplay?: string;
+  address?: string;
   hasActiveOffers?: boolean;
   maxDiscountPercent?: number;
 };

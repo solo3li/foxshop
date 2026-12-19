@@ -113,6 +113,16 @@ export function AuditLogViewer() {
           icon: <UserX className="w-3.5 h-3.5" />,
           badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
         };
+      case 'STORE_APPROVED':
+        return {
+          icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+          badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        };
+      case 'STORE_REJECTED':
+        return {
+          icon: <XCircle className="w-3.5 h-3.5" />,
+          badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+        };
       case 'CASH_SETTLED':
         return {
           icon: <DollarSign className="w-3.5 h-3.5" />,

@@ -24,7 +24,11 @@ const validatePassword = (val: string): string | null => {
   return null;
 };
 
-export const LoginPage: React.FC = () => {
+interface LoginPageProps {
+  onOpenRegister?: () => void;
+}
+
+export const LoginPage: React.FC<LoginPageProps> = ({ onOpenRegister }) => {
   const login = useAuthStore((s) => s.login);
   const clearError = useAuthStore((s) => s.clearError);
   const isLoading = useAuthStore((s) => s.isLoading);
@@ -192,6 +196,19 @@ export const LoginPage: React.FC = () => {
               </>
             )}
           </button>
+
+          {onOpenRegister && (
+            <div className="pt-3 border-t border-slate-100 text-center">
+              <p className="text-xs text-slate-500 font-medium mb-2">لديك محل تجاري أو مشروع منزلي من البيت؟</p>
+              <button
+                type="button"
+                onClick={onOpenRegister}
+                className="w-full py-2.5 rounded-xl border-2 border-primary/25 hover:border-primary hover:bg-primary/5 text-primary font-extrabold text-xs transition-all"
+              >
+                سجّل متجرك أو مشروعك المنزلي الآن
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </div>

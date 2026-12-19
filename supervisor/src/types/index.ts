@@ -54,6 +54,9 @@ export interface FleetStats {
     deletion_requests?: number;
     scheduled_deletions?: number;
   };
+  stores?: {
+    pending_approval: number;
+  };
   orders: {
     live_orders: number;
     unassigned_orders: number;
@@ -64,6 +67,66 @@ export interface FleetStats {
     cod_max_ceiling: number;
     drivers_over_ceiling: number;
   };
+}
+
+export interface StoreApplicationDocument {
+  label: string;
+  thumb_url: string;
+  full_url: string;
+}
+
+export interface StoreApplicationItem {
+  id: string;
+  name: string;
+  description: string;
+  store_type: string;
+  store_type_display: string;
+  sector_name: string;
+  business_kind: 'COMMERCIAL_STORE' | 'HOME_BASED';
+  business_kind_display: string;
+  approval_status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  rejection_reason: string;
+  is_active: boolean;
+  delivery_mode: string;
+  delivery_mode_display: string;
+  commission_rate: number | null;
+  default_commission_rate: number;
+  address_text: string;
+  latitude: number | null;
+  longitude: number | null;
+  zones: Array<{ id: string; name: string; city: string }>;
+  commercial_register: string;
+  tax_number: string;
+  payout_bank_details: string;
+  whatsapp_number: string;
+  owner_national_id: string;
+  owner_id_document_type: 'NATIONAL_ID' | 'PASSPORT' | 'BIRTH_CERTIFICATE';
+  owner_id_document_type_display: string;
+  logo_url: string | null;
+  documents: Record<string, StoreApplicationDocument>;
+  documents_count: number;
+  owner: {
+    id: string | null;
+    username: string;
+    full_name: string;
+    first_name: string;
+    last_name: string;
+    phone_number: string;
+    email: string;
+    is_active: boolean;
+  };
+  created_at: string | null;
+  approved_at: string | null;
+}
+
+export interface StoreApplicationsResponse {
+  count: number;
+  pending_count: number;
+  rejected_count: number;
+  commercial_count: number;
+  home_based_count: number;
+  default_commission_rate: number;
+  applications: StoreApplicationItem[];
 }
 
 export interface DriverRadarItem {
@@ -326,8 +389,14 @@ export interface DriverRosterItem {
   id: string;
   profile_id: number;
   name: string;
+  first_name?: string;
+  last_name?: string;
   username: string;
+  email?: string;
   phone_number: string;
+  zone_name?: string;
+  zone_city?: string;
+  address?: string;
   is_active: boolean;
   approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
   rejection_reason?: string;

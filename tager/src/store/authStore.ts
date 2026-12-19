@@ -4,6 +4,29 @@ import { api } from '../api/client';
 import { unregisterTagerWebPush } from '../utils/webPush';
 import type { User, Restaurant } from '../types';
 
+const PENDING_TOKEN_KEY = 'tager_pending_token';
+const PENDING_META_KEY = 'tager_pending_meta';
+
+interface PendingMeta {
+  userId: string;
+  storeName: string;
+  businessKind: 'COMMERCIAL_STORE' | 'HOME_BASED';
+  approvalStatus: 'PENDING' | 'REJECTED';
+  rejectionReason: string;
+}
+
+function readPendingFromStorage(): { token: string | null; meta: PendingMeta | null } {
+  if (typeof window === 'undefined') return { token: null, meta: null };
+  try {
+    const token = localStorage.getItem(PENDING_TOKEN_KEY);
+    const raw = localStorage.getItem(PENDING_META_KEY);
+    const meta = raw ? (JSON.parse(raw) as PendingMeta) : null;
+    return { token: token || null, meta: meta || null };
+  } catch {
+    return { token: null, meta: null };
+  }
+}
+
 interface AuthState {
   token: string | null;
   user: User | null;
@@ -12,8 +35,25 @@ interface AuthState {
   isLoading: boolean;
   error: string | null;
 
+  pendingToken: string | null;
+  pendingUserId: string | null;
+  pendingStoreName: string | null;
+  pendingBusinessKind: 'COMMERCIAL_STORE' | 'HOME_BASED' | null;
+  approvalStatus: 'PENDING' | 'REJECTED' | null;
+  rejectionReason: string;
+
   login: (credentials: { username: string; password: string }) => Promise<boolean>;
   clearError: () => void;
+  setPendingApplication: (data: {
+    pendingToken: string;
+    userId: string;
+    storeName: string;
+    businessKind: 'COMMERCIAL_STORE' | 'HOME_BASED';
+    approvalStatus: 'PENDING' | 'REJECTED';
+    rejectionReason?: string;
+  }) => void;
+  clearPendingApplication: () => void;
+  checkApprovalStatus: () => Promise<'APPROVED' | 'PENDING' | 'REJECTED' | 'ERROR'>;
   loadStoredAuth: () => Promise<void>;
   fetchRestaurant: () => Promise<void>;
   toggleStoreBusy: () => Promise<void>;
@@ -35,6 +75,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
     });
   }
 
+  const initialPending = readPendingFromStorage();
+
   return {
     token: typeof window !== 'undefined' ? localStorage.getItem('tager_token') : null,
     user: null,
@@ -43,7 +85,114 @@ export const useAuthStore = create<AuthState>((set, get) => {
     isLoading: typeof window !== 'undefined' && !!localStorage.getItem('tager_token'),
     error: null,
 
+    pendingToken: initialPending.token,
+    pendingUserId: initialPending.meta?.userId || null,
+    pendingStoreName: initialPending.meta?.storeName || null,
+    pendingBusinessKind: initialPending.meta?.businessKind || null,
+    approvalStatus: initialPending.meta?.approvalStatus || null,
+    rejectionReason: initialPending.meta?.rejectionReason || '',
+
     clearError: () => set({ error: null }),
+
+    setPendingApplication: ({
+      pendingToken,
+      userId,
+      storeName,
+      businessKind,
+      approvalStatus,
+      rejectionReason = '',
+    }) => {
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PENDING_TOKEN_KEY, pendingToken);
+          localStorage.setItem(
+            PENDING_META_KEY,
+            JSON.stringify({ userId, storeName, businessKind, approvalStatus, rejectionReason })
+          );
+        } catch {
+          // ignore storage failure
+        }
+      }
+      set({
+        pendingToken,
+        pendingUserId: userId,
+        pendingStoreName: storeName,
+        pendingBusinessKind: businessKind,
+        approvalStatus,
+        rejectionReason,
+        error: null,
+        isLoading: false,
+      });
+    },
+
+    clearPendingApplication: () => {
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem(PENDING_TOKEN_KEY);
+          localStorage.removeItem(PENDING_META_KEY);
+        } catch {
+          // ignore storage failure
+        }
+      }
+      set({
+        pendingToken: null,
+        pendingUserId: null,
+        pendingStoreName: null,
+        pendingBusinessKind: null,
+        approvalStatus: null,
+        rejectionReason: '',
+      });
+    },
+
+    checkApprovalStatus: async () => {
+      const pToken = get().pendingToken;
+      if (!pToken) return 'ERROR';
+      const res = await api.checkPartnerStatus(pToken);
+      if (res.status === 401) {
+        get().clearPendingApplication();
+        return 'ERROR';
+      }
+      if (!res.data) return 'ERROR';
+      const d = res.data;
+      if (d.access && d.refresh && d.user) {
+        api.setToken(d.access, d.refresh);
+        get().clearPendingApplication();
+        const restRes = await api.getMyRestaurants();
+        const rest = restRes.data?.[0] || null;
+        const status: 'OPEN' | 'BUSY' | 'CLOSED' =
+          rest?.is_active === false ? 'CLOSED' : rest?.is_busy ? 'BUSY' : 'OPEN';
+        set({
+          token: d.access,
+          user: d.user,
+          restaurant: rest ? { ...rest, status } : null,
+          isAuthenticated: Boolean(rest),
+          isLoading: false,
+          error: null,
+        });
+        toast.success(`تم اعتماد وتفعيل «${d.store_name}»! أهلاً بك في لوحة هاتلي`);
+        return 'APPROVED';
+      }
+      if (d.approval_status === 'REJECTED') {
+        get().setPendingApplication({
+          pendingToken: pToken,
+          userId: d.user_id,
+          storeName: d.store_name,
+          businessKind: d.business_kind,
+          approvalStatus: 'REJECTED',
+          rejectionReason: d.rejection_reason || '',
+        });
+        return 'REJECTED';
+      }
+      get().setPendingApplication({
+        pendingToken: pToken,
+        userId: d.user_id,
+        storeName: d.store_name,
+        businessKind: d.business_kind,
+        approvalStatus: 'PENDING',
+        rejectionReason: '',
+      });
+      return 'PENDING';
+    },
 
     login: async (credentials) => {
       set({ isLoading: true, error: null });
@@ -64,6 +213,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           return false;
         }
 
+        get().clearPendingApplication();
         api.setToken(res.data.access, res.data.refresh);
         const restRes = await api.getMyRestaurants();
 
@@ -94,6 +244,22 @@ export const useAuthStore = create<AuthState>((set, get) => {
         });
         return true;
       } else {
+        const ed = res.errorData;
+        if (
+          res.status === 403 &&
+          ed?.pending_token &&
+          (ed.code === 'MERCHANT_PENDING_APPROVAL' || ed.code === 'MERCHANT_REJECTED')
+        ) {
+          get().setPendingApplication({
+            pendingToken: ed.pending_token,
+            userId: String(ed.user_id || ed.user?.id || ''),
+            storeName: ed.store_name || 'متجرك',
+            businessKind: ed.business_kind || 'COMMERCIAL_STORE',
+            approvalStatus: ed.code === 'MERCHANT_REJECTED' ? 'REJECTED' : 'PENDING',
+            rejectionReason: ed.rejection_reason || '',
+          });
+          return false;
+        }
         set({
           error: res.error || 'فشل تسجيل الدخول، تأكد من بياناتك',
           isLoading: false,

@@ -54,7 +54,8 @@ async function ensureFirebaseMessagingSdk(): Promise<any> {
 }
 
 export async function registerTagerWebPush(
-  onForeground?: (payload: any) => void
+  onForeground?: (payload: any) => void,
+  pendingToken?: string
 ): Promise<string | null> {
   if (
     typeof window === 'undefined' ||
@@ -85,7 +86,7 @@ export async function registerTagerWebPush(
         'pointerdown',
         () => {
           gestureListenerAttached = false;
-          void registerTagerWebPush(onForeground);
+          void registerTagerWebPush(onForeground, pendingToken);
         },
         { once: true }
       );
@@ -128,7 +129,8 @@ export async function registerTagerWebPush(
       }
       await api.registerPushDevice(
         token,
-        typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 100) : 'Merchant Web'
+        typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 100) : 'Merchant Web',
+        pendingToken
       );
     }
     return token || null;

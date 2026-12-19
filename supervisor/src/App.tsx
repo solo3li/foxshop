@@ -40,6 +40,7 @@ const DispatchBoard = lazy(() => import('./components/DispatchBoard').then((m) =
 const OrdersManagement = lazy(() => import('./components/OrdersManagement').then((m) => ({ default: m.OrdersManagement })));
 const DriversRoster = lazy(() => import('./components/DriversRoster').then((m) => ({ default: m.DriversRoster })));
 const DriverApplications = lazy(() => import('./components/DriverApplications').then((m) => ({ default: m.DriverApplications })));
+const StoreApplications = lazy(() => import('./components/StoreApplications').then((m) => ({ default: m.StoreApplications })));
 const DriverProfilePage = lazy(() => import('./components/DriverProfilePage').then((m) => ({ default: m.DriverProfilePage })));
 const CashManagement = lazy(() => import('./components/CashManagement').then((m) => ({ default: m.CashManagement })));
 const SettlementRoutesPanel = lazy(() => import('./components/SettlementRoutesPanel').then((m) => ({ default: m.SettlementRoutesPanel })));
@@ -53,7 +54,7 @@ const SupervisorsManagement = lazy(() => import('./components/SupervisorsManagem
 const AuditLogViewer = lazy(() => import('./components/AuditLogViewer').then((m) => ({ default: m.AuditLogViewer })));
 const OpsAnalytics = lazy(() => import('./components/OpsAnalytics').then((m) => ({ default: m.OpsAnalytics })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'store_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 const TAB_SUBTITLES: Record<TabId, string> = {
   radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
@@ -66,6 +67,7 @@ const TAB_SUBTITLES: Record<TabId, string> = {
   coupons: 'إدارة كوبونات المنصة ومراقبة والتحكم في كوبونات المتاجر',
   notifications: 'إنشاء وإرسال إشعارات Push ومركز الإشعارات للعملاء والكباتن والتجار',
   driver_applications: 'مراجعة بيانات والوثائق وصور المركبات لطلبات التحاق الكباتن الجدد',
+  store_applications: 'مراجعة مستندات الهوية وصور المتاجر والمشاريع المنزلية واعتمادها',
   drivers: 'سجل الكباتن المعتمدين ومتابعة حالاتهم وعهدهم',
   support: 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار',
   approvals: 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف',
@@ -89,7 +91,15 @@ const TabFallback = () => (
 export function App() {
   const queryClient = useQueryClient();
   const [currentUser, setCurrentUser] = useState<User | null>(api.getCurrentUser());
-  const [activeTab, setActiveTab] = useState<TabId>('radar');
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('tab');
+      const allowed: TabId[] = ['radar', 'orders', 'dispatch', 'cash', 'settlements', 'stores', 'invoices', 'coupons', 'notifications', 'driver_applications', 'store_applications', 'drivers', 'support', 'team', 'audit', 'approvals', 'analytics'];
+      if (param === 'drivers') return 'driver_applications';
+      if (param && allowed.includes(param as TabId)) return param as TabId;
+    }
+    return 'radar';
+  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(centrifugo.isConnected());
@@ -150,6 +160,9 @@ export function App() {
         }
         if (tab === 'driver_applications') {
           queryClient.invalidateQueries({ queryKey: ['supervisor', 'driver-applications'] });
+        }
+        if (tab === 'store_applications') {
+          queryClient.invalidateQueries({ queryKey: ['supervisor', 'store-applications'] });
         }
 
         const results = [statsRes, radarRes, ordersRes, cashRes].filter(Boolean) as { error?: string; status?: number }[];
@@ -228,12 +241,21 @@ export function App() {
             onClick: () => setActiveTab('driver_applications'),
           },
         });
+      } else if (ev === 'STORE_REGISTERED') {
+        toast(`طلب انضمام ${payload?.business_kind_display || 'متجر'} جديد: ${payload?.store_name || ''}`, {
+          description: `${payload?.owner_name || ''} — بانتظار مراجعة المستندات والاعتماد`,
+          action: {
+            label: 'مراجعة الطلب',
+            onClick: () => setActiveTab('store_applications'),
+          },
+        });
       }
       // Debounce bursts of events into a single scoped refresh.
       if (opsTimer) clearTimeout(opsTimer);
       opsTimer = setTimeout(() => {
         loadFleetData();
         queryClient.invalidateQueries({ queryKey: ['supervisor', 'driver-applications'] });
+        queryClient.invalidateQueries({ queryKey: ['supervisor', 'store-applications'] });
         setSettlementRefreshTrigger((n) => n + 1);
       }, 350);
     });
@@ -346,6 +368,7 @@ export function App() {
   const isOpsManager = !!currentUser && (currentUser.role === 'OPS_MANAGER' || currentUser.role === 'ADMIN' || !!currentUser.is_superuser);
   const canApproveCash = !!currentUser && (['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'].includes(currentUser.role) || !!currentUser.is_superuser || !!currentUser.is_staff);
   const pendingApprovalsCount = stats?.fleet.pending_approval || 0;
+  const pendingStoreApprovalsCount = stats?.stores?.pending_approval || 0;
   const unassignedOrdersCount = stats?.orders.unassigned_orders || 0;
   const overCeilingCount = stats?.cash.drivers_over_ceiling || 0;
   const pendingCashApprovalsCount = cashData?.pending_approvals_count || 0;
@@ -376,10 +399,17 @@ export function App() {
     ...(canApproveCash ? [{ id: 'invoices' as TabId, label: 'فواتير المتاجر', icon: Receipt }] : []),
     {
       id: 'driver_applications',
-      label: 'طلبات الانضمام',
+      label: 'طلبات الكباتن',
       icon: UserPlus,
       badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
       badgeColor: pendingApprovalsCount > 0 ? 'bg-amber-500 text-white' : undefined,
+    },
+    {
+      id: 'store_applications',
+      label: 'طلبات المتاجر',
+      icon: Store,
+      badge: pendingStoreApprovalsCount > 0 ? pendingStoreApprovalsCount : undefined,
+      badgeColor: pendingStoreApprovalsCount > 0 ? 'bg-violet-600 text-white' : undefined,
     },
     {
       id: 'drivers',
@@ -456,8 +486,10 @@ export function App() {
           onLogout={handleLogout}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           pendingApprovalsCount={pendingApprovalsCount}
+          pendingStoreApprovalsCount={pendingStoreApprovalsCount}
           pendingCashApprovalsCount={pendingCashApprovalsCount}
-          onNavigateToDrivers={() => setActiveTab('drivers')}
+          onNavigateToDrivers={() => setActiveTab('driver_applications')}
+          onNavigateToStoreApplications={() => setActiveTab('store_applications')}
           onNavigateToApprovals={() => setActiveTab('approvals')}
           errorNotice={errorNotice}
           onDismissError={() => setErrorNotice(null)}
@@ -575,6 +607,11 @@ export function App() {
               <DriverApplications
                 stats={stats}
                 onDriverAction={handleDriverAction}
+              />
+            )}
+            {activeTab === 'store_applications' && (
+              <StoreApplications
+                onRefreshStats={() => loadFleetData('store_applications')}
               />
             )}
             {activeTab === 'drivers' && (

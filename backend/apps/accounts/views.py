@@ -87,18 +87,50 @@ class DriverRegisterView(generics.CreateAPIView):
 class PartnerRegisterView(generics.CreateAPIView):
     serializer_class = PartnerRegisterSerializer
     permission_classes = [permissions.AllowAny]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result = serializer.save()
+        user = result['user']
         zone = result.get('zone')
         restaurant = result['restaurant']
+
+        # Bind push token immediately if supplied during registration
+        push_token = str(request.data.get('push_token') or '').strip()
+        if push_token:
+            from apps.notifications.models import DevicePushToken
+            platform = str(request.data.get('platform') or 'web').lower().strip()
+            if platform not in ('android', 'ios', 'web'):
+                platform = 'web'
+            device_name = str(request.data.get('device_name') or '').strip()[:120]
+            DevicePushToken.objects.update_or_create(
+                token=push_token,
+                defaults={
+                    'user': user,
+                    'platform': platform,
+                    'device_name': device_name,
+                    'is_active': True,
+                },
+            )
+
+        from .pending_tokens import make_merchant_pending_token
+        from apps.notifications.services import notify_supervisors_new_store_application
+
+        notify_supervisors_new_store_application(restaurant, user)
+        pending_token = make_merchant_pending_token(user.id)
+
         return Response({
-            'message': 'تم استلام طلب انضمام المتجر بنجاح! سيقوم فريق الإدارة بمراجعة الطلب وتفعيله قريباً.',
-            'user': UserSerializer(result['user'], context={'request': request}).data,
+            'message': 'تم استلام طلب انضمام المتجر بنجاح! سيقوم فريق الإدارة بمراجعة المستندات وتفعيله قريباً.',
+            'user': UserSerializer(user, context={'request': request}).data,
+            'user_id': str(user.id),
+            'store_id': str(restaurant.id),
             'restaurant_id': str(restaurant.id),
             'store_name': restaurant.name,
+            'business_kind': restaurant.business_kind,
+            'approval_status': restaurant.approval_status,
+            'pending_token': pending_token,
             'detected_zone': {
                 'id': str(zone.id),
                 'name': zone.name,
@@ -106,6 +138,81 @@ class PartnerRegisterView(generics.CreateAPIView):
             } if zone else None,
             'is_pending_approval': True,
         }, status=status.HTTP_201_CREATED)
+
+
+class PartnerCheckStatusView(APIView):
+    """Checks onboarding approval status for a Merchant/Store and issues JWT upon approval."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from .pending_tokens import extract_pending_token_from_request, verify_merchant_pending_token
+        from apps.restaurants.models import Restaurant
+
+        pending_token = extract_pending_token_from_request(request)
+        if not pending_token:
+            return Response(
+                {'error': 'رمز متابعة الطلب مفقود'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        token_user = verify_merchant_pending_token(pending_token)
+        if not token_user:
+            return Response(
+                {'error': 'رمز متابعة الطلب غير صالح أو منتهي الصلاحية'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        restaurant = Restaurant.objects.filter(owner=token_user).order_by('-created_at').first()
+        if not restaurant:
+            return Response(
+                {'error': 'لم يتم العثور على طلب متجر مرتبط بهذا الحساب'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        approval_status = getattr(restaurant, 'approval_status', 'APPROVED' if restaurant.is_active else 'PENDING')
+        rejection_reason = (getattr(restaurant, 'rejection_reason', '') or '').strip()
+
+        if token_user.is_active and restaurant.is_active and approval_status == Restaurant.ApprovalStatus.APPROVED:
+            msg = 'تم اعتماد وتفعيل متجرك بنجاح!'
+            status_label = 'ACTIVE'
+        elif approval_status == Restaurant.ApprovalStatus.REJECTED:
+            msg = (
+                f"تم رفض طلب انضمام المتجر: {rejection_reason}"
+                if rejection_reason
+                else 'تم رفض طلب انضمام المتجر من الإدارة'
+            )
+            status_label = 'REJECTED'
+        elif approval_status == Restaurant.ApprovalStatus.APPROVED:
+            msg = 'تم تعطيل حساب المتجر مؤقتاً من الإدارة'
+            status_label = 'SUSPENDED'
+        else:
+            msg = 'طلب انضمام متجرك لا يزال قيد المراجعة والتدقيق'
+            status_label = 'PENDING'
+
+        payload = {
+            'user_id': str(token_user.id),
+            'store_id': str(restaurant.id),
+            'store_name': restaurant.name,
+            'business_kind': restaurant.business_kind,
+            'is_active': bool(token_user.is_active and restaurant.is_active),
+            'approval_status': approval_status,
+            'rejection_reason': rejection_reason,
+            'status': status_label,
+            'message': msg,
+        }
+
+        if (
+            token_user.is_active
+            and restaurant.is_active
+            and approval_status == Restaurant.ApprovalStatus.APPROVED
+            and getattr(token_user, 'scheduled_deletion_at', None) is None
+        ):
+            refresh = RefreshToken.for_user(token_user)
+            payload['access'] = str(refresh.access_token)
+            payload['refresh'] = str(refresh)
+            payload['user'] = UserSerializer(token_user, context={'request': request}).data
+
+        return Response(payload)
 
 
 class LoginView(APIView):

@@ -20,6 +20,12 @@ import {
   Image as ImageIcon,
   ShieldAlert,
   Calendar,
+  MapPin,
+  Mail,
+  User,
+  Eye,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, normalizeMediaUrl } from '../api/client';
@@ -41,6 +47,12 @@ interface PhotoSlot {
   label: string;
   thumb: string;
   full: string;
+}
+
+interface LightboxState {
+  photos: PhotoSlot[];
+  index: number;
+  driverName: string;
 }
 
 function buildPhotoSlots(driver: DriverRosterItem): PhotoSlot[] {
@@ -84,6 +96,16 @@ function formatWaHref(phone?: string): string {
   return `https://wa.me/${normalized}`;
 }
 
+function formatAddressOrZone(driver: DriverRosterItem): string {
+  if (driver.address && driver.address.trim()) return driver.address.trim();
+  if (driver.zone_name && driver.zone_name.trim()) {
+    return driver.zone_city && driver.zone_city.trim()
+      ? `${driver.zone_name} — ${driver.zone_city}`
+      : driver.zone_name;
+  }
+  return 'غير محدد بعد';
+}
+
 export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, onDriverAction }) => {
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<'pending' | 'rejected'>('pending');
@@ -91,7 +113,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loadingDriverId, setLoadingDriverId] = useState<string | null>(null);
   const [selectedApplicant, setSelectedApplicant] = useState<DriverRosterItem | null>(null);
-  const [lightboxImage, setLightboxImage] = useState<{ label: string; url: string } | null>(null);
+  const [lightboxState, setLightboxState] = useState<LightboxState | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [confirmRejectDriver, setConfirmRejectDriver] = useState<DriverRosterItem | null>(null);
@@ -100,6 +122,37 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
     const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 280);
     return () => clearTimeout(t);
   }, [searchQuery]);
+
+  // Keyboard navigation: Escape closes Lightbox first, then Side Drawer; Arrow keys step Lightbox photos
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxState) {
+          setLightboxState(null);
+        } else if (confirmRejectDriver) {
+          return;
+        } else if (selectedApplicant) {
+          setSelectedApplicant(null);
+        }
+        return;
+      }
+      if (lightboxState && lightboxState.photos.length > 1) {
+        if (e.key === 'ArrowLeft') {
+          setLightboxState((prev) =>
+            prev ? { ...prev, index: (prev.index + 1) % prev.photos.length } : null
+          );
+        } else if (e.key === 'ArrowRight') {
+          setLightboxState((prev) =>
+            prev
+              ? { ...prev, index: (prev.index - 1 + prev.photos.length) % prev.photos.length }
+              : null
+          );
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxState, selectedApplicant, confirmRejectDriver]);
 
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['supervisor', 'driver-applications', statusFilter, debouncedSearch],
@@ -151,6 +204,22 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
     }
   };
 
+  const openPhotoLightbox = (driver: DriverRosterItem, key?: string) => {
+    const photos = buildPhotoSlots(driver);
+    if (photos.length === 0) return;
+    const idx = key ? Math.max(0, photos.findIndex((p) => p.key === key)) : 0;
+    setLightboxState({ photos, index: idx, driverName: driver.name });
+  };
+
+  const selectedPhotos = selectedApplicant ? buildPhotoSlots(selectedApplicant) : [];
+  const selectedPersonalThumb = selectedApplicant
+    ? normalizeMediaUrl(selectedApplicant.personal_photo_url || selectedApplicant.personal_photo_full_url)
+    : '';
+  const selectedWaNumber = selectedApplicant
+    ? selectedApplicant.whatsapp_number || selectedApplicant.phone_number
+    : '';
+  const activeLightboxPhoto = lightboxState ? lightboxState.photos[lightboxState.index] : null;
+
   return (
     <div className="space-y-4">
       {/* Header & Controls */}
@@ -163,7 +232,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
             <div>
               <h2 className="text-base font-extrabold text-slate-900">طلبات التحاق الكباتن الجدد</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                مراجعة بيانات الهوية والوثائق وصور المركبة واللوحة قبل اعتماد الحساب وتفعيله
+                اضغط على أي طلب أو زر «التفاصيل» لعرض البيانات الكاملة والمستندات في اللوحة الجانبية
               </p>
             </div>
           </div>
@@ -171,7 +240,10 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setStatusFilter('pending')}
+              onClick={() => {
+                setStatusFilter('pending');
+                setSelectedApplicant(null);
+              }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                 statusFilter === 'pending'
                   ? 'bg-amber-600 text-white shadow-sm'
@@ -189,7 +261,10 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
 
             <button
               type="button"
-              onClick={() => setStatusFilter('rejected')}
+              onClick={() => {
+                setStatusFilter('rejected');
+                setSelectedApplicant(null);
+              }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
                 statusFilter === 'rejected'
                   ? 'bg-rose-700 text-white shadow-sm'
@@ -224,7 +299,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
         </div>
       </div>
 
-      {/* Cards Grid */}
+      {/* Main Clean List (No inline KYC docs / photos) */}
       {isLoading ? (
         <div className="bg-white border border-slate-200 rounded-3xl py-16 text-center text-slate-500 text-sm">
           جاري تحميل طلبات الالتحاق...
@@ -238,331 +313,566 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
               : 'لا توجد طلبات مرفوضة'}
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            أي كابتن جديد يسجل عبر التطبيق سيظهر هنا فوراً بكامل مستنداته وصوره
+            أي كابتن جديد يسجل عبر التطبيق سيظهر هنا فوراً للمراجعة والاعتماد
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {applicants.map((driver) => {
-            const photos = buildPhotoSlots(driver);
-            const isRowLoading = loadingDriverId === driver.id;
-            const personalThumb = normalizeMediaUrl(driver.personal_photo_url || driver.personal_photo_full_url);
-            const waNumber = driver.whatsapp_number || driver.phone_number;
+        <>
+          {/* Desktop Clean Table */}
+          <div className="hidden md:block bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-extrabold text-slate-500">
+                    <th className="py-3.5 px-5">الكابتن</th>
+                    <th className="py-3.5 px-4">التواصل</th>
+                    <th className="py-3.5 px-4">المركبة</th>
+                    <th className="py-3.5 px-4">تاريخ التقديم</th>
+                    <th className="py-3.5 px-4">الحالة</th>
+                    <th className="py-3.5 px-5 text-left">التفاصيل والإجراء</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {applicants.map((driver) => {
+                    const isRowLoading = loadingDriverId === driver.id;
+                    const isSelected = selectedApplicant?.id === driver.id;
+                    const personalThumb = normalizeMediaUrl(
+                      driver.personal_photo_url || driver.personal_photo_full_url
+                    );
 
-            return (
-              <div
-                key={driver.id}
-                className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-4">
-                  {/* Top Row: Photo + Name + Status */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          personalThumb &&
-                          setLightboxImage({
-                            label: `الصورة الشخصية — ${driver.name}`,
-                            url: normalizeMediaUrl(driver.personal_photo_full_url || personalThumb),
-                          })
-                        }
-                        className="w-14 h-14 rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 relative group"
+                    return (
+                      <tr
+                        key={driver.id}
+                        onClick={() => setSelectedApplicant(driver)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-primary-50/60 hover:bg-primary-50'
+                            : 'hover:bg-slate-50/90'
+                        }`}
                       >
+                        <td className="py-3.5 px-5">
+                          <div className="flex items-center gap-3">
+                            <div className="w-[42px] h-[42px] rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+                              {personalThumb ? (
+                                <img
+                                  src={personalThumb}
+                                  alt={driver.name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : driver.vehicle_type === 'CAR' ? (
+                                <Car className="w-5 h-5 text-slate-400" />
+                              ) : (
+                                <Bike className="w-5 h-5 text-slate-400" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-extrabold text-sm text-slate-900 truncate">
+                                {driver.name}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-400 truncate">
+                                @{driver.username}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4">
+                          <a
+                            href={`tel:${driver.phone_number}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-bold text-slate-700 hover:text-primary inline-flex items-center gap-1.5 dir-ltr"
+                          >
+                            <Phone className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                            <span>{driver.phone_number || '—'}</span>
+                          </a>
+                        </td>
+
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-slate-800">
+                            {formatVehicleType(driver.vehicle_type, driver.vehicle_type_display)}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {driver.license_plate || 'بدون لوحة'}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4 text-slate-600 font-medium whitespace-nowrap">
+                          {driver.created_at_full || driver.created_at}
+                        </td>
+
+                        <td className="py-3.5 px-4">
+                          {statusFilter === 'pending' ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold whitespace-nowrap">
+                              <Clock className="w-3 h-3" />
+                              <span>بانتظار المراجعة</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold whitespace-nowrap">
+                              <XCircle className="w-3 h-3" />
+                              <span>مرفوض</span>
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3.5 px-5">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedApplicant(driver);
+                              }}
+                              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 border ${
+                                isSelected
+                                  ? 'bg-primary text-white border-primary shadow-sm'
+                                  : 'bg-slate-900 hover:bg-slate-800 text-white border-slate-900'
+                              }`}
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>التفاصيل</span>
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleApprove(driver);
+                              }}
+                              disabled={isRowLoading}
+                              className="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 transition disabled:opacity-50 inline-flex items-center gap-1"
+                              title="قبول وتفعيل فوري"
+                            >
+                              <CheckCircle className="w-3.5 h-3.5" />
+                              <span>{isRowLoading ? '...' : 'قبول'}</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Mobile Compact Summary Cards */}
+          <div className="md:hidden space-y-3">
+            {applicants.map((driver) => {
+              const isSelected = selectedApplicant?.id === driver.id;
+              const personalThumb = normalizeMediaUrl(
+                driver.personal_photo_url || driver.personal_photo_full_url
+              );
+
+              return (
+                <div
+                  key={driver.id}
+                  onClick={() => setSelectedApplicant(driver)}
+                  className={`bg-white rounded-2xl p-4 shadow-sm border transition cursor-pointer space-y-3 ${
+                    isSelected
+                      ? 'border-primary ring-2 ring-primary/15'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
                         {personalThumb ? (
                           <img src={personalThumb} alt={driver.name} className="w-full h-full object-cover" />
                         ) : driver.vehicle_type === 'CAR' ? (
-                          <Car className="w-6 h-6 text-slate-400" />
+                          <Car className="w-5 h-5 text-slate-400" />
                         ) : (
-                          <Bike className="w-6 h-6 text-slate-400" />
+                          <Bike className="w-5 h-5 text-slate-400" />
                         )}
-                      </button>
-
+                      </div>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="font-extrabold text-sm text-slate-900 truncate">{driver.name}</h3>
-                          <span className="text-[11px] font-mono text-slate-400">@{driver.username}</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-1 flex-wrap">
-                          <span className="inline-flex items-center gap-1">
-                            <Calendar className="w-3 h-3 text-slate-400" />
-                            {driver.created_at_full || driver.created_at}
-                          </span>
-                          <span>•</span>
-                          <span className="font-semibold text-slate-700">
-                            {formatVehicleType(driver.vehicle_type, driver.vehicle_type_display)}
-                          </span>
-                        </div>
+                        <div className="font-extrabold text-sm text-slate-900 truncate">{driver.name}</div>
+                        <div className="text-[11px] font-mono text-slate-400 truncate">@{driver.username}</div>
                       </div>
                     </div>
 
                     {statusFilter === 'pending' ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold shrink-0">
                         <Clock className="w-3 h-3" />
-                        <span>بانتظار المراجعة</span>
+                        <span>قيد المراجعة</span>
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold shrink-0">
                         <XCircle className="w-3 h-3" />
                         <span>مرفوض</span>
                       </span>
                     )}
                   </div>
 
-                  {/* Metadata Grid: Phone, WhatsApp, National ID, Plate */}
-                  <div className="grid grid-cols-2 gap-2.5 bg-slate-50 rounded-2xl p-3 border border-slate-100 text-xs">
-                    <div>
-                      <div className="text-[10px] font-semibold text-slate-400 mb-0.5">رقم الموبايل</div>
-                      <a
-                        href={`tel:${driver.phone_number}`}
-                        className="font-bold text-slate-800 hover:text-primary inline-flex items-center gap-1 dir-ltr"
-                      >
-                        <Phone className="w-3 h-3 text-sky-600" />
-                        <span>{driver.phone_number || '—'}</span>
-                      </a>
-                    </div>
-
-                    <div>
-                      <div className="text-[10px] font-semibold text-slate-400 mb-0.5">رقم الواتساب</div>
-                      <a
-                        href={formatWaHref(waNumber)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-bold text-emerald-700 hover:underline inline-flex items-center gap-1 dir-ltr"
-                      >
-                        <MessageCircle className="w-3 h-3 text-emerald-600" />
-                        <span>{waNumber || '—'}</span>
-                      </a>
-                    </div>
-
-                    <div>
-                      <div className="text-[10px] font-semibold text-slate-400 mb-0.5">
-                        {driver.id_document_type_display || 'الرقم القومي'}
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <CreditCard className="w-3 h-3 text-primary shrink-0" />
-                        <span className="font-mono font-bold text-slate-900 text-[11px]">
-                          {driver.national_id || 'غير مرفق'}
-                        </span>
-                        {driver.national_id && (
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(driver.national_id || '')}
-                            className="text-slate-400 hover:text-primary p-0.5"
-                            title="نسخ الرقم"
-                          >
-                            {copiedText === driver.national_id ? (
-                              <Check className="w-3 h-3 text-emerald-600" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="text-[10px] font-semibold text-slate-400 mb-0.5">رقم اللوحة</div>
-                      <div className="flex items-center gap-1 font-bold text-slate-800">
-                        <Hash className="w-3 h-3 text-slate-500 shrink-0" />
-                        <span>{driver.license_plate || (driver.vehicle_type === 'BICYCLE' ? 'دراجة هوائية' : '—')}</span>
-                      </div>
-                    </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100 flex-wrap">
+                    <a
+                      href={`tel:${driver.phone_number}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="font-bold text-slate-800 inline-flex items-center gap-1 dir-ltr"
+                    >
+                      <Phone className="w-3 h-3 text-sky-600" />
+                      <span>{driver.phone_number || '—'}</span>
+                    </a>
+                    <span className="font-semibold text-slate-700">
+                      {formatVehicleType(driver.vehicle_type, driver.vehicle_type_display)}
+                    </span>
+                    <span className="text-slate-400">{driver.created_at}</span>
                   </div>
 
-                  {/* Rejection reason if rejected */}
-                  {statusFilter === 'rejected' && driver.rejection_reason && (
-                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                      <ShieldAlert className="w-4 h-4 shrink-0" />
-                      <span>سبب الرفض: {driver.rejection_reason}</span>
-                    </div>
-                  )}
-
-                  {/* KYC Photos Thumbnail Strip */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] font-bold text-slate-600 flex items-center gap-1">
-                        <ImageIcon className="w-3.5 h-3.5 text-primary" />
-                        <span>الوثائق وصور المركبة ({photos.length})</span>
-                      </span>
-                      {photos.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedApplicant(driver)}
-                          className="text-[11px] font-bold text-primary hover:underline"
-                        >
-                          مراجعة شاملة مكبرة
-                        </button>
-                      )}
-                    </div>
-
-                    {photos.length === 0 ? (
-                      <div className="text-xs text-slate-400 bg-slate-50 rounded-xl p-3 border border-dashed border-slate-200 text-center">
-                        لا توجد صور مرفقة لهذا الطلب
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                        {photos.map((photo) => (
-                          <button
-                            key={photo.key}
-                            type="button"
-                            onClick={() => setLightboxImage({ label: `${photo.label} — ${driver.name}`, url: photo.full })}
-                            className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 hover:border-primary transition"
-                            title={photo.label}
-                          >
-                            <img src={photo.thumb} alt={photo.label} className="w-full h-full object-cover" />
-                            <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/35 transition flex items-center justify-center">
-                              <ZoomIn className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition" />
-                            </div>
-                            <span className="absolute bottom-0 inset-x-0 bg-slate-900/65 text-white text-[9px] font-bold px-1 py-0.5 truncate">
-                              {photo.label}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Card Actions */}
-                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => handleApprove(driver)}
-                    disabled={isRowLoading}
-                    className="flex-1 py-2.5 px-4 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 flex items-center justify-center gap-1.5"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedApplicant(driver);
+                    }}
+                    className="w-full py-2.5 px-4 rounded-xl text-xs font-extrabold bg-slate-900 hover:bg-slate-800 text-white transition flex items-center justify-center gap-1.5"
                   >
-                    <CheckCircle className="w-4 h-4" />
-                    <span>{isRowLoading ? 'جاري التنفيذ...' : 'قبول وتفعيل فوري'}</span>
+                    <Eye className="w-4 h-4" />
+                    <span>التفاصيل</span>
+                    <ChevronLeft className="w-4 h-4" />
                   </button>
-
-                  {statusFilter === 'pending' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRejectReason('');
-                        setConfirmRejectDriver(driver);
-                      }}
-                      disabled={isRowLoading}
-                      className="py-2.5 px-4 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 transition disabled:opacity-50 inline-flex items-center gap-1.5"
-                    >
-                      <XCircle className="w-4 h-4" />
-                      <span>رفض الطلب</span>
-                    </button>
-                  )}
-
-                  {photos.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedApplicant(driver)}
-                      className="py-2.5 px-3 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition inline-flex items-center gap-1"
-                    >
-                      <ZoomIn className="w-4 h-4" />
-                      <span>التفاصيل</span>
-                    </button>
-                  )}
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
-      {/* Full KYC Application Review Modal */}
+      {/* Slide-Over Side Details Panel (Left side opposite right-hand Sidebar in RTL) */}
       {selectedApplicant && (
-        <div
-          className="fixed inset-0 z-[65] bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4"
-          dir="rtl"
-          onClick={() => setSelectedApplicant(null)}
-        >
+        <>
           <div
-            className="bg-white border border-slate-200 rounded-3xl w-full max-w-4xl max-h-[90vh] overflow-hidden shadow-2xl flex flex-col"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[60] bg-slate-900/40 backdrop-blur-[2px] transition-opacity"
+            onClick={() => setSelectedApplicant(null)}
+          />
+          <aside
+            dir="rtl"
+            aria-label="تفاصيل طلب الانضمام"
+            className="fixed inset-y-0 left-0 z-[61] w-full sm:w-[540px] lg:w-[620px] bg-white shadow-2xl border-r border-slate-200 flex flex-col animate-drawer-slide-in-left"
           >
-            <div className="flex items-center justify-between p-5 border-b border-slate-100">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  مراجعة مستندات الكابتن: {selectedApplicant.name}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  @{selectedApplicant.username} • {selectedApplicant.id_document_type_display || 'بطاقة قومية'}:{' '}
-                  <span className="font-mono font-bold text-slate-800">{selectedApplicant.national_id || '—'}</span>
-                </p>
+            {/* Sticky Header */}
+            <div className="shrink-0 p-5 border-b border-slate-200 bg-white flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => selectedPersonalThumb && openPhotoLightbox(selectedApplicant, 'personal')}
+                  className={`w-14 h-14 rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 relative group ${
+                    selectedPersonalThumb ? 'cursor-pointer hover:border-primary' : 'cursor-default'
+                  }`}
+                  title={selectedPersonalThumb ? 'تكبير الصورة الشخصية' : undefined}
+                >
+                  {selectedPersonalThumb ? (
+                    <>
+                      <img
+                        src={selectedPersonalThumb}
+                        alt={selectedApplicant.name}
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/35 transition flex items-center justify-center">
+                        <ZoomIn className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition" />
+                      </div>
+                    </>
+                  ) : selectedApplicant.vehicle_type === 'CAR' ? (
+                    <Car className="w-6 h-6 text-slate-400" />
+                  ) : (
+                    <Bike className="w-6 h-6 text-slate-400" />
+                  )}
+                </button>
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-base font-extrabold text-slate-900 truncate">
+                      {selectedApplicant.name}
+                    </h3>
+                    {selectedApplicant.approval_status === 'REJECTED' ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                        <XCircle className="w-3 h-3" />
+                        <span>مرفوض</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                        <Clock className="w-3 h-3" />
+                        <span>بانتظار المراجعة</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 flex-wrap">
+                    <span className="font-mono text-slate-400">@{selectedApplicant.username}</span>
+                    <span>•</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="w-3 h-3 text-slate-400" />
+                      <span>{selectedApplicant.created_at_full || selectedApplicant.created_at}</span>
+                    </span>
+                  </div>
+                </div>
               </div>
+
               <button
                 type="button"
                 onClick={() => setSelectedApplicant(null)}
-                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition shrink-0"
+                title="إغلاق التفاصيل"
+                aria-label="إغلاق"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-5">
-              {/* Key Info Bar */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-100 text-xs">
-                <div>
-                  <span className="text-[10px] text-slate-400 block">رقم الموبايل</span>
-                  <span className="font-bold text-slate-900">{selectedApplicant.phone_number}</span>
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-slate-50/50">
+              {/* Rejection Reason Alert */}
+              {selectedApplicant.approval_status === 'REJECTED' && selectedApplicant.rejection_reason && (
+                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-extrabold mb-0.5">سبب رفض الطلب</div>
+                    <div>{selectedApplicant.rejection_reason}</div>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block">رقم الواتساب</span>
-                  <a
-                    href={formatWaHref(selectedApplicant.whatsapp_number || selectedApplicant.phone_number)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-bold text-emerald-700 hover:underline inline-flex items-center gap-1"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>{selectedApplicant.whatsapp_number || selectedApplicant.phone_number}</span>
-                  </a>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block">المركبة واللوحة</span>
-                  <span className="font-bold text-slate-900">
-                    {formatVehicleType(selectedApplicant.vehicle_type, selectedApplicant.vehicle_type_display)}{' '}
-                    {selectedApplicant.license_plate ? `(${selectedApplicant.license_plate})` : ''}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block">الرقم القومي / المستند</span>
-                  <span className="font-mono font-bold text-slate-900">{selectedApplicant.national_id || '—'}</span>
-                </div>
-              </div>
+              )}
 
-              {/* High-res Photo Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                {buildPhotoSlots(selectedApplicant).map((photo) => (
-                  <div
-                    key={photo.key}
-                    className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col"
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLightboxImage({
-                          label: `${photo.label} — ${selectedApplicant.name}`,
-                          url: photo.full,
-                        })
-                      }
-                      className="relative aspect-[4/3] bg-slate-100 group overflow-hidden"
-                    >
-                      <img src={photo.thumb} alt={photo.label} className="w-full h-full object-cover" />
-                      <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/35 transition flex items-center justify-center">
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-900/75 text-white text-[11px] font-bold opacity-0 group-hover:opacity-100 transition inline-flex items-center gap-1">
-                          <ZoomIn className="w-3.5 h-3.5" /> تكبير الصورة
-                        </span>
-                      </div>
-                    </button>
-                    <div className="px-3 py-2 text-xs font-bold text-slate-800 bg-white border-t border-slate-100">
-                      {photo.label}
+              {/* Section 1: Personal, Contact & Address */}
+              <section className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 border-b border-slate-100 pb-2.5">
+                  <User className="w-4 h-4 text-primary" />
+                  <span>البيانات الشخصية والتواصل والعنوان</span>
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">الاسم بالكامل</div>
+                    <div className="font-bold text-slate-900">{selectedApplicant.name}</div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">اسم المستخدم</div>
+                    <div className="font-mono font-bold text-slate-800">@{selectedApplicant.username}</div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">رقم الموبايل</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <a
+                        href={`tel:${selectedApplicant.phone_number}`}
+                        className="font-bold text-slate-900 hover:text-primary inline-flex items-center gap-1.5 dir-ltr"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-sky-600" />
+                        <span>{selectedApplicant.phone_number || '—'}</span>
+                      </a>
+                      {selectedApplicant.phone_number && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedApplicant.phone_number)}
+                          className="text-slate-400 hover:text-primary p-1 rounded-lg hover:bg-white transition"
+                          title="نسخ رقم الموبايل"
+                        >
+                          {copiedText === selectedApplicant.phone_number ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
-                ))}
-              </div>
+
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">رقم الواتساب</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <a
+                        href={formatWaHref(selectedWaNumber)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-bold text-emerald-700 hover:underline inline-flex items-center gap-1.5 dir-ltr"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>{selectedWaNumber || '—'}</span>
+                      </a>
+                      {selectedWaNumber && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedWaNumber)}
+                          className="text-slate-400 hover:text-emerald-600 p-1 rounded-lg hover:bg-white transition"
+                          title="نسخ رقم الواتساب"
+                        >
+                          {copiedText === selectedWaNumber ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">البريد الإلكتروني</div>
+                    <div className="font-bold text-slate-800 inline-flex items-center gap-1.5 break-all">
+                      <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span>{selectedApplicant.email || 'غير مسجل'}</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">تاريخ التقديم</div>
+                    <div className="font-bold text-slate-800 inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span>{selectedApplicant.created_at_full || selectedApplicant.created_at}</span>
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2 bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">العنوان / المنطقة</div>
+                    <div className="font-bold text-slate-800 inline-flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
+                      <span>{formatAddressOrZone(selectedApplicant)}</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Section 2: Identity & Vehicle */}
+              <section className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                <h4 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 border-b border-slate-100 pb-2.5">
+                  <CreditCard className="w-4 h-4 text-primary" />
+                  <span>بيانات الهوية والمركبة</span>
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">نوع مستند الهوية</div>
+                    <div className="font-bold text-slate-900">
+                      {selectedApplicant.id_document_type_display || 'بطاقة الرقم القومي'}
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">الرقم القومي / رقم المستند</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-slate-900">
+                        {selectedApplicant.national_id || 'غير مرفق'}
+                      </span>
+                      {selectedApplicant.national_id && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedApplicant.national_id || '')}
+                          className="text-slate-400 hover:text-primary p-1 rounded-lg hover:bg-white transition"
+                          title="نسخ الرقم"
+                        >
+                          {copiedText === selectedApplicant.national_id ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">نوع المركبة</div>
+                    <div className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                      {selectedApplicant.vehicle_type === 'CAR' ? (
+                        <Car className="w-3.5 h-3.5 text-slate-500" />
+                      ) : (
+                        <Bike className="w-3.5 h-3.5 text-slate-500" />
+                      )}
+                      <span>
+                        {formatVehicleType(
+                          selectedApplicant.vehicle_type,
+                          selectedApplicant.vehicle_type_display
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-100">
+                    <div className="text-[10px] font-semibold text-slate-400 mb-1">رقم اللوحة المرورية</div>
+                    <div className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                      <Hash className="w-3.5 h-3.5 text-slate-500" />
+                      <span>
+                        {selectedApplicant.license_plate ||
+                          (selectedApplicant.vehicle_type === 'BICYCLE'
+                            ? 'دراجة هوائية بدون لوحة'
+                            : '—')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Section 3: KYC Documents & Photos Gallery */}
+              <section className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                <h4 className="text-xs font-extrabold text-slate-900 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ImageIcon className="w-4 h-4 text-primary" />
+                    <span>المستندات والصور المرفقة</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">
+                    {selectedPhotos.length} مرفقات
+                  </span>
+                </h4>
+
+                {selectedPhotos.length === 0 ? (
+                  <div className="text-xs text-slate-400 bg-slate-50 rounded-xl p-6 border border-dashed border-slate-200 text-center">
+                    لا توجد صور أو مستندات مرفقة لهذا الطلب
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {selectedPhotos.map((photo, idx) => (
+                      <div
+                        key={photo.key}
+                        className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 flex flex-col hover:border-primary transition"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxState({
+                              photos: selectedPhotos,
+                              index: idx,
+                              driverName: selectedApplicant.name,
+                            })
+                          }
+                          className="relative aspect-[4/3] bg-slate-100 group overflow-hidden"
+                        >
+                          <img
+                            src={photo.thumb}
+                            alt={photo.label}
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/35 transition flex items-center justify-center">
+                            <span className="px-3 py-1.5 rounded-lg bg-slate-900/75 text-white text-[11px] font-bold opacity-0 group-hover:opacity-100 transition inline-flex items-center gap-1">
+                              <ZoomIn className="w-3.5 h-3.5" />
+                              <span>تكبير الصورة</span>
+                            </span>
+                          </div>
+                        </button>
+                        <div className="px-3 py-2 text-xs font-bold text-slate-800 bg-white border-t border-slate-100">
+                          {photo.label}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 p-4 border-t border-slate-100 bg-slate-50">
+            {/* Sticky Footer Actions */}
+            <div className="shrink-0 p-4 border-t border-slate-200 bg-white flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleApprove(selectedApplicant)}
+                disabled={loadingDriverId === selectedApplicant.id}
+                className="flex-1 py-2.5 px-5 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+              >
+                <CheckCircle className="w-4 h-4" />
+                <span>
+                  {loadingDriverId === selectedApplicant.id
+                    ? 'جاري الاعتماد...'
+                    : 'قبول وتفعيل فوري'}
+                </span>
+              </button>
+
               {selectedApplicant.approval_status !== 'REJECTED' && (
                 <button
                   type="button"
@@ -571,51 +881,92 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
                     setConfirmRejectDriver(selectedApplicant);
                   }}
                   disabled={loadingDriverId === selectedApplicant.id}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 transition disabled:opacity-50 inline-flex items-center gap-1.5"
+                  className="py-2.5 px-4 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 transition disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
                   <XCircle className="w-4 h-4" />
                   <span>رفض الطلب</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => handleApprove(selectedApplicant)}
-                disabled={loadingDriverId === selectedApplicant.id}
-                className="px-5 py-2.5 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 inline-flex items-center gap-1.5"
-              >
-                <CheckCircle className="w-4 h-4" />
-                <span>
-                  {loadingDriverId === selectedApplicant.id ? 'جاري الاعتماد...' : 'اعتماد وتفعيل الكابتن'}
-                </span>
-              </button>
             </div>
-          </div>
-        </div>
+          </aside>
+        </>
       )}
 
-      {/* Fullscreen Lightbox */}
-      {lightboxImage && (
+      {/* Enhanced Fullscreen Lightbox with Prev/Next Navigation */}
+      {lightboxState && activeLightboxPhoto && (
         <div
-          className="fixed inset-0 z-[80] bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4"
+          className="fixed inset-0 z-[80] bg-slate-950/92 backdrop-blur-sm flex flex-col items-center justify-center p-4"
           dir="rtl"
-          onClick={() => setLightboxImage(null)}
+          onClick={() => setLightboxState(null)}
         >
-          <div className="w-full max-w-4xl flex items-center justify-between text-white mb-3">
-            <span className="text-sm font-bold">{lightboxImage.label}</span>
+          <div
+            className="w-full max-w-5xl flex items-center justify-between text-white mb-3 gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="min-w-0">
+              <div className="text-sm font-bold truncate">
+                {activeLightboxPhoto.label} — {lightboxState.driverName}
+              </div>
+              {lightboxState.photos.length > 1 && (
+                <div className="text-[11px] text-slate-300 mt-0.5">
+                  صورة {lightboxState.index + 1} من {lightboxState.photos.length}
+                </div>
+              )}
+            </div>
             <button
               type="button"
-              onClick={() => setLightboxImage(null)}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
+              onClick={() => setLightboxState(null)}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition shrink-0"
+              aria-label="إغلاق المعاينة"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-          <img
-            src={lightboxImage.url}
-            alt={lightboxImage.label}
-            className="max-w-full max-h-[82vh] rounded-2xl object-contain shadow-2xl border border-white/10"
+
+          <div
+            className="relative w-full max-w-5xl flex items-center justify-center gap-3"
             onClick={(e) => e.stopPropagation()}
-          />
+          >
+            {lightboxState.photos.length > 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxState((prev) =>
+                    prev
+                      ? { ...prev, index: (prev.index - 1 + prev.photos.length) % prev.photos.length }
+                      : null
+                  )
+                }
+                className="p-3 rounded-full bg-white/15 hover:bg-white/25 text-white transition shrink-0"
+                title="الصورة السابقة"
+                aria-label="الصورة السابقة"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            )}
+
+            <img
+              src={activeLightboxPhoto.full}
+              alt={activeLightboxPhoto.label}
+              className="max-w-full max-h-[78vh] rounded-2xl object-contain shadow-2xl border border-white/10"
+            />
+
+            {lightboxState.photos.length > 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setLightboxState((prev) =>
+                    prev ? { ...prev, index: (prev.index + 1) % prev.photos.length } : null
+                  )
+                }
+                className="p-3 rounded-full bg-white/15 hover:bg-white/25 text-white transition shrink-0"
+                title="الصورة التالية"
+                aria-label="الصورة التالية"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+            )}
+          </div>
         </div>
       )}
 

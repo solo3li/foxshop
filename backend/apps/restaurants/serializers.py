@@ -95,18 +95,63 @@ class DeliveryZoneSerializer(serializers.ModelSerializer):
         return None
 
 
+def _is_privileged_store_viewer(request, instance) -> bool:
+    if not request:
+        return False
+    user = getattr(request, 'user', None)
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False):
+        return True
+    if str(getattr(user, 'id', '')) == str(getattr(instance, 'owner_id', '')):
+        return True
+    return getattr(user, 'role', '') in ('ADMIN', 'SUPERVISOR', 'OPS_MANAGER')
+
+
+def _get_masked_home_address(instance) -> str:
+    zones_cache = getattr(instance, '_prefetched_objects_cache', {})
+    if 'delivery_zones' in zones_cache:
+        active_zones = [z for z in instance.delivery_zones.all() if z.is_active]
+    else:
+        active_zones = list(instance.delivery_zones.filter(is_active=True)[:1])
+    if active_zones:
+        return f"{active_zones[0].name} — مشروع منزلي"
+    return "مشروع منزلي معتمد"
+
+
+def _apply_home_based_privacy(ret: dict, instance, request):
+    if getattr(instance, 'business_kind', None) != Restaurant.BusinessKind.HOME_BASED:
+        return ret
+    if _is_privileged_store_viewer(request, instance):
+        return ret
+    if 'address_text' in ret:
+        ret['address_text'] = _get_masked_home_address(instance)
+    if ret.get('latitude') is not None:
+        try:
+            ret['latitude'] = round(float(ret['latitude']), 2)
+        except (TypeError, ValueError):
+            pass
+    if ret.get('longitude') is not None:
+        try:
+            ret['longitude'] = round(float(ret['longitude']), 2)
+        except (TypeError, ValueError):
+            pass
+    return ret
+
+
 class RestaurantListSerializer(serializers.ModelSerializer):
     distance_km = serializers.SerializerMethodField(required=False)
     delivery_fee = serializers.SerializerMethodField()
     currency = serializers.CharField(source='currency_id', read_only=True)
     has_active_offers = serializers.SerializerMethodField()
     max_discount_percent = serializers.SerializerMethodField()
+    business_kind_display = serializers.CharField(source='get_business_kind_display', read_only=True)
 
     class Meta:
         model = Restaurant
         fields = [
             'id', 'name', 'slug', 'description', 'logo', 'cover_image',
-            'store_type', 'delivery_mode',
+            'store_type', 'delivery_mode', 'business_kind', 'business_kind_display',
             'rating', 'rating_count', 'delivery_fee', 'estimated_prep_time_minutes',
             'currency', 'is_busy', 'distance_km',
             'has_active_offers', 'max_discount_percent',
@@ -139,7 +184,7 @@ class RestaurantListSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         ret['logo'] = build_imgproxy_url(ret.get('logo'), request=request, width=300, height=300, quality=75)
         ret['cover_image'] = build_imgproxy_url(ret.get('cover_image'), request=request, width=900, height=450, quality=75)
-        return ret
+        return _apply_home_based_privacy(ret, instance, request)
 
 
 class RestaurantDetailSerializer(serializers.ModelSerializer):
@@ -151,12 +196,13 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
     delivery_restriction_message = serializers.SerializerMethodField()
     has_active_offers = serializers.SerializerMethodField()
     max_discount_percent = serializers.SerializerMethodField()
+    business_kind_display = serializers.CharField(source='get_business_kind_display', read_only=True)
 
     class Meta:
         model = Restaurant
         fields = [
             'id', 'name', 'slug', 'description', 'logo', 'cover_image',
-            'store_type', 'delivery_mode',
+            'store_type', 'delivery_mode', 'business_kind', 'business_kind_display',
             'address_text', 'latitude', 'longitude', 'delivery_radius_km',
             'currency', 'min_order_amount', 'delivery_fee', 'estimated_prep_time_minutes',
             'rating', 'rating_count', 'is_active', 'is_busy', 'operating_hours', 'delivery_zones',
@@ -226,7 +272,7 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         ret['logo'] = build_imgproxy_url(ret.get('logo'), request=request, width=300, height=300, quality=75)
         ret['cover_image'] = build_imgproxy_url(ret.get('cover_image'), request=request, width=900, height=450, quality=75)
-        return ret
+        return _apply_home_based_privacy(ret, instance, request)
 
 
 class SearchProductSerializer(serializers.ModelSerializer):

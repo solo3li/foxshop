@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Image } from 'expo-image';
 import { normalizeMediaUrl } from '../utils/media';
-import { Star, Heart, Bike, MapPin, Clock } from 'lucide-react-native';
+import { Star, Heart, Bike, MapPin, Clock, Home } from 'lucide-react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { Restaurant } from '../types/models';
 import { useRouter } from 'expo-router';
@@ -71,6 +71,13 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
                 strokeWidth={1.85}
               />
             </Pressable>
+
+            {restaurant.businessKind === 'HOME_BASED' ? (
+              <View style={styles.homeBasedBadge}>
+                <Home size={11} color="#6D28D9" strokeWidth={2.2} />
+                <Text style={styles.homeBasedBadgeText}>مشروع منزلي</Text>
+              </View>
+            ) : null}
 
             {logoUri ? (
               <View
@@ -221,6 +228,25 @@ const styles = StyleSheet.create({
   offerTagText: {
     fontSize: 11,
     fontFamily: 'Tajawal_700Bold',
+  },
+  homeBasedBadge: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(245, 243, 255, 0.96)',
+    borderWidth: 1,
+    borderColor: '#DDD6FE',
+  },
+  homeBasedBadgeText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_700Bold',
+    color: '#6D28D9',
   },
   heartBtn: {
     position: 'absolute',

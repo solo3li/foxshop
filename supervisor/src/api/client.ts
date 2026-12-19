@@ -954,10 +954,21 @@ class SupervisorApiClient {
     );
   }
 
+  async getStoreApplications(params?: { status?: string; business_kind?: string; q?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.business_kind && params.business_kind !== 'all') qs.set('business_kind', params.business_kind);
+    if (params?.q && params.q.trim()) qs.set('q', params.q.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request<import('../types').StoreApplicationsResponse>(
+      `/api/v1/supervisor/store-applications/${suffix}`
+    );
+  }
+
   async storeAction(
     storeId: string,
     payload: {
-      action: 'toggle_busy' | 'toggle_active' | 'update_commercial';
+      action: 'toggle_busy' | 'toggle_active' | 'update_commercial' | 'approve' | 'reject';
       is_busy?: boolean;
       is_active?: boolean;
       reason?: string;
@@ -967,8 +978,12 @@ class SupervisorApiClient {
   ) {
     return this.request<{
       message: string;
+      store_id?: string;
       is_busy?: boolean;
       is_active?: boolean;
+      owner_is_active?: boolean;
+      approval_status?: string;
+      rejection_reason?: string;
       commission_rate?: number | null;
       delivery_mode?: string;
       delivery_mode_display?: string;

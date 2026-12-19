@@ -22,6 +22,9 @@ export interface BackendRestaurant {
   distance_km: number | null;
   store_type?: string;
   delivery_mode?: string;
+  business_kind?: 'COMMERCIAL_STORE' | 'HOME_BASED';
+  business_kind_display?: string;
+  address_text?: string;
   has_active_offers?: boolean;
   max_discount_percent?: number;
 }
@@ -252,13 +255,18 @@ export const restaurantService = {
   },
 
   /**
-   * Submit a new Partner / Store application (pending admin approval).
+   * Submit a new Partner / Store or Home-Based Business application (multipart KYC supported).
    */
-  async registerPartner(payload: PartnerRegisterPayload) {
+  async registerPartner(payload: FormData | PartnerRegisterPayload) {
     return api.post<{
       message: string;
+      user_id?: string;
+      store_id?: string;
       restaurant_id: string;
       store_name: string;
+      business_kind?: 'COMMERCIAL_STORE' | 'HOME_BASED';
+      approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+      pending_token?: string;
       detected_zone: { id: string; name: string; city: string } | null;
       is_pending_approval: boolean;
     }>('/api/v1/auth/partner-register/', payload);
@@ -302,6 +310,9 @@ export function mapBackendRestaurantToModel(r: BackendRestaurant): Restaurant {
     distanceKm: r.distance_km,
     store_type: (r.store_type as StoreType) || 'RESTAURANT',
     delivery_mode: r.delivery_mode,
+    businessKind: r.business_kind || 'COMMERCIAL_STORE',
+    businessKindDisplay: r.business_kind_display,
+    address: r.address_text,
     hasActiveOffers: Boolean(r.has_active_offers),
     maxDiscountPercent: Number(r.max_discount_percent) || 0,
   };

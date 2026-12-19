@@ -332,9 +332,101 @@ class Restaurant(models.Model):
         PLATFORM_MANAGED = 'PLATFORM_MANAGED', 'أسطول المنصة'
         STORE_OWN_FLEET = 'STORE_OWN_FLEET', 'أسطول المتجر الخاص'
 
+    class BusinessKind(models.TextChoices):
+        COMMERCIAL_STORE = 'COMMERCIAL_STORE', 'محل / متجر تجاري'
+        HOME_BASED = 'HOME_BASED', 'مشروع منزلي (عمل من البيت)'
+
+    class ApprovalStatus(models.TextChoices):
+        PENDING = 'PENDING', 'بانتظار المراجعة'
+        APPROVED = 'APPROVED', 'معتمد ومفعّل'
+        REJECTED = 'REJECTED', 'مرفوض'
+
+    class OwnerIdDocumentType(models.TextChoices):
+        NATIONAL_ID = 'NATIONAL_ID', 'بطاقة الرقم القومي'
+        PASSPORT = 'PASSPORT', 'جواز سفر'
+        BIRTH_CERTIFICATE = 'BIRTH_CERTIFICATE', 'شهادة ميلاد'
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='owned_restaurants')
     name = models.CharField(max_length=255, verbose_name="اسم المتجر")
+    business_kind = models.CharField(
+        max_length=25,
+        choices=BusinessKind.choices,
+        default=BusinessKind.COMMERCIAL_STORE,
+        db_index=True,
+        verbose_name="نوع النشاط",
+    )
+    approval_status = models.CharField(
+        max_length=20,
+        choices=ApprovalStatus.choices,
+        default=ApprovalStatus.APPROVED,
+        db_index=True,
+        verbose_name="حالة الاعتماد",
+    )
+    rejection_reason = models.TextField(blank=True, default='', verbose_name="سبب الرفض")
+    approved_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الاعتماد")
+    whatsapp_number = models.CharField(max_length=25, blank=True, default='', verbose_name="رقم الواتساب")
+    owner_national_id = models.CharField(max_length=32, blank=True, default='', verbose_name="الرقم القومي / رقم جواز السفر")
+    owner_id_document_type = models.CharField(
+        max_length=24,
+        choices=OwnerIdDocumentType.choices,
+        default=OwnerIdDocumentType.NATIONAL_ID,
+        verbose_name="نوع إثبات الهوية",
+    )
+    owner_personal_photo = models.ImageField(
+        upload_to='stores/kyc/owner/',
+        null=True,
+        blank=True,
+        verbose_name="صورة شخصية لصاحب النشاط",
+    )
+    owner_id_document_front = models.ImageField(
+        upload_to='stores/kyc/id/',
+        null=True,
+        blank=True,
+        verbose_name="صورة إثبات الهوية (الوجه الأمامي)",
+    )
+    owner_id_document_back = models.ImageField(
+        upload_to='stores/kyc/id/',
+        null=True,
+        blank=True,
+        verbose_name="صورة إثبات الهوية (الوجه الخلفي)",
+    )
+    storefront_photo = models.ImageField(
+        upload_to='stores/kyc/storefront/',
+        null=True,
+        blank=True,
+        verbose_name="صورة واجهة المحل واللافتة",
+    )
+    interior_photo = models.ImageField(
+        upload_to='stores/kyc/interior/',
+        null=True,
+        blank=True,
+        verbose_name="صورة المحل من الداخل / مكان العمل",
+    )
+    commercial_register_photo = models.ImageField(
+        upload_to='stores/kyc/commercial/',
+        null=True,
+        blank=True,
+        verbose_name="صورة السجل التجاري",
+    )
+    tax_card_photo = models.ImageField(
+        upload_to='stores/kyc/tax/',
+        null=True,
+        blank=True,
+        verbose_name="صورة البطاقة الضريبية",
+    )
+    product_sample_photo_1 = models.ImageField(
+        upload_to='stores/kyc/samples/',
+        null=True,
+        blank=True,
+        verbose_name="صورة عينة منتجات (1)",
+    )
+    product_sample_photo_2 = models.ImageField(
+        upload_to='stores/kyc/samples/',
+        null=True,
+        blank=True,
+        verbose_name="صورة عينة منتجات (2)",
+    )
     sector = models.ForeignKey(
         StoreSector,
         on_delete=models.SET_NULL,
@@ -445,7 +537,22 @@ class Restaurant(models.Model):
                 slug = f"{base_slug}-{counter}"
                 counter += 1
             self.slug = slug
-        compress_model_images(self, [('logo', (400, 400), 78), ('cover_image', (1200, 600), 78)])
+        compress_model_images(
+            self,
+            [
+                ('logo', (400, 400), 78),
+                ('cover_image', (1200, 600), 78),
+                ('owner_personal_photo', (1200, 1200), 80),
+                ('owner_id_document_front', (1400, 1400), 82),
+                ('owner_id_document_back', (1400, 1400), 82),
+                ('storefront_photo', (1200, 1200), 80),
+                ('interior_photo', (1200, 1200), 80),
+                ('commercial_register_photo', (1400, 1400), 82),
+                ('tax_card_photo', (1400, 1400), 82),
+                ('product_sample_photo_1', (1200, 1200), 80),
+                ('product_sample_photo_2', (1200, 1200), 80),
+            ],
+        )
         super().save(*args, **kwargs)
         self._orig_sector_id = self.sector_id
         self._orig_store_type = self.store_type
@@ -498,3 +605,10 @@ class OperatingHours(models.Model):
 
     def __str__(self):
         return f"{self.restaurant.name} - {self.get_day_display()}"
+
+
+class PendingPartnerStore(Restaurant):
+    class Meta:
+        proxy = True
+        verbose_name = 'طلب انضمام متجر / مشروع منزلي'
+        verbose_name_plural = 'طلبات انضمام المتاجر والمشاريع'

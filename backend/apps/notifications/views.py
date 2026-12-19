@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from .services import generate_centrifugo_connection_token
 from .models import Notification, DevicePushToken
 from .serializers import NotificationSerializer
-from apps.accounts.pending_tokens import extract_pending_token_from_request, verify_driver_pending_token
+from apps.accounts.pending_tokens import extract_pending_token_from_request, verify_any_pending_token
 
 class CentrifugoTokenView(APIView):
     permission_classes = [permissions.AllowAny]
@@ -14,7 +14,7 @@ class CentrifugoTokenView(APIView):
         target_user = request.user if getattr(request.user, 'is_authenticated', False) else None
         if not target_user:
             pending_token = extract_pending_token_from_request(request)
-            target_user = verify_driver_pending_token(pending_token)
+            target_user = verify_any_pending_token(pending_token)
         if not target_user:
             return Response({'detail': 'Authentication credentials were not provided.'}, status=status.HTTP_401_UNAUTHORIZED)
         token = generate_centrifugo_connection_token(target_user.id)
@@ -65,7 +65,7 @@ class RegisterDevicePushTokenView(APIView):
         target_user = request.user if getattr(request.user, 'is_authenticated', False) else None
         if not target_user:
             pending_token = extract_pending_token_from_request(request)
-            target_user = verify_driver_pending_token(pending_token)
+            target_user = verify_any_pending_token(pending_token)
         if not target_user:
             return Response({'detail': 'Authentication credentials were not provided.'}, status=status.HTTP_401_UNAUTHORIZED)
 

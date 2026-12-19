@@ -111,7 +111,9 @@ class ApiClient {
       endpoint.includes('/api/v1/auth/login/') ||
       endpoint.includes('/api/v1/auth/logout/') ||
       endpoint.includes('/api/v1/auth/token/refresh/') ||
-      endpoint.includes('/api/v1/auth/register/')
+      endpoint.includes('/api/v1/auth/register/') ||
+      endpoint.includes('/api/v1/auth/partner-register/') ||
+      endpoint.includes('/api/v1/auth/partner/check-status/')
     );
   }
 
@@ -153,7 +155,7 @@ class ApiClient {
     endpoint: string,
     options: RequestInit = {},
     isRetry: boolean = false
-  ): Promise<{ data: T | null; error: string | null; status: number }> {
+  ): Promise<{ data: T | null; error: string | null; errorData?: any; status: number }> {
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -238,6 +240,7 @@ class ApiClient {
         return {
           data: null,
           error: msg || `خطأ في الخادم (${res.status})`,
+          errorData: json,
           status: res.status,
         };
       }
@@ -665,17 +668,95 @@ class ApiClient {
     return this;
   }
 
-  public async get<T = any>(endpoint: string) {
-    return this.request<T>(endpoint, { method: 'GET' });
+  public async get<T = any>(endpoint: string, headers?: Record<string, string>) {
+    return this.request<T>(endpoint, { method: 'GET', ...(headers ? { headers } : {}) });
   }
 
-  public async registerPushDevice(token: string, deviceName: string) {
+  public async registerPartner(formData: FormData) {
+    return this.request<{
+      message: string;
+      user_id: string;
+      store_id: string;
+      restaurant_id: string;
+      store_name: string;
+      business_kind: 'COMMERCIAL_STORE' | 'HOME_BASED';
+      approval_status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      pending_token: string;
+      detected_zone?: { id: string; name: string; city: string } | null;
+      is_pending_approval: boolean;
+    }>('/api/v1/auth/partner-register/', {
+      method: 'POST',
+      body: formData,
+    });
+  }
+
+  public async checkPartnerStatus(pendingToken: string) {
+    return this.request<{
+      user_id: string;
+      store_id: string;
+      store_name: string;
+      business_kind: 'COMMERCIAL_STORE' | 'HOME_BASED';
+      is_active: boolean;
+      approval_status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      rejection_reason: string;
+      status: string;
+      message: string;
+      access?: string;
+      refresh?: string;
+      user?: any;
+    }>('/api/v1/auth/partner/check-status/', {
+      method: 'GET',
+      headers: { 'X-Pending-Token': pendingToken },
+    });
+  }
+
+  public async getSectors() {
+    return this.request<{
+      sectors: Array<{
+        id: string;
+        code: string;
+        name: string;
+        short_title?: string;
+        icon_name?: string;
+        image?: string | null;
+      }>;
+    }>('/api/v1/customer/restaurants/sectors/');
+  }
+
+  public async getDeliveryZones() {
+    return this.request<{
+      zones: Array<{
+        id: string;
+        name: string;
+        city: string;
+        polygon_coordinates?: number[][];
+        center?: { latitude: number; longitude: number } | null;
+      }>;
+    }>('/api/v1/customer/restaurants/zones/');
+  }
+
+  public async detectZone(lat: number, lng: number) {
+    return this.request<{
+      matched_zone?: { id: string; name: string; city: string; polygon_coordinates?: number[][]; center?: { latitude: number; longitude: number } | null } | null;
+      zones?: Array<{ id: string; name: string; city: string; polygon_coordinates?: number[][]; center?: { latitude: number; longitude: number } | null }>;
+    }>(`/api/v1/customer/restaurants/zones/detect/?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`);
+  }
+
+  public async reverseGeocode(lat: number, lng: number) {
+    return this.request<{ display_name?: string }>(
+      `/api/v1/auth/reverse-geocode/?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`
+    );
+  }
+
+  public async registerPushDevice(token: string, deviceName: string, pendingToken?: string) {
     return this.request<{ status: string; platform: string }>('/api/v1/notifications/register-device/', {
       method: 'POST',
+      headers: pendingToken ? { 'X-Pending-Token': pendingToken } : undefined,
       body: JSON.stringify({
         token,
         platform: 'web',
         device_name: deviceName,
+        ...(pendingToken ? { pending_token: pendingToken } : {}),
       }),
     });
   }

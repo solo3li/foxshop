@@ -136,17 +136,40 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({ stats, isLoading =
           </div>
         </div>
         <div className="flex items-baseline gap-2 flex-wrap">
-          <span className="text-2xl font-extrabold text-slate-900">{fleet.pending_approval}</span>
+          <span className="text-2xl font-extrabold text-slate-900">
+            {fleet.pending_approval + (stats.stores?.pending_approval || 0)}
+          </span>
           <span className="text-xs text-slate-500">طلب جديد بانتظار المراجعة</span>
         </div>
-        <div className="mt-2.5 text-[11px] font-semibold">
-          {fleet.pending_approval > 0 ? (
-            <span className="text-primary flex items-center gap-1">
-              <span>مراجعة واعتماد الكباتن</span>
-              <ChevronLeft className="w-3 h-3" />
+        <div className="mt-2.5 text-[11px] font-semibold flex items-center gap-2 flex-wrap">
+          {fleet.pending_approval > 0 && (
+            <span className="text-amber-700">
+              {fleet.pending_approval} كابتن
             </span>
+          )}
+          {(stats.stores?.pending_approval || 0) > 0 && (
+            <span
+              role="link"
+              tabIndex={0}
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigateTab('store_applications');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.stopPropagation();
+                  onNavigateTab('store_applications');
+                }
+              }}
+              className="text-violet-700 underline underline-offset-2"
+            >
+              {stats.stores?.pending_approval} متجر/مشروع
+            </span>
+          )}
+          {fleet.pending_approval === 0 && (stats.stores?.pending_approval || 0) === 0 ? (
+            <span className="text-slate-500 font-normal">جميع الطلبات معتمدة ومحدثة</span>
           ) : (
-            <span className="text-slate-500 font-normal">جميع الحسابات معتمدة ومحدثة</span>
+            <ChevronLeft className="w-3 h-3 text-primary" />
           )}
         </div>
       </button>

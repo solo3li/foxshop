@@ -2,7 +2,8 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
 from .views import (
-    RegisterView, DriverRegisterView, DriverCheckStatusView, PartnerRegisterView,
+    RegisterView, DriverRegisterView, DriverCheckStatusView,
+    PartnerRegisterView, PartnerCheckStatusView,
     LoginView, LogoutView, ProfileView, ChangePasswordView, DeleteAccountView, DriverRequestDeletionView,
     AddressViewSet, PublicPlatformConfigView, GeocodeSearchView,
     OsmTileProxyView,
@@ -19,6 +20,7 @@ urlpatterns = [
     path('driver/register/', DriverRegisterView.as_view(), name='driver-register'),
     path('driver/check-status/', DriverCheckStatusView.as_view(), name='driver-check-status'),
     path('partner-register/', PartnerRegisterView.as_view(), name='partner-register'),
+    path('partner/check-status/', PartnerCheckStatusView.as_view(), name='partner-check-status'),
     path('login/', LoginView.as_view(), name='auth-login'),
     path('logout/', LogoutView.as_view(), name='auth-logout'),
     path('token/refresh/', TokenRefreshView.as_view(), name='token-refresh'),

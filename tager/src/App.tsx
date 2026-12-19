@@ -4,6 +4,8 @@ import { useOrderStore } from './store/orderStore';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { LoginPage } from './components/LoginPage';
+import { RegisterStorePage } from './components/RegisterStorePage';
+import { PendingApprovalPage } from './components/PendingApprovalPage';
 import { toast } from 'sonner';
 import { centrifugo } from './api/centrifugo';
 import { registerTagerWebPush } from './utils/webPush';
@@ -92,10 +94,21 @@ export function App() {
   const isLoading = useAuthStore((s) => s.isLoading);
   const authError = useAuthStore((s) => s.error);
   const token = useAuthStore((s) => s.token);
+  const pendingToken = useAuthStore((s) => s.pendingToken);
   const loadStoredAuth = useAuthStore((s) => s.loadStoredAuth);
   const logout = useAuthStore((s) => s.logout);
   const userId = useAuthStore((s) => s.user?.id);
   const restaurantId = useAuthStore((s) => s.restaurant?.id);
+
+  const [authView, setAuthView] = useState<'login' | 'register'>(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('register') === '1' || window.location.hash.includes('register')) {
+        return 'register';
+      }
+    }
+    return 'login';
+  });
 
   const orders = useOrderStore((s) => s.orders);
   const fetchLiveOrders = useOrderStore((s) => s.fetchLiveOrders);
@@ -202,7 +215,13 @@ export function App() {
   }
 
   if (!isAuthenticated) {
-    return <LoginPage />;
+    if (pendingToken) {
+      return <PendingApprovalPage onBackToLogin={() => setAuthView('login')} />;
+    }
+    if (authView === 'register') {
+      return <RegisterStorePage onBackToLogin={() => setAuthView('login')} />;
+    }
+    return <LoginPage onOpenRegister={() => setAuthView('register')} />;
   }
 
   const activeOrdersCount = orders.filter(

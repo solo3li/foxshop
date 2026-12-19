@@ -131,13 +131,20 @@ class CustomerSearchView(APIView):
                     m_stores = []
                     m_products = []
                     if rest_ids:
-                        qs = Restaurant.objects.filter(id__in=rest_ids, is_active=True)
+                        qs = Restaurant.objects.filter(
+                            id__in=rest_ids,
+                            is_active=True,
+                            approval_status=Restaurant.ApprovalStatus.APPROVED,
+                        )
                         if store_type and store_type != 'ALL':
                             qs = qs.filter(store_type=store_type)
                         m_stores = list(qs)
                     if item_ids:
                         qs = MenuItem.objects.filter(
-                            id__in=item_ids, is_available=True, category__restaurant__is_active=True
+                            id__in=item_ids,
+                            is_available=True,
+                            category__restaurant__is_active=True,
+                            category__restaurant__approval_status=Restaurant.ApprovalStatus.APPROVED,
                         ).select_related('category', 'category__restaurant')
                         if store_type and store_type != 'ALL':
                             qs = qs.filter(category__restaurant__store_type=store_type)
@@ -180,7 +187,10 @@ class CustomerSearchView(APIView):
 
         if not meili_stores_used:
             # 1. Search Stores (DB fallback)
-            base_stores_qs = Restaurant.objects.filter(is_active=True)
+            base_stores_qs = Restaurant.objects.filter(
+                is_active=True,
+                approval_status=Restaurant.ApprovalStatus.APPROVED,
+            )
             if store_type and store_type != 'ALL':
                 base_stores_qs = base_stores_qs.filter(store_type=store_type)
 
@@ -356,7 +366,10 @@ class CustomerRestaurantListView(generics.ListAPIView):
         return resp
 
     def get_queryset(self):
-        qs = Restaurant.objects.filter(is_active=True).prefetch_related('delivery_zones')
+        qs = Restaurant.objects.filter(
+            is_active=True,
+            approval_status=Restaurant.ApprovalStatus.APPROVED,
+        ).prefetch_related('delivery_zones')
         search_query = self.request.query_params.get('q')
         if search_query:
             qs = qs.filter(Q(name__icontains=search_query) | Q(description__icontains=search_query))
@@ -391,7 +404,10 @@ class CustomerRestaurantDetailView(generics.RetrieveAPIView):
     lookup_field = 'id'
 
     def get_queryset(self):
-        return Restaurant.objects.filter(is_active=True)
+        return Restaurant.objects.filter(
+            is_active=True,
+            approval_status=Restaurant.ApprovalStatus.APPROVED,
+        )
 
 
 class MerchantRestaurantViewSet(viewsets.ModelViewSet):
@@ -585,7 +601,10 @@ class CustomerHomeFeedView(APIView):
         sectors_qs = StoreSector.objects.filter(is_active=True).order_by('sort_order', 'name')
         sectors_data = StoreSectorSerializer(sectors_qs, many=True, context={'request': request}).data
 
-        stores_qs = Restaurant.objects.filter(is_active=True).prefetch_related('delivery_zones')
+        stores_qs = Restaurant.objects.filter(
+            is_active=True,
+            approval_status=Restaurant.ApprovalStatus.APPROVED,
+        ).prefetch_related('delivery_zones')
         if coords:
             lat, lng = coords
             deliverable_stores = []

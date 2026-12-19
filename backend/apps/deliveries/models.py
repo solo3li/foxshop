@@ -396,6 +396,8 @@ class SupervisorActionLog(models.Model):
         COD_CEILING_UPDATED = 'COD_CEILING_UPDATED', 'تعديل سقف مديونية الكاش'
         STORE_BUSY_TOGGLED = 'STORE_BUSY_TOGGLED', 'تعديل وضع انشغال متجر'
         STORE_STATUS_TOGGLED = 'STORE_STATUS_TOGGLED', 'تفعيل/تعطيل حساب متجر'
+        STORE_APPROVED = 'STORE_APPROVED', 'اعتماد وتفعيل متجر'
+        STORE_REJECTED = 'STORE_REJECTED', 'رفض طلب انضمام متجر'
         STORE_SETTINGS_UPDATED = 'STORE_SETTINGS_UPDATED', 'تعديل الإعدادات التجارية لمتجر'
         FINANCE_SETTINGS_UPDATED = 'FINANCE_SETTINGS_UPDATED', 'تعديل بيانات التحصيل و InstaPay'
         COUPON_CREATED = 'COUPON_CREATED', 'إنشاء كوبون خصم'

@@ -314,9 +314,13 @@ class SupervisorStoresListView(APIView):
         if cached is not None:
             return Response(cached)
 
-        qs = Restaurant.objects.select_related('owner', 'sector', 'currency').prefetch_related('delivery_zones')
+        qs = Restaurant.objects.filter(
+            approval_status=Restaurant.ApprovalStatus.APPROVED,
+        ).select_related('owner', 'sector', 'currency').prefetch_related('delivery_zones')
 
-        global_agg = Restaurant.objects.aggregate(
+        global_agg = Restaurant.objects.filter(
+            approval_status=Restaurant.ApprovalStatus.APPROVED,
+        ).aggregate(
             total_stores=Count('id'),
             active_stores=Count('id', filter=Q(is_active=True)),
             busy_stores=Count('id', filter=Q(is_active=True, is_busy=True)),
@@ -417,7 +421,9 @@ class SupervisorStoresAnalyticsView(APIView):
             return Response(cached)
 
         stores_list = list(
-            Restaurant.objects.select_related('owner', 'sector', 'currency').prefetch_related('delivery_zones')
+            Restaurant.objects.filter(
+                approval_status=Restaurant.ApprovalStatus.APPROVED,
+            ).select_related('owner', 'sector', 'currency').prefetch_related('delivery_zones')
         )
         store_ids = [s.id for s in stores_list]
         platform_settings = PlatformSetting.get_settings()
@@ -708,6 +714,150 @@ class SupervisorStoreDetailView(APIView):
         })
 
 
+class SupervisorStoreApplicationsView(APIView):
+    """Dedicated endpoint listing pending/rejected Commercial Store and Home-Based Business applications."""
+
+    permission_classes = [IsSupervisorOrAbove]
+
+    def _doc_entry(self, field, label: str, request):
+        if not field:
+            return None
+        try:
+            raw_url = field.url
+        except Exception:
+            return None
+        if not raw_url:
+            return None
+        if request and not raw_url.startswith(('http://', 'https://')):
+            raw_url = request.build_absolute_uri(raw_url)
+        thumb = build_imgproxy_url(raw_url, request=request, width=480, height=480, quality=78) or raw_url
+        full = build_imgproxy_url(raw_url, request=request, width=1600, height=1600, quality=86) or raw_url
+        return {'label': label, 'thumb_url': thumb, 'full_url': full}
+
+    def get(self, request):
+        status_filter = str(request.query_params.get('status', 'pending') or 'pending').strip().lower()
+        business_kind = str(request.query_params.get('business_kind', 'all') or 'all').strip().upper()
+        q = str(request.query_params.get('q', '') or '').strip()
+
+        base_qs = (
+            Restaurant.objects.filter(
+                approval_status__in=[
+                    Restaurant.ApprovalStatus.PENDING,
+                    Restaurant.ApprovalStatus.REJECTED,
+                ]
+            )
+            .exclude(owner__username__startswith='deleted_')
+            .select_related('owner', 'sector', 'currency')
+            .prefetch_related('delivery_zones')
+            .order_by('-created_at')
+        )
+
+        counts = base_qs.aggregate(
+            pending_count=Count('id', filter=Q(approval_status=Restaurant.ApprovalStatus.PENDING)),
+            rejected_count=Count('id', filter=Q(approval_status=Restaurant.ApprovalStatus.REJECTED)),
+            commercial_count=Count('id', filter=Q(business_kind=Restaurant.BusinessKind.COMMERCIAL_STORE)),
+            home_based_count=Count('id', filter=Q(business_kind=Restaurant.BusinessKind.HOME_BASED)),
+        )
+
+        qs = base_qs
+        if status_filter == 'pending':
+            qs = qs.filter(approval_status=Restaurant.ApprovalStatus.PENDING)
+        elif status_filter == 'rejected':
+            qs = qs.filter(approval_status=Restaurant.ApprovalStatus.REJECTED)
+
+        if business_kind in (Restaurant.BusinessKind.COMMERCIAL_STORE, Restaurant.BusinessKind.HOME_BASED):
+            qs = qs.filter(business_kind=business_kind)
+
+        if q:
+            qs = qs.filter(
+                Q(name__icontains=q)
+                | Q(address_text__icontains=q)
+                | Q(whatsapp_number__icontains=q)
+                | Q(owner_national_id__icontains=q)
+                | Q(owner__username__icontains=q)
+                | Q(owner__first_name__icontains=q)
+                | Q(owner__last_name__icontains=q)
+                | Q(owner__phone_number__icontains=q)
+            )
+
+        platform_settings = PlatformSetting.get_settings()
+        default_comm = float(platform_settings.platform_commission_percent or '15.00')
+
+        doc_fields = (
+            ('owner_personal_photo', 'صورة شخصية للمالك'),
+            ('owner_id_document_front', 'إثبات الهوية (الأمام)'),
+            ('owner_id_document_back', 'إثبات الهوية (الخلف)'),
+            ('storefront_photo', 'واجهة المحل واللافتة'),
+            ('interior_photo', 'داخل المحل / مكان التحضير'),
+            ('commercial_register_photo', 'صورة السجل التجاري'),
+            ('tax_card_photo', 'صورة البطاقة الضريبية'),
+            ('product_sample_photo_1', 'عينة منتجات (1)'),
+            ('product_sample_photo_2', 'عينة منتجات (2)'),
+        )
+
+        applications = []
+        for store in qs:
+            owner = store.owner
+            docs = {}
+            for key, label in doc_fields:
+                entry = self._doc_entry(getattr(store, key, None), label, request)
+                if entry:
+                    docs[key] = entry
+            applications.append({
+                'id': str(store.id),
+                'name': store.name,
+                'description': store.description or '',
+                'store_type': store.store_type,
+                'store_type_display': store.get_store_type_display() if hasattr(store, 'get_store_type_display') else store.store_type,
+                'sector_name': store.sector.name if store.sector else store.store_type,
+                'business_kind': store.business_kind,
+                'business_kind_display': store.get_business_kind_display(),
+                'approval_status': store.approval_status,
+                'rejection_reason': store.rejection_reason or '',
+                'is_active': store.is_active,
+                'delivery_mode': store.delivery_mode,
+                'delivery_mode_display': store.get_delivery_mode_display(),
+                'commission_rate': float(store.commission_rate) if store.commission_rate is not None else None,
+                'default_commission_rate': default_comm,
+                'address_text': store.address_text,
+                'latitude': float(store.latitude) if store.latitude is not None else None,
+                'longitude': float(store.longitude) if store.longitude is not None else None,
+                'zones': [{'id': str(z.id), 'name': z.name, 'city': z.city} for z in store.delivery_zones.all()],
+                'commercial_register': store.commercial_register or '',
+                'tax_number': store.tax_number or '',
+                'payout_bank_details': store.payout_bank_details or '',
+                'whatsapp_number': store.whatsapp_number or (getattr(owner, 'phone_number', '') if owner else ''),
+                'owner_national_id': store.owner_national_id or '',
+                'owner_id_document_type': store.owner_id_document_type,
+                'owner_id_document_type_display': store.get_owner_id_document_type_display(),
+                'logo_url': _build_media_url(store.logo, request, width=240, height=240),
+                'documents': docs,
+                'documents_count': len(docs),
+                'owner': {
+                    'id': str(owner.id) if owner else None,
+                    'username': owner.username if owner else '',
+                    'full_name': (owner.get_full_name() or owner.username) if owner else '',
+                    'first_name': owner.first_name if owner else '',
+                    'last_name': owner.last_name if owner else '',
+                    'phone_number': getattr(owner, 'phone_number', '') if owner else '',
+                    'email': owner.email if owner else '',
+                    'is_active': owner.is_active if owner else False,
+                },
+                'created_at': store.created_at.isoformat() if store.created_at else None,
+                'approved_at': store.approved_at.isoformat() if store.approved_at else None,
+            })
+
+        return Response({
+            'count': len(applications),
+            'pending_count': counts['pending_count'] or 0,
+            'rejected_count': counts['rejected_count'] or 0,
+            'commercial_count': counts['commercial_count'] or 0,
+            'home_based_count': counts['home_based_count'] or 0,
+            'default_commission_rate': default_comm,
+            'applications': applications,
+        })
+
+
 class SupervisorStoreActionView(APIView):
     """Operational & commercial actions on a store with strict RBAC and audit logging."""
 
@@ -715,12 +865,112 @@ class SupervisorStoreActionView(APIView):
 
     def post(self, request, store_id):
         try:
-            store = Restaurant.objects.get(id=store_id)
+            store = Restaurant.objects.select_related('owner').get(id=store_id)
         except Restaurant.DoesNotExist:
             return Response({'error': 'المتجر غير موجود'}, status=status.HTTP_404_NOT_FOUND)
 
         action = str(request.data.get('action', '') or '').strip().lower()
         reason = str(request.data.get('reason', '') or '').strip()
+
+        if action == 'approve':
+            update_fields = ['is_active', 'approval_status', 'approved_at', 'rejection_reason']
+            details = {
+                'previous_status': store.approval_status,
+                'business_kind': store.business_kind,
+                'reason': reason,
+            }
+            if 'commission_rate' in request.data:
+                raw_rate = request.data.get('commission_rate')
+                if raw_rate is not None and str(raw_rate).strip() != '':
+                    try:
+                        parsed_rate = Decimal(str(raw_rate))
+                    except Exception:
+                        return Response({'error': 'قيمة نسبة العمولة غير صالحة'}, status=status.HTTP_400_BAD_REQUEST)
+                    if parsed_rate < Decimal('0') or parsed_rate > Decimal('60'):
+                        return Response(
+                            {'error': 'نسبة العمولة يجب أن تكون بين 0% و 60%'},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    store.commission_rate = parsed_rate.quantize(Decimal('0.01'))
+                    update_fields.append('commission_rate')
+                    details['commission_rate'] = str(store.commission_rate)
+
+            store.is_active = True
+            store.approval_status = Restaurant.ApprovalStatus.APPROVED
+            store.approved_at = timezone.now()
+            store.rejection_reason = ''
+            store.save(update_fields=update_fields)
+
+            if store.owner and not store.owner.is_active:
+                store.owner.is_active = True
+                store.owner.save(update_fields=['is_active'])
+
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.STORE_APPROVED,
+                target_type='Restaurant',
+                target_id=store.id,
+                target_name=store.name,
+                details=details,
+            )
+            invalidate_supervisor_stores_cache()
+            invalidate_search_cache()
+            from apps.notifications.services import notify_merchant_approved, publish_centrifugo_event
+            notify_merchant_approved(store)
+            publish_centrifugo_event('supervisor:operations', 'STORE_APPROVED', {
+                'store_id': str(store.id),
+                'store_name': store.name,
+                'business_kind': store.business_kind,
+            })
+            return Response({
+                'message': f"تم اعتماد وتفعيل متجر «{store.name}» وحساب المالك بنجاح",
+                'store_id': str(store.id),
+                'is_active': True,
+                'owner_is_active': True,
+                'approval_status': store.approval_status,
+                'commission_rate': float(store.commission_rate) if store.commission_rate is not None else None,
+            })
+
+        if action == 'reject':
+            if not reason:
+                return Response(
+                    {'error': 'يرجى كتابة سبب رفض طلب الانضمام.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            prev_status = store.approval_status
+            store.is_active = False
+            store.approval_status = Restaurant.ApprovalStatus.REJECTED
+            store.rejection_reason = reason
+            store.save(update_fields=['is_active', 'approval_status', 'rejection_reason'])
+
+            if store.owner and store.owner.is_active:
+                store.owner.is_active = False
+                store.owner.save(update_fields=['is_active'])
+
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.STORE_REJECTED,
+                target_type='Restaurant',
+                target_id=store.id,
+                target_name=store.name,
+                details={'previous_status': prev_status, 'reason': reason},
+            )
+            invalidate_supervisor_stores_cache()
+            invalidate_search_cache()
+            from apps.notifications.services import notify_merchant_rejected, publish_centrifugo_event
+            notify_merchant_rejected(store, reason=reason)
+            publish_centrifugo_event('supervisor:operations', 'STORE_REJECTED', {
+                'store_id': str(store.id),
+                'store_name': store.name,
+                'reason': reason,
+            })
+            return Response({
+                'message': f"تم رفض طلب انضمام «{store.name}» وإشعار صاحبه بالسبب",
+                'store_id': str(store.id),
+                'is_active': False,
+                'approval_status': store.approval_status,
+                'rejection_reason': reason,
+            })
 
         if action == 'toggle_busy':
             new_busy = (
@@ -758,6 +1008,15 @@ class SupervisorStoreActionView(APIView):
             prev_active = store.is_active
             store.is_active = new_active
             store.save(update_fields=['is_active'])
+            if (
+                new_active
+                and store.approval_status == Restaurant.ApprovalStatus.APPROVED
+                and store.owner
+                and not store.owner.is_active
+                and getattr(store.owner, 'scheduled_deletion_at', None) is None
+            ):
+                store.owner.is_active = True
+                store.owner.save(update_fields=['is_active'])
             log_supervisor_action(
                 request,
                 SupervisorActionLog.ActionType.STORE_STATUS_TOGGLED,

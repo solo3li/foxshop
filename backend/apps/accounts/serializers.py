@@ -466,8 +466,49 @@ class LoginSerializer(serializers.Serializer):
                         "تم تعطيل حساب الكابتن من قِبل الإدارة، يرجى التواصل مع الدعم الفني."
                     )
                 if user.role == User.Roles.MERCHANT:
+                    from .pending_tokens import make_merchant_pending_token
+                    from apps.restaurants.models import Restaurant
+
+                    rest = Restaurant.objects.filter(owner=user).order_by('-created_at').first()
+                    if rest is not None:
+                        approval_status = getattr(rest, 'approval_status', 'APPROVED') or 'APPROVED'
+                        rejection_reason = (getattr(rest, 'rejection_reason', '') or '').strip()
+                        if approval_status == Restaurant.ApprovalStatus.REJECTED:
+                            msg = (
+                                f"تم رفض طلب انضمام المتجر: {rejection_reason}"
+                                if rejection_reason
+                                else "تم رفض طلب انضمام المتجر حالياً؛ يرجى التواصل مع الدعم الفني."
+                            )
+                            raise PendingAccountDeletionError({
+                                'code': 'MERCHANT_REJECTED',
+                                'error': msg,
+                                'detail': msg,
+                                'approval_status': 'REJECTED',
+                                'rejection_reason': rejection_reason,
+                                'pending_token': make_merchant_pending_token(user.id),
+                                'user_id': str(user.id),
+                                'store_id': str(rest.id),
+                                'store_name': rest.name,
+                                'business_kind': rest.business_kind,
+                                'user': UserSerializer(user, context=self.context).data,
+                            })
+                        if approval_status == Restaurant.ApprovalStatus.PENDING:
+                            msg = "طلب انضمام متجرك قيد المراجعة حالياً من قِبل الإدارة، سيتم إشعارك فور تفعيله."
+                            raise PendingAccountDeletionError({
+                                'code': 'MERCHANT_PENDING_APPROVAL',
+                                'error': msg,
+                                'detail': msg,
+                                'approval_status': 'PENDING',
+                                'rejection_reason': '',
+                                'pending_token': make_merchant_pending_token(user.id),
+                                'user_id': str(user.id),
+                                'store_id': str(rest.id),
+                                'store_name': rest.name,
+                                'business_kind': rest.business_kind,
+                                'user': UserSerializer(user, context=self.context).data,
+                            })
                     raise serializers.ValidationError(
-                        "حساب المتجر قيد المراجعة والتفعيل حالياً من قِبل الإدارة."
+                        "حساب المتجر معطّل حالياً من قِبل الإدارة، يرجى التواصل مع الدعم الفني."
                     )
                 raise serializers.ValidationError("تم تعطيل هذا الحساب، يرجى التواصل مع الدعم الفني.")
 
@@ -508,18 +549,49 @@ class PlatformSettingPublicSerializer(serializers.ModelSerializer):
         fields = ['google_maps_client_key', 'default_search_radius_km', 'platform_commission_percent']
 
 
+def _validate_kyc_upload(file_obj, label: str):
+    if not file_obj:
+        return file_obj
+    max_bytes = 10 * 1024 * 1024  # 10MB
+    size = getattr(file_obj, 'size', 0) or 0
+    if size > max_bytes:
+        raise serializers.ValidationError(f'حجم {label} يجب ألا يتجاوز 10 ميجابايت.')
+    content_type = str(getattr(file_obj, 'content_type', '') or '').lower()
+    if content_type and not content_type.startswith('image/'):
+        raise serializers.ValidationError(f'يجب أن يكون ملف {label} صورة صالحة (JPG / PNG / WebP).')
+    return file_obj
+
+
 class PartnerRegisterSerializer(serializers.Serializer):
-    """Creates a pending Merchant user + Restaurant linked to detected/selected DeliveryZone & StoreSector."""
+    """Creates a pending Merchant user + Restaurant/Home-Based business with full KYC documents."""
     username = serializers.CharField(max_length=150)
     password = serializers.CharField(write_only=True, min_length=6)
-    first_name = serializers.CharField(max_length=150)
+    first_name = serializers.CharField(max_length=150, min_length=2)
     last_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
     phone_number = serializers.CharField(max_length=25)
+    whatsapp_number = serializers.CharField(max_length=25)
     email = serializers.EmailField(required=False, allow_blank=True, default='')
+
+    # Owner KYC
+    owner_national_id = serializers.CharField(max_length=32)
+    owner_id_document_type = serializers.ChoiceField(
+        choices=['NATIONAL_ID', 'PASSPORT', 'BIRTH_CERTIFICATE'],
+        default='NATIONAL_ID',
+    )
+    owner_personal_photo = serializers.ImageField(required=True, write_only=True)
+    owner_id_document_front = serializers.ImageField(required=True, write_only=True)
+    owner_id_document_back = serializers.ImageField(required=False, allow_null=True, write_only=True)
+
+    # Business details
+    business_kind = serializers.ChoiceField(
+        choices=['COMMERCIAL_STORE', 'HOME_BASED'],
+        default='COMMERCIAL_STORE',
+    )
     store_name = serializers.CharField(max_length=255)
     store_type = serializers.CharField(max_length=50, required=False, default='RESTAURANT')
     sector_id = serializers.UUIDField(required=False, allow_null=True)
     description = serializers.CharField(required=False, allow_blank=True, default='')
+    logo = serializers.ImageField(required=False, allow_null=True, write_only=True)
     address_text = serializers.CharField(max_length=255)
     latitude = serializers.DecimalField(max_digits=9, decimal_places=6)
     longitude = serializers.DecimalField(max_digits=9, decimal_places=6)
@@ -528,6 +600,17 @@ class PartnerRegisterSerializer(serializers.Serializer):
         choices=['PLATFORM_MANAGED', 'STORE_OWN_FLEET'],
         default='PLATFORM_MANAGED'
     )
+    payout_bank_details = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+    commercial_register = serializers.CharField(max_length=80, required=False, allow_blank=True, default='')
+    tax_number = serializers.CharField(max_length=80, required=False, allow_blank=True, default='')
+
+    # Conditional business / product sample KYC photos
+    storefront_photo = serializers.ImageField(required=False, allow_null=True, write_only=True)
+    interior_photo = serializers.ImageField(required=False, allow_null=True, write_only=True)
+    commercial_register_photo = serializers.ImageField(required=False, allow_null=True, write_only=True)
+    tax_card_photo = serializers.ImageField(required=False, allow_null=True, write_only=True)
+    product_sample_photo_1 = serializers.ImageField(required=False, allow_null=True, write_only=True)
+    product_sample_photo_2 = serializers.ImageField(required=False, allow_null=True, write_only=True)
 
     def validate_username(self, value):
         return validate_username_value(value)
@@ -535,20 +618,96 @@ class PartnerRegisterSerializer(serializers.Serializer):
     def validate_phone_number(self, value):
         return validate_egyptian_phone_value(value, required=True)
 
+    def validate_whatsapp_number(self, value):
+        e164 = normalize_egyptian_phone(str(value or '').strip())
+        if not e164 or not _EG_E164_RE.match(e164):
+            raise serializers.ValidationError(
+                'رقم الواتساب غير صحيح؛ أدخل رقم موبايل مصري صحيح يبدأ بـ 010 أو 011 أو 012 أو 015.'
+            )
+        return e164
+
+    def validate(self, attrs):
+        from apps.restaurants.models import DeliveryZone
+
+        doc_type = attrs.get('owner_id_document_type') or 'NATIONAL_ID'
+        raw_nid = normalize_digits(attrs.get('owner_national_id', '')).replace(' ', '').strip()
+        if doc_type == 'NATIONAL_ID':
+            if not re.match(r'^[23]\d{13}$', raw_nid):
+                raise serializers.ValidationError({
+                    'owner_national_id': 'الرقم القومي يجب أن يتكون من 14 رقماً مصرياً صحيحاً يبدأ بـ 2 أو 3.'
+                })
+        elif doc_type == 'PASSPORT':
+            if not re.match(r'^[a-zA-Z0-9]{6,20}$', raw_nid):
+                raise serializers.ValidationError({
+                    'owner_national_id': 'رقم جواز السفر يجب أن يكون من 6 إلى 20 حرفاً أو رقماً.'
+                })
+        else:  # BIRTH_CERTIFICATE
+            if not re.match(r'^[23]\d{13}$', raw_nid) and len(raw_nid) < 6:
+                raise serializers.ValidationError({
+                    'owner_national_id': 'أدخل الرقم القومي المدوّن في شهادة الميلاد (14 رقماً) أو رقم القيد الصحيح.'
+                })
+        attrs['owner_national_id'] = raw_nid.upper() if doc_type == 'PASSPORT' else raw_nid
+
+        # Validate image sizes and content types
+        for field_name, label in (
+            ('owner_personal_photo', 'الصورة الشخصية'),
+            ('owner_id_document_front', 'صورة إثبات الهوية (الأمام)'),
+            ('owner_id_document_back', 'صورة إثبات الهوية (الخلف)'),
+            ('logo', 'شعار المتجر'),
+            ('storefront_photo', 'صورة واجهة المحل'),
+            ('interior_photo', 'صورة المكان من الداخل'),
+            ('commercial_register_photo', 'صورة السجل التجاري'),
+            ('tax_card_photo', 'صورة البطاقة الضريبية'),
+            ('product_sample_photo_1', 'صورة عينة المنتجات الأولى'),
+            ('product_sample_photo_2', 'صورة عينة المنتجات الثانية'),
+        ):
+            if attrs.get(field_name):
+                _validate_kyc_upload(attrs[field_name], label)
+
+        if doc_type == 'NATIONAL_ID' and not attrs.get('owner_id_document_back'):
+            raise serializers.ValidationError({
+                'owner_id_document_back': 'صورة ظهر البطاقة الشخصية مطلوبة.'
+            })
+
+        business_kind = attrs.get('business_kind') or 'COMMERCIAL_STORE'
+        if business_kind == 'COMMERCIAL_STORE' and not attrs.get('storefront_photo'):
+            raise serializers.ValidationError({
+                'storefront_photo': 'صورة واجهة المحل واللافتة مطلوبة للمتاجر التجارية.'
+            })
+        if business_kind == 'HOME_BASED' and not attrs.get('product_sample_photo_1'):
+            raise serializers.ValidationError({
+                'product_sample_photo_1': 'يرجى رفع صورة واحدة على الأقل لعينة من منتجاتك أو أعمالك المنزلية.'
+            })
+
+        # Zone coverage check
+        lat = attrs.get('latitude')
+        lng = attrs.get('longitude')
+        all_active_zones = list(DeliveryZone.objects.filter(is_active=True))
+        active_polygon_zones = [z for z in all_active_zones if len(z.coordinates_list) >= 3]
+        matched_zones = [z for z in active_polygon_zones if z.contains_point(float(lat), float(lng))]
+        if all_active_zones and not matched_zones:
+            raise serializers.ValidationError({
+                'non_field_errors': ['التوصيل غير متوفر في هذه المنطقة في الوقت الحالي، يرجى تحديد الموقع داخل حدود المناطق المغطاة على الخريطة.']
+            })
+        attrs['_matched_zones'] = matched_zones
+        return attrs
+
     def create(self, validated_data):
         from django.db import transaction
         from apps.restaurants.models import Restaurant, DeliveryZone, StoreSector
+
+        matched_zones = validated_data.pop('_matched_zones', [])
 
         with transaction.atomic():
             user = User.objects.create_user(
                 username=validated_data['username'],
                 password=validated_data['password'],
-                first_name=validated_data['first_name'],
-                last_name=validated_data.get('last_name', ''),
+                first_name=validated_data['first_name'].strip(),
+                last_name=validated_data.get('last_name', '').strip(),
                 phone_number=validated_data['phone_number'],
-                email=validated_data.get('email', ''),
+                email=validated_data.get('email', '').strip(),
                 role=User.Roles.MERCHANT,
-                is_active=False,  # Pending admin approval
+                is_active=False,  # Pending supervisor/admin approval
             )
 
             sector_obj = None
@@ -561,49 +720,51 @@ class PartnerRegisterSerializer(serializers.Serializer):
             if sector_obj:
                 store_type_code = sector_obj.code
 
-            lat = validated_data['latitude']
-            lng = validated_data['longitude']
-
             restaurant = Restaurant.objects.create(
                 owner=user,
                 name=validated_data['store_name'].strip(),
+                business_kind=validated_data.get('business_kind', Restaurant.BusinessKind.COMMERCIAL_STORE),
+                approval_status=Restaurant.ApprovalStatus.PENDING,
                 sector=sector_obj,
                 store_type=store_type_code,
                 delivery_mode=validated_data.get('delivery_mode', 'PLATFORM_MANAGED'),
-                description=validated_data.get('description', ''),
+                description=validated_data.get('description', '').strip(),
+                logo=validated_data.get('logo'),
                 address_text=validated_data['address_text'].strip(),
-                latitude=lat,
-                longitude=lng,
-                is_active=False,  # Pending admin approval
+                latitude=validated_data['latitude'],
+                longitude=validated_data['longitude'],
+                payout_bank_details=validated_data.get('payout_bank_details', '').strip(),
+                commercial_register=validated_data.get('commercial_register', '').strip(),
+                tax_number=validated_data.get('tax_number', '').strip(),
+                whatsapp_number=validated_data['whatsapp_number'],
+                owner_national_id=validated_data['owner_national_id'],
+                owner_id_document_type=validated_data['owner_id_document_type'],
+                owner_personal_photo=validated_data.get('owner_personal_photo'),
+                owner_id_document_front=validated_data.get('owner_id_document_front'),
+                owner_id_document_back=validated_data.get('owner_id_document_back'),
+                storefront_photo=validated_data.get('storefront_photo'),
+                interior_photo=validated_data.get('interior_photo'),
+                commercial_register_photo=validated_data.get('commercial_register_photo'),
+                tax_card_photo=validated_data.get('tax_card_photo'),
+                product_sample_photo_1=validated_data.get('product_sample_photo_1'),
+                product_sample_photo_2=validated_data.get('product_sample_photo_2'),
+                is_active=False,  # Pending supervisor/admin approval
             )
 
-            matched_zone = None
-            all_active_zones = list(DeliveryZone.objects.filter(is_active=True))
-            active_polygon_zones = [
-                z for z in all_active_zones
-                if len(z.coordinates_list) >= 3
-            ]
-            for z in active_polygon_zones:
-                if z.contains_point(float(lat), float(lng)):
-                    matched_zone = z
-                    break
-
-            if all_active_zones and not matched_zone:
-                raise serializers.ValidationError({
-                    'non_field_errors': ['التوصيل غير متوفر في هذه المنطقة في الوقت الحالي، يرجى تحديد موقع المتجر داخل حدود المناطق المرسومة على الخريطة.']
-                })
-
-            if not matched_zone:
+            zones_to_attach = list(matched_zones)
+            if not zones_to_attach:
                 zone_id = validated_data.get('delivery_zone_id')
                 if zone_id:
-                    matched_zone = DeliveryZone.objects.filter(id=zone_id, is_active=True).first()
-            if matched_zone:
-                restaurant.delivery_zones.add(matched_zone)
+                    z = DeliveryZone.objects.filter(id=zone_id, is_active=True).first()
+                    if z:
+                        zones_to_attach.append(z)
+            if zones_to_attach:
+                restaurant.delivery_zones.set(zones_to_attach)
 
             return {
                 'user': user,
                 'restaurant': restaurant,
-                'zone': matched_zone,
+                'zone': zones_to_attach[0] if zones_to_attach else None,
             }
 
 

@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 
 from core.image_utils import build_imgproxy_url
-from apps.accounts.models import User, PlatformSetting
+from apps.accounts.models import User, Address, PlatformSetting
 from apps.orders.models import Order
 from apps.deliveries.models import (
     DriverProfile,
@@ -211,6 +211,10 @@ class SupervisorStatsView(APIView):
             completed_at__gte=today_start
         ).count()
 
+        pending_store_applications = Restaurant.objects.filter(
+            approval_status=Restaurant.ApprovalStatus.PENDING,
+        ).exclude(owner__username__startswith='deleted_').count()
+
         payload = {
             'fleet': {
                 'total_drivers': total_drivers,
@@ -220,6 +224,9 @@ class SupervisorStatsView(APIView):
                 'pending_approval': pending_drivers,
                 'deletion_requests': deletion_requests,
                 'scheduled_deletions': scheduled_deletions,
+            },
+            'stores': {
+                'pending_approval': pending_store_applications,
             },
             'orders': {
                 'live_orders': total_live_orders,
@@ -1319,7 +1326,7 @@ class SupervisorDriversRosterView(APIView):
         search_query = request.query_params.get('search', '').strip()
 
         qs = (
-            DriverProfile.objects.select_related('user')
+            DriverProfile.objects.select_related('user', 'zone')
             .filter(user__role=User.Roles.DRIVER)
             .exclude(user__username__startswith='deleted_')
         )
@@ -1399,8 +1406,26 @@ class SupervisorDriversRosterView(APIView):
             ).values_list('driver_id', flat=True)
         )
 
+        driver_profiles = list(qs)
+        user_ids = [p.user_id for p in driver_profiles]
+        default_address_by_user = {}
+        if user_ids:
+            for addr in (
+                Address.objects.filter(user_id__in=user_ids)
+                .order_by('-is_default', '-created_at')
+            ):
+                if addr.user_id not in default_address_by_user:
+                    title = (addr.title or '').strip()
+                    street = (addr.street or '').strip()
+                    if title and street:
+                        formatted = f"{title} - {street}"
+                    else:
+                        formatted = street or title
+                    if formatted:
+                        default_address_by_user[addr.user_id] = formatted
+
         results = []
-        for p in qs:
+        for p in driver_profiles:
             cash = float(p.cash_in_hand or 0.0)
             ret = active_returns_by_driver.get(p.user_id)
             has_trip = p.user_id in active_trips_driver_ids
@@ -1429,8 +1454,14 @@ class SupervisorDriversRosterView(APIView):
                 'id': str(p.user.id),
                 'profile_id': p.id,
                 'name': p.user.get_full_name() or p.user.username,
+                'first_name': p.user.first_name or '',
+                'last_name': p.user.last_name or '',
                 'username': p.user.username,
+                'email': p.user.email or '',
                 'phone_number': p.user.phone_number or '',
+                'zone_name': p.zone.name if p.zone else '',
+                'zone_city': p.zone.city if p.zone else '',
+                'address': default_address_by_user.get(p.user_id, ''),
                 'is_active': p.user.is_active,
                 'approval_status': p.approval_status,
                 'rejection_reason': p.rejection_reason or '',

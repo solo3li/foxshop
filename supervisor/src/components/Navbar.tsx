@@ -25,8 +25,10 @@ interface NavbarProps {
   onLogout: () => void;
   onOpenMobileSidebar: () => void;
   pendingApprovalsCount: number;
+  pendingStoreApprovalsCount?: number;
   pendingCashApprovalsCount?: number;
   onNavigateToDrivers?: () => void;
+  onNavigateToStoreApplications?: () => void;
   onNavigateToApprovals?: () => void;
   errorNotice?: string | null;
   onDismissError?: () => void;
@@ -43,8 +45,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLogout,
   onOpenMobileSidebar,
   pendingApprovalsCount,
+  pendingStoreApprovalsCount = 0,
   pendingCashApprovalsCount = 0,
   onNavigateToDrivers,
+  onNavigateToStoreApplications,
   onNavigateToApprovals,
   errorNotice,
   onDismissError,
@@ -131,6 +135,17 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <Bell className="w-3.5 h-3.5 text-amber-600" />
               <span>{pendingApprovalsCount} كابتن جديد</span>
+            </button>
+          )}
+
+          {pendingStoreApprovalsCount > 0 && (
+            <button
+              type="button"
+              onClick={onNavigateToStoreApplications}
+              className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-xs font-bold transition"
+            >
+              <Bell className="w-3.5 h-3.5 text-violet-600" />
+              <span>{pendingStoreApprovalsCount} متجر جديد</span>
             </button>
           )}
 

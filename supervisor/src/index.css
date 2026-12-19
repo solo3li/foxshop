@@ -106,6 +106,21 @@
   animation: auth-fade-up 0.32s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes drawer-slide-in-left {
+  from {
+    transform: translateX(-100%);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.animate-drawer-slide-in-left {
+  animation: drawer-slide-in-left 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .animate-dash-route {
   stroke-dasharray: 8, 6;
   animation: dash-move 1.5s linear infinite;

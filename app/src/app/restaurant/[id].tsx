@@ -21,7 +21,7 @@ import {
   BackendMenuCategory,
 } from '../../services/restaurantService';
 import { FoodItemCard } from '../../components/FoodItemCard';
-import { ArrowRight, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store } from 'lucide-react-native';
+import { ArrowRight, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store, Home } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCartStore, getCartDisplayCount } from '../../store/cartStore';
 import { useTheme } from '../../hooks/use-theme';
@@ -81,6 +81,9 @@ export default function RestaurantScreen() {
             distanceKm: r.distance_km,
             store_type: (r.store_type as any) || 'RESTAURANT',
             delivery_mode: r.delivery_mode,
+            businessKind: r.business_kind || 'COMMERCIAL_STORE',
+            businessKindDisplay: r.business_kind_display,
+            address: r.address_text,
           });
         }
 
@@ -205,6 +208,12 @@ export default function RestaurantScreen() {
         <View style={[styles.infoContainer, { backgroundColor: theme.card }]}>
           <View style={styles.nameRow}>
             <Text style={[styles.name, { color: theme.text }]}>{restaurant?.name}</Text>
+            {restaurant?.businessKind === 'HOME_BASED' && (
+              <View style={styles.homeBasedBadge}>
+                <Home size={11} color="#6D28D9" strokeWidth={2.2} />
+                <Text style={styles.homeBasedBadgeText}>مشروع منزلي</Text>
+              </View>
+            )}
             {restaurant?.isBusy && (
               <View style={styles.busyBadge}>
                 <Text style={styles.busyBadgeText}>مزدحم حالياً</Text>
@@ -421,6 +430,12 @@ export default function RestaurantScreen() {
                   style={styles.modalLogo}
                 />
                 <Text style={[styles.modalRestaurantName, { color: theme.text }]}>{restaurant?.name}</Text>
+                {restaurant?.businessKind === 'HOME_BASED' && (
+                  <View style={[styles.homeBasedBadge, { marginTop: 6, marginLeft: 0 }]}>
+                    <Home size={11} color="#6D28D9" strokeWidth={2.2} />
+                    <Text style={styles.homeBasedBadgeText}>مشروع منزلي معتمد</Text>
+                  </View>
+                )}
                 {restaurant?.description ? (
                   <Text style={[styles.modalRestaurantDesc, { color: theme.textSecondary }]}>{restaurant.description}</Text>
                 ) : null}
@@ -468,8 +483,8 @@ export default function RestaurantScreen() {
                   <View style={styles.modalInfoContent}>
                     <Text style={[styles.modalInfoLabel, { color: theme.textMuted }]}>الموقع والمسافة</Text>
                     <Text style={[styles.modalInfoValue, { color: theme.text }]}>
-                      فرع حي النخيل • يبعد حوالي{' '}
-                      {restaurant?.distanceKm ? `${restaurant.distanceKm} كم` : '2.3 كم'} عنك
+                      {restaurant?.address || (restaurant?.businessKind === 'HOME_BASED' ? 'مشروع منزلي معتمد' : 'غير محدد')}
+                      {restaurant?.distanceKm != null ? ` • يبعد حوالي ${restaurant.distanceKm} كم عنك` : ''}
                     </Text>
                   </View>
                 </View>
@@ -566,6 +581,23 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: 'Tajawal_700Bold',
     color: '#DC2626',
+  },
+  homeBasedBadge: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F5F3FF',
+    borderWidth: 1,
+    borderColor: '#DDD6FE',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginLeft: 8,
+  },
+  homeBasedBadgeText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_700Bold',
+    color: '#6D28D9',
   },
   descriptionText: {
     fontSize: 13,
