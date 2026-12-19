@@ -171,14 +171,44 @@ class RegisterSerializer(serializers.ModelSerializer):
 class DriverRegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=6)
     phone_number = serializers.CharField(required=True, allow_blank=False)
+    whatsapp_number = serializers.CharField(required=True, allow_blank=False)
     first_name = serializers.CharField(required=True, allow_blank=False, min_length=2)
     last_name = serializers.CharField(required=True, allow_blank=False, min_length=2)
+    national_id = serializers.CharField(required=True, allow_blank=False, max_length=32)
+    id_document_type = serializers.ChoiceField(
+        choices=['NATIONAL_ID', 'PASSPORT', 'BIRTH_CERTIFICATE'],
+        default='NATIONAL_ID',
+    )
     vehicle_type = serializers.ChoiceField(choices=['MOTORCYCLE', 'CAR', 'BICYCLE'], default='MOTORCYCLE')
     license_plate = serializers.CharField(max_length=50, required=False, allow_blank=True, default='')
+    personal_photo = serializers.ImageField(required=True, write_only=True)
+    id_document_front = serializers.ImageField(required=True, write_only=True)
+    id_document_back = serializers.ImageField(required=False, allow_null=True, write_only=True)
+    vehicle_photo = serializers.ImageField(required=False, allow_null=True, write_only=True)
+    plate_photo = serializers.ImageField(required=False, allow_null=True, write_only=True)
+    selfie_with_vehicle_photo = serializers.ImageField(required=False, allow_null=True, write_only=True)
 
     class Meta:
         model = User
-        fields = ['username', 'password', 'first_name', 'last_name', 'email', 'phone_number', 'vehicle_type', 'license_plate']
+        fields = [
+            'username',
+            'password',
+            'first_name',
+            'last_name',
+            'email',
+            'phone_number',
+            'whatsapp_number',
+            'national_id',
+            'id_document_type',
+            'vehicle_type',
+            'license_plate',
+            'personal_photo',
+            'id_document_front',
+            'id_document_back',
+            'vehicle_photo',
+            'plate_photo',
+            'selfie_with_vehicle_photo',
+        ]
         extra_kwargs = {
             'phone_number': {'validators': []},
             'username': {'validators': []},
@@ -190,16 +220,89 @@ class DriverRegisterSerializer(serializers.ModelSerializer):
     def validate_phone_number(self, value):
         return validate_egyptian_phone_value(value, required=True)
 
+    def validate_whatsapp_number(self, value):
+        e164 = normalize_egyptian_phone(str(value or '').strip())
+        if not e164 or not _EG_E164_RE.match(e164):
+            raise serializers.ValidationError(
+                'رقم الواتساب غير صحيح؛ أدخل رقم موبايل مصري صحيح يبدأ بـ 010 أو 011 أو 012 أو 015.'
+            )
+        return e164
+
+    def validate(self, attrs):
+        from apps.deliveries.models import DriverProfile
+
+        doc_type = attrs.get('id_document_type') or 'NATIONAL_ID'
+        raw_nid = normalize_digits(attrs.get('national_id', '')).replace(' ', '').strip()
+        if doc_type in ('NATIONAL_ID', 'BIRTH_CERTIFICATE'):
+            if not re.match(r'^[23]\d{13}$', raw_nid):
+                raise serializers.ValidationError({
+                    'national_id': 'الرقم القومي يجب أن يتكون من 14 رقماً مصرياً صحيحاً يبدأ بـ 2 أو 3.'
+                })
+        else:
+            if not re.match(r'^[a-zA-Z0-9]{6,20}$', raw_nid):
+                raise serializers.ValidationError({
+                    'national_id': 'رقم جواز السفر يجب أن يكون من 6 إلى 20 حرفاً أو رقماً.'
+                })
+
+        if (
+            DriverProfile.objects.filter(national_id__iexact=raw_nid)
+            .exclude(user__username__startswith='deleted_')
+            .exclude(approval_status=DriverProfile.ApprovalStatus.REJECTED)
+            .exists()
+        ):
+            raise serializers.ValidationError({
+                'national_id': 'الرقم القومي / رقم المستند مسجل بالفعل لحساب أو طلب كابتن آخر.'
+            })
+        attrs['national_id'] = raw_nid.upper() if doc_type == 'PASSPORT' else raw_nid
+
+        if doc_type == 'NATIONAL_ID' and not attrs.get('id_document_back'):
+            raise serializers.ValidationError({
+                'id_document_back': 'صورة ظهر البطاقة الشخصية مطلوبة.'
+            })
+
+        vehicle_type = attrs.get('vehicle_type') or 'MOTORCYCLE'
+        license_plate = normalize_digits(attrs.get('license_plate', '')).strip()
+        attrs['license_plate'] = license_plate
+        if vehicle_type in ('MOTORCYCLE', 'CAR'):
+            if len(license_plate) < 2:
+                raise serializers.ValidationError({
+                    'license_plate': 'رقم اللوحة المرورية مطلوب للموتوسيكل والسيارة.'
+                })
+            if not attrs.get('vehicle_photo'):
+                raise serializers.ValidationError({
+                    'vehicle_photo': 'صورة المركبة مطلوبة.'
+                })
+            if not attrs.get('plate_photo'):
+                raise serializers.ValidationError({
+                    'plate_photo': 'صورة اللوحة مطلوبة.'
+                })
+            if not attrs.get('selfie_with_vehicle_photo'):
+                raise serializers.ValidationError({
+                    'selfie_with_vehicle_photo': 'صورة الكابتن مع المركبة واللوحة مطلوبة.'
+                })
+
+        return attrs
+
     def create(self, validated_data):
         from apps.deliveries.models import DriverProfile
+
         vehicle_type = validated_data.pop('vehicle_type', 'MOTORCYCLE')
         license_plate = validated_data.pop('license_plate', '')
+        whatsapp_number = validated_data.pop('whatsapp_number', '')
+        national_id = validated_data.pop('national_id', '')
+        id_document_type = validated_data.pop('id_document_type', 'NATIONAL_ID')
+        personal_photo = validated_data.pop('personal_photo', None)
+        id_document_front = validated_data.pop('id_document_front', None)
+        id_document_back = validated_data.pop('id_document_back', None)
+        vehicle_photo = validated_data.pop('vehicle_photo', None)
+        plate_photo = validated_data.pop('plate_photo', None)
+        selfie_with_vehicle_photo = validated_data.pop('selfie_with_vehicle_photo', None)
         password = validated_data.pop('password')
-        
+
         user = User.objects.create_user(
             password=password,
             role=User.Roles.DRIVER,
-            is_active=False,  # pending admin approval
+            is_active=False,  # pending supervisor approval
             **validated_data
         )
 
@@ -207,6 +310,16 @@ class DriverRegisterSerializer(serializers.ModelSerializer):
             user=user,
             vehicle_type=vehicle_type,
             license_plate=license_plate,
+            whatsapp_number=whatsapp_number,
+            national_id=national_id,
+            id_document_type=id_document_type,
+            personal_photo=personal_photo,
+            id_document_front=id_document_front,
+            id_document_back=id_document_back,
+            vehicle_photo=vehicle_photo,
+            plate_photo=plate_photo,
+            selfie_with_vehicle_photo=selfie_with_vehicle_photo,
+            approval_status=DriverProfile.ApprovalStatus.PENDING,
             is_online=False,
             is_busy=False
         )
@@ -318,8 +431,39 @@ class LoginSerializer(serializers.Serializer):
                     })
             else:
                 if user.role == User.Roles.DRIVER:
+                    from .pending_tokens import make_driver_pending_token
+
+                    profile = getattr(user, 'driver_profile', None)
+                    approval_status = getattr(profile, 'approval_status', 'PENDING') or 'PENDING'
+                    rejection_reason = (getattr(profile, 'rejection_reason', '') or '').strip()
+                    if approval_status == 'REJECTED':
+                        msg = (
+                            f"تم رفض طلب انضمام الكابتن: {rejection_reason}"
+                            if rejection_reason
+                            else "تم رفض طلب انضمام الكابتن حالياً؛ يرجى التواصل مع الدعم الفني."
+                        )
+                        raise PendingAccountDeletionError({
+                            'code': 'DRIVER_REJECTED',
+                            'error': msg,
+                            'detail': msg,
+                            'approval_status': 'REJECTED',
+                            'rejection_reason': rejection_reason,
+                            'pending_token': make_driver_pending_token(user.id),
+                            'user': UserSerializer(user, context=self.context).data,
+                        })
+                    if approval_status == 'PENDING':
+                        msg = "حساب الكابتن قيد المراجعة والاعتماد حالياً من قِبل الإدارة، سيتم إشعارك فور تفعيله."
+                        raise PendingAccountDeletionError({
+                            'code': 'DRIVER_PENDING_APPROVAL',
+                            'error': msg,
+                            'detail': msg,
+                            'approval_status': 'PENDING',
+                            'rejection_reason': '',
+                            'pending_token': make_driver_pending_token(user.id),
+                            'user': UserSerializer(user, context=self.context).data,
+                        })
                     raise serializers.ValidationError(
-                        "حساب الكابتن قيد المراجعة والاعتماد حالياً من قِبل الإدارة، سيتم إشعارك فور تفعيله."
+                        "تم تعطيل حساب الكابتن من قِبل الإدارة، يرجى التواصل مع الدعم الفني."
                     )
                 if user.role == User.Roles.MERCHANT:
                     raise serializers.ValidationError(

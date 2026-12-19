@@ -1,53 +1,126 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AppState,
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ActivityIndicator,
+  ScrollView,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
-import { Clock, CheckCircle2, MessageSquare, RefreshCw } from 'lucide-react-native';
+import { Clock, CheckCircle2, MessageSquare, RefreshCw, XCircle } from 'lucide-react-native';
 import { centrifugo } from '../../services/centrifugo';
+import {
+  presentLocalDriverStatusNotification,
+  registerDriverPushToken,
+} from '../../services/pushOfferService';
 
 export default function DriverPendingApprovalScreen() {
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
   const user = useAuthStore((s) => s.user);
+  const pendingToken = useAuthStore((s) => s.pendingToken);
+  const approvalStatus = useAuthStore((s) => s.approvalStatus);
+  const rejectionReason = useAuthStore((s) => s.rejectionReason);
   const logout = useAuthStore((s) => s.logout);
   const checkApprovalStatus = useAuthStore((s) => s.checkApprovalStatus);
   const setApproved = useAuthStore((s) => s.setApproved);
+  const setRejected = useAuthStore((s) => s.setRejected);
 
   const [isChecking, setIsChecking] = useState(false);
   const [checkMessage, setCheckMessage] = useState<string | null>(null);
 
-  // Real-time listener via Centrifugo for instant auto-approval
+  const isRejected = approvalStatus === 'REJECTED';
+
+  const syncStatusNow = useCallback(
+    async (showMessage = false) => {
+      const outcome = await checkApprovalStatus();
+      if (outcome === 'ACTIVE') {
+        router.replace('/(tabs)');
+        return;
+      }
+      if (outcome === 'NEEDS_LOGIN') {
+        setCheckMessage('تم تفعيل حسابك بنجاح! يمكنك الآن تسجيل الدخول للبدء.');
+        await logout({ skipRemote: true });
+        router.replace('/auth/login');
+        return;
+      }
+      if (showMessage) {
+        if (outcome === 'REJECTED') {
+          setCheckMessage('تم رفض طلب الانضمام. يمكنك التواصل مع الدعم الفني.');
+        } else {
+          setCheckMessage('الحساب لا يزال قيد المراجعة والتدقيق الإداري. سنرسل لك إشعاراً فور تفعيله.');
+        }
+      }
+    },
+    [checkApprovalStatus, logout, router]
+  );
+
+  // Bind push token + real-time Centrifugo listener for instant activation or rejection
   useEffect(() => {
     if (!user?.id) return;
-    centrifugo.connect(user.id);
+
+    if (pendingToken) {
+      void registerDriverPushToken(pendingToken);
+    }
+
+    centrifugo.connect(user.id, pendingToken || undefined);
 
     const channel = `orders:driver_${user.id}`;
     const unsubscribe = centrifugo.subscribe(channel, (data) => {
       if (data?.event === 'DRIVER_APPROVED') {
-        setApproved();
-        router.replace('/(tabs)');
+        void presentLocalDriverStatusNotification(
+          'تم قبول وتفعيل حساب الكابتن 🎉',
+          data?.message || 'تهانينا! تم اعتماد حسابك ويمكنك الآن بدء العمل واستقبال الطلبات.'
+        );
+        void setApproved().then(() => {
+          const state = useAuthStore.getState();
+          if (state.isAuthenticated) {
+            router.replace('/(tabs)');
+          } else if (!state.isPendingApproval) {
+            router.replace('/auth/login');
+          }
+        });
+      } else if (data?.event === 'DRIVER_REJECTED') {
+        const reason = data?.rejection_reason || '';
+        void presentLocalDriverStatusNotification(
+          'تحديث بخصوص طلب الانضمام',
+          data?.message || 'تعذر قبول طلب انضمامك حالياً، يرجى مراجعة التفاصيل في التطبيق.'
+        );
+        void setRejected(reason);
       }
     });
 
+    void syncStatusNow(false);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        centrifugo.connect(user.id, pendingToken || undefined);
+        void syncStatusNow(false);
+      }
+    });
+
+    const intervalId = setInterval(() => {
+      void syncStatusNow(false);
+    }, 12000);
+
     return () => {
       unsubscribe();
+      appStateSub.remove();
+      clearInterval(intervalId);
     };
-  }, [user?.id, setApproved, router]);
+  }, [user?.id, pendingToken, setApproved, setRejected, syncStatusNow, router]);
 
   const handleManualCheck = async () => {
     setIsChecking(true);
     setCheckMessage(null);
-    const isApproved = await checkApprovalStatus();
+    await syncStatusNow(true);
     setIsChecking(false);
-
-    if (isApproved) {
-      router.replace('/(tabs)');
-    } else {
-      setCheckMessage('الحساب لا يزال قيد المراجعة والتدقيق الإداري. سنرسل لك إشعاراً فور تفعيله.');
-    }
   };
 
   const handleSupportContact = () => {
@@ -55,7 +128,7 @@ export default function DriverPendingApprovalScreen() {
   };
 
   const handleBackToLogin = async () => {
-    await logout();
+    await logout({ skipRemote: true });
     router.replace('/auth/login');
   };
 
@@ -72,24 +145,46 @@ export default function DriverPendingApprovalScreen() {
             { backgroundColor: colors.card, borderColor: colors.border },
           ]}
         >
-          <View style={[styles.iconContainer, { backgroundColor: colors.warningLight }]}>
-            <Clock size={52} color={colors.warning} strokeWidth={2.2} />
+          <View
+            style={[
+              styles.iconContainer,
+              { backgroundColor: isRejected ? colors.dangerLight : colors.warningLight },
+            ]}
+          >
+            {isRejected ? (
+              <XCircle size={52} color={colors.danger} strokeWidth={2.2} />
+            ) : (
+              <Clock size={52} color={colors.warning} strokeWidth={2.2} />
+            )}
           </View>
 
           <Text style={[styles.title, { color: colors.text, fontFamily: Fonts.extraBold }]}>
-            طلبك قيد المراجعة والتدقيق
+            {isRejected ? 'تعذر قبول طلب الانضمام' : 'طلبك قيد المراجعة والتدقيق'}
           </Text>
 
           <Text style={[styles.description, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-            مرحباً كابتن {user?.first_name || ''}! يقوم فريق الإدارة حالياً بمراجعة بياناتك ووسيلة التوصيل.
+            {isRejected
+              ? `مرحباً ${user?.first_name || 'كابتن'}، تم مراجعة طلبك من قِبل الإدارة وتعذر اعتماده في الوقت الحالي.`
+              : `مرحباً كابتن ${user?.first_name || ''}! يقوم فريق الإدارة حالياً بمراجعة بياناتك ووسيلة التوصيل.`}
           </Text>
 
-          <View style={[styles.infoBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <CheckCircle2 size={20} color={colors.primary} />
-            <Text style={[styles.infoText, { color: colors.text, fontFamily: Fonts.medium }]}>
-              يتم فحص الطلبات بسرعة، وسيتم تفعيل حسابك ونقلك لشاشة العمل تلقائياً فور موافقة الإدارة.
-            </Text>
-          </View>
+          {isRejected ? (
+            <View style={[styles.infoBox, { backgroundColor: colors.dangerLight, borderColor: colors.danger }]}>
+              <XCircle size={20} color={colors.danger} />
+              <Text style={[styles.infoText, { color: colors.danger, fontFamily: Fonts.medium }]}>
+                {rejectionReason
+                  ? `سبب الرفض: ${rejectionReason}`
+                  : 'يرجى التواصل مع مركز الدعم لمعرفة التفاصيل أو إعادة تقديم البيانات.'}
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.infoBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <CheckCircle2 size={20} color={colors.primary} />
+              <Text style={[styles.infoText, { color: colors.text, fontFamily: Fonts.medium }]}>
+                سيصلك إشعار فوري بمجرد قبول طلبك وتفعيله من لوحة المشرف، وسيفتح التطبيق تلقائياً على شاشة العمل.
+              </Text>
+            </View>
+          )}
 
           {checkMessage ? (
             <View style={[styles.checkBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -112,7 +207,7 @@ export default function DriverPendingApprovalScreen() {
               <>
                 <RefreshCw size={18} color={colors.white} />
                 <Text style={[styles.actionBtnText, { color: colors.white, fontFamily: Fonts.bold }]}>
-                  التحقق من تفعيل الحساب الآن
+                  التحقق من حالة الطلب الآن
                 </Text>
               </>
             )}
@@ -190,11 +285,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.sm,
     marginVertical: Spacing.xs,
+    width: '100%',
   },
   infoText: {
     flex: 1,
     fontSize: 13,
-    lineHeight: 18,
+    lineHeight: 19,
     textAlign: 'right',
   },
   checkBanner: {

@@ -43,15 +43,44 @@ class RegisterView(generics.CreateAPIView):
 class DriverRegisterView(generics.CreateAPIView):
     serializer_class = DriverRegisterSerializer
     permission_classes = [permissions.AllowAny]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+
+        # Bind push token immediately if supplied during registration
+        push_token = str(request.data.get('push_token') or '').strip()
+        if push_token:
+            from apps.notifications.models import DevicePushToken
+            platform = str(request.data.get('platform') or 'android').lower().strip()
+            if platform not in ('android', 'ios', 'web'):
+                platform = 'android'
+            device_name = str(request.data.get('device_name') or '').strip()[:120]
+            DevicePushToken.objects.update_or_create(
+                token=push_token,
+                defaults={
+                    'user': user,
+                    'platform': platform,
+                    'device_name': device_name,
+                    'is_active': True,
+                },
+            )
+
+        from .pending_tokens import make_driver_pending_token
+        from apps.notifications.services import notify_supervisors_new_driver_application
+
+        profile = getattr(user, 'driver_profile', None)
+        notify_supervisors_new_driver_application(user, profile=profile)
+        pending_token = make_driver_pending_token(user.id)
+
         return Response({
             'message': 'تم تسجيل طلب انضمام الكابتن بنجاح، وحسابك الآن قيد مراجعة وتدقيق الإدارة',
             'user': UserSerializer(user, context={'request': request}).data,
-            'is_pending_approval': True
+            'pending_token': pending_token,
+            'approval_status': getattr(profile, 'approval_status', 'PENDING'),
+            'is_pending_approval': True,
         }, status=status.HTTP_201_CREATED)
 
 
@@ -583,28 +612,67 @@ class DriverCheckStatusView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        from .pending_tokens import extract_pending_token_from_request, verify_driver_pending_token
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        pending_token = extract_pending_token_from_request(request)
+        token_user = verify_driver_pending_token(pending_token) if pending_token else None
+
         user_id = request.query_params.get('user_id')
         username = request.query_params.get('username')
         phone = request.query_params.get('phone')
 
-        user = None
-        if user_id:
+        user = token_user
+        if not user and user_id:
             user = User.objects.filter(id=user_id, role=User.Roles.DRIVER).first()
-        elif username:
+        elif not user and username:
             user = User.objects.filter(username=username, role=User.Roles.DRIVER).first()
-        elif phone:
+        elif not user and phone:
             user = User.objects.filter(phone_number=phone, role=User.Roles.DRIVER).first()
 
         if not user:
             return Response({'error': 'لم يتم العثور على حساب السائق'}, status=status.HTTP_404_NOT_FOUND)
 
-        return Response({
+        profile = getattr(user, 'driver_profile', None)
+        approval_status = getattr(profile, 'approval_status', 'APPROVED' if user.is_active else 'PENDING')
+        rejection_reason = (getattr(profile, 'rejection_reason', '') or '').strip()
+
+        if user.is_active:
+            msg = 'تم تفعيل واعتماد الحساب بنجاح'
+            status_label = 'ACTIVE'
+        elif approval_status == 'REJECTED':
+            msg = f"تم رفض طلب الانضمام: {rejection_reason}" if rejection_reason else 'تم رفض طلب الانضمام من الإدارة'
+            status_label = 'REJECTED'
+        elif approval_status == 'APPROVED':
+            msg = 'تم تعطيل الحساب من الإدارة'
+            status_label = 'SUSPENDED'
+        else:
+            msg = 'الحساب لا يزال قيد المراجعة والتدقيق'
+            status_label = 'PENDING'
+
+        payload = {
             'user_id': str(user.id),
             'username': user.username,
             'is_active': user.is_active,
-            'status': 'ACTIVE' if user.is_active else 'PENDING',
-            'message': 'تم تفعيل واعتماد الحساب بنجاح' if user.is_active else 'الحساب لا يزال قيد المراجعة والتدقيق'
-        })
+            'approval_status': approval_status,
+            'rejection_reason': rejection_reason,
+            'status': status_label,
+            'message': msg,
+        }
+
+        if (
+            token_user is not None
+            and str(token_user.id) == str(user.id)
+            and user.is_active
+            and approval_status == 'APPROVED'
+            and getattr(user, 'scheduled_deletion_at', None) is None
+        ):
+            refresh = RefreshToken.for_user(user)
+            payload['access'] = str(refresh.access_token)
+            payload['refresh'] = str(refresh)
+            payload['user'] = UserSerializer(user, context={'request': request}).data
+
+        return Response(payload)
 
 
 _tile_session = None

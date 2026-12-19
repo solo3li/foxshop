@@ -28,7 +28,11 @@ from apps.deliveries.dispatch import (
     broadcast_team_updated,
     DEFAULT_ASSISTANT_FEE,
 )
-from apps.notifications.services import publish_centrifugo_event, notify_driver_approved
+from apps.notifications.services import (
+    publish_centrifugo_event,
+    notify_driver_approved,
+    notify_driver_rejected,
+)
 from apps.restaurants.models import haversine_distance_km
 from apps.deliveries.views_ops import log_supervisor_action, IsOpsManagerOrAdmin, IsSupervisorOrAbove
 
@@ -48,6 +52,52 @@ def _build_receipt_screenshot_url(receipt_field, request=None):
     if request and not url.startswith(('http://', 'https://')):
         url = request.build_absolute_uri(url)
     return build_imgproxy_url(url, request=request, width=900, height=900, quality=80) or url
+
+
+def _build_kyc_image_pair(image_field, request=None) -> tuple[str | None, str | None]:
+    """Return (thumb_url, full_url) via imgproxy for crisp fast review + full-res lightbox."""
+    if not image_field:
+        return None, None
+    try:
+        raw_url = image_field.url
+    except Exception:
+        return None, None
+    if not raw_url:
+        return None, None
+    if request and not raw_url.startswith(('http://', 'https://')):
+        raw_url = request.build_absolute_uri(raw_url)
+    thumb = build_imgproxy_url(raw_url, request=request, width=480, height=480, quality=78) or raw_url
+    full = build_imgproxy_url(raw_url, request=request, width=1600, height=1600, quality=86) or raw_url
+    return thumb, full
+
+
+def build_driver_kyc_payload(profile: DriverProfile, request=None) -> dict:
+    p_thumb, p_full = _build_kyc_image_pair(getattr(profile, 'personal_photo', None), request=request)
+    if not p_thumb and getattr(profile.user, 'avatar', None):
+        p_thumb, p_full = _build_kyc_image_pair(profile.user.avatar, request=request)
+    f_thumb, f_full = _build_kyc_image_pair(getattr(profile, 'id_document_front', None), request=request)
+    b_thumb, b_full = _build_kyc_image_pair(getattr(profile, 'id_document_back', None), request=request)
+    v_thumb, v_full = _build_kyc_image_pair(getattr(profile, 'vehicle_photo', None), request=request)
+    pl_thumb, pl_full = _build_kyc_image_pair(getattr(profile, 'plate_photo', None), request=request)
+    s_thumb, s_full = _build_kyc_image_pair(getattr(profile, 'selfie_with_vehicle_photo', None), request=request)
+    return {
+        'whatsapp_number': getattr(profile, 'whatsapp_number', '') or profile.user.phone_number or '',
+        'national_id': getattr(profile, 'national_id', '') or '',
+        'id_document_type': getattr(profile, 'id_document_type', 'NATIONAL_ID') or 'NATIONAL_ID',
+        'id_document_type_display': profile.get_id_document_type_display(),
+        'personal_photo_url': p_thumb,
+        'personal_photo_full_url': p_full,
+        'id_document_front_url': f_thumb,
+        'id_document_front_full_url': f_full,
+        'id_document_back_url': b_thumb,
+        'id_document_back_full_url': b_full,
+        'vehicle_photo_url': v_thumb,
+        'vehicle_photo_full_url': v_full,
+        'plate_photo_url': pl_thumb,
+        'plate_photo_full_url': pl_full,
+        'selfie_with_vehicle_photo_url': s_thumb,
+        'selfie_with_vehicle_photo_full_url': s_full,
+    }
 
 
 def _invalidate_supervisor_cash_caches():
@@ -89,15 +139,17 @@ class SupervisorStatsView(APIView):
         settings = PlatformSetting.get_settings()
         cod_ceiling = float(settings.cod_max_ceiling)
 
-        # Drivers user counts (single conditional aggregate)
-        driver_user_stats = User.objects.filter(
-            role=User.Roles.DRIVER
-        ).exclude(username__startswith='deleted_').aggregate(
-            total_drivers=Count('id'),
-            pending_drivers=Count('id', filter=Q(is_active=False)),
-        )
-        total_drivers = driver_user_stats['total_drivers'] or 0
-        pending_drivers = driver_user_stats['pending_drivers'] or 0
+        # Drivers user counts (separate approved roster count vs pending onboarding applications)
+        total_drivers = DriverProfile.objects.filter(
+            user__role=User.Roles.DRIVER,
+            approval_status=DriverProfile.ApprovalStatus.APPROVED,
+        ).exclude(user__username__startswith='deleted_').count()
+        pending_drivers = DriverProfile.objects.filter(
+            user__role=User.Roles.DRIVER,
+            user__is_active=False,
+            approval_status=DriverProfile.ApprovalStatus.PENDING,
+            user__scheduled_deletion_at__isnull=True,
+        ).exclude(user__username__startswith='deleted_').count()
 
         # Active DriverProfile + Cash stats (single conditional aggregate)
         profile_stats = DriverProfile.objects.filter(
@@ -889,6 +941,9 @@ class SupervisorCashReconciliationView(APIView):
                 'username': p.user.username,
                 'phone_number': p.user.phone_number or '',
                 'is_active': p.user.is_active,
+                'approval_status': p.approval_status,
+                'rejection_reason': p.rejection_reason or '',
+                'approved_at': p.approved_at.isoformat() if p.approved_at else None,
                 'is_online': p.is_online,
                 'is_busy': p.is_busy,
                 'vehicle_type': p.get_vehicle_type_display(),
@@ -1275,25 +1330,50 @@ class SupervisorDriversRosterView(APIView):
                 Q(user__first_name__icontains=search_query) |
                 Q(user__last_name__icontains=search_query) |
                 Q(user__phone_number__icontains=search_query) |
+                Q(whatsapp_number__icontains=search_query) |
+                Q(national_id__icontains=search_query) |
                 Q(license_plate__icontains=search_query)
             )
 
         if status_filter == 'online':
-            qs = qs.filter(is_online=True, user__is_active=True)
+            qs = qs.filter(is_online=True, user__is_active=True, approval_status=DriverProfile.ApprovalStatus.APPROVED)
         elif status_filter == 'busy':
-            qs = qs.filter(is_busy=True, user__is_active=True)
+            qs = qs.filter(is_busy=True, user__is_active=True, approval_status=DriverProfile.ApprovalStatus.APPROVED)
         elif status_filter == 'settling':
-            qs = qs.filter(is_settling_custody=True, user__is_active=True)
+            qs = qs.filter(is_settling_custody=True, user__is_active=True, approval_status=DriverProfile.ApprovalStatus.APPROVED)
         elif status_filter == 'offline':
-            qs = qs.filter(is_online=False, user__is_active=True)
+            qs = qs.filter(is_online=False, user__is_active=True, approval_status=DriverProfile.ApprovalStatus.APPROVED)
         elif status_filter == 'pending':
-            qs = qs.filter(user__is_active=False, user__scheduled_deletion_at__isnull=True)
+            qs = qs.filter(
+                user__is_active=False,
+                approval_status=DriverProfile.ApprovalStatus.PENDING,
+                user__scheduled_deletion_at__isnull=True,
+            )
+        elif status_filter == 'rejected':
+            qs = qs.filter(
+                user__is_active=False,
+                approval_status=DriverProfile.ApprovalStatus.REJECTED,
+                user__scheduled_deletion_at__isnull=True,
+            )
         elif status_filter == 'deletion_requested':
-            qs = qs.filter(deletion_requested_at__isnull=False, user__scheduled_deletion_at__isnull=True)
+            qs = qs.filter(
+                approval_status=DriverProfile.ApprovalStatus.APPROVED,
+                deletion_requested_at__isnull=False,
+                user__scheduled_deletion_at__isnull=True,
+            )
         elif status_filter == 'scheduled_deletion':
-            qs = qs.filter(user__scheduled_deletion_at__isnull=False)
+            qs = qs.filter(
+                approval_status=DriverProfile.ApprovalStatus.APPROVED,
+                user__scheduled_deletion_at__isnull=False,
+            )
+        else:
+            # 'all' or 'returning': Driver Roster shows approved drivers only; onboarding lives in Applications section
+            qs = qs.filter(approval_status=DriverProfile.ApprovalStatus.APPROVED)
 
-        qs = qs.order_by('-user__is_active', '-is_online', '-created_at')
+        if status_filter in ('pending', 'rejected'):
+            qs = qs.order_by('-created_at')
+        else:
+            qs = qs.order_by('-user__is_active', '-is_online', '-created_at')
 
         settings = PlatformSetting.get_settings()
         cod_ceiling = float(settings.cod_max_ceiling)
@@ -1352,6 +1432,9 @@ class SupervisorDriversRosterView(APIView):
                 'username': p.user.username,
                 'phone_number': p.user.phone_number or '',
                 'is_active': p.user.is_active,
+                'approval_status': p.approval_status,
+                'rejection_reason': p.rejection_reason or '',
+                'approved_at': p.approved_at.isoformat() if p.approved_at else None,
                 'is_online': p.is_online,
                 'is_busy': p.is_busy,
                 'is_settling_custody': bool(p.is_settling_custody),
@@ -1371,6 +1454,8 @@ class SupervisorDriversRosterView(APIView):
                 'scheduled_deletion_at': sched_at.isoformat() if sched_at else None,
                 'days_until_deletion': days_until_deletion,
                 'created_at': p.created_at.strftime('%Y-%m-%d'),
+                'created_at_full': timezone.localtime(p.created_at).strftime('%Y-%m-%d %H:%M'),
+                **build_driver_kyc_payload(p, request=request),
             })
 
         return Response({
@@ -1399,15 +1484,26 @@ class SupervisorDriverActionView(APIView):
         user = profile.user
         driver_name = user.get_full_name() or user.username
 
-        if action_type in ['approve', 'toggle_approve']:
+        if action_type in ['approve', 'toggle_approve', 'deactivate']:
             if action_type == 'toggle_approve':
                 user.is_active = not user.is_active
+            elif action_type == 'deactivate':
+                user.is_active = False
             else:
                 user.is_active = True
             user.save(update_fields=['is_active'])
 
             if user.is_active:
+                profile.approval_status = DriverProfile.ApprovalStatus.APPROVED
+                profile.rejection_reason = ''
+                if profile.approved_at is None:
+                    profile.approved_at = timezone.now()
+                profile.save(update_fields=['approval_status', 'rejection_reason', 'approved_at'])
                 notify_driver_approved(user)
+                publish_centrifugo_event('supervisor:operations', 'DRIVER_APPROVED', {
+                    'driver_id': str(user.id),
+                    'driver_name': driver_name,
+                })
                 log_supervisor_action(
                     request,
                     SupervisorActionLog.ActionType.DRIVER_APPROVED,
@@ -1436,7 +1532,47 @@ class SupervisorDriverActionView(APIView):
             return Response({
                 'message': msg,
                 'driver_id': str(user.id),
-                'is_active': user.is_active
+                'is_active': user.is_active,
+                'approval_status': profile.approval_status,
+            })
+
+        elif action_type == 'reject':
+            reason = str(request.data.get('reason') or '').strip()[:255]
+            user.is_active = False
+            user.save(update_fields=['is_active'])
+            profile.approval_status = DriverProfile.ApprovalStatus.REJECTED
+            profile.rejection_reason = reason
+            if profile.is_online:
+                profile.is_online = False
+                profile.save(update_fields=['approval_status', 'rejection_reason', 'is_online'])
+            else:
+                profile.save(update_fields=['approval_status', 'rejection_reason'])
+
+            from apps.accounts.account_lifecycle import revoke_user_jwt_sessions
+            revoke_user_jwt_sessions(user, revoke_all=True)
+            cache.delete(f"driver_analytics:{user.id}")
+            cache.delete('supervisor_stats:v1')
+
+            notify_driver_rejected(user, reason=reason)
+            publish_centrifugo_event('supervisor:operations', 'DRIVER_REJECTED', {
+                'driver_id': str(user.id),
+                'driver_name': driver_name,
+                'reason': reason,
+            })
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.DRIVER_REJECTED,
+                target_type='DriverProfile',
+                target_id=profile.id,
+                target_name=driver_name,
+                details={'reason': reason} if reason else {},
+            )
+            return Response({
+                'message': f"تم رفض طلب انضمام الكابتن ({driver_name})",
+                'driver_id': str(user.id),
+                'is_active': False,
+                'approval_status': profile.approval_status,
+                'rejection_reason': reason,
             })
 
         elif action_type in ['delete_account', 'schedule_delete', 'anonymize_delete']:

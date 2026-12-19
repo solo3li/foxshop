@@ -103,6 +103,11 @@ export function AuditLogViewer() {
           icon: <UserCheck className="w-3.5 h-3.5" />,
           badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         };
+      case 'DRIVER_REJECTED':
+        return {
+          icon: <UserX className="w-3.5 h-3.5" />,
+          badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+        };
       case 'DRIVER_DEACTIVATED':
         return {
           icon: <UserX className="w-3.5 h-3.5" />,

@@ -28,6 +28,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
 interface ApiResponse<T = any> {
   data?: T;
   error?: string;
+  errorData?: any;
   status: number;
 }
 
@@ -50,6 +51,10 @@ class ApiService {
 
   public setCachedToken(token: string | null) {
     this.cachedAccessToken = token || null;
+  }
+
+  public getCachedToken(): string | null {
+    return this.cachedAccessToken || null;
   }
 
   setBaseUrl(url: string) {
@@ -326,6 +331,7 @@ class ApiService {
         }
         return {
           error: errorMsg,
+          errorData: responseData,
           status: response.status,
         };
       }

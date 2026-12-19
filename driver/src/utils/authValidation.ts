@@ -134,7 +134,35 @@ export function validateConfirmPassword(password: string, confirm: string): stri
 export function validateLicensePlate(plate: string, vehicleType: string): string | null {
   if (vehicleType === 'BICYCLE') return null;
   const clean = normalizeDigits(plate).trim();
-  if (!clean) return null; // Optional at registration
-  if (clean.length < 3) return 'أدخل رقم لوحة صحيحاً (3 أحرف/أرقام على الأقل)';
+  if (!clean) return 'رقم اللوحة المرورية مطلوب للموتوسيكل والسيارة';
+  if (clean.length < 2) return 'أدخل رقم لوحة صحيحاً (حرفين أو رقمين على الأقل)';
+  return null;
+}
+
+export function validateEgyptianWhatsapp(raw: string): string | null {
+  const clean = normalizeDigits(raw).trim();
+  if (!clean) return 'رقم الواتساب مطلوب';
+  if (!normalizeEgyptianPhone(clean)) {
+    return 'أدخل رقم واتساب مصري صحيح (مثال: 010xxxxxxxx)';
+  }
+  return null;
+}
+
+export type IdDocType = 'NATIONAL_ID' | 'PASSPORT' | 'BIRTH_CERTIFICATE';
+
+export function validateNationalId(raw: string, docType: IdDocType = 'NATIONAL_ID'): string | null {
+  const clean = normalizeDigits(raw).replace(/\s+/g, '').trim();
+  if (!clean) {
+    return docType === 'PASSPORT' ? 'رقم جواز السفر مطلوب' : 'الرقم القومي مطلوب (14 رقماً)';
+  }
+  if (docType === 'PASSPORT') {
+    if (!/^[a-zA-Z0-9]{6,20}$/.test(clean)) {
+      return 'رقم جواز السفر يجب أن يكون من 6 إلى 20 حرفاً أو رقماً';
+    }
+    return null;
+  }
+  if (!/^[23]\d{13}$/.test(clean)) {
+    return 'الرقم القومي يجب أن يتكون من 14 رقماً صحيحاً ويبدأ بـ 2 أو 3';
+  }
   return null;
 }

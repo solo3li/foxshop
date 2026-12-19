@@ -73,6 +73,9 @@ export interface DriverRadarItem {
   username: string;
   phone_number: string;
   is_active: boolean;
+  approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
+  rejection_reason?: string;
+  approved_at?: string | null;
   is_online: boolean;
   is_busy: boolean;
   is_settling_custody?: boolean;
@@ -326,6 +329,9 @@ export interface DriverRosterItem {
   username: string;
   phone_number: string;
   is_active: boolean;
+  approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
+  rejection_reason?: string;
+  approved_at?: string | null;
   is_online: boolean;
   is_busy: boolean;
   is_settling_custody?: boolean;
@@ -403,6 +409,23 @@ export interface DriverRosterItem {
   scheduled_deletion_at?: string | null;
   days_until_deletion?: number | null;
   created_at: string;
+  created_at_full?: string;
+  whatsapp_number?: string;
+  national_id?: string;
+  id_document_type?: 'NATIONAL_ID' | 'PASSPORT' | 'BIRTH_CERTIFICATE' | string;
+  id_document_type_display?: string;
+  personal_photo_url?: string | null;
+  personal_photo_full_url?: string | null;
+  id_document_front_url?: string | null;
+  id_document_front_full_url?: string | null;
+  id_document_back_url?: string | null;
+  id_document_back_full_url?: string | null;
+  vehicle_photo_url?: string | null;
+  vehicle_photo_full_url?: string | null;
+  plate_photo_url?: string | null;
+  plate_photo_full_url?: string | null;
+  selfie_with_vehicle_photo_url?: string | null;
+  selfie_with_vehicle_photo_full_url?: string | null;
 }
 
 export interface SupervisorMember {
@@ -801,6 +824,22 @@ export interface SupervisorDriverDetailResponse {
     phone_number: string;
     email: string;
     avatar_url?: string | null;
+    whatsapp_number?: string;
+    national_id?: string;
+    id_document_type?: string;
+    id_document_type_display?: string;
+    personal_photo_url?: string | null;
+    personal_photo_full_url?: string | null;
+    id_document_front_url?: string | null;
+    id_document_front_full_url?: string | null;
+    id_document_back_url?: string | null;
+    id_document_back_full_url?: string | null;
+    vehicle_photo_url?: string | null;
+    vehicle_photo_full_url?: string | null;
+    plate_photo_url?: string | null;
+    plate_photo_full_url?: string | null;
+    selfie_with_vehicle_photo_url?: string | null;
+    selfie_with_vehicle_photo_full_url?: string | null;
     is_active: boolean;
     is_online: boolean;
     is_busy: boolean;

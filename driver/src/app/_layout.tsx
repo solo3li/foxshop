@@ -99,17 +99,21 @@ export default function RootLayout() {
         stopFcmFallback();
         appStateSub.remove();
       };
-    } else {
+    } else if (!isPendingApproval) {
       centrifugo.disconnect();
     }
-  }, [isAuthenticated, userId]);
+  }, [isAuthenticated, isPendingApproval, userId]);
 
   useEffect(() => {
-    if (Platform.OS === 'web' || !isAuthenticated) return;
+    if (Platform.OS === 'web' || (!isAuthenticated && !isPendingApproval)) return;
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       const actionId = response.actionIdentifier;
       const data = response.notification.request.content.data as Record<string, any>;
       const notifId = response.notification.request.identifier;
+      if (data?.event === 'DRIVER_APPROVED' && isPendingApproval) {
+        void useAuthStore.getState().setApproved();
+        return;
+      }
       if (actionId === ACTION_ACCEPT_OFFER || actionId === ACTION_REJECT_OFFER) {
         handleOfferActionResponse(actionId, data, notifId, () => {
           useTripStore.getState().fetchCurrentTrip();
@@ -124,7 +128,7 @@ export default function RootLayout() {
       }
     });
     return () => sub.remove();
-  }, [isAuthenticated, router]);
+  }, [isAuthenticated, isPendingApproval, router]);
 
   useEffect(() => {
     if (!fontsLoaded || !isInitialized) return;

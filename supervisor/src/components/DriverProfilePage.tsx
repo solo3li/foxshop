@@ -674,6 +674,78 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
               </div>
             </form>
           )}
+
+          {/* KYC Documents & Identity Summary */}
+          {(driver.national_id ||
+            driver.whatsapp_number ||
+            driver.personal_photo_url ||
+            driver.id_document_front_url ||
+            driver.vehicle_photo_url) && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold text-slate-900">ملف الهوية والوثائق المرفقة</h3>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                  {driver.whatsapp_number && (
+                    <span>
+                      واتساب: <strong className="text-emerald-700 font-mono">{driver.whatsapp_number}</strong>
+                    </span>
+                  )}
+                  {driver.national_id && (
+                    <span>
+                      {driver.id_document_type_display || 'الرقم القومي'}:{' '}
+                      <strong className="text-slate-900 font-mono">{driver.national_id}</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                {[
+                  { label: 'الصورة الشخصية', thumb: driver.personal_photo_url, full: driver.personal_photo_full_url },
+                  {
+                    label:
+                      driver.id_document_type === 'PASSPORT'
+                        ? 'جواز السفر'
+                        : driver.id_document_type === 'BIRTH_CERTIFICATE'
+                        ? 'شهادة الميلاد'
+                        : 'وجه البطاقة',
+                    thumb: driver.id_document_front_url,
+                    full: driver.id_document_front_full_url,
+                  },
+                  { label: 'ظهر البطاقة', thumb: driver.id_document_back_url, full: driver.id_document_back_full_url },
+                  { label: 'صورة المركبة', thumb: driver.vehicle_photo_url, full: driver.vehicle_photo_full_url },
+                  { label: 'صورة اللوحة', thumb: driver.plate_photo_url, full: driver.plate_photo_full_url },
+                  {
+                    label: 'الكابتن مع المركبة',
+                    thumb: driver.selfie_with_vehicle_photo_url,
+                    full: driver.selfie_with_vehicle_photo_full_url,
+                  },
+                ]
+                  .filter((p) => Boolean(p.thumb || p.full))
+                  .map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() =>
+                        setLightboxImage({
+                          url: normalizeMediaUrl(p.full || p.thumb),
+                          title: `${p.label} — ${driver.name}`,
+                        })
+                      }
+                      className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50 hover:border-primary transition text-right"
+                    >
+                      <img
+                        src={normalizeMediaUrl(p.thumb || p.full)}
+                        alt={p.label}
+                        className="w-full h-24 object-cover"
+                      />
+                      <div className="px-2 py-1.5 text-[11px] font-bold text-slate-700 bg-white truncate">
+                        {p.label}
+                      </div>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

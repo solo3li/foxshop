@@ -433,16 +433,18 @@ class SupervisorApiClient {
     return this.request<{ count: number; drivers: DriverRosterItem[] }>(`/api/v1/supervisor/drivers/${qs}`);
   }
 
-  // Driver Action (Approve, Deactivate, Toggle Online, Toggle Busy, Schedule Delete 30d, Cancel Delete)
+  // Driver Action (Approve, Reject, Deactivate, Toggle Online, Toggle Busy, Schedule Delete 30d, Cancel Delete)
   async driverAction(
     driver_id: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) {
     return this.request<{
       message: string;
       driver_id: string;
       is_active?: boolean;
+      approval_status?: string;
+      rejection_reason?: string;
       is_online?: boolean;
       is_busy?: boolean;
       deleted?: boolean;

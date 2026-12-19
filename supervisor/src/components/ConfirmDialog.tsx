@@ -9,6 +9,10 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: 'danger' | 'primary' | 'success';
   isLoading?: boolean;
+  inputLabel?: string;
+  inputPlaceholder?: string;
+  inputValue?: string;
+  onInputChange?: (value: string) => void;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
@@ -21,6 +25,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   cancelLabel = 'إلغاء',
   variant = 'primary',
   isLoading = false,
+  inputLabel,
+  inputPlaceholder,
+  inputValue,
+  onInputChange,
   onConfirm,
   onCancel,
 }) => {
@@ -84,8 +92,21 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </button>
         </div>
 
-        <div className="p-5">
+        <div className="p-5 space-y-3">
           <p className="text-sm text-slate-600 leading-relaxed">{description}</p>
+          {inputLabel && onInputChange && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">{inputLabel}</label>
+              <input
+                type="text"
+                value={inputValue || ''}
+                onChange={(e) => onInputChange(e.target.value)}
+                placeholder={inputPlaceholder || ''}
+                disabled={isLoading}
+                className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-primary transition"
+              />
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2.5 px-5 py-4 bg-slate-50 border-t border-slate-100">

@@ -283,36 +283,61 @@ export function startFcmForegroundOfferFallback(onOffer: () => void): () => void
   return () => sub.remove();
 }
 
-export async function registerDriverPushToken(): Promise<string | null> {
+export async function presentLocalDriverStatusNotification(title: string, body: string): Promise<void> {
+  try {
+    Vibration.vibrate([0, 350, 150, 350]);
+  } catch {}
   if (Platform.OS === 'web') {
-    return registerDriverWebPush({
-      onToken: async (webToken) => {
-        await api.post('/api/v1/notifications/register-device/', {
-          token: webToken,
+    return;
+  }
+  try {
+    await setupOfferNotificationChannelAndCategory();
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound: 'hatly_offer_alert.wav',
+        data: { event: 'DRIVER_APPROVED' },
+        ...(Platform.OS === 'android' ? { channelId: OFFER_CHANNEL_ID, color: '#D70F64' } : {}),
+      },
+      trigger: null,
+    });
+  } catch {
+    // Ignore local status notification failures
+  }
+}
+
+export async function acquireDriverPushDeviceInfo(): Promise<{
+  push_token?: string;
+  platform?: string;
+  device_name?: string;
+}> {
+  if (Platform.OS === 'web') {
+    try {
+      const existing = getStoredDriverWebPushToken();
+      if (existing) {
+        return {
+          push_token: existing,
           platform: 'web',
           device_name: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 100) : 'Web Browser',
-        });
-      },
-    });
+        };
+      }
+    } catch {}
+    return {};
   }
 
   try {
     await setupOfferNotificationChannelAndCategory();
-
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
     if (existingStatus !== 'granted') {
       const { status } = await Notifications.requestPermissionsAsync({
-        ios: {
-          allowAlert: true,
-          allowBadge: true,
-          allowSound: true,
-        },
+        ios: { allowAlert: true, allowBadge: true, allowSound: true },
       });
       finalStatus = status;
     }
     if (finalStatus !== 'granted') {
-      return null;
+      return {};
     }
 
     let pushToken: string | null = null;
@@ -321,7 +346,6 @@ export async function registerDriverPushToken(): Promise<string | null> {
       (Constants as any)?.easConfig?.projectId;
 
     if (Platform.OS === 'android') {
-      // Prefer direct native FCM token on Android so backend sends via FCM HTTP v1 directly
       try {
         const devToken = await Notifications.getDevicePushTokenAsync();
         pushToken = typeof devToken.data === 'string' ? devToken.data : null;
@@ -350,14 +374,54 @@ export async function registerDriverPushToken(): Promise<string | null> {
       }
     }
 
-    if (pushToken) {
-      await api.post('/api/v1/notifications/register-device/', {
-        token: pushToken,
-        platform: Platform.OS === 'ios' ? 'ios' : 'android',
-        device_name: Device.modelName || Device.deviceName || Platform.OS,
-      });
+    if (!pushToken) return {};
+    return {
+      push_token: pushToken,
+      platform: Platform.OS === 'ios' ? 'ios' : 'android',
+      device_name: Device.modelName || Device.deviceName || Platform.OS,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export async function registerDriverPushToken(pendingToken?: string): Promise<string | null> {
+  const sendTokenPayload = async (token: string, platform: string, deviceName: string) => {
+    await api.request('/api/v1/notifications/register-device/', {
+      method: 'POST',
+      headers: pendingToken ? { 'X-Pending-Token': pendingToken } : undefined,
+      body: JSON.stringify({
+        token,
+        platform,
+        device_name: deviceName,
+        ...(pendingToken ? { pending_token: pendingToken } : {}),
+      }),
+    });
+  };
+
+  if (Platform.OS === 'web') {
+    return registerDriverWebPush({
+      onToken: async (webToken) => {
+        await sendTokenPayload(
+          webToken,
+          'web',
+          typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 100) : 'Web Browser'
+        );
+      },
+    });
+  }
+
+  try {
+    const info = await acquireDriverPushDeviceInfo();
+    if (info.push_token) {
+      await sendTokenPayload(
+        info.push_token,
+        info.platform || (Platform.OS === 'ios' ? 'ios' : 'android'),
+        info.device_name || Device.modelName || Device.deviceName || Platform.OS
+      );
+      return info.push_token;
     }
-    return pushToken;
+    return null;
   } catch (err) {
     console.warn('[pushOfferService] Token registration failed:', err);
     return null;

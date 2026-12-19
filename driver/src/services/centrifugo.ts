@@ -8,6 +8,7 @@ type ConnectionChangeHandler = (connected: boolean) => void;
 class CentrifugoClient {
   private client: Centrifuge | null = null;
   private connected = false;
+  private pendingToken: string | null = null;
   private handlersMap: Map<string, Set<MessageHandler>> = new Map();
   private subsMap: Map<string, Subscription> = new Map();
   private wiredSubs: WeakSet<Subscription> = new WeakSet();
@@ -84,7 +85,10 @@ class CentrifugoClient {
     this.subsMap.set(channel, sub);
   }
 
-  async connect(_userId?: string) {
+  async connect(_userId?: string, pendingToken?: string) {
+    if (pendingToken !== undefined) {
+      this.pendingToken = pendingToken || null;
+    }
     if (this.client) {
       for (const channel of this.handlersMap.keys()) {
         this.ensureSubscription(channel);
@@ -97,7 +101,14 @@ class CentrifugoClient {
     const client = new Centrifuge(wsUrl, {
       getToken: async () => {
         try {
-          const tokenRes = await api.get<{ token?: string }>('/api/v1/realtime/token/');
+          const activePending = this.pendingToken;
+          const hasJwt = Boolean(api.getCachedToken());
+          const qs = !hasJwt && activePending ? `?pending_token=${encodeURIComponent(activePending)}` : '';
+          const headers = !hasJwt && activePending ? { 'X-Pending-Token': activePending } : undefined;
+          const tokenRes = await api.request<{ token?: string }>(`/api/v1/realtime/token/${qs}`, {
+            method: 'GET',
+            ...(headers ? { headers } : {}),
+          });
           return tokenRes.data?.token || '';
         } catch (err) {
           console.warn('[Centrifugo] Could not fetch connection token:', err);

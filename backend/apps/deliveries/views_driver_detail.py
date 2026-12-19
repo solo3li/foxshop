@@ -391,6 +391,8 @@ class SupervisorDriverDetailView(APIView):
             rem_sec = max(0.0, (sched_at - timezone.now()).total_seconds())
             days_until_deletion = max(0, int((rem_sec + 86399) // 86400))
 
+        from apps.deliveries.views_supervisor import build_driver_kyc_payload
+
         return Response({
             'days': days_label,
             'driver': {
@@ -401,6 +403,7 @@ class SupervisorDriverDetailView(APIView):
                 'phone_number': user.phone_number or '',
                 'email': user.email or '',
                 'avatar_url': _media_url(user.avatar, request, width=256, height=256),
+                **build_driver_kyc_payload(profile, request=request),
                 'is_active': user.is_active,
                 'is_online': profile.is_online,
                 'is_busy': profile.is_busy,

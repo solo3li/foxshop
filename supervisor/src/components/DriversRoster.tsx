@@ -16,6 +16,7 @@ import {
   Eye,
   Trash2,
   RotateCcw,
+  XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api/client';
@@ -27,7 +28,7 @@ interface DriversRosterProps {
   stats?: FleetStats | null;
   onDriverAction: (
     driver_id: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => Promise<{ success: boolean; message: string }>;
   onSelectDriver?: (driverId: string) => void;
@@ -39,12 +40,14 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [loadingDriverId, setLoadingDriverId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState<string>('');
   const [confirmState, setConfirmState] = useState<{
     driver: DriverRosterItem;
-    action: 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete';
+    action: 'reject' | 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete';
     title: string;
     description: string;
     confirmLabel: string;
+    withReasonInput?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -63,7 +66,9 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
 
   const drivers = data || [];
   const totalCount = stats?.fleet.total_drivers ?? drivers.length;
-  const pendingCount = stats?.fleet.pending_approval ?? drivers.filter((d) => !d.is_active).length;
+  const pendingCount =
+    stats?.fleet.pending_approval ??
+    drivers.filter((d) => !d.is_active && (d.approval_status === 'PENDING' || !d.approval_status)).length;
   const deletionRequestsCount =
     stats?.fleet.deletion_requests ?? drivers.filter((d) => d.deletion_requested && !d.scheduled_deletion).length;
   const scheduledDeletionsCount =
@@ -71,13 +76,14 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
 
   const executeAction = async (
     driverId: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => {
     setLoadingDriverId(driverId);
     const res = await onDriverAction(driverId, action, reason);
     setLoadingDriverId(null);
     setConfirmState(null);
+    setRejectReason('');
 
     if (res.success) {
       toast.success(res.message || 'تم تحديث حالة الكابتن بنجاح');
@@ -89,8 +95,20 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
 
   const requestAction = (
     driver: DriverRosterItem,
-    action: 'approve' | 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete'
+    action: 'approve' | 'reject' | 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete'
   ) => {
+    if (action === 'reject') {
+      setRejectReason('');
+      setConfirmState({
+        driver,
+        action: 'reject',
+        title: 'رفض طلب التحاق الكابتن',
+        description: `هل تريد رفض طلب انضمام الكابتن (${driver.name})؟ سيصله إشعار فوري بالرفض داخل تطبيق الكابتن.`,
+        confirmLabel: 'تأكيد الرفض',
+        withReasonInput: true,
+      });
+      return;
+    }
     if (action === 'delete_account') {
       setConfirmState({
         driver,
@@ -148,25 +166,7 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              جميع الكباتن ({totalCount})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStatusFilter('pending')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                statusFilter === 'pending'
-                  ? 'bg-amber-600 text-white shadow-sm'
-                  : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-              }`}
-            >
-              <Clock className={`w-3.5 h-3.5 ${statusFilter === 'pending' ? 'text-white' : 'text-amber-600'}`} />
-              <span>بانتظار الاعتماد</span>
-              {pendingCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-amber-200 text-amber-900 font-extrabold text-[10px]">
-                  {pendingCount}
-                </span>
-              )}
+              جميع الكباتن المعتمدين ({totalCount})
             </button>
 
             <button
@@ -365,10 +365,27 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                             <ShieldCheck className="w-3.5 h-3.5" />
                             <span>معتمد ومفعل</span>
                           </span>
+                        ) : driver.approval_status === 'REJECTED' ? (
+                          <div>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold">
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>طلب مرفوض</span>
+                            </span>
+                            {driver.rejection_reason && (
+                              <div className="text-[11px] text-rose-600 mt-1 max-w-[180px] truncate" title={driver.rejection_reason}>
+                                {driver.rejection_reason}
+                              </div>
+                            )}
+                          </div>
+                        ) : driver.approval_status === 'APPROVED' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold">
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                            <span>موقوف من الإدارة</span>
+                          </span>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">
-                            <ShieldAlert className="w-3.5 h-3.5" />
-                            <span>بانتظار الموافقة</span>
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>طلب التحاق جديد</span>
                           </span>
                         )}
                         {driver.deletion_requested && (
@@ -474,15 +491,28 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                               {isRowLoading ? 'جاري التحديث...' : 'تعطيل الحساب'}
                             </button>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => requestAction(driver, 'approve')}
-                              disabled={isRowLoading}
-                              className="px-4 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 flex items-center gap-1.5"
-                            >
-                              <CheckCircle className="w-3.5 h-3.5" />
-                              <span>{isRowLoading ? 'جاري الاعتماد...' : 'اعتماد وتفعيل فوري'}</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => requestAction(driver, 'approve')}
+                                disabled={isRowLoading}
+                                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 flex items-center gap-1.5"
+                              >
+                                <CheckCircle className="w-3.5 h-3.5" />
+                                <span>{isRowLoading ? 'جاري الاعتماد...' : 'اعتماد وتفعيل فوري'}</span>
+                              </button>
+                              {driver.approval_status !== 'REJECTED' && !driver.scheduled_deletion && (
+                                <button
+                                  type="button"
+                                  onClick={() => requestAction(driver, 'reject')}
+                                  disabled={isRowLoading}
+                                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 transition disabled:opacity-50 inline-flex items-center gap-1"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>رفض</span>
+                                </button>
+                              )}
+                            </>
                           )}
                           {driver.scheduled_deletion ? (
                             <button
@@ -524,16 +554,25 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
         description={confirmState?.description || ''}
         confirmLabel={confirmState?.confirmLabel || 'تأكيد'}
         variant="danger"
+        inputLabel={confirmState?.withReasonInput ? 'سبب الرفض (اختياري — سيظهر للكابتن)' : undefined}
+        inputPlaceholder="مثال: بيانات المركبة غير مكتملة أو رقم الهاتف غير واضح"
+        inputValue={rejectReason}
+        onInputChange={setRejectReason}
         isLoading={Boolean(confirmState && loadingDriverId === confirmState.driver.id)}
         onConfirm={() =>
           confirmState &&
           executeAction(
             confirmState.driver.id,
             confirmState.action,
-            confirmState.driver.deletion_reason || undefined
+            confirmState.action === 'reject'
+              ? rejectReason.trim() || undefined
+              : confirmState.driver.deletion_reason || undefined
           )
         }
-        onCancel={() => setConfirmState(null)}
+        onCancel={() => {
+          setConfirmState(null);
+          setRejectReason('');
+        }}
       />
     </div>
   );

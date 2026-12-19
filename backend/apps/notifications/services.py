@@ -428,21 +428,135 @@ def send_fcm_to_supervisors(
     return True
 
 
+def notify_supervisors_new_driver_application(driver_user, profile=None):
+    """Alerts supervisors in real time + via push when a new captain registers."""
+    from django.core.cache import cache
+    from django.contrib.auth import get_user_model
+    from django.db.models import Q
+    from apps.notifications.models import Notification
+
+    cache.delete('supervisor_stats:v1')
+    User = get_user_model()
+    driver_name = driver_user.get_full_name().strip() or driver_user.username
+    vehicle_display = profile.get_vehicle_type_display() if profile else 'دراجة نارية / سكوتر'
+
+    payload = {
+        'driver_id': str(driver_user.id),
+        'driver_name': driver_name,
+        'username': driver_user.username,
+        'phone_number': driver_user.phone_number or '',
+        'vehicle_type': getattr(profile, 'vehicle_type', 'MOTORCYCLE'),
+        'vehicle_type_display': vehicle_display,
+        'license_plate': getattr(profile, 'license_plate', '') or '',
+    }
+    publish_centrifugo_event('supervisor:operations', 'DRIVER_REGISTERED', payload)
+
+    title = "طلب التحاق كابتن جديد 🛵"
+    body = f"تقدّم {driver_name} ({vehicle_display}) بطلب للانضمام إلى أسطول التوصيل وبانتظار اعتمادك."
+    sup_ids = list(
+        User.objects.filter(is_active=True)
+        .filter(
+            Q(role__in=['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'])
+            | Q(is_staff=True)
+            | Q(is_superuser=True)
+        )
+        .values_list('id', flat=True)
+    )
+    if sup_ids:
+        Notification.objects.bulk_create([
+            Notification(
+                user_id=sid,
+                title=title,
+                message=body,
+                notification_type=Notification.NotificationType.SYSTEM,
+                data={
+                    'event': 'DRIVER_REGISTERED',
+                    'driver_id': str(driver_user.id),
+                    'url': '/?tab=drivers',
+                },
+            )
+            for sid in sup_ids
+        ])
+    send_fcm_to_supervisors(
+        title=title,
+        body=body,
+        data={
+            'event': 'DRIVER_REGISTERED',
+            'driver_id': str(driver_user.id),
+            'url': '/?tab=drivers',
+        },
+        channel_id='general_alerts_v2',
+        priority='high',
+    )
+    return True
+
+
 def notify_driver_approved(driver_user):
-    """Notifies driver in real-time that their account has been approved and activated by admin"""
+    """Notifies driver in DB + real-time + push that their account has been approved and activated."""
+    from apps.notifications.models import Notification
+    title = "تم قبول وتفعيل حساب الكابتن 🎉"
+    body = "تهانينا! تمت مراجعة واعتماد حسابك بنجاح، يمكنك الآن بدء الوردية واستقبال الطلبات 🚀"
     channel = f"orders:driver_{driver_user.id}"
     data = {
         'driver_id': str(driver_user.id),
         'username': driver_user.username,
         'first_name': driver_user.first_name,
-        'message': 'تهانينا! تم تفعيل واعتماد حسابك بنجاح من قبل الإدارة. يمكنك الآن بدء العمل واستقبال الطلبات 🚀',
+        'approval_status': 'APPROVED',
+        'message': body,
         'is_active': True,
     }
+    Notification.objects.create(
+        user=driver_user,
+        title=title,
+        message=body,
+        notification_type=Notification.NotificationType.SYSTEM,
+        data={'event': 'DRIVER_APPROVED', 'url': '/(tabs)'},
+    )
     publish_centrifugo_event(channel, 'DRIVER_APPROVED', data)
     send_fcm_push_notification(
         user_id=driver_user.id,
-        title="تم تفعيل حساب الكابتن 🎉",
-        body="تمت مراجعة واعتماد حسابك بنجاح، يمكنك الآن الاتصال وبدء العمل!",
-        data={'event': 'DRIVER_APPROVED'}
+        title=title,
+        body=body,
+        data={'event': 'DRIVER_APPROVED', 'url': '/(tabs)'},
+        channel_id='offers_urgent_v2',
+        priority='high',
+    )
+    return True
+
+
+def notify_driver_rejected(driver_user, reason=''):
+    """Notifies driver in DB + real-time + push that their onboarding request was rejected."""
+    from apps.notifications.models import Notification
+    clean_reason = str(reason or '').strip()
+    title = "تحديث بخصوص طلب الانضمام"
+    body = (
+        f"تعذر قبول طلب انضمامك حالياً: {clean_reason}"
+        if clean_reason
+        else "تعذر قبول طلب انضمامك حالياً، يمكنك التواصل مع الدعم الفني لمزيد من التفاصيل."
+    )
+    channel = f"orders:driver_{driver_user.id}"
+    data = {
+        'driver_id': str(driver_user.id),
+        'username': driver_user.username,
+        'approval_status': 'REJECTED',
+        'rejection_reason': clean_reason,
+        'message': body,
+        'is_active': False,
+    }
+    Notification.objects.create(
+        user=driver_user,
+        title=title,
+        message=body,
+        notification_type=Notification.NotificationType.SYSTEM,
+        data={'event': 'DRIVER_REJECTED', 'reason': clean_reason},
+    )
+    publish_centrifugo_event(channel, 'DRIVER_REJECTED', data)
+    send_fcm_push_notification(
+        user_id=driver_user.id,
+        title=title,
+        body=body,
+        data={'event': 'DRIVER_REJECTED', 'reason': clean_reason},
+        channel_id='orders_urgent_v2',
+        priority='high',
     )
     return True

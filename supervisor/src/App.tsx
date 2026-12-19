@@ -6,6 +6,7 @@ import {
   Send,
   DollarSign,
   Users,
+  UserPlus,
   Crown,
   FileText,
   CheckSquare,
@@ -38,6 +39,7 @@ const RadarMap = lazy(() => import('./components/RadarMap').then((m) => ({ defau
 const DispatchBoard = lazy(() => import('./components/DispatchBoard').then((m) => ({ default: m.DispatchBoard })));
 const OrdersManagement = lazy(() => import('./components/OrdersManagement').then((m) => ({ default: m.OrdersManagement })));
 const DriversRoster = lazy(() => import('./components/DriversRoster').then((m) => ({ default: m.DriversRoster })));
+const DriverApplications = lazy(() => import('./components/DriverApplications').then((m) => ({ default: m.DriverApplications })));
 const DriverProfilePage = lazy(() => import('./components/DriverProfilePage').then((m) => ({ default: m.DriverProfilePage })));
 const CashManagement = lazy(() => import('./components/CashManagement').then((m) => ({ default: m.CashManagement })));
 const SettlementRoutesPanel = lazy(() => import('./components/SettlementRoutesPanel').then((m) => ({ default: m.SettlementRoutesPanel })));
@@ -51,7 +53,7 @@ const SupervisorsManagement = lazy(() => import('./components/SupervisorsManagem
 const AuditLogViewer = lazy(() => import('./components/AuditLogViewer').then((m) => ({ default: m.AuditLogViewer })));
 const OpsAnalytics = lazy(() => import('./components/OpsAnalytics').then((m) => ({ default: m.OpsAnalytics })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'invoices' | 'coupons' | 'notifications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 const TAB_SUBTITLES: Record<TabId, string> = {
   radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
@@ -63,7 +65,8 @@ const TAB_SUBTITLES: Record<TabId, string> = {
   invoices: 'توليد واعتماد الفواتير الدورية ومراجعة إيصالات السداد للمتاجر',
   coupons: 'إدارة كوبونات المنصة ومراقبة والتحكم في كوبونات المتاجر',
   notifications: 'إنشاء وإرسال إشعارات Push ومركز الإشعارات للعملاء والكباتن والتجار',
-  drivers: 'مراجعة وتفعيل حسابات الكباتن',
+  driver_applications: 'مراجعة بيانات والوثائق وصور المركبات لطلبات التحاق الكباتن الجدد',
+  drivers: 'سجل الكباتن المعتمدين ومتابعة حالاتهم وعهدهم',
   support: 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار',
   approvals: 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف',
   team: 'إدارة حسابات وصلاحيات فريق المشرفين والزونات',
@@ -145,6 +148,9 @@ export function App() {
         if (tab === 'drivers') {
           queryClient.invalidateQueries({ queryKey: ['supervisor', 'drivers'] });
         }
+        if (tab === 'driver_applications') {
+          queryClient.invalidateQueries({ queryKey: ['supervisor', 'driver-applications'] });
+        }
 
         const results = [statsRes, radarRes, ordersRes, cashRes].filter(Boolean) as { error?: string; status?: number }[];
         const failed = results.find((r) => r.error);
@@ -211,13 +217,25 @@ export function App() {
     const offConn = centrifugo.onConnectionChange(setWsConnected);
 
     let opsTimer: ReturnType<typeof setTimeout> | null = null;
-    const offOps = centrifugo.subscribe('supervisor:operations', () => {
+    const offOps = centrifugo.subscribe('supervisor:operations', (msg: any) => {
+      const ev = msg?.event;
+      const payload = msg?.payload || msg;
+      if (ev === 'DRIVER_REGISTERED') {
+        toast(`طلب التحاق كابتن جديد: ${payload?.driver_name || payload?.username || ''}`, {
+          description: `${payload?.vehicle_type_display || 'كابتن توصيل'} — بانتظار المراجعة والاعتماد`,
+          action: {
+            label: 'مراجعة الطلب',
+            onClick: () => setActiveTab('driver_applications'),
+          },
+        });
+      }
       // Debounce bursts of events into a single scoped refresh.
       if (opsTimer) clearTimeout(opsTimer);
       opsTimer = setTimeout(() => {
         loadFleetData();
+        queryClient.invalidateQueries({ queryKey: ['supervisor', 'driver-applications'] });
         setSettlementRefreshTrigger((n) => n + 1);
-      }, 400);
+      }, 350);
     });
 
     const offRadar = centrifugo.subscribe('supervisor:radar', (msg: any) => {
@@ -290,7 +308,7 @@ export function App() {
 
   const handleDriverAction = async (
     driver_id: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => {
     const res = await api.driverAction(driver_id, action, reason);
@@ -357,11 +375,16 @@ export function App() {
     { id: 'notifications', label: 'إرسال الإشعارات', icon: Megaphone },
     ...(canApproveCash ? [{ id: 'invoices' as TabId, label: 'فواتير المتاجر', icon: Receipt }] : []),
     {
+      id: 'driver_applications',
+      label: 'طلبات الانضمام',
+      icon: UserPlus,
+      badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+      badgeColor: pendingApprovalsCount > 0 ? 'bg-amber-500 text-white' : undefined,
+    },
+    {
       id: 'drivers',
       label: 'سجل الكباتن',
       icon: Users,
-      badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
-      badgeColor: pendingApprovalsCount > 0 ? 'bg-amber-500 text-white' : undefined,
     },
     {
       id: 'support',
@@ -546,6 +569,12 @@ export function App() {
                 onDecidePayout={handleDecidePayout}
                 onRefresh={() => loadFleetData('cash')}
                 onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'cash' })}
+              />
+            )}
+            {activeTab === 'driver_applications' && (
+              <DriverApplications
+                stats={stats}
+                onDriverAction={handleDriverAction}
               />
             )}
             {activeTab === 'drivers' && (

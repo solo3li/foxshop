@@ -126,7 +126,7 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({ stats, isLoading =
       {/* 4. Pending Approval & Roster */}
       <button
         type="button"
-        onClick={() => onNavigateTab('drivers')}
+        onClick={() => onNavigateTab('driver_applications')}
         className="text-right bg-white hover:bg-slate-50/50 border border-slate-200 rounded-2xl p-4 cursor-pointer transition shadow-sm hover:shadow-md hover:border-primary-300 group"
       >
         <div className="flex items-center justify-between mb-2">

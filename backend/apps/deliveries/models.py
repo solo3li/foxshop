@@ -26,9 +26,42 @@ class DriverProfile(models.Model):
         CAR = 'CAR', 'سيارة'
         BICYCLE = 'BICYCLE', 'دراجة هوائية'
 
+    class ApprovalStatus(models.TextChoices):
+        PENDING = 'PENDING', 'بانتظار الاعتماد'
+        APPROVED = 'APPROVED', 'معتمد ومفعل'
+        REJECTED = 'REJECTED', 'مرفوض'
+
+    class IdDocumentType(models.TextChoices):
+        NATIONAL_ID = 'NATIONAL_ID', 'بطاقة الرقم القومي'
+        PASSPORT = 'PASSPORT', 'جواز سفر'
+        BIRTH_CERTIFICATE = 'BIRTH_CERTIFICATE', 'شهادة ميلاد'
+
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='driver_profile')
     vehicle_type = models.CharField(max_length=20, choices=VehicleTypes.choices, default=VehicleTypes.MOTORCYCLE)
     license_plate = models.CharField(max_length=50, blank=True)
+    whatsapp_number = models.CharField(max_length=20, blank=True, default='', verbose_name="رقم الواتساب")
+    national_id = models.CharField(max_length=32, blank=True, default='', db_index=True, verbose_name="الرقم القومي / رقم المستند")
+    id_document_type = models.CharField(
+        max_length=30,
+        choices=IdDocumentType.choices,
+        default=IdDocumentType.NATIONAL_ID,
+        verbose_name="نوع مستند الهوية",
+    )
+    personal_photo = models.ImageField(upload_to='drivers/kyc/personal/', null=True, blank=True, verbose_name="الصورة الشخصية")
+    id_document_front = models.ImageField(upload_to='drivers/kyc/id_docs/', null=True, blank=True, verbose_name="صورة وجه البطاقة / المستند")
+    id_document_back = models.ImageField(upload_to='drivers/kyc/id_docs/', null=True, blank=True, verbose_name="صورة ظهر البطاقة")
+    vehicle_photo = models.ImageField(upload_to='drivers/kyc/vehicles/', null=True, blank=True, verbose_name="صورة المركبة")
+    plate_photo = models.ImageField(upload_to='drivers/kyc/plates/', null=True, blank=True, verbose_name="صورة اللوحة")
+    selfie_with_vehicle_photo = models.ImageField(upload_to='drivers/kyc/selfies/', null=True, blank=True, verbose_name="صورة الكابتن مع المركبة واللوحة")
+    approval_status = models.CharField(
+        max_length=20,
+        choices=ApprovalStatus.choices,
+        default=ApprovalStatus.PENDING,
+        db_index=True,
+        verbose_name="حالة اعتماد الطلب",
+    )
+    rejection_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب الرفض")
+    approved_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الاعتماد")
     
     is_online = models.BooleanField(default=False, verbose_name="متصل ومستعد للعمل")
     is_busy = models.BooleanField(default=False, verbose_name="في مهمة توصيل حالية")
@@ -52,6 +85,21 @@ class DriverProfile(models.Model):
             models.Index(fields=['cash_in_hand'], name='drv_prof_cash_idx'),
             models.Index(fields=['is_settling_custody'], name='drv_prof_settling_idx'),
         ]
+
+    def save(self, *args, **kwargs):
+        from core.image_utils import compress_model_images
+        compress_model_images(
+            self,
+            [
+                ('personal_photo', (1000, 1000), 80),
+                ('id_document_front', (1400, 1400), 82),
+                ('id_document_back', (1400, 1400), 82),
+                ('vehicle_photo', (1400, 1400), 80),
+                ('plate_photo', (1200, 1200), 82),
+                ('selfie_with_vehicle_photo', (1400, 1400), 80),
+            ],
+        )
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"كابتن: {self.user.username} ({self.get_vehicle_type_display()})"
@@ -330,6 +378,7 @@ class SupervisorActionLog(models.Model):
     class ActionType(models.TextChoices):
         MANUAL_DISPATCH = 'MANUAL_DISPATCH', 'إسناد طلب يدوي'
         DRIVER_APPROVED = 'DRIVER_APPROVED', 'قبول وتفعيل كابتن'
+        DRIVER_REJECTED = 'DRIVER_REJECTED', 'رفض طلب انضمام كابتن'
         DRIVER_DEACTIVATED = 'DRIVER_DEACTIVATED', 'إلغاء تفعيل كابتن'
         DRIVER_DELETION_SCHEDULED = 'DRIVER_DELETION_SCHEDULED', 'اعتماد وجدولة حذف كابتن بعد 30 يوماً'
         DRIVER_DELETION_CANCELLED = 'DRIVER_DELETION_CANCELLED', 'إلغاء جدولة حذف كابتن'
