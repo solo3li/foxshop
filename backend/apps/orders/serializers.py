@@ -279,7 +279,9 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'restaurant_phone', 'restaurant_latitude', 'restaurant_longitude', 'restaurant_address',
             'restaurant_delivery_mode', 'restaurant_store_type',
             'status', 'status_display', 'payment_method', 'payment_status', 'currency',
-            'subtotal', 'delivery_fee', 'delivery_distance_km', 'is_surge_applied', 'surge_percent',
+            'subtotal', 'delivery_fee', 'original_delivery_fee', 'service_fee',
+            'heavy_order_fee', 'is_large_order', 'required_assistants',
+            'delivery_distance_km', 'is_surge_applied', 'surge_percent',
             'discount_amount', 'coupon_code', 'coupon_funded_by', 'preauth_hold_amount', 'total_amount',
             'is_weight_confirmed', 'is_settled_with_merchant',
             'prep_time_minutes', 'customer_notes', 'delivery_address_snapshot',
@@ -669,10 +671,32 @@ class OrderCreateSerializer(serializers.Serializer):
         if subtotal < restaurant.min_order_amount:
             raise serializers.ValidationError(f"الحد الأدنى للطلب من هذا المطعم هو {restaurant.min_order_amount} {restaurant.currency}")
 
-        # Calculate dynamic delivery fee
-        from apps.restaurants.models import calculate_dynamic_delivery_fee
-        fee_info = calculate_dynamic_delivery_fee(restaurant, address.latitude, address.longitude)
+        # Calculate decoupled dynamic pricing (including multi-driver heavy order estimation)
+        from apps.restaurants.models import calculate_order_pricing
+        total_weight_kg = Decimal('0.000')
+        total_items_count = 0
+        for item in validated_items:
+            qty = int(item.get('quantity') or 1)
+            total_items_count += qty
+            if item.get('is_weighted') and item.get('requested_weight') is not None:
+                mi = item['menu_item']
+                w = Decimal(str(item['requested_weight']))
+                if getattr(mi, 'pricing_unit', None) == MenuItem.PricingUnit.GRAM:
+                    w = w / Decimal('1000')
+                total_weight_kg += w * qty
+
+        fee_info = calculate_order_pricing(
+            restaurant,
+            address.latitude,
+            address.longitude,
+            subtotal=subtotal,
+            total_weight_kg=total_weight_kg,
+            total_items_count=total_items_count,
+        )
         delivery_fee = fee_info['delivery_fee']
+        service_fee = fee_info['service_fee']
+        heavy_order_fee = fee_info['heavy_order_fee']
+        req_assistants = int(fee_info.get('required_assistants') or 0)
 
         # InstaShop Pre-authorization hold logic for variable weighted items:
         # +15% pre-auth hold on weighted items for card payments ONLY
@@ -703,8 +727,28 @@ class OrderCreateSerializer(serializers.Serializer):
                 eligible_subtotal=eligible_coupon_subtotal,
             )
 
+            # Re-evaluate pricing to deduct PLATFORM-funded coupon discount from subsidy pool
+            if (
+                coupon_obj.funded_by == 'PLATFORM'
+                and coupon_obj.discount_type != 'FREE_DELIVERY'
+                and discount_amount > Decimal('0.00')
+            ):
+                fee_info = calculate_order_pricing(
+                    restaurant,
+                    address.latitude,
+                    address.longitude,
+                    subtotal=subtotal,
+                    platform_coupon_discount=discount_amount,
+                    total_weight_kg=total_weight_kg,
+                    total_items_count=total_items_count,
+                )
+                delivery_fee = fee_info['delivery_fee']
+                service_fee = fee_info['service_fee']
+                heavy_order_fee = fee_info['heavy_order_fee']
+                req_assistants = int(fee_info.get('required_assistants') or 0)
+
         # Compute total after discount
-        base_total = max(Decimal('0.00'), subtotal + delivery_fee - discount_amount)
+        base_total = max(Decimal('0.00'), subtotal + delivery_fee + service_fee + heavy_order_fee - discount_amount)
         if data.get('payment_method') == Order.PaymentMethod.CARD:
             total_amount = base_total + preauth_hold_amount
         else:
@@ -726,6 +770,11 @@ class OrderCreateSerializer(serializers.Serializer):
         data['subtotal'] = subtotal
         data['eligible_coupon_subtotal'] = eligible_coupon_subtotal
         data['delivery_fee'] = delivery_fee
+        data['service_fee'] = service_fee
+        data['heavy_order_fee'] = heavy_order_fee
+        data['required_assistants'] = req_assistants
+        data['total_weight_kg'] = total_weight_kg
+        data['total_items_count'] = total_items_count
         data['discount_amount'] = discount_amount
         data['coupon_obj'] = coupon_obj
         data['preauth_hold_amount'] = preauth_hold_amount
@@ -744,6 +793,11 @@ class OrderCreateSerializer(serializers.Serializer):
         coupon = validated_data.get('coupon_obj')
         payment_method = validated_data['payment_method']
         total_amount = validated_data['total_amount']
+        service_fee = validated_data.get('service_fee', Decimal('0.00'))
+        heavy_order_fee = validated_data.get('heavy_order_fee', Decimal('0.00'))
+        req_assistants = int(validated_data.get('required_assistants') or 0)
+        total_weight_kg = validated_data.get('total_weight_kg', Decimal('0.000'))
+        total_items_count = int(validated_data.get('total_items_count') or 0)
         stock_demands = validated_data.get('stock_demands') or {}
 
         # Atomic row-level lock for coupon limits & first-order check against race conditions
@@ -752,19 +806,51 @@ class OrderCreateSerializer(serializers.Serializer):
             from apps.accounts.models import User as AccountUser
             from apps.promotions.models import Coupon
             from apps.promotions.services import validate_coupon_eligibility
+            from apps.restaurants.models import calculate_order_pricing
 
             AccountUser.objects.select_for_update().get(pk=user.pk)
             coupon = Coupon.objects.select_for_update().get(pk=coupon.pk)
+            initial_fee_info = calculate_order_pricing(
+                restaurant,
+                address.latitude,
+                address.longitude,
+                subtotal=validated_data['subtotal'],
+                total_weight_kg=total_weight_kg,
+                total_items_count=total_items_count,
+            )
+            fee_info = initial_fee_info
             discount_amount, _ = validate_coupon_eligibility(
                 coupon=coupon,
                 user=user,
                 subtotal=validated_data['subtotal'],
-                delivery_fee=validated_data['delivery_fee'],
+                delivery_fee=initial_fee_info['delivery_fee'],
                 restaurant_id=restaurant.id,
                 preview_mode=False,
                 eligible_subtotal=validated_data.get('eligible_coupon_subtotal'),
             )
-            base_total = max(Decimal('0.00'), validated_data['subtotal'] + validated_data['delivery_fee'] - discount_amount)
+            if (
+                coupon.funded_by == 'PLATFORM'
+                and coupon.discount_type != 'FREE_DELIVERY'
+                and discount_amount > Decimal('0.00')
+            ):
+                fee_info = calculate_order_pricing(
+                    restaurant,
+                    address.latitude,
+                    address.longitude,
+                    subtotal=validated_data['subtotal'],
+                    platform_coupon_discount=discount_amount,
+                    total_weight_kg=total_weight_kg,
+                    total_items_count=total_items_count,
+                )
+            validated_data['delivery_fee'] = fee_info['delivery_fee']
+            service_fee = fee_info['service_fee']
+            heavy_order_fee = fee_info['heavy_order_fee']
+            req_assistants = int(fee_info.get('required_assistants') or 0)
+            validated_data['service_fee'] = service_fee
+            base_total = max(
+                Decimal('0.00'),
+                validated_data['subtotal'] + validated_data['delivery_fee'] + service_fee + heavy_order_fee - discount_amount,
+            )
             total_amount = base_total + validated_data.get('preauth_hold_amount', Decimal('0.00')) if payment_method == Order.PaymentMethod.CARD else base_total
             validated_data['discount_amount'] = discount_amount
 
@@ -826,6 +912,14 @@ class OrderCreateSerializer(serializers.Serializer):
             currency=restaurant.currency_id,
             subtotal=validated_data['subtotal'],
             delivery_fee=validated_data['delivery_fee'],
+            original_delivery_fee=fee_info.get('original_delivery_fee', validated_data['delivery_fee']),
+            service_fee=service_fee,
+            heavy_order_fee=heavy_order_fee,
+            is_large_order=(req_assistants > 0),
+            required_assistants=req_assistants,
+            driver_payout_amount=fee_info.get('driver_payout'),
+            delivery_subsidy=fee_info.get('delivery_subsidy', Decimal('0.00')),
+            platform_commission_amount=fee_info.get('estimated_commission', Decimal('0.00')),
             discount_amount=validated_data.get('discount_amount', Decimal('0.00')),
             coupon=coupon,
             coupon_code=coupon.code if coupon else '',

@@ -87,7 +87,8 @@ def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1
     """
     now = timezone.now()
     expires_at = now + datetime.timedelta(seconds=timeout_seconds)
-    driver_earnings = round(Decimal(str(order.delivery_fee)) * Decimal('0.8'), 2)
+    from .models import resolve_order_driver_earnings
+    driver_earnings = resolve_order_driver_earnings(order)
     created_offers = []
 
     for driver, dist in candidate_drivers_with_dist:
@@ -205,7 +206,8 @@ def broadcast_assistant_offers(trip, candidate_drivers_with_dist, batch_number=1
     order = trip.order
     now = timezone.now()
     expires_at = now + datetime.timedelta(seconds=timeout_seconds)
-    assistant_fee = DEFAULT_ASSISTANT_FEE
+    from .models import resolve_zone_assistant_fee
+    assistant_fee = resolve_zone_assistant_fee(order)
     leader_name = (trip.driver.get_full_name() or trip.driver.username) if trip.driver else 'القائد'
     created_offers = []
 
@@ -385,11 +387,12 @@ def accept_delivery_offer(offer_id, driver_user):
             offer.response_time_seconds = round((now - offer.offered_at).total_seconds(), 1)
             offer.save(update_fields=['status', 'responded_at', 'response_time_seconds'])
 
+            from .models import resolve_zone_assistant_fee
             assistant = DeliveryTripAssistant.objects.create(
                 trip=trip,
                 driver=driver_user,
                 status=DeliveryTripAssistant.Status.ACCEPTED,
-                assistant_fee=offer.driver_earnings or DEFAULT_ASSISTANT_FEE,
+                assistant_fee=offer.driver_earnings or resolve_zone_assistant_fee(order),
             )
             if hasattr(driver_user, 'driver_profile'):
                 profile = driver_user.driver_profile

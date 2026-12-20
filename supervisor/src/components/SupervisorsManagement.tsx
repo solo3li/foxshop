@@ -179,13 +179,13 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
   return (
     <div className="space-y-6" dir="rtl">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20 shrink-0">
             <Users className="w-6 h-6" />
           </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
               إدارة فريق المشرفين والعمليات
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-primary/10 text-primary font-semibold border border-primary/20">
                 مركز إدارة العمليات
@@ -229,9 +229,9 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
           />
         </form>
 
-        <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-slate-400 mr-1" />
-          <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
+        <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto">
+          <Filter className="w-4 h-4 text-slate-400 shrink-0" />
+          <div className="flex gap-1 bg-slate-100 p-1 rounded-xl shrink-0 [&_button]:whitespace-nowrap">
             <button
               onClick={() => setRoleFilter('all')}
               className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all ${
@@ -342,7 +342,7 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
 
                   {/* Profile Info */}
                   <div className="flex items-start gap-3">
-                    <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 font-bold text-lg border border-slate-200">
+                    <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 font-bold text-lg border border-slate-200 shrink-0">
                       {member.full_name?.charAt(0) || member.username?.charAt(0)}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -430,21 +430,21 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
       {/* Add Supervisor Modal */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
-            <div className="p-5 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-primary" />
-                <span>إضافة حساب مشرف / مدير جديد</span>
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                <UserPlus className="w-5 h-5 text-primary shrink-0" />
+                <span className="truncate">إضافة حساب مشرف / مدير جديد</span>
               </h2>
               <button
                 onClick={() => setIsAddModalOpen(false)}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-400"
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleCreateSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
               {formError && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
@@ -452,7 +452,7 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     الاسم الأول *
@@ -511,7 +511,7 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     رقم الهاتف
@@ -543,7 +543,7 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   الرتبة والدور الصلاحياتي *
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setFormData({ ...formData, role: 'SUPERVISOR' })}
@@ -637,7 +637,7 @@ export function SupervisorsManagement({ onNotify }: SupervisorsManagementProps) 
       {/* Edit Role & Zones Modal */}
       {selectedMemberForEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-5 space-y-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="font-bold text-slate-900 text-base">

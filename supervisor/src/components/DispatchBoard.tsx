@@ -330,9 +330,9 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
       </div>
 
       {/* Orders Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {filteredOrders.length === 0 ? (
-          <div className="col-span-full bg-white border border-slate-200 rounded-3xl p-12 text-center text-slate-500 shadow-sm">
+          <div className="col-span-full bg-white border border-slate-200 rounded-3xl p-8 sm:p-12 text-center text-slate-500 shadow-sm">
             <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto mb-3 opacity-70" />
             <h4 className="text-base font-extrabold text-slate-900 mb-1">لا توجد طلبات جارية</h4>
             <p className="text-xs text-slate-500">جميع الطلبات معينة ومحدثة بشكل سليم</p>
@@ -350,7 +350,7 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
             return (
               <div
                 key={order.id}
-                className={`bg-white border rounded-2xl p-5 flex flex-col justify-between transition hover:shadow-md ${
+                className={`bg-white border rounded-2xl p-4 sm:p-5 flex flex-col justify-between transition hover:shadow-md ${
                   isUnassigned
                     ? 'border-rose-300 ring-1 ring-rose-200'
                     : 'border-slate-200 hover:border-slate-300 shadow-sm'
@@ -358,8 +358,8 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
               >
                 <div>
                   {/* Card Header */}
-                  <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-3">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-slate-100 pb-3">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="font-mono text-sm font-extrabold text-slate-900">#{order.order_number}</span>
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
@@ -450,7 +450,7 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
                   </div>
 
                   {/* Financials & OTP Info */}
-                  <div className="flex items-center justify-between text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100 mb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-100 mb-4">
                     <div>
                       <span className="text-slate-500">القيمة: </span>
                       <strong className="text-slate-900">{formatEGP(order.total_amount)}</strong>
@@ -622,32 +622,32 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
           onClick={closeAssignModal}
         >
           <div
-            className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl transition-all"
+            className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl transition-all"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between p-5 border-b border-slate-100">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  <Zap className="w-5 h-5 text-primary" />
-                  <span>توجيه وتعيين كابتن للطلب #{selectedOrder.order_number}</span>
+            <div className="flex items-center justify-between gap-2 p-4 sm:p-5 border-b border-slate-100 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <Zap className="w-5 h-5 text-primary shrink-0" />
+                  <span className="truncate">توجيه وتعيين كابتن للطلب #{selectedOrder.order_number}</span>
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
                   {selectedOrder.restaurant.name} ← {selectedOrder.customer.name}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={closeAssignModal}
-                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition"
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+            <div className="p-4 sm:p-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-2">طريقة التعيين:</label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
                     onClick={() => setDispatchMode('direct')}
@@ -686,7 +686,7 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
                 </div>
 
                 {dispatchMode === 'offer' && (
-                  <div className="mt-3 flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
                     <span className="font-bold text-slate-700">مهلة قبول العرض (ثانية):</span>
                     <input
                       type="number"
@@ -777,7 +777,7 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-3 p-5 border-t border-slate-100 bg-slate-50/50">
+            <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 p-4 sm:p-5 border-t border-slate-100 bg-slate-50/50 shrink-0">
               <button
                 type="button"
                 onClick={closeAssignModal}

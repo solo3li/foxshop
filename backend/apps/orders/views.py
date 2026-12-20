@@ -54,6 +54,157 @@ def _format_arabic_hour(hour: int) -> str:
         return "12:00 م"
     return f"{hour - 12}:00 م"
 
+class CustomerOrderQuoteView(APIView):
+    """
+    Customer-safe pricing quote preview for Cart / Checkout.
+    NEVER exposes internal driver payout, delivery subsidy, or commission rates.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        from apps.restaurants.models import Restaurant, calculate_order_pricing
+        from apps.accounts.models import Address
+
+        restaurant_id = request.data.get('restaurant_id')
+        if not restaurant_id:
+            return Response({'error': 'restaurant_id مطلوب'}, status=status.HTTP_400_BAD_REQUEST)
+
+        restaurant = Restaurant.objects.filter(id=restaurant_id, is_active=True).first()
+        if not restaurant:
+            return Response({'error': 'المتجر غير موجود أو غير متاح'}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            subtotal = max(Decimal('0.00'), Decimal(str(request.data.get('subtotal', '0.00'))))
+        except (InvalidOperation, TypeError, ValueError):
+            subtotal = Decimal('0.00')
+
+        try:
+            total_weight_kg = max(Decimal('0.000'), Decimal(str(request.data.get('total_weight_kg', '0.000'))))
+        except (InvalidOperation, TypeError, ValueError):
+            total_weight_kg = Decimal('0.000')
+
+        try:
+            total_items_count = max(0, int(request.data.get('total_items_count', 0) or 0))
+        except (TypeError, ValueError):
+            total_items_count = 0
+
+        lat = request.data.get('latitude')
+        lng = request.data.get('longitude')
+        address_id = request.data.get('address_id')
+        is_estimated_location = False
+
+        if address_id and request.user and request.user.is_authenticated:
+            addr = Address.objects.filter(id=address_id, user=request.user).first()
+            if addr:
+                lat = addr.latitude
+                lng = addr.longitude
+
+        if lat is None or lng is None:
+            lat = restaurant.latitude
+            lng = restaurant.longitude
+            is_estimated_location = True
+
+        fee_info = calculate_order_pricing(
+            restaurant,
+            lat,
+            lng,
+            subtotal=subtotal,
+            total_weight_kg=total_weight_kg,
+            total_items_count=total_items_count,
+        )
+
+        coupon_code = str(request.data.get('coupon_code') or '').strip().upper()
+        discount_amount = Decimal('0.00')
+        coupon_valid = False
+        coupon_error = None
+        if coupon_code:
+            if not (request.user and request.user.is_authenticated):
+                coupon_error = 'سجل الدخول لتطبيق كوبون الخصم'
+            else:
+                from apps.promotions.models import Coupon
+                from apps.promotions.services import validate_coupon_eligibility
+                from rest_framework import serializers as drf_serializers
+
+                coupon_obj = Coupon.objects.select_related('restaurant').filter(code=coupon_code).first()
+                if not coupon_obj:
+                    coupon_error = 'كوبون الخصم غير صالح أو منتهي الصلاحية'
+                else:
+                    try:
+                        discount_amount, _ = validate_coupon_eligibility(
+                            coupon=coupon_obj,
+                            user=request.user,
+                            subtotal=subtotal,
+                            delivery_fee=fee_info['delivery_fee'],
+                            restaurant_id=restaurant.id,
+                            preview_mode=False,
+                        )
+                        coupon_valid = True
+                        if (
+                            coupon_obj.funded_by == 'PLATFORM'
+                            and coupon_obj.discount_type != 'FREE_DELIVERY'
+                            and discount_amount > Decimal('0.00')
+                        ):
+                            fee_info = calculate_order_pricing(
+                                restaurant,
+                                lat,
+                                lng,
+                                subtotal=subtotal,
+                                platform_coupon_discount=discount_amount,
+                                total_weight_kg=total_weight_kg,
+                                total_items_count=total_items_count,
+                            )
+                    except drf_serializers.ValidationError as exc:
+                        detail = exc.detail
+                        if isinstance(detail, dict):
+                            first_val = next(iter(detail.values()), 'كوبون غير صالح')
+                            coupon_error = str(first_val[0] if isinstance(first_val, list) else first_val)
+                        elif isinstance(detail, list):
+                            coupon_error = str(detail[0])
+                        else:
+                            coupon_error = str(detail)
+
+        delivery_fee = fee_info['delivery_fee']
+        original_delivery_fee = fee_info['original_delivery_fee']
+        delivery_savings = fee_info['delivery_savings']
+        service_fee = fee_info['service_fee']
+        heavy_order_fee = fee_info.get('heavy_order_fee', Decimal('0.00'))
+        req_assistants = int(fee_info.get('required_assistants') or 0)
+        estimated_total = max(Decimal('0.00'), subtotal + delivery_fee + service_fee + heavy_order_fee - discount_amount)
+
+        raw_hint = fee_info.get('subsidy_hint')
+        subsidy_hint = None
+        if raw_hint:
+            subsidy_hint = {
+                'unlocked_min_fee': bool(raw_hint['unlocked_min_fee']),
+                'is_free_delivery': bool(raw_hint['is_free_delivery']),
+                'stage': raw_hint['stage'],
+                'target_subtotal': float(raw_hint['target_subtotal']),
+                'remaining_amount': float(raw_hint['remaining_amount']),
+                'progress_percent': int(raw_hint['progress_percent']),
+                'message': raw_hint['message'],
+            }
+
+        return Response({
+            'subtotal': str(subtotal.quantize(Decimal('0.01'))),
+            'delivery_fee': str(delivery_fee.quantize(Decimal('0.01'))),
+            'original_delivery_fee': str(original_delivery_fee.quantize(Decimal('0.01'))),
+            'delivery_savings': str(delivery_savings.quantize(Decimal('0.01'))),
+            'service_fee': str(service_fee.quantize(Decimal('0.01'))),
+            'heavy_order_fee': str(heavy_order_fee.quantize(Decimal('0.01'))),
+            'required_assistants': req_assistants,
+            'discount_amount': str(discount_amount.quantize(Decimal('0.01'))),
+            'estimated_total': str(estimated_total.quantize(Decimal('0.01'))),
+            'is_surge_applied': bool(fee_info.get('is_surge_applied', False)),
+            'surge_percent': float(fee_info.get('surge_percent', 0)),
+            'driving_distance_km': float(fee_info.get('driving_distance_km', 0)),
+            'currency': str(getattr(restaurant, 'currency_id', 'EGP') or 'EGP'),
+            'subsidy_hint': subsidy_hint,
+            'coupon_valid': coupon_valid,
+            'coupon_error': coupon_error,
+            'is_estimated_location': is_estimated_location,
+        })
+
+
 class CustomerOrderCreateView(generics.CreateAPIView):
     serializer_class = OrderCreateSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -511,7 +662,14 @@ class MerchantConfirmWeightsView(APIView):
 
             # Recalculate order subtotal and final total
             new_subtotal = sum((i.total_price for i in order.items.all()), Decimal('0.00'))
-            exact_total = max(Decimal('0.00'), new_subtotal + order.delivery_fee - order.discount_amount)
+            exact_total = max(
+                Decimal('0.00'),
+                new_subtotal
+                + order.delivery_fee
+                + (order.service_fee or Decimal('0.00'))
+                + (order.heavy_order_fee or Decimal('0.00'))
+                - order.discount_amount,
+            )
 
             # Enforce pre-auth hold ceiling on CARD orders when hold was placed (reject extreme overruns)
             if order.payment_method == Order.PaymentMethod.CARD and initial_hold > Decimal('0.00') and exact_total > initial_authorized * Decimal('1.3'):

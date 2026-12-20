@@ -34,9 +34,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[90] lg:hidden" onClick={onCloseMobile} />
       )}
       <aside
-        className={`flex-shrink-0 h-screen flex flex-col bg-white border-l border-slate-200 shadow-sm transition-all duration-300 ease-in-out z-[100] fixed top-0 right-0 lg:static ${
+        className={`flex-shrink-0 h-[100dvh] lg:h-full flex flex-col bg-white border-l border-slate-200 shadow-sm transition-all duration-300 ease-in-out z-[100] fixed top-0 right-0 lg:static ${
           collapsed ? 'lg:w-16' : 'lg:w-64'
-        } w-64 ${mobileOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'}`}
+        } w-64 max-w-[85vw] ${mobileOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'}`}
       >
         <div className={`flex items-center border-b border-slate-100 ${collapsed ? 'lg:justify-center p-3' : 'gap-3 px-4 py-4'}`}>
           <div className="w-10 h-10 rounded-xl overflow-hidden shadow-md shadow-primary/20 shrink-0">

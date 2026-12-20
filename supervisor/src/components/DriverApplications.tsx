@@ -321,9 +321,9 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
           {/* Desktop Clean Table */}
           <div className="hidden md:block bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-right border-collapse">
+              <table className="w-full min-w-[760px] text-right border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-extrabold text-slate-500">
+                  <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-extrabold text-slate-500 whitespace-nowrap">
                     <th className="py-3.5 px-5">الكابتن</th>
                     <th className="py-3.5 px-4">التواصل</th>
                     <th className="py-3.5 px-4">المركبة</th>
@@ -858,7 +858,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
             </div>
 
             {/* Sticky Footer Actions */}
-            <div className="shrink-0 p-4 border-t border-slate-200 bg-white flex items-center gap-2.5">
+            <div className="shrink-0 p-3.5 sm:p-4 border-t border-slate-200 bg-white flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => handleApprove(selectedApplicant)}
@@ -924,7 +924,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
           </div>
 
           <div
-            className="relative w-full max-w-5xl flex items-center justify-center gap-3"
+            className="relative w-full max-w-5xl flex items-center justify-center"
             onClick={(e) => e.stopPropagation()}
           >
             {lightboxState.photos.length > 1 && (
@@ -937,7 +937,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
                       : null
                   )
                 }
-                className="p-3 rounded-full bg-white/15 hover:bg-white/25 text-white transition shrink-0"
+                className="absolute right-2 z-10 p-2.5 sm:p-3 rounded-full bg-white/15 hover:bg-white/25 text-white transition shrink-0"
                 title="الصورة السابقة"
                 aria-label="الصورة السابقة"
               >
@@ -948,7 +948,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
             <img
               src={activeLightboxPhoto.full}
               alt={activeLightboxPhoto.label}
-              className="max-w-full max-h-[78vh] rounded-2xl object-contain shadow-2xl border border-white/10"
+              className="max-w-full max-h-[78dvh] rounded-2xl object-contain shadow-2xl border border-white/10"
             />
 
             {lightboxState.photos.length > 1 && (
@@ -959,7 +959,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
                     prev ? { ...prev, index: (prev.index + 1) % prev.photos.length } : null
                   )
                 }
-                className="p-3 rounded-full bg-white/15 hover:bg-white/25 text-white transition shrink-0"
+                className="absolute left-2 z-10 p-2.5 sm:p-3 rounded-full bg-white/15 hover:bg-white/25 text-white transition shrink-0"
                 title="الصورة التالية"
                 aria-label="الصورة التالية"
               >

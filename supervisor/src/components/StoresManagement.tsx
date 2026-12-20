@@ -263,50 +263,50 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
   return (
     <div className="space-y-6" dir="rtl">
       {/* Header + Sub-tabs + Period Selector */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20 shrink-0">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20 shrink-0">
             <Store className="w-6 h-6" />
           </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900">المتاجر والإحصائيات</h1>
-            <p className="text-sm text-slate-500">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-2xl font-bold text-slate-900">المتاجر والإحصائيات</h1>
+            <p className="text-xs sm:text-sm text-slate-500">
               متابعة تشغيل المتاجر والشركاء لحظياً، تحليل المبيعات والعمولات، وضبط الجودة والمخاطر
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 max-w-full">
           {/* Sub-tabs */}
-          <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+          <div className="flex flex-wrap sm:inline-flex max-w-full bg-slate-100 p-1 rounded-xl border border-slate-200 gap-1 sm:gap-0">
             <button
               type="button"
               onClick={() => setSubTab('directory')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition ${
+              className={`flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${
                 subTab === 'directory'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Store className="w-4 h-4 text-primary" />
+              <Store className="w-4 h-4 text-primary shrink-0" />
               <span>دليل ومراقبة المتاجر</span>
             </button>
             <button
               type="button"
               onClick={() => setSubTab('analytics')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition ${
+              className={`flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${
                 subTab === 'analytics'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <BarChart3 className="w-4 h-4 text-primary" />
+              <BarChart3 className="w-4 h-4 text-primary shrink-0" />
               <span>إحصائيات وتصنيف المتاجر</span>
             </button>
           </div>
 
           {/* Period Pills */}
-          <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+          <div className="inline-flex max-w-full overflow-x-auto bg-slate-100 p-1 rounded-xl border border-slate-200">
             {PERIOD_OPTIONS.map((p) => (
               <button
                 key={p.id}
@@ -315,7 +315,7 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
                   setDays(p.id);
                   setPage(1);
                 }}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition shrink-0 whitespace-nowrap ${
                   days === p.id
                     ? 'bg-primary text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -523,8 +523,8 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
           ) : (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-right text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                <table className="w-full min-w-[1040px] text-right text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold whitespace-nowrap">
                     <tr>
                       <th className="py-3.5 px-4">المتجر والقطاع</th>
                       <th className="py-3.5 px-3">المالك والمنطقة</th>
@@ -767,7 +767,7 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
               </div>
 
               {/* Pagination Footer */}
-              <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 bg-slate-50/60 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-100 bg-slate-50/60 text-xs">
                 <span className="text-slate-500 font-semibold">
                   عرض {stores.length} من أصل {listData?.total_count ?? 0} متجر
                 </span>
@@ -881,6 +881,108 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
                 </div>
               </div>
 
+              {/* Unit Economics & Delivery Subsidy Breakdown */}
+              {analyticsData.unit_economics && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div>
+                      <h2 className="text-sm font-extrabold text-slate-900">
+                        اقتصاديات التوصيل ودعم الطلبات (Unit Economics)
+                      </h2>
+                      <p className="text-[11px] text-slate-500">
+                        مقارنة أجور الكباتن المستقلة مقابل رسوم التوصيل المحصلة من العملاء والدعم الممول ذاتياً من العمولة
+                      </p>
+                    </div>
+                    <span
+                      className={`text-xs font-extrabold px-3 py-1 rounded-full border self-start sm:self-auto ${
+                        analyticsData.unit_economics.net_platform_margin >= 0
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200'
+                      }`}
+                    >
+                      صافي الهامش: {formatEGP(analyticsData.unit_economics.net_platform_margin)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                      <span className="text-[11px] text-slate-500 block mb-1">رسوم توصيل العملاء</span>
+                      <span className="text-sm font-black text-slate-900">
+                        {formatEGP(analyticsData.unit_economics.total_customer_delivery_fees)}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                      <span className="text-[11px] text-slate-500 block mb-1">أجور الكباتن المستقلة</span>
+                      <span className="text-sm font-black text-blue-700">
+                        {formatEGP(analyticsData.unit_economics.total_driver_payouts)}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70">
+                      <span className="text-[11px] text-amber-800 block mb-1">دعم التوصيل الممول</span>
+                      <span className="text-sm font-black text-amber-700">
+                        {formatEGP(analyticsData.unit_economics.total_delivery_subsidy)}
+                      </span>
+                      <span className="text-[10px] text-amber-700/80 block">
+                        {analyticsData.unit_economics.subsidy_to_commission_ratio}% من العمولة
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                      <span className="text-[11px] text-slate-500 block mb-1">رسوم الخدمة</span>
+                      <span className="text-sm font-black text-slate-900">
+                        {formatEGP(analyticsData.unit_economics.total_service_fees)}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200/70">
+                      <span className="text-[11px] text-indigo-800 block mb-1">رسوم الأوردرات الكبيرة</span>
+                      <span className="text-sm font-black text-indigo-700">
+                        {formatEGP(analyticsData.unit_economics.total_heavy_order_fees ?? 0)}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-200/60">
+                      <span className="text-[11px] text-blue-800 block mb-1">أجور المساعدين</span>
+                      <span className="text-sm font-black text-blue-700">
+                        {formatEGP(analyticsData.unit_economics.total_assistant_payouts ?? 0)}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200/70 col-span-2 lg:col-span-2">
+                      <span className="text-[11px] text-orange-800 block mb-1">لوجستيات المرتجعات (على المنصة / محملة للتجار)</span>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-black">
+                        <span className="text-rose-700">
+                          على المنصة: {formatEGP(analyticsData.unit_economics.platform_borne_return_logistics ?? 0)}
+                        </span>
+                        <span className="text-emerald-700">
+                          على التجار: {formatEGP(analyticsData.unit_economics.merchant_billed_return_logistics ?? 0)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200/60">
+                      <span className="text-[11px] text-rose-700 block mb-1">كوبونات المنصة</span>
+                      <span className="text-sm font-black text-rose-700">
+                        {formatEGP(analyticsData.unit_economics.total_platform_coupons)}
+                      </span>
+                    </div>
+                    <div
+                      className={`p-3 rounded-xl border ${
+                        analyticsData.unit_economics.net_platform_margin >= 0
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : 'bg-rose-50 border-rose-200'
+                      }`}
+                    >
+                      <span className="text-[11px] text-slate-600 block mb-1">صافي هامش المنصة</span>
+                      <span
+                        className={`text-sm font-black ${
+                          analyticsData.unit_economics.net_platform_margin >= 0
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                        }`}
+                      >
+                        {formatEGP(analyticsData.unit_economics.net_platform_margin)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Sector Breakdown + Delivery Mode Breakdown */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
@@ -891,8 +993,8 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
                     <div className="space-y-3.5">
                       {analyticsData.by_sector.map((sec) => (
                         <div key={sec.sector_code} className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs">
-                            <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
                               <span className="font-bold text-slate-900">{sec.sector_name}</span>
                               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">
                                 {sec.stores_count} متجر
@@ -1041,10 +1143,10 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
               </div>
 
               {/* Quality & Risk Watchlist */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="w-5 h-5 text-rose-500" />
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0" />
                     <h2 className="text-sm font-extrabold text-slate-900">
                       قائمة مراقبة الجودة والمخاطر ({analyticsData.watchlist.length})
                     </h2>
@@ -1059,8 +1161,8 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-right text-xs">
-                      <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
+                    <table className="w-full min-w-[680px] text-right text-xs">
+                      <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 whitespace-nowrap">
                         <tr>
                           <th className="py-2.5 px-3">المتجر</th>
                           <th className="py-2.5 px-3">تنبيهات الجودة والمخاطر</th>
@@ -1113,7 +1215,7 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
       {/* STORE DETAIL MODAL */}
       {detailStoreId && (
         <div className="fixed inset-0 z-[130] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
               <div className="flex items-center gap-3 min-w-0">
                 <Store className="w-5 h-5 text-primary shrink-0" />
@@ -1259,7 +1361,7 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
                     {detailData.store.operating_hours.length === 0 ? (
                       <p className="text-slate-400 py-4 text-center">مفتوح افتراضياً (لم تُحدد مواعيد مخصصة)</p>
                     ) : (
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {detailData.store.operating_hours.map((oh) => (
                           <div
                             key={oh.day}
@@ -1408,7 +1510,7 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
         <div className="fixed inset-0 z-[140] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmToggleActive}
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-5 space-y-4"
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-extrabold text-base text-slate-900">

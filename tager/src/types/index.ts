@@ -397,6 +397,7 @@ export interface VendorInvoiceItem {
   vat_rate: number;
   vat_amount: number;
   returns_deductions: number;
+  return_logistics_deductions?: number;
   platform_coupon_credits: number;
   adjustments_total: number;
   net_amount: number;

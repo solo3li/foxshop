@@ -181,6 +181,7 @@ class VendorInvoice(models.Model):
     vat_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="قيمة الضريبة (VAT)")
 
     returns_deductions = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="خصومات المرتجعات على المتجر")
+    return_logistics_deductions = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="تكلفة مشاوير المرتجعات المحملة على المتجر")
     platform_coupon_credits = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="تعويض كوبونات ممولة من المنصة")
     adjustments_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="تسويات يدوية (+/-)")
 

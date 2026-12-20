@@ -245,23 +245,23 @@ export const OffersAndBannersPanel: React.FC<OffersAndBannersPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
+            <div className="relative w-full sm:w-52">
               <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={offerSearch}
                 onChange={(e) => setOfferSearch(e.target.value)}
                 placeholder="بحث في العروض أو المتجر..."
-                className="pr-9 pl-3 py-2 rounded-xl border border-slate-200 text-xs font-medium w-52 focus:outline-none focus:border-primary"
+                className="pr-9 pl-3 py-2 rounded-xl border border-slate-200 text-xs font-medium w-full focus:outline-none focus:border-primary"
               />
             </div>
 
             <select
               value={offerRestaurantFilter}
               onChange={(e) => setOfferRestaurantFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
+              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
             >
               <option value="">كل المتاجر</option>
               {restaurants.map((r) => (
@@ -274,7 +274,7 @@ export const OffersAndBannersPanel: React.FC<OffersAndBannersPanelProps> = ({
             <select
               value={offerStatusFilter}
               onChange={(e) => setOfferStatusFilter(e.target.value as any)}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
+              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
             >
               <option value="all">كل الحالات</option>
               <option value="active">الفعالة حالياً</option>
@@ -302,8 +302,8 @@ export const OffersAndBannersPanel: React.FC<OffersAndBannersPanelProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto border border-slate-200 rounded-2xl">
-            <table className="w-full text-xs text-right">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+            <table className="w-full min-w-[680px] text-xs text-right">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold whitespace-nowrap">
                 <tr>
                   <th className="py-3 px-4">العنصر</th>
                   <th className="py-3 px-4">المتجر</th>
@@ -522,7 +522,7 @@ export const OffersAndBannersPanel: React.FC<OffersAndBannersPanelProps> = ({
           <form
             onSubmit={handleSaveBanner}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl border border-slate-200 w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4 text-xs shadow-2xl"
+            className="bg-white rounded-3xl border border-slate-200 w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 text-xs shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">
@@ -560,7 +560,7 @@ export const OffersAndBannersPanel: React.FC<OffersAndBannersPanelProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">الإجراء عند الضغط</label>
                 <select
@@ -654,7 +654,7 @@ export const OffersAndBannersPanel: React.FC<OffersAndBannersPanelProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">بداية العرض (اختياري)</label>
                 <input

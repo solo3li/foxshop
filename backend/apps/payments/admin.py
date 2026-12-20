@@ -351,6 +351,7 @@ class VendorInvoiceAdmin(admin.ModelAdmin):
         'net_commission',
         'vat_amount',
         'returns_deductions',
+        'return_logistics_deductions',
         'platform_coupon_credits',
         'adjustments_total',
         'net_amount',
@@ -376,7 +377,7 @@ class VendorInvoiceAdmin(admin.ModelAdmin):
                 ('orders_count', 'cod_orders_count', 'online_orders_count'),
                 ('cod_gross_sales', 'online_gross_sales', 'total_gross_sales'),
                 ('commission_amount', 'already_deducted_commission', 'net_commission'),
-                ('vat_amount', 'returns_deductions', 'platform_coupon_credits', 'adjustments_total'),
+                ('vat_amount', 'returns_deductions', 'return_logistics_deductions', 'platform_coupon_credits', 'adjustments_total'),
                 'net_amount',
             )
         }),
@@ -586,7 +587,7 @@ class VendorInvoiceAdmin(admin.ModelAdmin):
             'رقم الفاتورة', 'المتجر', 'من', 'إلى', 'طلبات كاش', 'مبيعات كاش',
             'طلبات إلكترونية', 'مبيعات إلكترونية', 'إجمالي المبيعات',
             'نسبة العمولة %', 'صافي العمولة', 'نسبة الضريبة %', 'الضريبة VAT',
-            'خصم المرتجعات', 'تعويض كوبونات', 'تسويات يدوية', 'صافي الفاتورة',
+            'خصم المرتجعات', 'تكلفة مشاوير المرتجعات', 'تعويض كوبونات', 'تسويات يدوية', 'صافي الفاتورة',
             'الاتجاه', 'الحالة', 'المرجع',
         ]
         rows = []
@@ -596,7 +597,7 @@ class VendorInvoiceAdmin(admin.ModelAdmin):
                 inv.cod_orders_count, inv.cod_gross_sales,
                 inv.online_orders_count, inv.online_gross_sales, inv.total_gross_sales,
                 inv.commission_rate, inv.net_commission, inv.vat_rate, inv.vat_amount,
-                inv.returns_deductions, inv.platform_coupon_credits, inv.adjustments_total,
+                inv.returns_deductions, inv.return_logistics_deductions, inv.platform_coupon_credits, inv.adjustments_total,
                 inv.net_amount, inv.get_direction_display(), inv.get_status_display(),
                 inv.payment_reference or '-',
             ])

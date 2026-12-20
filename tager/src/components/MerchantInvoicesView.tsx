@@ -118,13 +118,13 @@ export const MerchantInvoicesView: React.FC = () => {
     const headers = [
       'رقم الفاتورة', 'من', 'إلى', 'طلبات كاش', 'مبيعات كاش',
       'طلبات أونلاين', 'مبيعات أونلاين', 'إجمالي المبيعات',
-      'العمولة %', 'صافي العمولة', 'الضريبة VAT', 'المرتجعات', 'تعويض كوبونات', 'صافي الفاتورة', 'الاتجاه', 'الحالة',
+      'العمولة %', 'صافي العمولة', 'الضريبة VAT', 'المرتجعات', 'تكلفة مشاوير المرتجعات', 'تعويض كوبونات', 'صافي الفاتورة', 'الاتجاه', 'الحالة',
     ];
     const rows = list.map((inv) => [
       inv.invoice_number, inv.start_date, inv.end_date,
       inv.cod_orders_count, inv.cod_gross_sales, inv.online_orders_count, inv.online_gross_sales,
       inv.total_gross_sales, inv.commission_rate, inv.net_commission, inv.vat_amount,
-      inv.returns_deductions, inv.platform_coupon_credits, inv.net_amount, inv.direction_display, inv.status_display,
+      inv.returns_deductions, inv.return_logistics_deductions ?? 0, inv.platform_coupon_credits, inv.net_amount, inv.direction_display, inv.status_display,
     ]);
     const csv = '\uFEFF' + [headers, ...rows].map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -197,6 +197,7 @@ export const MerchantInvoicesView: React.FC = () => {
         ${inv.vat_amount > 0 ? `<tr><td>ضريبة VAT (${inv.vat_rate}%)</td><td>على العمولة</td><td>-${inv.vat_amount.toFixed(2)}</td></tr>` : ''}
         ${inv.platform_coupon_credits > 0 ? `<tr><td>تعويض كوبونات المنصة</td><td>مضاف لك</td><td>+${inv.platform_coupon_credits.toFixed(2)}</td></tr>` : ''}
         ${inv.returns_deductions > 0 ? `<tr><td>مرتجعات محملة على المتجر</td><td>مرتجعات</td><td>-${inv.returns_deductions.toFixed(2)}</td></tr>` : ''}
+        ${(inv.return_logistics_deductions ?? 0) > 0 ? `<tr><td>تكلفة مشاوير المرتجعات</td><td>لوجستيات</td><td>-${(inv.return_logistics_deductions ?? 0).toFixed(2)}</td></tr>` : ''}
         ${adjHtml}
         <tr class="tot"><td colspan="2">${escapeHtml(inv.direction_display)}</td><td>${inv.net_amount.toFixed(2)} ${escapeHtml(inv.currency)}</td></tr>
       </tbody></table>
@@ -447,6 +448,23 @@ export const MerchantInvoicesView: React.FC = () => {
                   <div className="text-base font-black text-primary mt-1">{formatEGP(selectedInvoice.abs_net_amount)}</div>
                 </div>
               </div>
+
+              {((selectedInvoice.returns_deductions ?? 0) > 0 || (selectedInvoice.return_logistics_deductions ?? 0) > 0) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {selectedInvoice.returns_deductions > 0 && (
+                    <div className="bg-orange-50 rounded-xl p-3 border border-orange-200 flex items-center justify-between">
+                      <span className="font-bold text-orange-800">مرتجعات محملة على المتجر</span>
+                      <span className="font-black text-rose-700">-{formatEGP(selectedInvoice.returns_deductions)}</span>
+                    </div>
+                  )}
+                  {(selectedInvoice.return_logistics_deductions ?? 0) > 0 && (
+                    <div className="bg-orange-50 rounded-xl p-3 border border-orange-200 flex items-center justify-between">
+                      <span className="font-bold text-orange-800">تكلفة مشاوير المرتجعات</span>
+                      <span className="font-black text-rose-700">-{formatEGP(selectedInvoice.return_logistics_deductions ?? 0)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {selectedInvoice.rejection_reason && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold flex items-center gap-2">

@@ -725,8 +725,53 @@ export default function OrderTrackingScreen() {
           </View>
           <View style={styles.totalRow}>
             <Text style={[styles.totalLabel, { color: theme.textSecondary }]}>رسوم التوصيل</Text>
-            <Text style={[styles.totalVal, { color: theme.text }]}>{formatCurrency(order.delivery_fee)}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {Number(order.original_delivery_fee || 0) > Number(order.delivery_fee || 0) && (
+                <Text
+                  style={[
+                    styles.totalVal,
+                    { color: theme.textMuted, fontSize: 12, textDecorationLine: 'line-through' },
+                  ]}
+                >
+                  {formatCurrency(order.original_delivery_fee!)}
+                </Text>
+              )}
+              <Text
+                style={[
+                  styles.totalVal,
+                  {
+                    color:
+                      Number(order.delivery_fee || 0) === 0 ||
+                      Number(order.original_delivery_fee || 0) > Number(order.delivery_fee || 0)
+                        ? '#16A34A'
+                        : theme.text,
+                  },
+                ]}
+              >
+                {Number(order.delivery_fee || 0) === 0
+                  ? 'مجاناً'
+                  : formatCurrency(order.delivery_fee)}
+              </Text>
+            </View>
           </View>
+          {Number(order.service_fee || 0) > 0 && (
+            <View style={styles.totalRow}>
+              <Text style={[styles.totalLabel, { color: theme.textSecondary }]}>رسوم الخدمة</Text>
+              <Text style={[styles.totalVal, { color: theme.text }]}>
+                {formatCurrency(order.service_fee!)}
+              </Text>
+            </View>
+          )}
+          {Number(order.heavy_order_fee || 0) > 0 && (
+            <View style={styles.totalRow}>
+              <Text style={[styles.totalLabel, { color: theme.textSecondary }]}>
+                رسوم طلب كبير / وزن إضافي
+              </Text>
+              <Text style={[styles.totalVal, { color: theme.text }]}>
+                {formatCurrency(order.heavy_order_fee!)}
+              </Text>
+            </View>
+          )}
           {Number(order.discount_amount || 0) > 0 && (
             <View style={styles.totalRow}>
               <Text style={[styles.totalLabel, { color: '#16A34A' }]}>الخصم</Text>

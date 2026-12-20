@@ -131,26 +131,45 @@ except Exception:
 class DeliveryZoneAdmin(admin.ModelAdmin):
     form = DeliveryZoneAdminForm
     list_display = (
-        'name', 'city', 'currency', 'base_delivery_fee', 'base_distance_km',
-        'per_km_fee', 'max_delivery_fee', 'is_manual_surge_active', 'is_active'
+        'name', 'city', 'currency', 'base_delivery_fee', 'driver_base_fee',
+        'subsidy_enabled', 'subsidy_max_commission_share_percent', 'service_fee_fixed',
+        'max_delivery_fee', 'is_manual_surge_active', 'is_active'
     )
-    list_filter = ('city', 'currency', 'is_manual_surge_active', 'is_auto_surge_enabled', 'is_active')
+    list_filter = ('city', 'currency', 'subsidy_enabled', 'is_manual_surge_active', 'is_auto_surge_enabled', 'is_active')
     search_fields = ('name', 'city')
 
     fieldsets = (
         ('المعلومات الأساسية', {
             'fields': ('name', 'city', 'currency', 'is_active')
         }),
-        ('التسعير الديناميكي للمسافة (Tiered Distance Pricing)', {
+        ('تسعير العميل الديناميكي للمسافة (Customer Fee)', {
             'fields': ('base_delivery_fee', 'base_distance_km', 'per_km_fee', 'max_delivery_fee'),
             'description': 'المعادلة: الرسوم الأساسية + (المسافة الفعلية - المسافة الأساسية) × سعر الكم الإضافي، بما لا يتجاوز الحد الأقصى.'
+        }),
+        ('أجر الكابتن المستقل (Driver Payout)', {
+            'fields': (
+                'driver_base_fee', 'driver_base_distance_km', 'driver_per_km_fee',
+                'driver_min_earnings', 'driver_max_earnings',
+                'driver_assistant_fee', 'heavy_order_fee_per_assistant',
+                'return_trip_payout_percent', 'return_trip_min_earnings',
+            ),
+            'description': 'معادلة أجر الكابتن والمساعدين والمرتجعات مستقلة تماماً عن رسوم التوصيل المعروضة للعميل ولا تظهر للعميل أبداً.'
+        }),
+        ('الدعم الممول ذاتياً ورسوم الخدمة (Subsidy & Service Fee)', {
+            'fields': (
+                'subsidy_enabled', 'subsidy_min_order_subtotal',
+                'subsidy_max_commission_share_percent', 'customer_min_delivery_fee',
+                'protect_platform_coupon_margin',
+                'service_fee_fixed', 'service_fee_percent', 'service_fee_max',
+            ),
+            'description': 'دعم التوصيل يُخصم فقط من عمولة المنصة لضمان عدم تحقيق خسارة. رسوم الخدمة 0 تُخفي السطر تلقائياً في تطبيق العميل.'
         }),
         ('إدارة الذروة والطقس (Surge Pricing %)', {
             'fields': (
                 'is_manual_surge_active', 'manual_surge_percent',
                 'is_auto_surge_enabled', 'auto_surge_percent', 'auto_surge_threshold_ratio'
             ),
-            'description': 'تُضاف نسب الذروة كنسب مئوية % من قيمة التوصيل المحسوبة.'
+            'description': 'تُضاف نسب الذروة كنسب مئوية % من قيمة التوصيل وأجر الكابتن.'
         }),
         ('حدود النطاق الجغرافي على خرائط جوجل', {
             'fields': ('polygon_coordinates',),

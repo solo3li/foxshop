@@ -211,7 +211,7 @@ export default function DriverTripDetailScreen() {
             ]}
           >
             <Text style={[styles.earningsLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-              أرباحك المحققة من التوصيل
+              أرباحك عن الرحلة (تُضاف لمحفظتك)
             </Text>
             <Text style={[styles.earningsValue, { color: colors.primary, fontFamily: Fonts.extraBold }]}>
               {formatEGP(trip.driver_earnings)}
@@ -466,7 +466,7 @@ export default function DriverTripDetailScreen() {
           {trip.payment_method === 'COD' && (
             <View style={[styles.paymentRow, styles.codHighlight, { borderTopColor: colors.dangerLight }]}>
               <Text style={[styles.paymentLabel, { color: colors.danger, fontFamily: Fonts.bold }]}>
-                المبلغ المطلوب تحصيله كاش:
+                المطلوب تحصيله من العميل (كاش):
               </Text>
               <Text style={[styles.paymentValue, { color: colors.danger, fontFamily: Fonts.extraBold }]}>
                 {formatEGP(trip.cash_to_collect || trip.total_amount)}

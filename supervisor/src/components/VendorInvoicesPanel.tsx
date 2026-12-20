@@ -287,6 +287,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
       'الضريبة %',
       'قيمة الضريبة',
       'خصم المرتجعات',
+      'تكلفة مشاوير المرتجعات',
       'تعويض الكوبونات',
       'تسويات يدوية',
       'صافي الفاتورة',
@@ -309,6 +310,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
       inv.vat_rate,
       inv.vat_amount,
       inv.returns_deductions,
+      inv.return_logistics_deductions ?? 0,
       inv.platform_coupon_credits,
       inv.adjustments_total,
       inv.net_amount,
@@ -399,6 +401,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
         ${inv.vat_amount > 0 ? `<tr><td>ضريبة القيمة المضافة (${inv.vat_rate}%)</td><td>على صافي العمولة</td><td>-${inv.vat_amount.toFixed(2)}</td></tr>` : ''}
         ${inv.platform_coupon_credits > 0 ? `<tr><td>تعويض كوبونات ممولة من المنصة</td><td>يُضاف للتاجر</td><td>+${inv.platform_coupon_credits.toFixed(2)}</td></tr>` : ''}
         ${inv.returns_deductions > 0 ? `<tr><td>مرتجعات محملة على المتجر</td><td>ORDER RETURN</td><td>-${inv.returns_deductions.toFixed(2)}</td></tr>` : ''}
+        ${(inv.return_logistics_deductions ?? 0) > 0 ? `<tr><td>تكلفة مشاوير المرتجعات</td><td>RETURN LOGISTICS</td><td>-${(inv.return_logistics_deductions ?? 0).toFixed(2)}</td></tr>` : ''}
         ${adjHtml}
         <tr class="tot"><td colspan="2">${escapeHtml(inv.direction_display)}</td><td>${inv.net_amount.toFixed(2)} ${escapeHtml(inv.currency)}</td></tr>
       </tbody></table>
@@ -410,49 +413,49 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
   return (
     <div className="space-y-5">
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
           <p className="text-xs font-bold text-slate-500">مسودات داخلية للمراجعة</p>
-          <p className="text-2xl font-black text-slate-900 mt-1">{summary.draft_count}</p>
+          <p className="text-xl sm:text-2xl font-black text-slate-900 mt-1">{summary.draft_count}</p>
         </div>
         <div className="bg-white rounded-2xl border border-blue-200 p-4 shadow-sm">
           <p className="text-xs font-bold text-blue-600">إيصالات بانتظار المراجعة</p>
-          <p className="text-2xl font-black text-blue-700 mt-1">{summary.under_review_count}</p>
+          <p className="text-xl sm:text-2xl font-black text-blue-700 mt-1">{summary.under_review_count}</p>
         </div>
         <div className="bg-white rounded-2xl border border-rose-200 p-4 shadow-sm">
           <p className="text-xs font-bold text-rose-600">مستحق للمنصة على المتاجر</p>
-          <p className="text-2xl font-black text-rose-700 mt-1">{summary.due_from_vendors_total.toFixed(2)} ج.م</p>
+          <p className="text-xl sm:text-2xl font-black text-rose-700 mt-1">{summary.due_from_vendors_total.toFixed(2)} ج.م</p>
         </div>
         <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm">
           <p className="text-xs font-bold text-emerald-600">مستحق للمتاجر عند المنصة</p>
-          <p className="text-2xl font-black text-emerald-700 mt-1">{summary.payable_to_vendors_total.toFixed(2)} ج.م</p>
+          <p className="text-xl sm:text-2xl font-black text-emerald-700 mt-1">{summary.payable_to_vendors_total.toFixed(2)} ج.م</p>
         </div>
       </div>
 
       {/* Platform Collection / InstaPay Info Bar */}
       <div className="bg-gradient-to-l from-pink-50/80 to-white rounded-2xl border border-pink-200 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-1.5 text-xs">
+        <div className="space-y-1.5 text-xs min-w-0">
           <div className="font-extrabold text-slate-900 flex items-center gap-2">
-            <Landmark className="w-4 h-4 text-primary" />
+            <Landmark className="w-4 h-4 text-primary shrink-0" />
             <span>حساب التحصيل و InstaPay الظاهر للمتاجر عند السداد ({platformFinance?.platform_legal_name || 'المنصة'})</span>
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-slate-700 font-semibold">
-            <span>
+            <span className="break-all">
               اسم الحساب: <strong className="text-slate-900">{platformFinance?.platform_instapay_name || 'غير محدد'}</strong>
             </span>
-            <span>
+            <span className="break-all">
               رقم الهاتف: <strong className="text-slate-900" dir="ltr">{platformFinance?.platform_instapay_phone || 'غير محدد'}</strong>
             </span>
-            <span>
+            <span className="break-all">
               عنوان InstaPay: <strong className="text-primary" dir="ltr">{platformFinance?.platform_instapay_address || 'غير محدد'}</strong>
             </span>
             {platformFinance?.platform_bank_name && (
-              <span>
+              <span className="break-words">
                 البنك: <strong className="text-slate-900">{platformFinance.platform_bank_name}</strong>
               </span>
             )}
             {platformFinance?.platform_bank_account && (
-              <span>
+              <span className="break-all">
                 الحساب/IBAN: <strong className="text-slate-900" dir="ltr">{platformFinance.platform_bank_account}</strong>
               </span>
             )}
@@ -462,7 +465,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           <button
             type="button"
             onClick={openPaymentSettingsModal}
-            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold transition"
+            className="shrink-0 w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold transition"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>تعديل بيانات InstaPay والتحويل</span>
@@ -471,9 +474,9 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
       </div>
 
       {/* Action Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-          <div className="relative flex-1 min-w-[200px] max-w-xs">
+      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:flex-1 sm:min-w-[240px]">
+          <div className="relative w-full sm:flex-1 sm:min-w-[180px] sm:max-w-xs">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -486,7 +489,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white"
+            className="w-full sm:w-auto px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white"
           >
             <option value="ALL">كل الحالات</option>
             <option value="DRAFT">مسودات داخلية</option>
@@ -497,7 +500,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           <select
             value={directionFilter}
             onChange={(e) => setDirectionFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white"
+            className="w-full sm:w-auto px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white"
           >
             <option value="ALL">كل الاتجاهات</option>
             <option value="DUE_FROM_VENDOR">مستحق للمنصة (على المتجر)</option>
@@ -506,7 +509,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           <select
             value={restaurantFilter}
             onChange={(e) => setRestaurantFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white max-w-[180px]"
+            className="w-full sm:w-auto sm:max-w-[180px] min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white"
           >
             <option value="ALL">كل المتاجر</option>
             {restaurants.map((r) => (
@@ -517,7 +520,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => exportCsv(invoices)}
@@ -558,8 +561,8 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold">
+            <table className="w-full min-w-[1020px] text-right text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold whitespace-nowrap">
                 <tr>
                   <th className="py-3 px-4">رقم الفاتورة</th>
                   <th className="py-3 px-3">المتجر</th>
@@ -641,23 +644,23 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleGenerate}
-            className="bg-white rounded-3xl max-w-lg w-full border border-slate-200 shadow-2xl p-6 space-y-4"
+            className="bg-white rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto border border-slate-200 shadow-2xl p-4 sm:p-6 space-y-4"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <Receipt className="w-5 h-5 text-primary" />
-                <span>توليد مسودات فواتير لفترة مخصصة</span>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <h3 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2 min-w-0">
+                <Receipt className="w-5 h-5 text-primary shrink-0" />
+                <span className="truncate">توليد مسودات فواتير لفترة مخصصة</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setShowGenerateModal(false)}
-                className="p-1.5 rounded-lg bg-slate-100 text-slate-500"
+                className="p-1.5 rounded-lg bg-slate-100 text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">من تاريخ</label>
                 <input
@@ -696,7 +699,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">نسبة عمولة مخصصة % (اختياري)</label>
                 <input
@@ -769,17 +772,17 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
       {/* Invoice Detail Modal */}
       {selectedInvoice && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-              <div>
-                <h3 className="text-base font-black text-slate-900">
+          <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[92dvh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-black text-slate-900 break-words">
                   فاتورة #{selectedInvoice.invoice_number} — {selectedInvoice.restaurant_name}
                 </h3>
                 <p className="text-xs text-slate-500 font-semibold">
                   الفترة: {selectedInvoice.start_date} ← {selectedInvoice.end_date} • {selectedInvoice.status_display}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => printInvoice(selectedInvoice)}
@@ -798,7 +801,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5 text-xs">
               {isLoadingDetail && (
                 <div className="flex items-center gap-2 text-slate-500 font-bold">
                   <Loader2 className="w-4 h-4 animate-spin text-primary" />
@@ -807,7 +810,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
               )}
 
               {/* Accounting Breakdown */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="bg-slate-50 rounded-xl p-3 border border-slate-200">
                   <div className="text-slate-500 font-semibold">مبيعات الكاش ({selectedInvoice.cod_orders_count})</div>
                   <div className="text-sm font-black text-slate-900 mt-1">
@@ -835,6 +838,27 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
                   </div>
                 </div>
               </div>
+
+              {((selectedInvoice.returns_deductions ?? 0) > 0 || (selectedInvoice.return_logistics_deductions ?? 0) > 0) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {selectedInvoice.returns_deductions > 0 && (
+                    <div className="bg-orange-50 rounded-xl p-3 border border-orange-200 flex items-center justify-between">
+                      <span className="font-bold text-orange-800">مرتجعات محملة على المتجر</span>
+                      <span className="font-black text-rose-700">
+                        -{selectedInvoice.returns_deductions.toFixed(2)} {selectedInvoice.currency}
+                      </span>
+                    </div>
+                  )}
+                  {(selectedInvoice.return_logistics_deductions ?? 0) > 0 && (
+                    <div className="bg-orange-50 rounded-xl p-3 border border-orange-200 flex items-center justify-between">
+                      <span className="font-bold text-orange-800">تكلفة مشاوير المرتجعات (لوجستيات)</span>
+                      <span className="font-black text-rose-700">
+                        -{(selectedInvoice.return_logistics_deductions ?? 0).toFixed(2)} {selectedInvoice.currency}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Draft Editor */}
               {selectedInvoice.status === 'DRAFT' && (
@@ -914,7 +938,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
                         value={adjTitle}
                         onChange={(e) => setAdjTitle(e.target.value)}
                         placeholder="البيان (مثال: تعويض تأخير أو خصم)"
-                        className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-amber-200 bg-white"
+                        className="w-full sm:flex-1 sm:min-w-[180px] px-3 py-2 rounded-xl border border-amber-200 bg-white"
                       />
                       <input
                         type="number"
@@ -922,7 +946,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
                         value={adjAmount}
                         onChange={(e) => setAdjAmount(e.target.value)}
                         placeholder="المبلغ (+/-)"
-                        className="w-32 px-3 py-2 rounded-xl border border-amber-200 bg-white font-bold"
+                        className="flex-1 sm:flex-initial sm:w-32 px-3 py-2 rounded-xl border border-amber-200 bg-white font-bold"
                       />
                       <button
                         type="submit"
@@ -957,17 +981,17 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
                     </div>
                   )}
                   {selectedInvoice.payment_receipt_url && (
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                       <img
                         src={selectedInvoice.payment_receipt_url}
                         alt="إيصال السداد"
-                        className="max-h-40 rounded-xl border border-blue-200 object-contain bg-white"
+                        className="max-w-full max-h-40 rounded-xl border border-blue-200 object-contain bg-white"
                       />
                       <a
                         href={selectedInvoice.payment_receipt_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="px-3 py-1.5 rounded-xl bg-white border border-blue-200 text-blue-700 font-bold inline-flex items-center gap-1"
+                        className="px-3 py-1.5 rounded-xl bg-white border border-blue-200 text-blue-700 font-bold inline-flex items-center justify-center gap-1 shrink-0 w-full sm:w-auto"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>فتح الإيصال كاملاً</span>
@@ -1009,9 +1033,9 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
               {selectedInvoice.orders && selectedInvoice.orders.length > 0 && (
                 <div>
                   <h4 className="font-black text-slate-800 mb-2">الطلبات المشمولة في الفاتورة ({selectedInvoice.orders.length})</h4>
-                  <div className="border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto">
-                    <table className="w-full text-right text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                  <div className="border border-slate-200 rounded-xl max-h-56 overflow-auto">
+                    <table className="w-full min-w-[520px] text-right text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold whitespace-nowrap">
                         <tr>
                           <th className="py-2 px-3">رقم الطلب</th>
                           <th className="py-2 px-3">الدفع</th>
@@ -1037,7 +1061,7 @@ export const VendorInvoicesPanel: React.FC<Props> = ({ onNotify, initialRestaura
               )}
             </div>
 
-            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+            <div className="px-4 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
               {selectedInvoice.status === 'DRAFT' ? (
                 <>
                   <button

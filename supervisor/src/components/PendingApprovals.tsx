@@ -94,21 +94,21 @@ export function PendingApprovals({ onNotify, onRefreshBadge }: PendingApprovalsP
   return (
     <div className="space-y-6" dir="rtl">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20 shrink-0">
             <AlertTriangle className="w-6 h-6" />
           </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
-              صندوق الموافقات المعلقة
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
+              <span>صندوق الموافقات المعلقة</span>
               {approvals.length > 0 && (
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500 text-white font-bold">
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500 text-white font-bold shrink-0">
                   {approvals.length} معلقة
                 </span>
               )}
             </h1>
-            <p className="text-sm text-slate-500">
+            <p className="text-xs sm:text-sm text-slate-500">
               تسويات الكاش التي تتجاوز السقف التشغيلي للمشرف وتتطلب موافقة مدير العمليات
             </p>
           </div>
@@ -116,7 +116,7 @@ export function PendingApprovals({ onNotify, onRefreshBadge }: PendingApprovalsP
 
         <button
           onClick={() => loadApprovals()}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium transition-colors cursor-pointer"
+          className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium transition-colors cursor-pointer shrink-0 w-full sm:w-auto"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           <span>تحديث الطلبات</span>
@@ -189,13 +189,13 @@ export function PendingApprovals({ onNotify, onRefreshBadge }: PendingApprovalsP
               className="bg-white rounded-2xl border border-amber-200 p-5 shadow-sm hover:shadow-md transition-shadow space-y-4"
             >
               {/* Header */}
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-9 h-9 rounded-xl bg-amber-100 flex items-center justify-center text-amber-700 font-bold text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 flex items-center justify-center text-amber-700 font-bold text-sm shrink-0">
                     {item.driver_name.charAt(0)}
                   </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-sm">
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-slate-900 text-sm truncate">
                       {item.driver_name}
                     </h3>
                     {item.driver_phone && (
@@ -206,23 +206,23 @@ export function PendingApprovals({ onNotify, onRefreshBadge }: PendingApprovalsP
                   </div>
                 </div>
 
-                <div className="text-left font-mono text-xs text-slate-400">
+                <div className="sm:text-left font-mono text-xs text-slate-400 shrink-0">
                   {formatDateEG(item.created_at)}
                 </div>
               </div>
 
               {/* Amount Breakdown */}
-              <div className="bg-slate-50 p-4 rounded-xl flex items-center justify-between">
+              <div className="bg-slate-50 p-3.5 sm:p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <span className="text-xs text-slate-500 block mb-0.5">
                     المبلغ المطلوب توريده
                   </span>
-                  <span className="text-2xl font-black text-amber-600">
+                  <span className="text-xl sm:text-2xl font-black text-amber-600">
                     {formatEGP(item.amount)}
                   </span>
                 </div>
 
-                <div className="text-left text-xs space-y-1">
+                <div className="sm:text-left text-xs space-y-1">
                   <div className="text-slate-500">
                     الرصيد الحالي: <span className="font-bold text-slate-900">{formatEGP(item.balance_before)}</span>
                   </div>
@@ -264,11 +264,11 @@ export function PendingApprovals({ onNotify, onRefreshBadge }: PendingApprovalsP
               </div>
 
               {/* Decision Buttons */}
-              <div className="pt-2 flex gap-2">
+              <div className="pt-2 flex flex-wrap gap-2">
                 <button
                   onClick={() => setConfirmingItem(item)}
                   disabled={processingId === item.id}
-                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="flex-1 min-w-[160px] py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>اعتماد التوريد فوراً</span>
@@ -294,7 +294,7 @@ export function PendingApprovals({ onNotify, onRefreshBadge }: PendingApprovalsP
       {/* Reject Modal */}
       {rejectingItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <XCircle className="w-5 h-5 text-rose-600" />

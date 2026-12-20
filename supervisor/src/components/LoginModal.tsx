@@ -80,12 +80,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
       dir="rtl"
     >
       <div
         key={`modal-${shakeKey > 0 && (error || usernameError || passwordError) ? shakeKey : 'idle'}`}
-        className={`bg-white border border-slate-200 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl transition-all animate-auth-fade-up ${
+        className={`bg-white border border-slate-200 rounded-3xl w-full max-w-sm max-h-[90dvh] overflow-y-auto shadow-2xl transition-all animate-auth-fade-up ${
           shakeKey > 0 && (error || usernameError || passwordError) ? 'animate-auth-shake' : ''
         }`}
       >

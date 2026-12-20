@@ -352,7 +352,7 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(({ trip,
                 <View style={styles.metricLabelRow}>
                   <Wallet size={13} color={colors.success} />
                   <Text style={[styles.metricLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                    أرباحك
+                    أرباحك عن الرحلة (لمحفظتك)
                   </Text>
                 </View>
                 <Text style={[styles.metricValue, { color: colors.success, fontFamily: Fonts.bold }]}>
@@ -366,7 +366,7 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(({ trip,
                 <View style={styles.metricLabelRow}>
                   <Banknote size={13} color={trip.payment_method === 'COD' ? colors.warning : colors.primary} />
                   <Text style={[styles.metricLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                    {trip.payment_method === 'COD' ? 'تحصيل كاش' : 'مدفوع إلكترونياً'}
+                    {trip.payment_method === 'COD' ? 'المطلوب تحصيله (كاش)' : 'مدفوع إلكترونياً'}
                   </Text>
                 </View>
                 <Text

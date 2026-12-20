@@ -657,6 +657,7 @@ export interface VendorInvoiceItem {
   vat_rate: number;
   vat_amount: number;
   returns_deductions: number;
+  return_logistics_deductions?: number;
   platform_coupon_credits: number;
   adjustments_total: number;
   net_amount: number;
@@ -745,6 +746,11 @@ export interface SupervisorStoreItem {
   open_invoices_count: number;
   due_from_vendor_total: number;
   payable_to_vendor_total: number;
+  delivery_subsidy_total?: number;
+  service_fees_total?: number;
+  customer_delivery_fees_total?: number;
+  driver_payouts_total?: number;
+  platform_coupons_total?: number;
   created_at?: string | null;
   watch_reasons?: string[];
   severity_score?: number;
@@ -794,6 +800,20 @@ export interface SupervisorStoresAnalyticsResponse {
     total_returns_count: number;
     total_returns_amount: number;
   };
+  unit_economics?: {
+    total_delivery_subsidy: number;
+    total_service_fees: number;
+    total_heavy_order_fees?: number;
+    total_customer_delivery_fees: number;
+    total_driver_payouts: number;
+    total_assistant_payouts?: number;
+    total_return_driver_payouts?: number;
+    merchant_billed_return_logistics?: number;
+    platform_borne_return_logistics?: number;
+    total_platform_coupons: number;
+    net_platform_margin: number;
+    subsidy_to_commission_ratio: number;
+  };
   by_sector: Array<{
     sector_code: string;
     sector_name: string;
@@ -816,6 +836,78 @@ export interface SupervisorStoresAnalyticsResponse {
   top_by_orders: SupervisorStoreItem[];
   top_rated: SupervisorStoreItem[];
   watchlist: SupervisorStoreItem[];
+}
+
+export interface ZoneCurrencyOption {
+  code: string;
+  name: string;
+  symbol: string;
+}
+
+export interface ZoneSupervisorOption {
+  id: string;
+  name: string;
+  username: string;
+  role: string;
+  role_display: string;
+}
+
+export interface ZoneMapStorePin {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  zone_ids: string[];
+}
+
+export interface ZonePricingItem {
+  id: string;
+  name: string;
+  city: string;
+  currency: string;
+  is_active: boolean;
+  polygon_coordinates: [number, number][];
+  stores_count: number;
+  orders_count: number;
+  operational_zone_id?: string | null;
+  operational_zone_code?: string | null;
+  operational_zone_drivers_count?: number;
+  supervisor_ids: string[];
+  base_delivery_fee: number;
+  base_distance_km: number;
+  per_km_fee: number;
+  max_delivery_fee: number;
+  driver_base_fee: number;
+  driver_base_distance_km: number;
+  driver_per_km_fee: number;
+  driver_min_earnings: number;
+  driver_max_earnings: number;
+  subsidy_enabled: boolean;
+  subsidy_min_order_subtotal: number;
+  subsidy_max_commission_share_percent: number;
+  customer_min_delivery_fee: number;
+  protect_platform_coupon_margin: boolean;
+  service_fee_fixed: number;
+  service_fee_percent: number;
+  service_fee_max: number;
+  driver_assistant_fee: number;
+  heavy_order_fee_per_assistant: number;
+  return_trip_payout_percent: number;
+  return_trip_min_earnings: number;
+  is_manual_surge_active: boolean;
+  manual_surge_percent: number;
+  is_auto_surge_enabled: boolean;
+  auto_surge_percent: number;
+  auto_surge_threshold_ratio: number;
+}
+
+export interface ZonePricingListResponse {
+  default_commission_percent: number;
+  count: number;
+  zones: ZonePricingItem[];
+  currencies?: ZoneCurrencyOption[];
+  supervisors?: ZoneSupervisorOption[];
+  stores?: ZoneMapStorePin[];
 }
 
 export interface SupervisorStoreDetailResponse {

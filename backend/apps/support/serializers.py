@@ -196,6 +196,7 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
         order = obj.order
         trip = getattr(order, 'delivery_trip', None)
         from apps.support.services import build_support_attachment_url
+        from apps.deliveries.models import resolve_return_driver_earnings
         req = self.context.get('request')
         return {
             'order_id': str(order.id),
@@ -204,6 +205,7 @@ class SupportTicketDetailSerializer(serializers.ModelSerializer):
             'status_display': order.get_status_display(),
             'total_amount': str(order.total_amount),
             'payment_method': order.payment_method,
+            'estimated_return_driver_earnings': float(resolve_return_driver_earnings(order)),
             'pickup_photo_url': build_support_attachment_url(trip.pickup_photo, request=req) if (trip and trip.pickup_photo) else None,
             'pod_photo_url': build_support_attachment_url(trip.pod_photo, request=req) if (trip and trip.pod_photo) else None,
         }

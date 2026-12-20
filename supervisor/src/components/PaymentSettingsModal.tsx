@@ -83,16 +83,16 @@ export const PaymentSettingsModal: React.FC<PaymentSettingsModalProps> = ({
     <div className="fixed inset-0 z-[140] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full p-6 space-y-4"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4"
       >
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="text-base font-black text-slate-900">تعديل بيانات التحصيل و InstaPay للمنصة</h3>
+        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-black text-slate-900">تعديل بيانات التحصيل و InstaPay للمنصة</h3>
             <p className="text-xs text-slate-500 mt-0.5">
               تظهر هذه البيانات مباشرة للمتاجر عند سداد الفواتير وفي ملفات الفواتير المطبوعة
             </p>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
+          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 shrink-0">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -178,7 +178,7 @@ export const PaymentSettingsModal: React.FC<PaymentSettingsModalProps> = ({
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
           <button
             type="button"
             onClick={onClose}

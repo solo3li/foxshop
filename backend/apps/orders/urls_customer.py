@@ -1,8 +1,9 @@
 from django.urls import path
-from .views import CustomerOrderCreateView, CustomerOrderListView, CustomerOrderDetailView, CustomerCancelOrderView
+from .views import CustomerOrderCreateView, CustomerOrderListView, CustomerOrderDetailView, CustomerCancelOrderView, CustomerOrderQuoteView
 from .views_returns import CustomerConfirmReturnHandoverView
 
 urlpatterns = [
+    path('quote/', CustomerOrderQuoteView.as_view(), name='customer-order-quote'),
     path('checkout/', CustomerOrderCreateView.as_view(), name='customer-order-create'),
     path('create/', CustomerOrderCreateView.as_view(), name='customer-order-create-alt'),
     path('history/', CustomerOrderListView.as_view(), name='customer-order-list'),

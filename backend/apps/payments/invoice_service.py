@@ -47,15 +47,25 @@ def recalculate_vendor_invoice(invoice: VendorInvoice) -> VendorInvoice:
     vat_amount = _q2(net_comm * (vat_rate / Decimal('100.00')))
 
     # Merchant-liable completed/refunded returns for orders in this invoice
-    returns_sum = (
-        OrderReturn.objects.filter(
-            order__vendor_invoice=invoice,
-            liability=OrderReturn.Liability.MERCHANT,
-            status__in=[OrderReturn.Status.COMPLETED, OrderReturn.Status.RETURNED_TO_STORE, OrderReturn.Status.APPROVED],
-        ).aggregate(total=Sum('refund_amount'))['total']
+    merchant_returns_qs = OrderReturn.objects.filter(
+        order__vendor_invoice=invoice,
+        liability=OrderReturn.Liability.MERCHANT,
+        status__in=[OrderReturn.Status.COMPLETED, OrderReturn.Status.RETURNED_TO_STORE, OrderReturn.Status.APPROVED],
+    )
+    returns_sum = merchant_returns_qs.aggregate(total=Sum('refund_amount'))['total'] or Decimal('0.00')
+    returns_deductions = _q2(returns_sum)
+
+    # Return trip logistics cost billed to merchant when liability == MERCHANT & PHYSICAL_RETURN
+    from apps.orders.models import OrderReturnAssistant
+    physical_merchant_returns = merchant_returns_qs.filter(return_type=OrderReturn.ReturnType.PHYSICAL_RETURN)
+    primary_logistics_sum = physical_merchant_returns.aggregate(total=Sum('driver_earnings'))['total'] or Decimal('0.00')
+    assistant_logistics_sum = (
+        OrderReturnAssistant.objects.filter(order_return__in=physical_merchant_returns)
+        .exclude(status=OrderReturnAssistant.Status.CANCELLED)
+        .aggregate(total=Sum('assistant_fee'))['total']
         or Decimal('0.00')
     )
-    returns_deductions = _q2(returns_sum)
+    return_logistics_deductions = _q2(primary_logistics_sum + assistant_logistics_sum)
 
     # Platform-funded coupons applied on online or COD orders credit the merchant back
     coupon_credits = _q2(
@@ -77,7 +87,7 @@ def recalculate_vendor_invoice(invoice: VendorInvoice) -> VendorInvoice:
 
     # Signed Net Balance:
     # + Online sales held by platform + Platform coupon credits + Positive adjustments
-    # - Net platform commission - VAT - Merchant returns deductions
+    # - Net platform commission - VAT - Merchant returns deductions - Merchant return logistics
     net_amount = _q2(
         online_gross
         + coupon_credits
@@ -85,6 +95,7 @@ def recalculate_vendor_invoice(invoice: VendorInvoice) -> VendorInvoice:
         - net_comm
         - vat_amount
         - returns_deductions
+        - return_logistics_deductions
     )
 
     if net_amount > Decimal('0.00'):
@@ -105,6 +116,7 @@ def recalculate_vendor_invoice(invoice: VendorInvoice) -> VendorInvoice:
     invoice.net_commission = net_comm
     invoice.vat_amount = vat_amount
     invoice.returns_deductions = returns_deductions
+    invoice.return_logistics_deductions = return_logistics_deductions
     invoice.platform_coupon_credits = coupon_credits
     invoice.adjustments_total = adjustments_total
     invoice.net_amount = net_amount

@@ -301,15 +301,15 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
             <div className="text-[11px] font-bold text-slate-500">الكوبونات الفعالة حالياً</div>
-            <div className="text-2xl font-black text-emerald-600 mt-1">{summary?.active_effective ?? 0}</div>
+            <div className="text-lg sm:text-2xl font-black text-emerald-600 mt-1">{summary?.active_effective ?? 0}</div>
             <div className="text-[11px] text-slate-400 mt-0.5">من إجمالي {summary?.total ?? 0} كوبون</div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
             <div className="text-[11px] font-bold text-slate-500">كوبونات المنصة vs المتاجر</div>
-            <div className="text-xl font-black text-slate-900 mt-1">
+            <div className="text-base sm:text-xl font-black text-slate-900 mt-1 break-words">
               {summary?.platform_count ?? 0} منصة • {summary?.stores_count ?? 0} متاجر
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
@@ -317,15 +317,15 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
             <div className="text-[11px] font-bold text-slate-500">إجمالي الاستخدامات</div>
-            <div className="text-2xl font-black text-slate-900 mt-1">{summary?.total_usages ?? 0}</div>
+            <div className="text-lg sm:text-2xl font-black text-slate-900 mt-1">{summary?.total_usages ?? 0}</div>
             <div className="text-[11px] text-slate-400 mt-0.5">طلبات منفذة بكوبون</div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
             <div className="text-[11px] font-bold text-slate-500">إجمالي الخصومات المطبقة</div>
-            <div className="text-2xl font-black text-primary mt-1">
+            <div className="text-lg sm:text-2xl font-black text-primary mt-1 break-words">
               {formatEGP(summary?.total_discount_given ?? 0, { decimals: 2 })}
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">قيمة الخصم الفعلية</div>
@@ -406,15 +406,15 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
 
           {/* Search + Dropdowns */}
           {(scopeTab !== 'offers' && scopeTab !== 'banners') && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
+            <div className="relative w-full sm:w-52">
               <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="بحث بالكود أو اسم المتجر..."
-                className="pr-9 pl-3 py-2 rounded-xl border border-slate-200 text-xs font-medium w-52 focus:outline-none focus:border-primary"
+                className="pr-9 pl-3 py-2 rounded-xl border border-slate-200 text-xs font-medium w-full focus:outline-none focus:border-primary"
               />
             </div>
 
@@ -422,7 +422,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
               <select
                 value={storeFilter}
                 onChange={(e) => setStoreFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
+                className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
               >
                 <option value="">كل المتاجر</option>
                 {restaurants.map((r) => (
@@ -436,7 +436,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
             <select
               value={fundedFilter}
               onChange={(e) => setFundedFilter(e.target.value as any)}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
+              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
             >
               <option value="all">كل جهات التمويل</option>
               <option value="PLATFORM">تمويل المنصة</option>
@@ -446,7 +446,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
+              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white text-slate-700"
             >
               <option value="all">كل الحالات</option>
               <option value="active">نشط فعلياً</option>
@@ -521,8 +521,8 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
                     </div>
 
                     {/* Discount summary + Store/Funding Badges */}
-                    <div className="rounded-xl bg-slate-50 border border-slate-100 p-3 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
+                    <div className="rounded-xl bg-slate-50 border border-slate-100 p-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-8 h-8 rounded-lg bg-pink-50 text-primary flex items-center justify-center shrink-0">
                           {c.discount_type === 'PERCENT' ? (
                             <Percent className="w-4 h-4" />
@@ -532,8 +532,8 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
                             <DollarSign className="w-4 h-4" />
                           )}
                         </div>
-                        <div>
-                          <div className="text-sm font-black text-slate-900">
+                        <div className="min-w-0">
+                          <div className="text-sm font-black text-slate-900 truncate">
                             {c.discount_type === 'PERCENT'
                               ? `خصم ${c.discount_value}%`
                               : c.discount_type === 'FREE_DELIVERY'
@@ -645,7 +645,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
           <form
             onSubmit={handleSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl border border-slate-200 w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4 text-xs shadow-2xl"
+            className="bg-white rounded-3xl border border-slate-200 w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 text-xs shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">
@@ -682,7 +682,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
             )}
 
             {/* Scope & Store */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">نطاق الكوبون</label>
                 <select
@@ -750,7 +750,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
                     key={opt.id}
                     type="button"
                     onClick={() => setForm({ ...form, discount_type: opt.id as any })}
-                    className={`py-2.5 px-2 rounded-xl border font-bold flex flex-col items-center gap-1 transition ${
+                    className={`py-2.5 px-1.5 sm:px-2 rounded-xl border font-bold text-[11px] sm:text-xs flex flex-col items-center gap-1 transition ${
                       active
                         ? 'border-primary bg-pink-50 text-primary'
                         : 'border-slate-200 text-slate-600 hover:bg-slate-50'
@@ -764,7 +764,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
             </div>
 
             {form.discount_type !== 'FREE_DELIVERY' && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
                     {form.discount_type === 'PERCENT' ? 'نسبة الخصم %' : 'مبلغ الخصم (ج.م)'}
@@ -796,7 +796,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">الحد الأدنى للطلب (ج.م)</label>
                 <input
@@ -820,7 +820,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">الحد الأقصى لكل عميل</label>
                 <input

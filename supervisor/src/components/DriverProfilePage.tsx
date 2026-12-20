@@ -228,8 +228,8 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
           <span>{backLabel}</span>
         </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex bg-white p-1 rounded-xl border border-slate-200 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
+          <div className="inline-flex max-w-full overflow-x-auto bg-white p-1 rounded-xl border border-slate-200 shadow-sm [&_button]:whitespace-nowrap [&_button]:shrink-0">
             {PERIOD_OPTIONS.map((p) => (
               <button
                 key={p.id}
@@ -257,8 +257,8 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
       {/* Hero Profile Card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-5">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-5">
-          <div className="flex items-start gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-primary-50 border border-primary-200 overflow-hidden flex items-center justify-center shrink-0">
+          <div className="flex items-start gap-3 sm:gap-4 min-w-0">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-primary-50 border border-primary-200 overflow-hidden flex items-center justify-center shrink-0">
               {avatar ? (
                 <img src={avatar} alt={driver.name} className="w-full h-full object-cover" />
               ) : driver.vehicle_type === 'CAR' ? (
@@ -267,7 +267,7 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
                 <Bike className="w-8 h-8 text-primary" />
               )}
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-black text-slate-900">{driver.name}</h1>
                 <span className="text-xs font-mono text-slate-400">@{driver.username}</span>
@@ -776,8 +776,8 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
             <div className="py-14 text-center text-xs text-slate-400">لا توجد رحلات مطابقة للفلتر في هذه الفترة</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-right text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+              <table className="w-full min-w-[760px] text-right text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold whitespace-nowrap">
                   <tr>
                     <th className="py-3 px-4">رقم الطلب والمتجر</th>
                     <th className="py-3 px-3">العميل</th>
@@ -994,8 +994,8 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
               <p className="text-xs text-slate-400 py-8 text-center">لا توجد حركات محفظة مسجلة</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-right text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                <table className="w-full min-w-[640px] text-right text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold whitespace-nowrap">
                     <tr>
                       <th className="py-2.5 px-3">التاريخ</th>
                       <th className="py-2.5 px-3">النوع</th>
@@ -1042,19 +1042,19 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
               <p className="text-slate-400 py-6 text-center">لا توجد مهام إرجاع مسندة للكابتن</p>
             ) : (
               <div className="space-y-2 max-h-72 overflow-y-auto">
-                {data.returns.map((r) => (
-                  <div key={r.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
-                    <div>
-                      <div className="font-bold text-slate-900">
-                        #{r.order_number} — {r.restaurant_name}
+                  {data.returns.map((r) => (
+                    <div key={r.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">
+                          #{r.order_number} — {r.restaurant_name}
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {r.return_type_display} • {r.status_display} • {r.liability_display}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-500">
-                        {r.return_type_display} • {r.status_display} • {r.liability_display}
-                      </div>
+                      <div className="text-left font-bold text-emerald-700 shrink-0 whitespace-nowrap">+{formatEGP(r.driver_earnings)}</div>
                     </div>
-                    <div className="text-left font-bold text-emerald-700">+{formatEGP(r.driver_earnings)}</div>
-                  </div>
-                ))}
+                  ))}
               </div>
             )}
           </div>
@@ -1069,17 +1069,17 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
               <p className="text-slate-400 py-6 text-center">لا توجد مهام مساعدة مسجلة</p>
             ) : (
               <div className="space-y-2 max-h-72 overflow-y-auto">
-                {data.assistant_assignments.map((a) => (
-                  <div key={a.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
-                    <div>
-                      <div className="font-bold text-slate-900">
-                        #{a.order_number} — {a.restaurant_name}
+                  {data.assistant_assignments.map((a) => (
+                    <div key={a.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">
+                          #{a.order_number} — {a.restaurant_name}
+                        </div>
+                        <div className="text-[10px] text-slate-500">{a.status_display}</div>
                       </div>
-                      <div className="text-[10px] text-slate-500">{a.status_display}</div>
+                      <div className="font-bold text-emerald-700 shrink-0 whitespace-nowrap">+{formatEGP(a.assistant_fee)}</div>
                     </div>
-                    <div className="font-bold text-emerald-700">+{formatEGP(a.assistant_fee)}</div>
-                  </div>
-                ))}
+                  ))}
               </div>
             )}
           </div>
@@ -1103,21 +1103,21 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
               <p className="text-slate-400 py-6 text-center">لا توجد تذاكر دعم مسجلة لهذا الكابتن</p>
             ) : (
               <div className="space-y-2 max-h-72 overflow-y-auto">
-                {data.support_tickets.map((tk) => (
-                  <div key={tk.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
-                    <div>
-                      <div className="font-bold text-slate-900">
-                        {tk.ticket_number}: {tk.subject}
+                  {data.support_tickets.map((tk) => (
+                    <div key={tk.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">
+                          {tk.ticket_number}: {tk.subject}
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {tk.category_display} • {tk.priority_display}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-500">
-                        {tk.category_display} • {tk.priority_display}
-                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-bold text-slate-700 shrink-0 whitespace-nowrap">
+                        {tk.status_display}
+                      </span>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-bold text-slate-700">
-                      {tk.status_display}
-                    </span>
-                  </div>
-                ))}
+                  ))}
               </div>
             )}
           </div>
@@ -1154,14 +1154,14 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
         <div className="fixed inset-0 z-[140] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
           <form
             onSubmit={handleSettleSubmit}
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4 text-xs"
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 text-xs"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-black text-slate-900">تسجيل توريد كاش — {driver.name}</h3>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <h3 className="text-sm sm:text-base font-black text-slate-900 truncate">تسجيل توريد كاش — {driver.name}</h3>
               <button
                 type="button"
                 onClick={() => setShowSettleModal(false)}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1220,17 +1220,17 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
               void handleAction('delete_account', deleteReason.trim());
             }}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl border border-slate-200 w-full max-w-md p-6 space-y-4 text-xs shadow-xl"
+            className="bg-white rounded-2xl border border-slate-200 w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 text-xs shadow-xl"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-rose-700 flex items-center gap-2">
-                <Trash2 className="w-4 h-4" />
-                <span>اعتماد وجدولة حذف الكابتن (30 يوماً) — {driver.name}</span>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm sm:text-base font-black text-rose-700 flex items-center gap-2 min-w-0">
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">اعتماد وجدولة حذف الكابتن (30 يوماً) — {driver.name}</span>
               </h3>
               <button
                 type="button"
                 onClick={() => !actionBusy && setShowDeleteModal(false)}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1279,18 +1279,18 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
             className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <span className="font-extrabold text-sm text-slate-900">{lightboxImage.title}</span>
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+              <span className="font-extrabold text-sm text-slate-900 min-w-0 truncate">{lightboxImage.title}</span>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 bg-slate-900 flex items-center justify-center max-h-[75vh]">
-              <img src={lightboxImage.url} alt={lightboxImage.title} className="max-h-[70vh] object-contain rounded-xl" />
+            <div className="p-4 bg-slate-900 flex items-center justify-center max-h-[75dvh]">
+              <img src={lightboxImage.url} alt={lightboxImage.title} className="max-w-full max-h-[70dvh] object-contain rounded-xl" />
             </div>
           </div>
         </div>

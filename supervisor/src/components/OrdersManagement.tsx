@@ -116,6 +116,8 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
   const [refundAmount, setRefundAmount] = useState('');
   const [driverEarnings, setDriverEarnings] = useState('');
   const [returnReason, setReturnReason] = useState('');
+  const [returnType, setReturnType] = useState<'PHYSICAL_RETURN' | 'REFUND_ONLY'>('PHYSICAL_RETURN');
+  const [estimatedReturnEarnings, setEstimatedReturnEarnings] = useState<number>(20);
   const [submittingReturn, setSubmittingReturn] = useState(false);
   const [returnModalMsg, setReturnModalMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -169,7 +171,15 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
     setReturnReason(`مرتجع للطلب #${order.order_number}`);
     setSelectedDriverId('');
     setLiability('PLATFORM');
+    setReturnType('PHYSICAL_RETURN');
+    setEstimatedReturnEarnings(20);
     setReturnModalMsg(null);
+    api.getOrderDetail(order.id).then((res) => {
+      const est = Number(res.data?.order?.estimated_return_driver_earnings);
+      if (Number.isFinite(est) && est > 0) {
+        setEstimatedReturnEarnings(est);
+      }
+    }).catch(() => {});
   };
 
   const handleCreateOrAssignReturn = async (e: React.FormEvent) => {
@@ -187,12 +197,12 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
       res = await api.assignReturnDriver(returnModalOrder.active_return!.id, selectedDriverId);
     } else {
       res = await api.createOrderReturn(returnModalOrder.id, {
-        return_type: 'PHYSICAL_RETURN',
+        return_type: returnType,
         liability,
         refund_amount: refundAmount || returnModalOrder.total_amount,
         driver_earnings: driverEarnings || undefined,
         reason: returnReason,
-        driver_id: selectedDriverId || undefined,
+        driver_id: returnType === 'PHYSICAL_RETURN' ? (selectedDriverId || undefined) : undefined,
       });
     }
 
@@ -233,9 +243,9 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
   return (
     <div className="space-y-5" dir="rtl">
       {/* Filters & Search Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[260px]">
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <div className="relative w-full sm:flex-1 sm:min-w-[240px]">
             <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -249,7 +259,7 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
+            className="w-full sm:w-auto px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
           >
             <option value="ALL">كل الحالات</option>
             <option value="PENDING">بانتظار المتجر</option>
@@ -264,7 +274,7 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
           <select
             value={paymentFilter}
             onChange={(e) => setPaymentFilter(e.target.value)}
-            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
+            className="w-full sm:w-auto px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
           >
             <option value="ALL">كل طرق الدفع</option>
             <option value="COD">كاش (COD)</option>
@@ -275,14 +285,14 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
           <select
             value={returnFilter}
             onChange={(e) => setReturnFilter(e.target.value)}
-            className="px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
+            className="w-full sm:w-auto px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
           >
             <option value="ALL">كل الطلبات (المرتجعات)</option>
             <option value="true">عليها مرتجع فقط</option>
             <option value="false">بدون مرتجع</option>
           </select>
 
-          <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+          <label className="w-full sm:w-auto flex items-center justify-between sm:justify-start gap-1.5 text-xs font-bold text-slate-500">
             من تاريخ
             <input
             type="date"
@@ -292,7 +302,7 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
             className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
           />
           </label>
-          <label className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+          <label className="w-full sm:w-auto flex items-center justify-between sm:justify-start gap-1.5 text-xs font-bold text-slate-500">
             إلى تاريخ
             <input
             type="date"
@@ -332,9 +342,9 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
       {/* Orders Table */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-right border-collapse">
+          <table className="w-full min-w-[820px] text-right border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-extrabold text-slate-500">
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-extrabold text-slate-500 whitespace-nowrap">
                 <th className="py-3.5 px-4">رقم الطلب</th>
                 <th className="py-3.5 px-4">العميل (اليوزرنيم والإيميل)</th>
                 <th className="py-3.5 px-4">المتجر</th>
@@ -419,14 +429,14 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4 align-top">
+                      <td className="py-3.5 px-4 align-top whitespace-nowrap">
                         <div className="font-extrabold text-slate-800">{order.total_amount} ج.م</div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
                           {formatPaymentMethodAr(order.payment_method)} • {formatPaymentStatusAr(order.payment_status)}
                         </div>
                       </td>
 
-                      <td className="py-3.5 px-4 align-top">
+                      <td className="py-3.5 px-4 align-top whitespace-nowrap">
                         <span
                           className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${
                             STATUS_BADGE[order.status] || 'bg-slate-100 text-slate-700 border-slate-200'
@@ -493,7 +503,7 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
           </table>
         </div>
         {orders.length > PAGE_SIZE && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 text-xs font-bold text-slate-600">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-100 text-xs font-bold text-slate-600">
             <span>صفحة {page} من {totalPages} ({orders.length} طلب)</span>
             <div className="flex items-center gap-2">
               <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40">السابق</button>
@@ -507,9 +517,9 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
       {selectedOrder && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex justify-end">
           <div className="bg-white w-full max-w-2xl h-full overflow-y-auto shadow-2xl border-r border-slate-200 flex flex-col">
-            <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-extrabold text-slate-900">
+            <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 sm:px-6 py-4 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
                   تفاصيل الطلب {selectedOrder.order_number ? `#${selectedOrder.order_number}` : ''}
                 </h3>
                 {selectedOrder.status_display && (
@@ -518,7 +528,7 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
               </div>
               <button
                 onClick={() => setSelectedOrder(null)}
-                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600"
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -527,7 +537,7 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
             {detailLoading ? (
               <div className="p-10 text-center text-slate-400 font-bold">جارٍ تحميل تفاصيل الطلب...</div>
             ) : (
-              <div className="p-6 space-y-6">
+              <div className="p-4 sm:p-6 space-y-5 sm:space-y-6">
                 {/* Customer & Restaurant */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -596,14 +606,14 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
                   </div>
                   <div className="divide-y divide-slate-100">
                     {(selectedOrder.items || []).map((it: any) => (
-                      <div key={it.id} className="px-4 py-3 flex items-center justify-between text-sm">
-                        <div>
-                          <div className="font-bold text-slate-800">
+                      <div key={it.id} className="px-4 py-3 flex items-center justify-between gap-2 text-sm">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 break-words">
                             {it.quantity} × {it.item_name}
                           </div>
-                          {it.notes && <div className="text-xs text-slate-500">ملاحظة: {it.notes}</div>}
+                          {it.notes && <div className="text-xs text-slate-500 break-words">ملاحظة: {it.notes}</div>}
                         </div>
-                        <div className="font-extrabold text-slate-700">{it.total_price} ج.م</div>
+                        <div className="font-extrabold text-slate-700 shrink-0 whitespace-nowrap">{it.total_price} ج.م</div>
                       </div>
                     ))}
                   </div>
@@ -625,9 +635,9 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
 
                 {/* Returns Section */}
                 <div className="border border-orange-200 bg-orange-50/40 rounded-2xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-sm font-extrabold text-orange-800 flex items-center gap-1.5">
-                      <RotateCcw className="w-4 h-4" /> طلبات الإرجاع المرتبطة
+                      <RotateCcw className="w-4 h-4 shrink-0" /> طلبات الإرجاع المرتبطة
                     </div>
                     {(!selectedOrder.returns ||
                       !selectedOrder.returns.some((r: any) =>
@@ -697,9 +707,9 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
                     <div className="text-xs font-extrabold text-slate-600">سجل حالات الطلب</div>
                     <div className="space-y-2">
                       {selectedOrder.status_history.map((h: any, idx: number) => (
-                        <div key={idx} className="flex items-center justify-between text-xs text-slate-600">
+                        <div key={idx} className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                           <span className="flex items-center gap-1.5 font-bold text-slate-800">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                             {h.status_display || h.status}
                           </span>
                           <span className="text-slate-400">
@@ -721,23 +731,59 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateOrAssignReturn}
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4"
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                <RotateCcw className="w-4 h-4 text-orange-600" />
-                تعيين رحلة إرجاع #{returnModalOrder.order_number}
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2 min-w-0">
+                <RotateCcw className="w-4 h-4 text-orange-600 shrink-0" />
+                <span className="truncate">تعيين رحلة إرجاع #{returnModalOrder.order_number}</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setReturnModalOrder(null)}
-                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600"
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">نوع الإرجاع</label>
+                <select
+                  value={returnType}
+                  onChange={(e) => setReturnType(e.target.value as 'PHYSICAL_RETURN' | 'REFUND_ONLY')}
+                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold"
+                >
+                  <option value="PHYSICAL_RETURN">إرجاع فعلي عبر كابتن</option>
+                  <option value="REFUND_ONLY">استرداد مالي بدون إرجاع (Returnless)</option>
+                </select>
+              </div>
+
+              {returnType === 'PHYSICAL_RETURN' && (() => {
+                const effEarn = Number(driverEarnings) > 0 ? Number(driverEarnings) : estimatedReturnEarnings;
+                const effAmt = Number(refundAmount || returnModalOrder.total_amount) || 0;
+                const threshold = effEarn * 2;
+                if (effEarn > 0 && effAmt > 0 && effAmt < threshold) {
+                  return (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs space-y-2">
+                      <p className="font-bold">
+                        تنبيه اقتصادي: قيمة المرتجع ({effAmt.toFixed(2)} ج.م) أقل من ضعف تكلفة مشوار الكابتن ({threshold.toFixed(2)} ج.م). يُنصح بالاسترداد المباشر بدون إرجاع فعلي (Returnless Refund).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setReturnType('REFUND_ONLY')}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold"
+                      >
+                        تحويل إلى استرداد مالي فقط
+                      </button>
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
+              {returnType === 'PHYSICAL_RETURN' && (
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">اختر الكابتن (لإرسال العرض له)</label>
                 <select
@@ -753,8 +799,9 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
                   ))}
                 </select>
               </div>
+              )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 mb-1">مبلغ الاسترداد (ج.م)</label>
                   <input
@@ -789,6 +836,11 @@ export const OrdersManagement: React.FC<OrdersManagementProps> = ({
                   <option value="MERCHANT">على حساب المتجر</option>
                   <option value="DRIVER">على حساب الكابتن</option>
                 </select>
+                {liability === 'MERCHANT' && returnType === 'PHYSICAL_RETURN' && (
+                  <p className="text-[11px] font-semibold text-emerald-700 mt-1">
+                    ستُخصم تكلفة مشوار الإرجاع ({(Number(driverEarnings) > 0 ? Number(driverEarnings) : estimatedReturnEarnings).toFixed(2)} ج.م) تلقائياً في فاتورة التاجر.
+                  </p>
+                )}
               </div>
 
               <div>

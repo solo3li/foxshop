@@ -101,6 +101,11 @@ export interface OrderResponse {
   total_amount: string | number;
   subtotal: string | number;
   delivery_fee: string | number;
+  original_delivery_fee?: string | number | null;
+  service_fee?: string | number | null;
+  heavy_order_fee?: string | number | null;
+  is_large_order?: boolean;
+  required_assistants?: number;
   discount_amount?: string | number;
   coupon_code?: string;
   coupon_funded_by?: string;
@@ -228,6 +233,20 @@ export const orderService = {
     return api.get<CustomerWallet>('/api/v1/customer/payments/wallet/');
   },
 
+  // Get live customer-safe pricing quote (delivery fee, subsidy hint, service fee)
+  async getOrderQuote(payload: {
+    restaurant_id: string;
+    address_id?: string;
+    latitude?: number;
+    longitude?: number;
+    subtotal: number;
+    total_weight_kg?: number;
+    total_items_count?: number;
+    coupon_code?: string;
+  }): Promise<ApiResponse<OrderQuoteResponse>> {
+    return api.post<OrderQuoteResponse>('/api/v1/customer/orders/quote/', payload);
+  },
+
   // Validate coupon code
   async validateCoupon(params: {
     code: string;
@@ -264,4 +283,34 @@ export interface ValidateCouponResult {
     funded_by?: string;
     restaurant_name?: string | null;
   };
+}
+
+export interface OrderQuoteSubsidyHint {
+  unlocked_min_fee: boolean;
+  is_free_delivery: boolean;
+  stage: 'UNLOCK_SUBSIDY' | 'UNLOCK_FREE' | 'MAX_DISCOUNT' | string;
+  target_subtotal: number;
+  remaining_amount: number;
+  progress_percent: number;
+  message: string;
+}
+
+export interface OrderQuoteResponse {
+  subtotal: string;
+  delivery_fee: string;
+  original_delivery_fee: string;
+  delivery_savings: string;
+  service_fee: string;
+  heavy_order_fee?: string;
+  required_assistants?: number;
+  discount_amount: string;
+  estimated_total: string;
+  is_surge_applied: boolean;
+  surge_percent: number;
+  driving_distance_km: number;
+  currency: string;
+  subsidy_hint: OrderQuoteSubsidyHint | null;
+  coupon_valid: boolean;
+  coupon_error: string | null;
+  is_estimated_location: boolean;
 }

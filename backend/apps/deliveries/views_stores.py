@@ -137,6 +137,22 @@ def _collect_store_metrics(store_ids: list, period_start, default_comm_rate: Dec
             ),
             unbilled_orders=Count('id', filter=Q(status=Order.Status.DELIVERED, vendor_invoice__isnull=True)),
             unbilled_sales=Sum('subtotal', filter=Q(status=Order.Status.DELIVERED, vendor_invoice__isnull=True)),
+            delivery_subsidy_total=Sum('delivery_subsidy', filter=delivered_q),
+            service_fees_total=Sum('service_fee', filter=delivered_q),
+            heavy_order_fees_total=Sum('heavy_order_fee', filter=delivered_q),
+            customer_delivery_fees_total=Sum('delivery_fee', filter=delivered_q),
+            driver_payouts_decoupled=Sum(
+                'driver_payout_amount',
+                filter=delivered_q & Q(driver_payout_amount__isnull=False),
+            ),
+            driver_payouts_legacy_fee=Sum(
+                'delivery_fee',
+                filter=delivered_q & Q(driver_payout_amount__isnull=True),
+            ),
+            platform_coupons_total=Sum(
+                'discount_amount',
+                filter=delivered_q & Q(coupon_funded_by='PLATFORM'),
+            ),
         )
     )
     order_map = {str(r['restaurant_id']): r for r in order_rows}
@@ -144,6 +160,17 @@ def _collect_store_metrics(store_ids: list, period_start, default_comm_rate: Dec
     ret_filter = Q(order__restaurant_id__in=store_ids)
     if period_start is not None:
         ret_filter &= Q(created_at__gte=period_start)
+    active_phys_return_q = Q(
+        return_type=OrderReturn.ReturnType.PHYSICAL_RETURN,
+        status__in=[
+            OrderReturn.Status.APPROVED,
+            OrderReturn.Status.OFFERED,
+            OrderReturn.Status.ASSIGNED,
+            OrderReturn.Status.PICKED_UP_FROM_CUSTOMER,
+            OrderReturn.Status.RETURNED_TO_STORE,
+            OrderReturn.Status.COMPLETED,
+        ],
+    )
     return_rows = (
         OrderReturn.objects.filter(ret_filter)
         .values('order__restaurant_id')
@@ -157,9 +184,65 @@ def _collect_store_metrics(store_ids: list, period_start, default_comm_rate: Dec
                     OrderReturn.Status.COMPLETED,
                 ]),
             ),
+            ret_drv_merchant=Sum(
+                'driver_earnings',
+                filter=active_phys_return_q & Q(liability=OrderReturn.Liability.MERCHANT),
+            ),
+            ret_drv_platform=Sum(
+                'driver_earnings',
+                filter=active_phys_return_q & ~Q(liability=OrderReturn.Liability.MERCHANT),
+            ),
         )
     )
     return_map = {str(r['order__restaurant_id']): r for r in return_rows}
+
+    # Assistant driver payouts on delivered orders (non-cancelled)
+    from apps.deliveries.models import DeliveryTripAssistant
+    from apps.orders.models import OrderReturnAssistant
+    asst_filter = Q(
+        trip__order__restaurant_id__in=store_ids,
+        trip__order__status=Order.Status.DELIVERED,
+    )
+    if period_start is not None:
+        asst_filter &= Q(trip__order__created_at__gte=period_start)
+    asst_rows = (
+        DeliveryTripAssistant.objects.filter(asst_filter)
+        .exclude(status=DeliveryTripAssistant.Status.CANCELLED)
+        .values('trip__order__restaurant_id')
+        .annotate(assistant_payouts_total=Sum('assistant_fee'))
+    )
+    asst_map = {str(r['trip__order__restaurant_id']): float(r['assistant_payouts_total'] or 0) for r in asst_rows}
+
+    ret_asst_filter = Q(
+        order_return__order__restaurant_id__in=store_ids,
+        order_return__return_type=OrderReturn.ReturnType.PHYSICAL_RETURN,
+        order_return__status__in=[
+            OrderReturn.Status.APPROVED,
+            OrderReturn.Status.OFFERED,
+            OrderReturn.Status.ASSIGNED,
+            OrderReturn.Status.PICKED_UP_FROM_CUSTOMER,
+            OrderReturn.Status.RETURNED_TO_STORE,
+            OrderReturn.Status.COMPLETED,
+        ],
+    )
+    if period_start is not None:
+        ret_asst_filter &= Q(order_return__created_at__gte=period_start)
+    ret_asst_rows = (
+        OrderReturnAssistant.objects.filter(ret_asst_filter)
+        .exclude(status=OrderReturnAssistant.Status.CANCELLED)
+        .values('order_return__order__restaurant_id')
+        .annotate(
+            ret_asst_merchant=Sum(
+                'assistant_fee',
+                filter=Q(order_return__liability=OrderReturn.Liability.MERCHANT),
+            ),
+            ret_asst_platform=Sum(
+                'assistant_fee',
+                filter=~Q(order_return__liability=OrderReturn.Liability.MERCHANT),
+            ),
+        )
+    )
+    ret_asst_map = {str(r['order_return__order__restaurant_id']): r for r in ret_asst_rows}
 
     invoice_rows = (
         VendorInvoice.objects.filter(restaurant_id__in=store_ids, status__in=OPEN_INVOICE_STATUSES)
@@ -195,6 +278,8 @@ def _collect_store_metrics(store_ids: list, period_start, default_comm_rate: Dec
     return {
         'orders': order_map,
         'returns': return_map,
+        'assistants': asst_map,
+        'return_assistants': ret_asst_map,
         'invoices': invoice_map,
         'menus': menu_map,
         'hours': hours_map,
@@ -206,6 +291,8 @@ def _serialize_store_row(store: Restaurant, metrics: dict, local_dt, request) ->
     sid = str(store.id)
     ord_m = metrics['orders'].get(sid, {})
     ret_m = metrics['returns'].get(sid, {})
+    ret_asst_m = metrics.get('return_assistants', {}).get(sid, {})
+    assistant_payouts_total = float(metrics.get('assistants', {}).get(sid, 0.0))
     inv_m = metrics['invoices'].get(sid, {})
     menu_m = metrics['menus'].get(sid, {})
     hours_list = metrics['hours'].get(sid, [])
@@ -278,6 +365,25 @@ def _serialize_store_row(store: Restaurant, metrics: dict, local_dt, request) ->
         'open_invoices_count': int(inv_m.get('open_invoices_count') or 0),
         'due_from_vendor_total': round(abs(due_raw), 2),
         'payable_to_vendor_total': round(abs(payable_raw), 2),
+        'delivery_subsidy_total': round(float(ord_m.get('delivery_subsidy_total') or 0), 2),
+        'service_fees_total': round(float(ord_m.get('service_fees_total') or 0), 2),
+        'heavy_order_fees_total': round(float(ord_m.get('heavy_order_fees_total') or 0), 2),
+        'customer_delivery_fees_total': round(float(ord_m.get('customer_delivery_fees_total') or 0), 2),
+        'driver_payouts_total': round(
+            float(ord_m.get('driver_payouts_decoupled') or 0)
+            + float(ord_m.get('driver_payouts_legacy_fee') or 0) * 0.80,
+            2,
+        ),
+        'assistant_payouts_total': round(assistant_payouts_total, 2),
+        'merchant_billed_return_logistics': round(
+            float(ret_m.get('ret_drv_merchant') or 0) + float(ret_asst_m.get('ret_asst_merchant') or 0),
+            2,
+        ),
+        'platform_borne_return_logistics': round(
+            float(ret_m.get('ret_drv_platform') or 0) + float(ret_asst_m.get('ret_asst_platform') or 0),
+            2,
+        ),
+        'platform_coupons_total': round(float(ord_m.get('platform_coupons_total') or 0), 2),
         'created_at': store.created_at.isoformat() if store.created_at else None,
     }
 
@@ -458,6 +564,33 @@ class SupervisorStoresAnalyticsView(APIView):
         total_returns_count = sum(r['returns_count'] for r in rows)
         total_returns_amount = round(sum(r['returns_amount'] for r in rows), 2)
 
+        total_delivery_subsidy = round(sum(r['delivery_subsidy_total'] for r in rows), 2)
+        total_service_fees = round(sum(r['service_fees_total'] for r in rows), 2)
+        total_heavy_order_fees = round(sum(r['heavy_order_fees_total'] for r in rows), 2)
+        total_customer_delivery_fees = round(sum(r['customer_delivery_fees_total'] for r in rows), 2)
+        total_driver_payouts = round(sum(r['driver_payouts_total'] for r in rows), 2)
+        total_assistant_payouts = round(sum(r['assistant_payouts_total'] for r in rows), 2)
+        merchant_billed_return_logistics = round(sum(r['merchant_billed_return_logistics'] for r in rows), 2)
+        platform_borne_return_logistics = round(sum(r['platform_borne_return_logistics'] for r in rows), 2)
+        total_return_driver_payouts = round(merchant_billed_return_logistics + platform_borne_return_logistics, 2)
+        total_platform_coupons = round(sum(r['platform_coupons_total'] for r in rows), 2)
+        net_platform_margin = round(
+            total_est_comm
+            + total_customer_delivery_fees
+            + total_heavy_order_fees
+            + total_service_fees
+            - total_driver_payouts
+            - total_assistant_payouts
+            - platform_borne_return_logistics
+            - total_platform_coupons,
+            2,
+        )
+        subsidy_to_commission_ratio = (
+            round((total_delivery_subsidy / total_est_comm) * 100, 1)
+            if total_est_comm > 0
+            else 0.0
+        )
+
         # Sector breakdown
         sector_acc = {}
         for r in rows:
@@ -561,6 +694,20 @@ class SupervisorStoresAnalyticsView(APIView):
                 'total_open_payable_to_vendors': total_open_payable,
                 'total_returns_count': total_returns_count,
                 'total_returns_amount': total_returns_amount,
+            },
+            'unit_economics': {
+                'total_delivery_subsidy': total_delivery_subsidy,
+                'total_service_fees': total_service_fees,
+                'total_heavy_order_fees': total_heavy_order_fees,
+                'total_customer_delivery_fees': total_customer_delivery_fees,
+                'total_driver_payouts': total_driver_payouts,
+                'total_assistant_payouts': total_assistant_payouts,
+                'total_return_driver_payouts': total_return_driver_payouts,
+                'merchant_billed_return_logistics': merchant_billed_return_logistics,
+                'platform_borne_return_logistics': platform_borne_return_logistics,
+                'total_platform_coupons': total_platform_coupons,
+                'net_platform_margin': net_platform_margin,
+                'subsidy_to_commission_ratio': subsidy_to_commission_ratio,
             },
             'by_sector': by_sector,
             'by_delivery_mode': by_delivery_mode,
@@ -1093,3 +1240,647 @@ class SupervisorStoreActionView(APIView):
             })
 
         return Response({'error': 'إجراء غير معروف'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+ZONE_PRICING_DECIMAL_FIELDS = (
+    'base_delivery_fee',
+    'base_distance_km',
+    'per_km_fee',
+    'max_delivery_fee',
+    'driver_base_fee',
+    'driver_base_distance_km',
+    'driver_per_km_fee',
+    'driver_min_earnings',
+    'driver_max_earnings',
+    'subsidy_min_order_subtotal',
+    'subsidy_max_commission_share_percent',
+    'customer_min_delivery_fee',
+    'service_fee_fixed',
+    'service_fee_percent',
+    'service_fee_max',
+    'driver_assistant_fee',
+    'heavy_order_fee_per_assistant',
+    'return_trip_payout_percent',
+    'return_trip_min_earnings',
+    'manual_surge_percent',
+    'auto_surge_percent',
+    'auto_surge_threshold_ratio',
+)
+
+ZONE_PRICING_BOOL_FIELDS = (
+    'subsidy_enabled',
+    'protect_platform_coupon_margin',
+    'is_manual_surge_active',
+    'is_auto_surge_enabled',
+)
+
+
+def _validate_polygon_coordinates(raw):
+    """Validate [[lat, lng], ...] list; empty list clears polygon, otherwise requires >= 3 valid points."""
+    if raw is None or raw == '':
+        return [], None
+    if not isinstance(raw, list):
+        return None, 'إحداثيات المضلع يجب أن تكون قائمة من النقاط [[lat, lng], ...]'
+    if len(raw) == 0:
+        return [], None
+    if len(raw) < 3:
+        return None, 'يجب تحديد 3 نقاط على الأقل لتكوين مضلع جغرافي صالح'
+    cleaned = []
+    for idx, pt in enumerate(raw):
+        if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+            return None, f'النقطة رقم {idx + 1} غير صالحة'
+        try:
+            lat = round(float(pt[0]), 6)
+            lng = round(float(pt[1]), 6)
+        except (TypeError, ValueError):
+            return None, f'إحداثيات النقطة رقم {idx + 1} ليست أرقاماً صالحة'
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+            return None, f'إحداثيات النقطة رقم {idx + 1} خارج النطاق الجغرافي المسموح'
+        cleaned.append([lat, lng])
+    return cleaned, None
+
+
+def _parse_bool(val):
+    if isinstance(val, str):
+        return val.strip().lower() in ('1', 'true', 'yes', 'on')
+    return bool(val)
+
+
+def _validate_zone_pricing_fields(data, existing_zone=None):
+    """Validate all decimal and boolean pricing/surge fields; returns (pending_dict, error_str)."""
+    pending = {}
+    for field in ZONE_PRICING_DECIMAL_FIELDS:
+        if field in data and data.get(field) is not None and data.get(field) != '':
+            try:
+                parsed = Decimal(str(data.get(field))).quantize(Decimal('0.01'))
+            except Exception:
+                return None, f'قيمة رقمية غير صالحة للحقل {field}'
+            if parsed < Decimal('0.00'):
+                return None, f'لا يمكن أن تكون قيمة {field} سالبة'
+            if field in (
+                'subsidy_max_commission_share_percent',
+                'service_fee_percent',
+                'manual_surge_percent',
+                'auto_surge_percent',
+            ) and parsed > Decimal('100.00'):
+                return None, f'النسبة المئوية في {field} يجب أن تكون بين 0 و 100'
+            if field == 'return_trip_payout_percent' and parsed > Decimal('200.00'):
+                return None, 'نسبة أجر المرتجع يجب أن تكون بين 0 و 200'
+            if field == 'auto_surge_threshold_ratio' and parsed < Decimal('0.50'):
+                return None, 'معامل عتبة الذروة يجب ألا يقل عن 0.50'
+            pending[field] = parsed
+
+    for field in ZONE_PRICING_BOOL_FIELDS:
+        if field in data:
+            pending[field] = _parse_bool(data.get(field))
+
+    eff_base_fee = pending.get(
+        'base_delivery_fee',
+        Decimal(str(existing_zone.base_delivery_fee)) if existing_zone else Decimal('15.00'),
+    )
+    eff_max_fee = pending.get(
+        'max_delivery_fee',
+        Decimal(str(existing_zone.max_delivery_fee)) if existing_zone else Decimal('35.00'),
+    )
+    if eff_max_fee < eff_base_fee:
+        return None, 'الحد الأقصى لرسوم التوصيل يجب أن يكون أكبر من أو يساوي الرسوم الأساسية'
+
+    eff_drv_min = pending.get(
+        'driver_min_earnings',
+        Decimal(str(existing_zone.driver_min_earnings)) if existing_zone else Decimal('20.00'),
+    )
+    eff_drv_max = pending.get(
+        'driver_max_earnings',
+        Decimal(str(existing_zone.driver_max_earnings)) if existing_zone else Decimal('45.00'),
+    )
+    if eff_drv_max < eff_drv_min:
+        return None, 'الحد الأقصى لأجر الكابتن يجب أن يكون أكبر من أو يساوي الحد الأدنى'
+
+    return pending, None
+
+
+def _sync_operational_zone(rest_zone: DeliveryZone, supervisor_ids=None):
+    """
+    Create or update the linked deliveries.DeliveryZone (centroid, radius, polygon, metadata, supervisors).
+    """
+    import uuid as _uuid
+    from django.contrib.auth import get_user_model
+    from apps.deliveries.models import DeliveryZone as OpsDeliveryZone
+    from apps.restaurants.models import haversine_distance_km
+
+    coords = rest_zone.coordinates_list
+    if coords and len(coords) >= 3:
+        center_lat = sum(float(pt[0]) for pt in coords) / len(coords)
+        center_lng = sum(float(pt[1]) for pt in coords) / len(coords)
+        max_dist = max(haversine_distance_km(center_lat, center_lng, float(pt[0]), float(pt[1])) for pt in coords)
+        radius_km = max(2.0, min(50.0, round(max_dist * 1.1, 2)))
+    else:
+        center_lat = 30.12
+        center_lng = 31.61
+        radius_km = 5.0
+
+    ops_zone = rest_zone.operational_zone
+    if ops_zone is None:
+        ops_zone = OpsDeliveryZone.objects.filter(restaurant_zone=rest_zone).first()
+
+    if ops_zone is None:
+        code = f"ZN-{_uuid.uuid4().hex[:6].upper()}"
+        while OpsDeliveryZone.objects.filter(code=code).exists():
+            code = f"ZN-{_uuid.uuid4().hex[:6].upper()}"
+        ops_zone = OpsDeliveryZone.objects.create(
+            name=rest_zone.name,
+            code=code,
+            city=rest_zone.city,
+            center_latitude=Decimal(str(round(center_lat, 6))),
+            center_longitude=Decimal(str(round(center_lng, 6))),
+            radius_km=radius_km,
+            polygon_coordinates=coords,
+            is_active=rest_zone.is_active,
+            restaurant_zone=rest_zone,
+        )
+    else:
+        ops_zone.name = rest_zone.name
+        ops_zone.city = rest_zone.city
+        ops_zone.center_latitude = Decimal(str(round(center_lat, 6)))
+        ops_zone.center_longitude = Decimal(str(round(center_lng, 6)))
+        ops_zone.radius_km = radius_km
+        ops_zone.polygon_coordinates = coords
+        ops_zone.is_active = rest_zone.is_active
+        ops_zone.restaurant_zone = rest_zone
+        ops_zone.save(update_fields=[
+            'name', 'city', 'center_latitude', 'center_longitude',
+            'radius_km', 'polygon_coordinates', 'is_active', 'restaurant_zone',
+        ])
+
+    if rest_zone.operational_zone_id != ops_zone.id:
+        rest_zone.operational_zone = ops_zone
+        rest_zone.save(update_fields=['operational_zone'])
+
+    if supervisor_ids is not None:
+        User = get_user_model()
+        sups = User.objects.filter(
+            id__in=supervisor_ids,
+            is_active=True,
+            role__in=['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'],
+        )
+        ops_zone.supervisors.set(sups)
+
+    # Best-effort cache bust for ops analytics overview
+    for days_key in ('1', '7', '30', 'all'):
+        cache.delete(f"ops_analytics_kpis:{days_key}")
+    cache.delete("ops_analytics_kpis")
+    return ops_zone
+
+
+def _auto_assign_stores_inside_zone(zone: DeliveryZone, remove_outside: bool = False):
+    """Link approved active stores falling inside zone polygon; optionally unlink stores outside."""
+    coords = zone.coordinates_list
+    if not coords or len(coords) < 3:
+        return [], 0, 0
+
+    stores = list(
+        Restaurant.objects.filter(
+            approval_status=Restaurant.ApprovalStatus.APPROVED,
+            is_active=True,
+            latitude__isnull=False,
+            longitude__isnull=False,
+        ).values_list('id', 'latitude', 'longitude')
+    )
+    matched_ids = [
+        sid for sid, lat, lng in stores
+        if zone.contains_point(float(lat), float(lng))
+    ]
+    existing_ids = set(zone.restaurants.values_list('id', flat=True))
+    added_ids = [sid for sid in matched_ids if sid not in existing_ids]
+    if added_ids:
+        zone.restaurants.add(*added_ids)
+
+    removed_count = 0
+    if remove_outside:
+        matched_set = set(matched_ids)
+        to_remove = [sid for sid in existing_ids if sid not in matched_set]
+        if to_remove:
+            zone.restaurants.remove(*to_remove)
+            removed_count = len(to_remove)
+
+    return [str(sid) for sid in matched_ids], len(added_ids), removed_count
+
+
+def _serialize_zone_pricing(zone: DeliveryZone, stores_count=None, orders_count=None) -> dict:
+    ops = getattr(zone, 'operational_zone', None)
+    if ops is not None:
+        sup_ids = [str(s.id) for s in ops.supervisors.all()]
+        ops_code = ops.code
+        ops_id = str(ops.id)
+        ops_drivers_count = getattr(ops, 'drivers_count_ann', None)
+        if ops_drivers_count is None:
+            ops_drivers_count = ops.drivers.count()
+    else:
+        sup_ids = []
+        ops_code = None
+        ops_id = None
+        ops_drivers_count = 0
+
+    s_count = stores_count if stores_count is not None else getattr(zone, 'stores_count_ann', None)
+    if s_count is None:
+        s_count = zone.restaurants.count()
+    o_count = orders_count if orders_count is not None else getattr(zone, 'orders_count_ann', None)
+    if o_count is None:
+        o_count = zone.orders.count()
+
+    return {
+        'id': str(zone.id),
+        'name': zone.name,
+        'city': zone.city,
+        'currency': getattr(zone, 'currency_id', 'EGP') or 'EGP',
+        'is_active': bool(zone.is_active),
+        'polygon_coordinates': zone.coordinates_list,
+        'stores_count': int(s_count or 0),
+        'orders_count': int(o_count or 0),
+        'operational_zone_id': ops_id,
+        'operational_zone_code': ops_code,
+        'operational_zone_drivers_count': int(ops_drivers_count or 0),
+        'supervisor_ids': sup_ids,
+        'base_delivery_fee': float(zone.base_delivery_fee),
+        'base_distance_km': float(zone.base_distance_km),
+        'per_km_fee': float(zone.per_km_fee),
+        'max_delivery_fee': float(zone.max_delivery_fee),
+        'driver_base_fee': float(zone.driver_base_fee),
+        'driver_base_distance_km': float(zone.driver_base_distance_km),
+        'driver_per_km_fee': float(zone.driver_per_km_fee),
+        'driver_min_earnings': float(zone.driver_min_earnings),
+        'driver_max_earnings': float(zone.driver_max_earnings),
+        'subsidy_enabled': bool(zone.subsidy_enabled),
+        'subsidy_min_order_subtotal': float(zone.subsidy_min_order_subtotal),
+        'subsidy_max_commission_share_percent': float(zone.subsidy_max_commission_share_percent),
+        'customer_min_delivery_fee': float(zone.customer_min_delivery_fee),
+        'protect_platform_coupon_margin': bool(zone.protect_platform_coupon_margin),
+        'service_fee_fixed': float(zone.service_fee_fixed),
+        'service_fee_percent': float(zone.service_fee_percent),
+        'service_fee_max': float(zone.service_fee_max),
+        'driver_assistant_fee': float(zone.driver_assistant_fee),
+        'heavy_order_fee_per_assistant': float(zone.heavy_order_fee_per_assistant),
+        'return_trip_payout_percent': float(zone.return_trip_payout_percent),
+        'return_trip_min_earnings': float(zone.return_trip_min_earnings),
+        'is_manual_surge_active': bool(zone.is_manual_surge_active),
+        'manual_surge_percent': float(zone.manual_surge_percent),
+        'is_auto_surge_enabled': bool(zone.is_auto_surge_enabled),
+        'auto_surge_percent': float(zone.auto_surge_percent),
+        'auto_surge_threshold_ratio': float(zone.auto_surge_threshold_ratio),
+    }
+
+
+def _reload_zone_for_response(zone_id):
+    return (
+        DeliveryZone.objects.select_related('currency', 'operational_zone')
+        .prefetch_related('operational_zone__supervisors')
+        .annotate(
+            stores_count_ann=Count('restaurants', distinct=True),
+            orders_count_ann=Count('orders', distinct=True),
+        )
+        .filter(id=zone_id)
+        .first()
+    )
+
+
+class SupervisorZonePricingView(APIView):
+    """
+    GET: Read full delivery zones, polygon boundaries, synced operational metadata, currencies, supervisors, and store pins.
+    POST: Ops Manager / Admin only — create a new DeliveryZone + synced operational zone.
+    PATCH: Ops Manager / Admin only — update metadata, polygon, supervisors, pricing, and surge config.
+    """
+
+    def get_permissions(self):
+        if self.request.method in ('POST', 'PATCH', 'DELETE'):
+            return [IsOpsManagerOrAdmin()]
+        return [IsSupervisorOrAbove()]
+
+    def get(self, request):
+        from django.contrib.auth import get_user_model
+        from apps.payments.models import Currency
+
+        zones = (
+            DeliveryZone.objects.select_related('currency', 'operational_zone')
+            .prefetch_related('operational_zone__supervisors')
+            .annotate(
+                stores_count_ann=Count('restaurants', distinct=True),
+                orders_count_ann=Count('orders', distinct=True),
+            )
+            .order_by('city', 'name')
+        )
+        default_comm = float(PlatformSetting.get_settings().platform_commission_percent or Decimal('15.00'))
+        currencies = [
+            {'code': c.code, 'name': c.name, 'symbol': c.symbol}
+            for c in Currency.objects.all().order_by('code')
+        ]
+        User = get_user_model()
+        supervisors = [
+            {
+                'id': str(u.id),
+                'name': u.get_full_name() or u.username,
+                'username': u.username,
+                'role': u.role,
+                'role_display': u.get_role_display(),
+            }
+            for u in User.objects.filter(
+                is_active=True,
+                role__in=['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'],
+            ).order_by('first_name', 'username')
+        ]
+        stores = [
+            {
+                'id': str(s.id),
+                'name': s.name,
+                'latitude': float(s.latitude),
+                'longitude': float(s.longitude),
+                'zone_ids': [str(zid) for zid in s.delivery_zones.values_list('id', flat=True)],
+            }
+            for s in Restaurant.objects.filter(
+                approval_status=Restaurant.ApprovalStatus.APPROVED,
+                is_active=True,
+                latitude__isnull=False,
+                longitude__isnull=False,
+            ).prefetch_related('delivery_zones').order_by('name')
+        ]
+
+        zones_list = list(zones)
+        return Response({
+            'default_commission_percent': default_comm,
+            'count': len(zones_list),
+            'zones': [_serialize_zone_pricing(z) for z in zones_list],
+            'currencies': currencies,
+            'supervisors': supervisors,
+            'stores': stores,
+        })
+
+    def post(self, request):
+        from apps.payments.models import Currency
+
+        name = str(request.data.get('name') or '').strip()
+        city = str(request.data.get('city') or '').strip() or 'القاهرة'
+        currency_code = str(request.data.get('currency') or 'EGP').strip().upper()
+        if not name:
+            return Response({'error': 'اسم المنطقة مطلوب'}, status=status.HTTP_400_BAD_REQUEST)
+
+        currency = Currency.objects.filter(code=currency_code).first()
+        if not currency:
+            return Response({'error': f'العملة غير صالحة: {currency_code}'}, status=status.HTTP_400_BAD_REQUEST)
+
+        coords, poly_err = _validate_polygon_coordinates(request.data.get('polygon_coordinates'))
+        if poly_err:
+            return Response({'error': poly_err}, status=status.HTTP_400_BAD_REQUEST)
+
+        pricing_vals, pricing_err = _validate_zone_pricing_fields(request.data, existing_zone=None)
+        if pricing_err:
+            return Response({'error': pricing_err}, status=status.HTTP_400_BAD_REQUEST)
+
+        is_active = _parse_bool(request.data.get('is_active', True))
+        supervisor_ids = request.data.get('supervisor_ids')
+        auto_assign = _parse_bool(request.data.get('auto_assign_stores', False))
+
+        zone = DeliveryZone(
+            name=name,
+            city=city,
+            currency=currency,
+            is_active=is_active,
+            polygon_coordinates=coords,
+            **pricing_vals,
+        )
+        zone.save()
+
+        _sync_operational_zone(zone, supervisor_ids=supervisor_ids if isinstance(supervisor_ids, list) else [])
+
+        linked_stores_count = 0
+        if auto_assign and len(coords) >= 3:
+            _, linked_stores_count, _ = _auto_assign_stores_inside_zone(zone, remove_outside=False)
+
+        log_supervisor_action(
+            request,
+            SupervisorActionLog.ActionType.ZONE_CREATED,
+            target_type='DeliveryZone',
+            target_id=zone.id,
+            target_name=f"{zone.city} - {zone.name}",
+            details={
+                'currency': currency_code,
+                'polygon_points': len(coords),
+                'linked_stores_count': linked_stores_count,
+                'is_active': is_active,
+            },
+        )
+        invalidate_search_cache()
+        invalidate_supervisor_stores_cache()
+
+        reloaded = _reload_zone_for_response(zone.id)
+        return Response(
+            {
+                'message': f"تم إنشاء منطقة التوصيل ({zone.name}) ومزامنة منطقة التشغيل بنجاح",
+                'zone': _serialize_zone_pricing(reloaded),
+                'linked_stores_count': linked_stores_count,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    def patch(self, request):
+        from apps.payments.models import Currency
+
+        zone_id = request.data.get('zone_id')
+        if not zone_id:
+            return Response({'error': 'zone_id مطلوب'}, status=status.HTTP_400_BAD_REQUEST)
+
+        zone = DeliveryZone.objects.select_related('operational_zone').filter(id=zone_id).first()
+        if not zone:
+            return Response({'error': 'منطقة التوصيل غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+
+        changes = {}
+        update_fields = []
+        sync_needed = zone.operational_zone_id is None
+
+        if 'name' in request.data:
+            new_name = str(request.data.get('name') or '').strip()
+            if not new_name:
+                return Response({'error': 'اسم المنطقة لا يمكن أن يكون فارغاً'}, status=status.HTTP_400_BAD_REQUEST)
+            if new_name != zone.name:
+                changes['name'] = {'from': zone.name, 'to': new_name}
+                zone.name = new_name
+                update_fields.append('name')
+                sync_needed = True
+
+        if 'city' in request.data:
+            new_city = str(request.data.get('city') or '').strip()
+            if not new_city:
+                return Response({'error': 'المدينة لا يمكن أن تكون فارغة'}, status=status.HTTP_400_BAD_REQUEST)
+            if new_city != zone.city:
+                changes['city'] = {'from': zone.city, 'to': new_city}
+                zone.city = new_city
+                update_fields.append('city')
+                sync_needed = True
+
+        if 'currency' in request.data and request.data.get('currency'):
+            curr_code = str(request.data.get('currency')).strip().upper()
+            curr_obj = Currency.objects.filter(code=curr_code).first()
+            if not curr_obj:
+                return Response({'error': f'العملة غير صالحة: {curr_code}'}, status=status.HTTP_400_BAD_REQUEST)
+            if curr_obj.code != zone.currency_id:
+                changes['currency'] = {'from': zone.currency_id, 'to': curr_obj.code}
+                zone.currency = curr_obj
+                update_fields.append('currency')
+
+        if 'is_active' in request.data:
+            new_active = _parse_bool(request.data.get('is_active'))
+            if new_active != zone.is_active:
+                changes['is_active'] = {'from': str(zone.is_active), 'to': str(new_active)}
+                zone.is_active = new_active
+                update_fields.append('is_active')
+                sync_needed = True
+
+        if 'polygon_coordinates' in request.data:
+            coords, poly_err = _validate_polygon_coordinates(request.data.get('polygon_coordinates'))
+            if poly_err:
+                return Response({'error': poly_err}, status=status.HTTP_400_BAD_REQUEST)
+            if coords != zone.coordinates_list:
+                changes['polygon_points'] = {'from': len(zone.coordinates_list), 'to': len(coords)}
+                zone.polygon_coordinates = coords
+                update_fields.append('polygon_coordinates')
+                if len(coords) == 0 and hasattr(zone, 'polygon'):
+                    zone.polygon = None
+                    update_fields.append('polygon')
+                sync_needed = True
+
+        pending_values, pricing_err = _validate_zone_pricing_fields(request.data, existing_zone=zone)
+        if pricing_err:
+            return Response({'error': pricing_err}, status=status.HTTP_400_BAD_REQUEST)
+
+        for field, new_val in pending_values.items():
+            old_val = getattr(zone, field)
+            if old_val != new_val:
+                changes[field] = {'from': str(old_val), 'to': str(new_val)}
+                setattr(zone, field, new_val)
+                update_fields.append(field)
+
+        supervisor_ids = request.data.get('supervisor_ids')
+        has_sup_update = isinstance(supervisor_ids, list)
+        if has_sup_update:
+            sync_needed = True
+
+        if update_fields:
+            # Always call full save() when polygon_coordinates changed so PostGIS polygon updates too
+            if 'polygon_coordinates' in update_fields:
+                zone.save()
+            else:
+                zone.save(update_fields=update_fields)
+
+        if sync_needed:
+            _sync_operational_zone(zone, supervisor_ids=supervisor_ids if has_sup_update else None)
+            if has_sup_update:
+                changes['supervisor_ids_count'] = len(supervisor_ids)
+
+        if not update_fields and not has_sup_update and not sync_needed:
+            reloaded = _reload_zone_for_response(zone.id)
+            return Response({
+                'message': 'لا توجد تغييرات للحفظ',
+                'zone': _serialize_zone_pricing(reloaded),
+            })
+
+        log_supervisor_action(
+            request,
+            SupervisorActionLog.ActionType.ZONE_PRICING_UPDATED,
+            target_type='DeliveryZone',
+            target_id=zone.id,
+            target_name=f"{zone.city} - {zone.name}",
+            details={'changes': changes},
+        )
+        invalidate_search_cache()
+        invalidate_supervisor_stores_cache()
+        reloaded = _reload_zone_for_response(zone.id)
+        return Response({
+            'message': f"تم تحديث المنطقة ({zone.name}) بنجاح",
+            'zone': _serialize_zone_pricing(reloaded),
+        })
+
+
+class SupervisorZoneDetailActionView(APIView):
+    """DELETE /api/v1/supervisor/pricing/zones/<uuid:zone_id>/ — Safe delete (blocks if stores/orders exist)."""
+    permission_classes = [IsOpsManagerOrAdmin]
+
+    def delete(self, request, zone_id):
+        zone = DeliveryZone.objects.select_related('operational_zone').filter(id=zone_id).first()
+        if not zone:
+            return Response({'error': 'منطقة التوصيل غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+
+        stores_count = zone.restaurants.count()
+        orders_count = zone.orders.count()
+        if stores_count > 0 or orders_count > 0:
+            return Response(
+                {
+                    'error': f'لا يمكن حذف هذه المنطقة لارتباطها بـ ({stores_count}) متجر و({orders_count}) طلب. يمكنك تعطيلها مؤقتاً للحفاظ على السجلات التاريخية.',
+                    'can_disable': True,
+                    'stores_count': stores_count,
+                    'orders_count': orders_count,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        zone_name = f"{zone.city} - {zone.name}"
+        ops_zone = zone.operational_zone
+        if ops_zone is not None:
+            if ops_zone.drivers.count() == 0:
+                zone.operational_zone = None
+                zone.save(update_fields=['operational_zone'])
+                ops_zone.delete()
+            else:
+                ops_zone.restaurant_zone = None
+                ops_zone.is_active = False
+                ops_zone.save(update_fields=['restaurant_zone', 'is_active'])
+
+        zone.delete()
+        log_supervisor_action(
+            request,
+            SupervisorActionLog.ActionType.ZONE_DELETED,
+            target_type='DeliveryZone',
+            target_id=zone_id,
+            target_name=zone_name,
+            details={'stores_count': 0, 'orders_count': 0},
+        )
+        invalidate_search_cache()
+        invalidate_supervisor_stores_cache()
+        return Response({'message': f"تم حذف المنطقة ({zone_name}) بنجاح"})
+
+
+class SupervisorZoneSyncStoresView(APIView):
+    """POST /api/v1/supervisor/pricing/zones/<uuid:zone_id>/sync-stores/ — Auto-link stores inside polygon."""
+    permission_classes = [IsOpsManagerOrAdmin]
+
+    def post(self, request, zone_id):
+        zone = DeliveryZone.objects.filter(id=zone_id).first()
+        if not zone:
+            return Response({'error': 'منطقة التوصيل غير موجودة'}, status=status.HTTP_404_NOT_FOUND)
+        coords = zone.coordinates_list
+        if not coords or len(coords) < 3:
+            return Response({'error': 'يجب رسم مضلع جغرافي (3 نقاط على الأقل) وحفظه أولاً'}, status=status.HTTP_400_BAD_REQUEST)
+
+        remove_outside = _parse_bool(request.data.get('remove_outside', False))
+        matched_ids, added_count, removed_count = _auto_assign_stores_inside_zone(zone, remove_outside=remove_outside)
+
+        log_supervisor_action(
+            request,
+            SupervisorActionLog.ActionType.ZONE_PRICING_UPDATED,
+            target_type='DeliveryZone',
+            target_id=zone.id,
+            target_name=f"{zone.city} - {zone.name}",
+            details={
+                'action': 'sync_stores',
+                'matched_count': len(matched_ids),
+                'added_count': added_count,
+                'removed_count': removed_count,
+            },
+        )
+        invalidate_search_cache()
+        invalidate_supervisor_stores_cache()
+        return Response({
+            'message': f"تم ربط {added_count} متجر جديد (إجمالي المتاجر داخل المضلع: {len(matched_ids)})",
+            'matched_count': len(matched_ids),
+            'added_count': added_count,
+            'removed_count': removed_count,
+            'stores_count': zone.restaurants.count(),
+            'matched_store_ids': matched_ids,
+        })

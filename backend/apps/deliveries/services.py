@@ -177,10 +177,11 @@ def find_nearest_driver(restaurant_lat, restaurant_lon, max_radius_km=10.0):
 
 def create_and_dispatch_trip(order):
     """Initiates delivery trip and assigns closest driver"""
+    from .models import resolve_order_driver_earnings
     trip, created = DeliveryTrip.objects.get_or_create(
         order=order,
         defaults={
-            'driver_earnings': round(float(order.delivery_fee) * 0.8, 2),
+            'driver_earnings': resolve_order_driver_earnings(order),
         }
     )
 

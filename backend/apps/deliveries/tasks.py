@@ -39,11 +39,12 @@ def _task_schedule_order_dispatch(order_id):
     except Order.DoesNotExist:
         return
 
+    from .models import resolve_order_driver_earnings
     trip, _ = DeliveryTrip.objects.get_or_create(
         order=order,
         defaults={
             'status': DeliveryTrip.Status.DISPATCHING,
-            'driver_earnings': round(order.delivery_fee * Decimal('0.8'), 2)
+            'driver_earnings': resolve_order_driver_earnings(order)
         }
     )
 

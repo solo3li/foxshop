@@ -177,16 +177,16 @@ export const CashManagement: React.FC<CashManagementProps> = ({
   return (
     <div className="space-y-6">
       {/* Overview Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-bold text-slate-500">إجمالي كاش السوق المحصل</span>
-            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100">
+            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100 shrink-0">
               <DollarSign className="w-5 h-5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-amber-600">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="text-2xl sm:text-3xl font-extrabold text-amber-600">
               {formatEGP(total_market_cash, { showCurrency: false })}
             </span>
             <span className="text-sm font-bold text-slate-500">ج.م</span>
@@ -196,15 +196,15 @@ export const CashManagement: React.FC<CashManagementProps> = ({
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-2">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-bold text-slate-500">عمليات بانتظار المراجعة</span>
-            <div className="w-9 h-9 rounded-xl bg-primary-50 text-primary flex items-center justify-center border border-primary-100">
+            <div className="w-9 h-9 rounded-xl bg-primary-50 text-primary flex items-center justify-center border border-primary-100 shrink-0">
               <Clock className="w-5 h-5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-3">
-            <span className="text-3xl font-extrabold text-primary">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <span className="text-2xl sm:text-3xl font-extrabold text-primary">
               {pending_approvals_count + pending_payouts_count}
             </span>
             <span className="text-xs font-bold text-slate-500">
@@ -216,15 +216,15 @@ export const CashManagement: React.FC<CashManagementProps> = ({
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-2">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-bold text-slate-500">سقف المديونية المسموح به</span>
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100 shrink-0">
               <CreditCard className="w-5 h-5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-slate-900">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">
               {formatEGP(cod_max_ceiling, { showCurrency: false })}
             </span>
             <span className="text-sm font-bold text-slate-500">ج.م / كابتن</span>
@@ -234,11 +234,11 @@ export const CashManagement: React.FC<CashManagementProps> = ({
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-2">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-xs font-bold text-slate-500">تجاوزات سقف المديونية</span>
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center border ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 ${
                 over_limit_count > 0
                   ? 'bg-rose-50 text-rose-600 border-rose-200'
                   : 'bg-emerald-50 text-emerald-600 border-emerald-200'
@@ -247,9 +247,9 @@ export const CashManagement: React.FC<CashManagementProps> = ({
               <AlertTriangle className="w-5 h-5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline gap-2">
             <span
-              className={`text-3xl font-extrabold ${
+              className={`text-2xl sm:text-3xl font-extrabold ${
                 over_limit_count > 0 ? 'text-rose-600' : 'text-emerald-600'
               }`}
             >
@@ -266,8 +266,8 @@ export const CashManagement: React.FC<CashManagementProps> = ({
       </div>
 
       {/* Main Sub-tabs & Controls */}
-      <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5 border-b border-slate-100 pb-4">
+      <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-5 border-b border-slate-100 pb-4">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -321,18 +321,18 @@ export const CashManagement: React.FC<CashManagementProps> = ({
 
           {activeTab === 'drivers' && (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
+              <div className="relative w-full sm:w-64">
                 <input
                   type="text"
                   placeholder="ابحث باسم الكابتن أو الهاتف..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-3 pr-8 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-primary w-48 sm:w-64 shadow-sm"
+                  className="pl-3 pr-8 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-primary w-full shadow-sm"
                 />
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5" />
               </div>
 
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <div className="flex flex-wrap items-center gap-1 max-w-full bg-slate-100 p-1 rounded-xl border border-slate-200">
                 <button
                   type="button"
                   onClick={() => setFilterMode('all')}
@@ -368,9 +368,9 @@ export const CashManagement: React.FC<CashManagementProps> = ({
         {/* Tab 1: Drivers Cash Reconciliation Table */}
         {activeTab === 'drivers' ? (
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+            <table className="w-full min-w-[880px] text-right text-xs">
               <thead>
-                <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50">
+                <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50 whitespace-nowrap">
                   <th className="py-3 px-3 font-bold">الكابتن</th>
                   <th className="py-3 px-3 font-bold">المركبة</th>
                   <th className="py-3 px-3 font-bold">الكاش بيده</th>
@@ -516,9 +516,9 @@ export const CashManagement: React.FC<CashManagementProps> = ({
         ) : activeTab === 'history' ? (
           /* Tab 2: Recent Settlements Audit Trail */
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+            <table className="w-full min-w-[800px] text-right text-xs">
               <thead>
-                <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50">
+                <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50 whitespace-nowrap">
                   <th className="py-3 px-3 font-bold">تاريخ وساعة التوريد</th>
                   <th className="py-3 px-3 font-bold">الكابتن</th>
                   <th className="py-3 px-3 font-bold">المبلغ المورد</th>
@@ -624,9 +624,9 @@ export const CashManagement: React.FC<CashManagementProps> = ({
         ) : (
           /* Tab 3: Driver Payout Requests */
           <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs">
+            <table className="w-full min-w-[780px] text-right text-xs">
               <thead>
-                <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50">
+                <tr className="border-b border-slate-200 text-slate-500 bg-slate-50/50 whitespace-nowrap">
                   <th className="py-3 px-3 font-bold">تاريخ الطلب</th>
                   <th className="py-3 px-3 font-bold">الكابتن</th>
                   <th className="py-3 px-3 font-bold">مبلغ السحب</th>
@@ -733,30 +733,30 @@ export const CashManagement: React.FC<CashManagementProps> = ({
           onClick={closeSettleModal}
         >
           <div
-            className="bg-white border border-slate-200 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl transition-all"
+            className="bg-white border border-slate-200 rounded-3xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl transition-all"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between p-5 border-b border-slate-100">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-primary-50 text-primary flex items-center justify-center border border-primary-100">
+            <div className="flex items-center justify-between gap-2 p-4 sm:p-5 border-b border-slate-100 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-primary-50 text-primary flex items-center justify-center border border-primary-100 shrink-0">
                   <Receipt className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900">تسجيل توريد كاش نقدي</h3>
-                  <p className="text-xs text-slate-500">{selectedDriver.name}</p>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">تسجيل توريد كاش نقدي</h3>
+                  <p className="text-xs text-slate-500 truncate">{selectedDriver.name}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={closeSettleModal}
-                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition"
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
-              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 flex items-center justify-between">
+            <div className="p-4 sm:p-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
+              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs text-slate-500">المديونية الحالية بعهدة الكابتن</div>
                   <div className="text-xl font-extrabold text-amber-600 mt-0.5">
@@ -789,7 +789,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
                   <span className="absolute left-3 top-3 text-xs text-slate-400 font-bold">ج.م</span>
                 </div>
 
-                <div className="flex items-center gap-2 mt-2">
+                <div className="flex flex-wrap items-center gap-2 mt-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -835,7 +835,7 @@ export const CashManagement: React.FC<CashManagementProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-3 p-5 border-t border-slate-100 bg-slate-50/50">
+            <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 p-4 sm:p-5 border-t border-slate-100 bg-slate-50/50 shrink-0">
               <button
                 type="button"
                 onClick={closeSettleModal}

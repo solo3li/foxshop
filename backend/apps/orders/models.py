@@ -42,6 +42,30 @@ class Order(models.Model):
     currency = models.CharField(max_length=10, default='EGP')
     subtotal = models.DecimalField(max_digits=10, decimal_places=2)
     delivery_fee = models.DecimalField(max_digits=10, decimal_places=2)
+    original_delivery_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        verbose_name="رسوم التوصيل قبل الدعم"
+    )
+    service_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal('0.00'),
+        verbose_name="رسوم الخدمة"
+    )
+    heavy_order_fee = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal('0.00'),
+        verbose_name="رسوم الطلب الكبير / الحمولة الثقيلة"
+    )
+    driver_payout_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        verbose_name="أجر الكابتن المستقل (داخلي)"
+    )
+    delivery_subsidy = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal('0.00'),
+        verbose_name="دعم التوصيل الممول من المنصة (داخلي)"
+    )
+    platform_commission_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal('0.00'),
+        verbose_name="عمولة المنصة التقديرية على الطلب (داخلي)"
+    )
     discount_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     preauth_hold_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00, verbose_name="مبلغ الحجز المسبق للوزن المتغير +15%")
@@ -470,7 +494,10 @@ class OrderReturnAssistant(models.Model):
             profile.total_delivered_orders += 1
             profile.save(update_fields=['is_busy', 'total_delivered_orders'])
 
-        fee = Decimal(str(self.assistant_fee or '15.00'))
+        from apps.deliveries.models import resolve_zone_assistant_fee
+        fee = Decimal(str(self.assistant_fee or '0.00'))
+        if fee <= Decimal('0.00'):
+            fee = resolve_zone_assistant_fee(self.order_return.order)
         if self.driver and fee > Decimal('0.00'):
             from apps.payments.models import Wallet, Transaction
             ref_id = f"RETASST-{str(self.id)[:8].upper()}"

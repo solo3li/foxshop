@@ -86,6 +86,7 @@ class OrderStatusHistoryAdmin(admin.ModelAdmin):
 class OrderAdmin(admin.ModelAdmin):
     list_display = (
         'order_number', 'customer', 'restaurant', 'status_badge',
+        'delivery_fee', 'driver_payout_amount', 'delivery_subsidy',
         'total_amount_display', 'discount_amount', 'coupon_code', 'currency',
         'is_weight_confirmed', 'is_settled_with_merchant', 'payment_method',
         'payment_status', 'created_at', 'receipt_button'
@@ -96,7 +97,9 @@ class OrderAdmin(admin.ModelAdmin):
     )
     search_fields = ('order_number', 'customer__username', 'customer__phone_number', 'restaurant__name')
     readonly_fields = (
-        'order_number', 'subtotal', 'delivery_fee', 'total_amount',
+        'order_number', 'subtotal', 'delivery_fee', 'original_delivery_fee',
+        'heavy_order_fee', 'service_fee', 'driver_payout_amount',
+        'delivery_subsidy', 'platform_commission_amount', 'total_amount',
         'discount_amount', 'preauth_hold_amount', 'created_at', 'updated_at'
     )
     inlines = [OrderItemInline, OrderStatusHistoryInline]

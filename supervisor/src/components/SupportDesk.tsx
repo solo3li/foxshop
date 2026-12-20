@@ -67,6 +67,7 @@ interface SupportTicket {
     order_number: string;
     status_display: string;
     total_amount: string;
+    estimated_return_driver_earnings?: number;
     pickup_photo_url?: string | null;
     pod_photo_url?: string | null;
   } | null;
@@ -143,7 +144,7 @@ const MediaAttachment: React.FC<{ attachment: string; type?: string | null; isMi
   const isImage = !isAudio && !isVideo && (type === 'image' || /\.(png|jpg|jpeg|gif|webp|svg)$/.test(lower));
 
   if (isAudio) {
-    return <audio controls src={url} className="mt-2 max-w-[260px] h-9" />;
+    return <audio controls src={url} className="mt-2 w-full max-w-[260px] h-9" />;
   }
   if (isVideo) {
     return <video controls src={url} className="mt-2 max-h-52 rounded-xl w-full bg-black" />;
@@ -534,10 +535,10 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
   const fmtSec = (s: number) => `${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`;
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[640px]">
+    <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-7.5rem)] min-h-[480px] lg:h-[calc(100dvh-8.5rem)]">
       {/* Tickets List Sidebar */}
-      <div className={`lg:col-span-4 border-b lg:border-b-0 lg:border-l border-slate-200 flex-col bg-slate-50/50 ${activeTicket ? 'hidden lg:flex' : 'flex'}`}>
-        <div className="p-4 border-b border-slate-200 bg-white space-y-3">
+      <div className={`lg:col-span-4 min-w-0 min-h-0 h-full border-b lg:border-b-0 lg:border-l border-slate-200 flex-col bg-slate-50/50 ${activeTicket ? 'hidden lg:flex' : 'flex'}`}>
+        <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-white space-y-3 shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Headphones className="w-5 h-5 text-primary" />
@@ -601,7 +602,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[540px]">
+        <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
           {filteredTickets.length === 0 ? (
             <div className="p-8 text-center text-slate-400 text-xs font-bold">
               لا توجد تذاكر مطابقة حالياً
@@ -657,7 +658,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
       </div>
 
       {/* Chat Area */}
-      <div className={`lg:col-span-8 flex-col bg-white ${activeTicket ? 'flex' : 'hidden lg:flex'}`}>
+      <div className={`lg:col-span-8 min-w-0 min-h-0 h-full flex-col bg-white ${activeTicket ? 'flex' : 'hidden lg:flex'}`}>
         {!activeTicket ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
             <Headphones className="w-12 h-12 text-slate-300 mb-3" />
@@ -667,8 +668,8 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
         ) : (
           <>
             {/* Chat Header */}
-            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
-              <div>
+            <div className="p-3.5 sm:p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 bg-slate-50/70 shrink-0">
+              <div className="min-w-0">
                 <button
                   type="button"
                   onClick={() => setActiveTicket(null)}
@@ -677,17 +678,17 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
                   <ArrowRight className="w-3.5 h-3.5" />
                   رجوع إلى القائمة
                 </button>
-                <div className="flex items-center gap-2">
-                  <h4 className="font-black text-slate-900 text-sm">{activeTicket.subject}</h4>
-                  <span className="text-[11px] font-mono text-slate-500">#{activeTicket.ticket_number}</span>
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <h4 className="font-black text-slate-900 text-sm break-words">{activeTicket.subject}</h4>
+                  <span className="text-[11px] font-mono text-slate-500 shrink-0">#{activeTicket.ticket_number}</span>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 mt-0.5 break-words">
                   {activeTicket.user_name} • {activeTicket.category_display} •{' '}
                   <span className="font-bold text-primary">{activeTicket.status_display}</span>
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
                 {activeTicket.order && (
                   <button
                     onClick={() => {
@@ -826,8 +827,8 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
 
             {/* Order Proof Photos & Return Status */}
             {activeTicket.order_evidence && (
-              <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/90 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-3">
+              <div className="px-3.5 sm:px-4 py-2.5 border-b border-slate-200 bg-slate-50/90 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
                   <span className="font-bold text-slate-800">
                     طلب #{activeTicket.order_evidence.order_number} ({activeTicket.order_evidence.total_amount} ج.م)
                   </span>
@@ -853,7 +854,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
                   )}
                 </div>
                 {(activeTicket.return_requests || []).map((ret) => (
-                  <div key={ret.id} className="flex items-center gap-2 bg-orange-50 border border-orange-200 px-2.5 py-1 rounded-lg">
+                  <div key={ret.id} className="flex flex-wrap items-center gap-2 bg-orange-50 border border-orange-200 px-2.5 py-1 rounded-lg">
                     <span className="font-bold text-orange-800">{ret.return_type_display}: {ret.status_display}</span>
                     <span className="text-slate-600">({ret.refund_amount} ج.م)</span>
                     {ret.return_pickup_otp && (
@@ -908,13 +909,40 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
                     </select>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                {returnType === 'PHYSICAL_RETURN' && (() => {
+                  const estEarn = Number(activeTicket.order_evidence?.estimated_return_driver_earnings || 20);
+                  const effAmt = Number(returnAmount || activeTicket.order_evidence?.total_amount || 0);
+                  const threshold = estEarn * 2;
+                  if (estEarn > 0 && effAmt > 0 && effAmt < threshold) {
+                    return (
+                      <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold">
+                          تنبيه اقتصادي: قيمة المرتجع ({effAmt.toFixed(2)} ج.م) أقل من ضعف تكلفة مشوار الكابتن ({threshold.toFixed(2)} ج.م). يُنصح بـ REFUND_ONLY.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReturnType('REFUND_ONLY')}
+                          className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                        >
+                          تحويل لاسترداد فقط
+                        </button>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+                {returnType === 'PHYSICAL_RETURN' && returnLiability === 'MERCHANT' && (
+                  <p className="text-[11px] font-semibold text-emerald-700">
+                    تُخصم تكلفة مشوار الإرجاع تلقائياً في فاتورة التاجر عند إصدارها.
+                  </p>
+                )}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <input
                     type="text"
                     value={returnReason}
                     onChange={(e) => setReturnReason(e.target.value)}
                     placeholder="سبب المرتجع / ملاحظات الدعم..."
-                    className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                    className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
                   />
                   <button
                     disabled={isCreatingReturn}
@@ -942,7 +970,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
                         setIsCreatingReturn(false);
                       }
                     }}
-                    className="px-4 py-1.5 rounded-lg bg-primary text-white font-bold"
+                    className="px-4 py-1.5 rounded-lg bg-primary text-white font-bold shrink-0 w-full sm:w-auto"
                   >
                     {isCreatingReturn ? 'جاري التنفيذ...' : 'تأكيد المرتجع'}
                   </button>
@@ -951,13 +979,13 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
             )}
 
             {/* Messages */}
-            <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/40 max-h-[460px]">
+            <div ref={chatScrollRef} className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3 bg-slate-50/40">
               {(activeTicket.messages || []).map((msg) => {
                 const isMine = msg.sender === currentUser?.id || msg.sender_role === 'ADMIN';
                 return (
                   <div key={msg.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
                     <div
-                      className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 shadow-sm ${
+                      className={`max-w-[88%] sm:max-w-[78%] min-w-0 break-words rounded-2xl px-3.5 py-2.5 shadow-sm ${
                         isMine
                           ? 'bg-primary text-white rounded-br-sm'
                           : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
@@ -1028,23 +1056,23 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
 
             {/* Pre-send Audio Preview */}
             {!isRecording && recordedAudioUrl && activeTicket.status !== 'CLOSED' && (
-              <div className="p-3 border-t border-slate-200 bg-slate-50 flex items-center gap-3">
-                <button onClick={clearAudioPreview} className="p-2 rounded-full bg-white text-rose-600 shadow-sm">
+              <div className="p-2.5 sm:p-3 border-t border-slate-200 bg-slate-50 flex items-center gap-2 sm:gap-3 shrink-0">
+                <button onClick={clearAudioPreview} className="p-2 rounded-full bg-white text-rose-600 shadow-sm shrink-0">
                   <Trash2 className="w-4 h-4" />
                 </button>
-                <div className="flex-1 flex items-center gap-3 bg-white border border-slate-200 rounded-full px-3 py-1.5">
+                <div className="flex-1 min-w-0 flex items-center gap-2 sm:gap-3 bg-white border border-slate-200 rounded-full px-3 py-1.5">
                   <button
                     onClick={togglePreviewPlayback}
-                    className="w-7 h-7 rounded-full bg-primary text-white flex items-center justify-center"
+                    className="w-7 h-7 rounded-full bg-primary text-white flex items-center justify-center shrink-0"
                   >
                     {isPreviewPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                   </button>
-                  <span className="text-xs font-bold text-slate-600">تسجيل صوتي جاهز ({fmtSec(recordedDuration)})</span>
+                  <span className="text-xs font-bold text-slate-600 truncate">تسجيل صوتي جاهز ({fmtSec(recordedDuration)})</span>
                 </div>
                 <button
                   onClick={sendRecordedAudio}
                   disabled={isSending}
-                  className="p-2.5 rounded-full bg-primary text-white shadow-sm disabled:opacity-50"
+                  className="p-2.5 rounded-full bg-primary text-white shadow-sm disabled:opacity-50 shrink-0"
                 >
                   <Send className="w-4 h-4" />
                 </button>
@@ -1053,18 +1081,18 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
 
             {/* Footer Input */}
             {activeTicket.status === 'CLOSED' ? (
-              <div className="p-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+              <div className="p-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-center gap-2 text-xs font-bold text-slate-500 shrink-0">
                 <AlertCircle className="w-4 h-4" />
                 <span>هذه التذكرة مغلقة</span>
               </div>
             ) : (
               !isRecording &&
               !recordedAudioUrl && (
-                <form onSubmit={handleSend} className="p-3 border-t border-slate-200 flex items-center gap-2 bg-white">
+                <form onSubmit={handleSend} className="p-2 sm:p-3 border-t border-slate-200 flex items-center gap-1.5 sm:gap-2 bg-white shrink-0">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600"
+                    className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 shrink-0"
                     title="إرفاق ملف أو صورة أو فيديو"
                   >
                     <Paperclip className="w-4 h-4" />
@@ -1072,7 +1100,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
                   <button
                     type="button"
                     onClick={startRecording}
-                    className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-primary"
+                    className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-primary shrink-0"
                     title="تسجيل رسالة صوتية"
                   >
                     <Mic className="w-4 h-4" />
@@ -1082,15 +1110,15 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
                     value={messageText}
                     onChange={(e) => setMessageText(e.target.value)}
                     placeholder="اكتب ردك الفوري..."
-                    className="flex-1 px-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
+                    className="flex-1 min-w-0 px-3 sm:px-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-primary"
                   />
                   <button
                     type="submit"
                     disabled={isSending || (!messageText.trim() && !selectedFile)}
-                    className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                    className="px-3 sm:px-4 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 shrink-0"
                   >
-                    <Send className="w-4 h-4" />
-                    <span>إرسال</span>
+                    <Send className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">إرسال</span>
                   </button>
                 </form>
               )

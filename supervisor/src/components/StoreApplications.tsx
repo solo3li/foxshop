@@ -360,8 +360,8 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
           <>
             {/* Desktop table */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-right text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <table className="w-full min-w-[820px] text-right text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 whitespace-nowrap">
                   <tr>
                     <th className="py-3 px-4 font-bold">المتجر / النشاط</th>
                     <th className="py-3 px-4 font-bold">صاحب الطلب</th>
@@ -624,11 +624,11 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
                     </div>
                   </div>
                   {selectedStore.owner.email && (
-                    <div className="sm:col-span-2">
+                    <div className="sm:col-span-2 min-w-0">
                       <div className="text-[11px] text-slate-500">البريد الإلكتروني</div>
-                      <div className="font-medium text-slate-800 mt-0.5 flex items-center gap-1" dir="ltr">
-                        <Mail className="w-3.5 h-3.5 text-slate-400" />
-                        {selectedStore.owner.email}
+                      <div className="font-medium text-slate-800 mt-0.5 flex items-center gap-1 break-all min-w-0" dir="ltr">
+                        <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>{selectedStore.owner.email}</span>
                       </div>
                     </div>
                   )}
@@ -703,21 +703,21 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
                   {(selectedStore.payout_bank_details || selectedStore.commercial_register || selectedStore.tax_number) && (
                     <div className="sm:col-span-2 pt-2 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {selectedStore.payout_bank_details && (
-                        <div className="sm:col-span-2">
+                        <div className="sm:col-span-2 min-w-0">
                           <div className="text-[11px] text-slate-500">بيانات التحويل / InstaPay</div>
-                          <div className="font-mono font-bold text-slate-800 mt-0.5">{selectedStore.payout_bank_details}</div>
+                          <div className="font-mono font-bold text-slate-800 mt-0.5 break-all">{selectedStore.payout_bank_details}</div>
                         </div>
                       )}
                       {selectedStore.commercial_register && (
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-[11px] text-slate-500">السجل التجاري</div>
-                          <div className="font-mono font-bold text-slate-800 mt-0.5">{selectedStore.commercial_register}</div>
+                          <div className="font-mono font-bold text-slate-800 mt-0.5 break-all">{selectedStore.commercial_register}</div>
                         </div>
                       )}
                       {selectedStore.tax_number && (
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-[11px] text-slate-500">الرقم الضريبي</div>
-                          <div className="font-mono font-bold text-slate-800 mt-0.5">{selectedStore.tax_number}</div>
+                          <div className="font-mono font-bold text-slate-800 mt-0.5 break-all">{selectedStore.tax_number}</div>
                         </div>
                       )}
                     </div>
@@ -801,7 +801,7 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
                   <Percent className="w-4 h-4 text-amber-600" />
                   نسبة عمولة المنصة الخاصة (اختياري قبل الاعتماد)
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <input
                     type="number"
                     min="0"
@@ -810,7 +810,7 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
                     value={commissionInput}
                     onChange={(e) => setCommissionInput(e.target.value)}
                     placeholder={`الافتراضية: ${selectedStore.default_commission_rate}%`}
-                    className="w-44 px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-400/30"
+                    className="w-full sm:w-44 px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-400/30"
                   />
                   <span className="text-[11px] text-amber-800">
                     اتركه فارغاً لتطبيق نسبة المنصة الافتراضية ({selectedStore.default_commission_rate}%).
@@ -820,7 +820,7 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
             </div>
 
             {/* Sticky Bottom Footer */}
-            <div className="p-4 border-t border-slate-200 bg-white flex items-center gap-3">
+            <div className="p-3.5 sm:p-4 border-t border-slate-200 bg-white flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={() => setConfirmState({ mode: 'approve', store: selectedStore })}
@@ -901,7 +901,7 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
             <img
               src={lightbox.photos[lightbox.index]?.full}
               alt={lightbox.photos[lightbox.index]?.label}
-              className="max-h-[78vh] max-w-full rounded-2xl object-contain shadow-2xl"
+              className="max-h-[78dvh] max-w-full rounded-2xl object-contain shadow-2xl"
             />
             {lightbox.photos.length > 1 && (
               <button

@@ -82,13 +82,13 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
   return (
     <div className="space-y-6" dir="rtl">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-primary flex items-center justify-center text-white shadow-md shadow-primary/20 shrink-0">
             <BarChart3 className="w-6 h-6" />
           </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
               لوحة التحليلات ومؤشرات الأداء التشغيلي
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-primary/10 text-primary font-semibold border border-primary/20">
                 لوحة مؤشرات العمليات التنفيذية
@@ -203,9 +203,9 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Leaderboard (2 cols) */}
             <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <h2 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                  <Award className="w-5 h-5 text-amber-500" />
+                  <Award className="w-5 h-5 text-amber-500 shrink-0" />
                   <span>لوحة شرف أداء المشرفين اليوم</span>
                 </h2>
                 <span className="text-xs text-slate-400">مرتبة حسب الفاعلية التشغيلية</span>
@@ -304,9 +304,9 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
 
           {/* Zones Management Bar */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-primary" />
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <MapPin className="w-5 h-5 text-primary shrink-0" />
                 <h3 className="font-bold text-slate-900 text-base">
                   مناطق التشغيل والزونات
                 </h3>
@@ -314,7 +314,7 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
 
               <button
                 onClick={() => setIsAddZoneOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary hover:bg-primary-dark text-white font-medium text-xs shadow-sm cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary hover:bg-primary-dark text-white font-medium text-xs shadow-sm cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>إضافة منطقة جديدة</span>
@@ -365,7 +365,7 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
       {/* Add Zone Modal */}
       {isAddZoneOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <MapPin className="w-5 h-5 text-primary" />
@@ -394,7 +394,7 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     كود المنطقة *
@@ -422,7 +422,7 @@ export function OpsAnalytics({ onNotify }: OpsAnalyticsProps) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     خط العرض

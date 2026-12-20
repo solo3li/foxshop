@@ -41,7 +41,12 @@ import {
 } from '../../utils/quantity';
 import { useAuthStore } from '../../store/authStore';
 import { useAddressStore } from '../../store/addressStore';
-import { orderService, CheckoutPayload, ValidateCouponResult } from '../../services/orderService';
+import {
+  orderService,
+  CheckoutPayload,
+  ValidateCouponResult,
+  OrderQuoteResponse,
+} from '../../services/orderService';
 import {
   restaurantService,
   BackendRestaurant,
@@ -84,6 +89,7 @@ export default function CartScreen() {
   const [customerNotes, setCustomerNotes] = React.useState('');
   const [walletBalance, setWalletBalance] = React.useState<number>(0);
   const [paymentMethod, setPaymentMethod] = React.useState<'COD' | 'WALLET'>('COD');
+  const [quote, setQuote] = React.useState<OrderQuoteResponse | null>(null);
 
   const lastValidatedKeyRef = React.useRef<string | null>(null);
 
@@ -117,6 +123,7 @@ export default function CartScreen() {
       setCustomerNotes('');
       setIsNotesExpanded(false);
       setBrokenImages({});
+      setQuote(null);
       lastValidatedKeyRef.current = null;
     }
   }, [items.length]);
@@ -154,9 +161,11 @@ export default function CartScreen() {
   }, [targetRestaurantId, selectedAddress?.latitude, selectedAddress?.longitude]);
 
   const subtotal = getTotalPrice();
-  const { itemsDiscountSavings, eligibleSubtotal } = React.useMemo(() => {
+  const { itemsDiscountSavings, eligibleSubtotal, totalWeightKg, totalUnitsCount } = React.useMemo(() => {
     let savings = 0;
     let eligible = 0;
+    let weightKg = 0;
+    let units = 0;
     for (const item of items) {
       const effectiveBase =
         item.basePrice !== undefined ? Number(item.basePrice) : Number(item.price) || 0;
@@ -170,6 +179,13 @@ export default function CartScreen() {
         item.quantity,
         item.pricing_unit
       );
+      if (isWeightedUnit(item.pricing_unit)) {
+        units += 1;
+        const rawW = Number(item.quantity) || 0;
+        weightKg += item.pricing_unit === 'GRAM' ? rawW / 1000 : rawW;
+      } else {
+        units += Math.max(1, Math.round(Number(item.quantity) || 1));
+      }
       if (item.hasDiscount && item.originalPrice && item.originalPrice > effectiveBase) {
         const origLine = computeLineTotal(
           Number(item.originalPrice),
@@ -185,12 +201,81 @@ export default function CartScreen() {
     return {
       itemsDiscountSavings: Number(savings.toFixed(2)),
       eligibleSubtotal: Number(eligible.toFixed(2)),
+      totalWeightKg: Number(weightKg.toFixed(3)),
+      totalUnitsCount: units,
     };
   }, [items]);
-  const deliveryFee =
+  // Fetch live customer-safe pricing quote (decoupled delivery fee, subsidy hint, service fee)
+  React.useEffect(() => {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!targetRestaurantId || !uuidRegex.test(targetRestaurantId) || items.length === 0) {
+      setQuote(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const addrId = selectedAddress?.id && uuidRegex.test(selectedAddress.id)
+        ? selectedAddress.id
+        : undefined;
+      orderService
+        .getOrderQuote({
+          restaurant_id: targetRestaurantId,
+          address_id: addrId,
+          latitude: selectedAddress?.latitude,
+          longitude: selectedAddress?.longitude,
+          subtotal,
+          total_weight_kg: totalWeightKg,
+          total_items_count: totalUnitsCount,
+          coupon_code: appliedCoupon?.code || undefined,
+        })
+        .then((res) => {
+          if (!cancelled && res.data) {
+            setQuote(res.data);
+          }
+        })
+        .catch(() => {
+          // Keep fallback fee on transient network error
+        });
+    }, 280);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    targetRestaurantId,
+    selectedAddress?.id,
+    selectedAddress?.latitude,
+    selectedAddress?.longitude,
+    subtotal,
+    totalWeightKg,
+    totalUnitsCount,
+    appliedCoupon?.code,
+    items.length,
+  ]);
+
+  const fallbackDeliveryFee =
     storeDetail?.delivery_fee !== undefined && storeDetail?.delivery_fee !== null
       ? roundDeliveryFee(storeDetail.delivery_fee)
       : 15;
+  const deliveryFee =
+    quote?.delivery_fee !== undefined && quote?.delivery_fee !== null
+      ? Number(quote.delivery_fee)
+      : fallbackDeliveryFee;
+  const originalDeliveryFee =
+    quote?.original_delivery_fee !== undefined && quote?.original_delivery_fee !== null
+      ? Number(quote.original_delivery_fee)
+      : deliveryFee;
+  const serviceFee =
+    quote?.service_fee !== undefined && quote?.service_fee !== null
+      ? Number(quote.service_fee)
+      : 0;
+  const heavyOrderFee =
+    quote?.heavy_order_fee !== undefined && quote?.heavy_order_fee !== null
+      ? Number(quote.heavy_order_fee)
+      : 0;
+  const subsidyHint = quote?.subsidy_hint ?? null;
   const minOrderAmount =
     storeDetail?.min_order_amount !== undefined && storeDetail?.min_order_amount !== null
       ? Number(storeDetail.min_order_amount)
@@ -199,7 +284,7 @@ export default function CartScreen() {
   const isBelowMinOrder = minOrderAmount > 0 && subtotal < minOrderAmount;
 
   const discountAmount = appliedCoupon ? Number(appliedCoupon.discount_amount) || 0 : 0;
-  const total = Math.max(0, subtotal + deliveryFee - discountAmount);
+  const total = Math.max(0, subtotal + deliveryFee + serviceFee + heavyOrderFee - discountAmount);
   const canPayWithWallet = isAuthenticated && walletBalance > 0 && walletBalance >= total;
 
   React.useEffect(() => {
@@ -1019,6 +1104,48 @@ export default function CartScreen() {
 
           <View style={[styles.sectionBand, { backgroundColor: bandBg }]} />
 
+          {/* ── AOV Booster Subsidy Progress Bar ── */}
+          {subsidyHint ? (
+            <View
+              style={[
+                styles.subsidyBanner,
+                {
+                  backgroundColor: subsidyHint.unlocked_min_fee
+                    ? theme.successLight
+                    : theme.primaryLight,
+                  borderColor: subsidyHint.unlocked_min_fee
+                    ? theme.success
+                    : theme.primary,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.subsidyBannerText,
+                  { color: subsidyHint.unlocked_min_fee ? theme.success : theme.primary },
+                ]}
+              >
+                {subsidyHint.message}
+              </Text>
+              <View
+                style={[
+                  styles.subsidyTrack,
+                  { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.1)' },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.subsidyFill,
+                    {
+                      width: `${Math.max(4, Math.min(100, subsidyHint.progress_percent))}%`,
+                      backgroundColor: subsidyHint.unlocked_min_fee ? theme.success : theme.primary,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          ) : null}
+
           {/* ── Section 4: Payment Summary ── */}
           <View style={[styles.sectionBlock, styles.summaryContainer, { backgroundColor: canvasBg }]}>
             <Text style={[styles.summaryHeading, { color: theme.text }]}>ملخص الدفع</Text>
@@ -1034,15 +1161,42 @@ export default function CartScreen() {
 
             <View style={styles.summaryRow}>
               <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>رسوم التوصيل</Text>
-              <Text
-                style={[
-                  styles.summaryValue,
-                  { color: deliveryFee === 0 ? theme.success : theme.text },
-                ]}
-              >
-                {deliveryFee === 0 ? 'مجاناً' : formatCurrency(deliveryFee)}
-              </Text>
+              <View style={styles.deliveryFeePair}>
+                {originalDeliveryFee > deliveryFee ? (
+                  <Text style={[styles.strikeFee, { color: theme.textMuted }]}>
+                    {formatCurrency(originalDeliveryFee)}
+                  </Text>
+                ) : null}
+                <Text
+                  style={[
+                    styles.summaryValue,
+                    { color: deliveryFee === 0 || originalDeliveryFee > deliveryFee ? theme.success : theme.text },
+                  ]}
+                >
+                  {deliveryFee === 0 ? 'مجاناً' : formatCurrency(deliveryFee)}
+                </Text>
+              </View>
             </View>
+
+            {serviceFee > 0 ? (
+              <View style={styles.summaryRow}>
+                <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>رسوم الخدمة</Text>
+                <Text style={[styles.summaryValue, { color: theme.text }]}>
+                  {formatCurrency(serviceFee)}
+                </Text>
+              </View>
+            ) : null}
+
+            {heavyOrderFee > 0 ? (
+              <View style={styles.summaryRow}>
+                <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>
+                  رسوم طلب كبير / وزن إضافي
+                </Text>
+                <Text style={[styles.summaryValue, { color: theme.text }]}>
+                  {formatCurrency(heavyOrderFee)}
+                </Text>
+              </View>
+            ) : null}
 
             {itemsDiscountSavings > 0 ? (
               <View style={styles.summaryRow}>
@@ -1578,6 +1732,40 @@ const styles = StyleSheet.create({
   summaryValue: {
     fontSize: 14,
     fontFamily: 'Tajawal_500Medium',
+  },
+  deliveryFeePair: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  strikeFee: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_400Regular',
+    textDecorationLine: 'line-through',
+  },
+  subsidyBanner: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
+  },
+  subsidyBannerText: {
+    fontSize: 12.5,
+    fontFamily: 'Tajawal_700Bold',
+    textAlign: Platform.OS === 'web' ? 'right' : 'left',
+  },
+  subsidyTrack: {
+    height: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  subsidyFill: {
+    height: '100%',
+    borderRadius: 999,
   },
   discountLabel: {
     fontSize: 14,

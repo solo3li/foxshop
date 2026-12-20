@@ -27,15 +27,23 @@ def _compute_return_earnings(order, raw_fee=None):
         try:
             val = Decimal(str(raw_fee))
             if val > Decimal('0.00'):
-                return val
+                return val.quantize(Decimal('0.01'))
         except (InvalidOperation, ValueError, TypeError):
             pass
-    trip = getattr(order, 'delivery_trip', None)
-    if trip and getattr(trip, 'driver_earnings', None) and Decimal(str(trip.driver_earnings)) > Decimal('0.00'):
-        return Decimal(str(trip.driver_earnings))
-    if getattr(order, 'delivery_fee', None) and Decimal(str(order.delivery_fee)) > Decimal('0.00'):
-        return Decimal(str(order.delivery_fee))
-    return Decimal('15.00')
+    from apps.deliveries.models import resolve_return_driver_earnings
+    return resolve_return_driver_earnings(order)
+
+
+def _build_returnless_advisory(refund_amount: Decimal, driver_earnings: Decimal):
+    threshold = (Decimal(str(driver_earnings)) * Decimal('2')).quantize(Decimal('0.01'))
+    if Decimal(str(refund_amount)) < threshold and driver_earnings > Decimal('0.00'):
+        return {
+            'recommended': True,
+            'threshold_amount': float(threshold),
+            'driver_earnings': float(driver_earnings),
+            'message': f"تنبيه: قيمة المرتجع ({refund_amount} ج.م) أقل من ضعف تكلفة مشوار الكابتن ({threshold} ج.م). يُنصح بـ REFUND_ONLY لتجنب خسارة لوجستية.",
+        }
+    return None
 
 
 def _is_support_or_supervisor(user):
@@ -162,10 +170,16 @@ class SupportCreateReturnView(APIView):
                 ttl_seconds=60,
             )
 
+        returnless_warning = (
+            _build_returnless_advisory(refund_amount, ret.driver_earnings)
+            if return_type == OrderReturn.ReturnType.PHYSICAL_RETURN
+            else None
+        )
         return Response(
             {
                 'message': 'تم إنشاء طلب الإرجاع بنجاح' if return_type == OrderReturn.ReturnType.PHYSICAL_RETURN else 'تم تنفيذ الاسترداد المالي بنجاح',
                 'return': OrderReturnSerializer(ret, context={'request': request}).data,
+                'returnless_warning': returnless_warning,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -710,6 +724,7 @@ class SupervisorOrderDetailView(APIView):
         data = OrderDetailSerializer(order, context={'request': request}).data
         data['customer_username'] = order.customer.username if order.customer else ''
         data['customer_email'] = order.customer.email if order.customer else ''
+        data['estimated_return_driver_earnings'] = float(_compute_return_earnings(order))
         data['returns'] = OrderReturnSerializer(order.returns.all(), many=True, context={'request': request}).data
         return Response({'order': data})
 
@@ -839,10 +854,16 @@ class SupervisorOrderCreateReturnView(APIView):
                 ttl_seconds=60,
             )
 
+        returnless_warning = (
+            _build_returnless_advisory(refund_amount, ret.driver_earnings)
+            if return_type == OrderReturn.ReturnType.PHYSICAL_RETURN
+            else None
+        )
         return Response(
             {
                 'message': 'تم إنشاء رحلة الإرجاع وإرسال العرض للكابتن بنجاح' if driver_user else 'تم إنشاء طلب الإرجاع بنجاح',
                 'return': serialized,
+                'returnless_warning': returnless_warning,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -1000,10 +1021,11 @@ class SupervisorReturnAssignTeamView(APIView):
                 a_user = User.objects.filter(id=a_id, role=User.Roles.DRIVER).first()
                 if not a_user:
                     continue
+                from apps.deliveries.models import resolve_zone_assistant_fee
                 asst, created = OrderReturnAssistant.objects.get_or_create(
                     order_return=ret,
                     driver=a_user,
-                    defaults={'status': OrderReturnAssistant.Status.ACCEPTED, 'assistant_fee': DEFAULT_ASSISTANT_FEE},
+                    defaults={'status': OrderReturnAssistant.Status.ACCEPTED, 'assistant_fee': resolve_zone_assistant_fee(ret.order)},
                 )
                 if not created and asst.status == OrderReturnAssistant.Status.CANCELLED:
                     asst.status = OrderReturnAssistant.Status.ACCEPTED

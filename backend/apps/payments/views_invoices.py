@@ -84,6 +84,7 @@ def _serialize_invoice(inv: VendorInvoice, request=None, include_orders: bool = 
         'vat_rate': float(inv.vat_rate),
         'vat_amount': float(inv.vat_amount),
         'returns_deductions': float(inv.returns_deductions),
+        'return_logistics_deductions': float(inv.return_logistics_deductions),
         'platform_coupon_credits': float(inv.platform_coupon_credits),
         'adjustments_total': float(inv.adjustments_total),
         'net_amount': float(inv.net_amount),

@@ -774,7 +774,8 @@ class SupervisorManualDispatchView(APIView):
         driver = drivers.first()
         with transaction.atomic():
             now = timezone.now()
-            driver_earnings = round(order.delivery_fee * Decimal('0.8'), 2)
+            from .models import resolve_order_driver_earnings
+            driver_earnings = resolve_order_driver_earnings(order)
 
             trip, created = DeliveryTrip.objects.get_or_create(
                 order=order,
@@ -1887,10 +1888,11 @@ class SupervisorAssignTeamView(APIView):
                     a_user = User.objects.get(id=a_id, role=User.Roles.DRIVER)
                 except User.DoesNotExist:
                     continue
+                from .models import resolve_zone_assistant_fee
                 asst, created = DeliveryTripAssistant.objects.get_or_create(
                     trip=trip,
                     driver=a_user,
-                    defaults={'status': DeliveryTripAssistant.Status.ACCEPTED, 'assistant_fee': DEFAULT_ASSISTANT_FEE},
+                    defaults={'status': DeliveryTripAssistant.Status.ACCEPTED, 'assistant_fee': resolve_zone_assistant_fee(trip.order)},
                 )
                 if not created and asst.status == DeliveryTripAssistant.Status.CANCELLED:
                     asst.status = DeliveryTripAssistant.Status.ACCEPTED
@@ -1998,10 +2000,11 @@ class SupervisorReviewAssistanceRequestView(APIView):
                         cands.append((p.user, d))
             cands.sort(key=lambda x: x[1])
             for asst_user, _ in cands[:approved_count]:
+                from .models import resolve_zone_assistant_fee
                 OrderReturnAssistant.objects.get_or_create(
                     order_return=ret,
                     driver=asst_user,
-                    defaults={'status': OrderReturnAssistant.Status.ACCEPTED, 'assistant_fee': DEFAULT_ASSISTANT_FEE},
+                    defaults={'status': OrderReturnAssistant.Status.ACCEPTED, 'assistant_fee': resolve_zone_assistant_fee(ret.order)},
                 )
                 DriverProfile.objects.filter(user=asst_user).update(is_busy=True, is_online=True)
                 publish_centrifugo_event(f"driver_{asst_user.id}", "RETURN_UPDATED", {'return_id': str(ret.id)})

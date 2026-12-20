@@ -10,6 +10,8 @@ import type {
   PendingApprovalItem,
   DeliveryZoneItem,
   OpsAnalyticsData,
+  ZonePricingItem,
+  ZonePricingListResponse,
   VendorInvoiceItem,
   PlatformFinanceInfo,
   SupervisorStoresListResponse,
@@ -568,6 +570,62 @@ class SupervisorApiClient {
   // Operational Zones
   async getDeliveryZones() {
     return this.request<{ count: number; zones: DeliveryZoneItem[] }>('/api/v1/supervisor/ops/zones/');
+  }
+
+  async getZonePricing() {
+    return this.request<ZonePricingListResponse>('/api/v1/supervisor/pricing/zones/');
+  }
+
+  async createZonePricing(
+    payload: Partial<
+      Omit<
+        ZonePricingItem,
+        'id' | 'stores_count' | 'orders_count' | 'operational_zone_id' | 'operational_zone_code' | 'operational_zone_drivers_count'
+      >
+    > & { name: string; city: string; currency: string; auto_assign_stores?: boolean },
+  ) {
+    return this.request<{ message: string; zone: ZonePricingItem; linked_stores_count: number }>(
+      '/api/v1/supervisor/pricing/zones/',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
+  async updateZonePricing(
+    payload: { zone_id: string } & Partial<
+      Omit<
+        ZonePricingItem,
+        'id' | 'stores_count' | 'orders_count' | 'operational_zone_id' | 'operational_zone_code' | 'operational_zone_drivers_count'
+      >
+    >,
+  ) {
+    return this.request<{ message: string; zone: ZonePricingItem }>('/api/v1/supervisor/pricing/zones/', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteZonePricing(zoneId: string) {
+    return this.request<{ message?: string; can_disable?: boolean; stores_count?: number; orders_count?: number }>(
+      `/api/v1/supervisor/pricing/zones/${zoneId}/`,
+      { method: 'DELETE' },
+    );
+  }
+
+  async syncZoneStores(zoneId: string, removeOutside = false) {
+    return this.request<{
+      message: string;
+      matched_count: number;
+      added_count: number;
+      removed_count: number;
+      stores_count: number;
+      matched_store_ids: string[];
+    }>(`/api/v1/supervisor/pricing/zones/${zoneId}/sync-stores/`, {
+      method: 'POST',
+      body: JSON.stringify({ remove_outside: removeOutside }),
+    });
   }
 
   async createDeliveryZone(data: {

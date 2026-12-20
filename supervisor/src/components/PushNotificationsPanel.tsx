@@ -162,7 +162,7 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
             <div className="text-[11px] font-bold text-slate-500">الحملات المرسلة</div>
             <div className="text-xl font-black text-slate-900 mt-1">{summary?.total_campaigns ?? 0}</div>
@@ -245,17 +245,17 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
               </div>
 
               {selectedUser && (
-                <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-xl font-bold">
-                  <span className="inline-flex items-center gap-1.5">
-                    <UserCheck className="w-4 h-4" />
-                    <span>
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-xl font-bold">
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <UserCheck className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
                       المختار: {selectedUser.full_name} (@{selectedUser.username}) — {selectedUser.role}
                     </span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setSelectedUser(null)}
-                    className="text-[11px] underline text-rose-700"
+                    className="text-[11px] underline text-rose-700 shrink-0"
                   >
                     تغيير
                   </button>
@@ -274,12 +274,12 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
                         key={u.id}
                         type="button"
                         onClick={() => setSelectedUser(u)}
-                        className="w-full text-right px-3 py-2 hover:bg-slate-50 flex items-center justify-between"
+                        className="w-full text-right px-3 py-2 hover:bg-slate-50 flex flex-wrap items-center justify-between gap-2"
                       >
-                        <span className="font-bold text-slate-800">
+                        <span className="font-bold text-slate-800 min-w-0 truncate">
                           {u.full_name} <span className="text-slate-400 font-normal">(@{u.username})</span>
                         </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 font-bold text-slate-600">
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 font-bold text-slate-600 shrink-0">
                           {u.role} {u.phone_number ? `• ${u.phone_number}` : ''}
                         </span>
                       </button>
@@ -417,7 +417,7 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
         ) : (
           <div className="divide-y divide-slate-100">
             {campaigns.map((c) => (
-              <div key={c.id} className="py-3.5 flex items-start justify-between gap-4 text-xs">
+              <div key={c.id} className="py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-4 text-xs">
                 <div className="flex items-start gap-3 min-w-0">
                   <img
                     src={normalizeMediaUrl(c.image_url) || '/hatly-logo.png'}

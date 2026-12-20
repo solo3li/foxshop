@@ -748,9 +748,9 @@ export const RadarMap: React.FC<RadarMapProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm grid grid-cols-1 lg:grid-cols-4">
-      {/* Map Main Canvas (3 columns on large screen, isolated stacking context below drawer/modals) */}
-      <div className="lg:col-span-3 relative isolate z-0 overflow-hidden h-[500px] sm:h-[580px] lg:h-[680px] w-full bg-slate-100">
+    <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm grid grid-cols-1 xl:grid-cols-4">
+      {/* Map Main Canvas (3 columns on xl screen, isolated stacking context below drawer/modals) */}
+      <div className="xl:col-span-3 relative isolate z-0 overflow-hidden h-[52dvh] min-h-[340px] max-h-[460px] sm:h-[520px] sm:max-h-none xl:h-[680px] w-full bg-slate-100">
         <div ref={mapContainerRef} className="w-full h-full z-0" />
 
         {/* Top Floating Controls (horizontally scrollable on narrow screens) */}
@@ -852,7 +852,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
             type="button"
             onClick={() => setIsDrawerOpen(true)}
             title="فتح تفاصيل الكابتن والمسار"
-            className={`absolute bottom-14 sm:bottom-5 right-4 z-[420] flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-white text-xs font-extrabold shadow-xl transition hover:scale-105 cursor-pointer ${
+            className={`absolute bottom-14 sm:bottom-5 right-4 z-[420] flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-white text-xs font-extrabold shadow-xl transition hover:scale-105 cursor-pointer max-w-[60%] sm:max-w-[200px] ${
               selectedDriver.is_settling_custody ||
               (selectedDriver.settlement_route && selectedDriver.settlement_route.stops.length > 0 && !selectedDriver.active_trip)
                 ? 'bg-orange-600 hover:bg-orange-700'
@@ -863,23 +863,23 @@ export const RadarMap: React.FC<RadarMapProps> = ({
           >
             {selectedDriver.is_settling_custody ||
             (selectedDriver.settlement_route && selectedDriver.settlement_route.stops.length > 0 && !selectedDriver.active_trip) ? (
-              <Store className="w-4 h-4" />
+              <Store className="w-4 h-4 shrink-0" />
             ) : selectedDriver.active_trip ? (
-              <Route className="w-4 h-4" />
+              <Route className="w-4 h-4 shrink-0" />
             ) : (
-              <Bike className="w-4 h-4" />
+              <Bike className="w-4 h-4 shrink-0" />
             )}
-            <span>{selectedDriver.name}</span>
+            <span className="truncate">{selectedDriver.name}</span>
           </button>
         )}
 
         {/* Unified Side Drawer Slider for Selected Driver / Trip / Settlement Route */}
         {selectedDriver && isDrawerOpen && (
           <div className="absolute top-0 right-0 bottom-0 w-80 sm:w-96 max-w-[92%] z-[450] bg-white/95 backdrop-blur-sm border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/80">
-              <div className="flex items-center gap-2.5">
+            <div className="p-3.5 sm:p-4 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/80 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                     selectedDriver.is_settling_custody
                       ? 'bg-orange-100 text-orange-600'
                       : selectedDriver.active_trip
@@ -897,9 +897,9 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                     <Bike className="w-4 h-4" />
                   )}
                 </div>
-                <div>
-                  <div className="text-xs font-extrabold text-slate-900">{selectedDriver.name}</div>
-                  <div className="text-[10px] font-bold text-slate-500">
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900 truncate">{selectedDriver.name}</div>
+                  <div className="text-[10px] font-bold text-slate-500 truncate">
                     {selectedDriver.is_settling_custody
                       ? 'في رحلة تصفية عهد'
                       : selectedDriver.active_return
@@ -916,29 +916,29 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                 type="button"
                 onClick={() => setIsDrawerOpen(false)}
                 title="إخفاء الشريط الجانبي"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 space-y-4">
               <div className="bg-slate-50 rounded-xl p-3 border border-slate-100 space-y-1.5 text-xs text-slate-600">
-                <div className="flex items-center justify-between">
-                  <span>الهاتف:</span>
-                  <a href={`tel:${selectedDriver.phone_number}`} className="font-bold text-sky-600 hover:underline">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="shrink-0">الهاتف:</span>
+                  <a href={`tel:${selectedDriver.phone_number}`} className="font-bold text-sky-600 hover:underline min-w-0 truncate">
                     {selectedDriver.phone_number || '—'}
                   </a>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span>المركبة:</span>
-                  <span className="font-medium text-slate-800">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="shrink-0">المركبة:</span>
+                  <span className="font-medium text-slate-800 min-w-0 truncate">
                     {formatVehicleType(selectedDriver.vehicle_type, selectedDriver.vehicle_type_display)} ({selectedDriver.license_plate || '—'})
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span>الكاش بيده:</span>
-                  <span className={`font-bold ${selectedDriver.is_over_limit ? 'text-rose-600' : 'text-emerald-600'}`}>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="shrink-0">الكاش بيده:</span>
+                  <span className={`font-bold shrink-0 ${selectedDriver.is_over_limit ? 'text-rose-600' : 'text-emerald-600'}`}>
                     {formatEGP(selectedDriver.cash_in_hand)} / سقف {formatEGP(codCeiling)}
                   </span>
                 </div>
@@ -955,24 +955,24 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
               {!selectedDriver.active_trip && selectedDriver.active_return && (
                 <div className="bg-purple-50/70 rounded-xl p-3 border border-purple-200 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-purple-900">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-extrabold text-purple-900 min-w-0 truncate">
                       رحلة إرجاع #{selectedDriver.active_return.order_number}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold text-[10px]">
+                    <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold text-[10px] shrink-0">
                       {selectedDriver.active_return.status_display}
                     </span>
                   </div>
                   <div className="text-slate-700 space-y-1">
-                    <div>
+                    <div className="break-words">
                       <span className="text-slate-500">1. الاستلام من العميل: </span>
                       <strong>{selectedDriver.active_return.customer_name}</strong>
                     </div>
-                    <div>
+                    <div className="break-words">
                       <span className="text-slate-500">2. الإرجاع إلى المتجر: </span>
                       <strong>{selectedDriver.active_return.restaurant_name}</strong>
                     </div>
-                    <div className="flex items-center justify-between pt-1 border-t border-purple-200/70">
+                    <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-purple-200/70">
                       <span>الاسترداد: <strong>{formatEGP(selectedDriver.active_return.refund_amount)}</strong></span>
                       <span>أرباح الكابتن: <strong>{formatEGP(selectedDriver.active_return.driver_earnings)}</strong></span>
                     </div>
@@ -982,11 +982,11 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
               {!selectedDriver.active_trip && selectedDriver.settlement_route && (
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs font-extrabold text-slate-900">
                       محطات تصفية العهد ({selectedDriver.settlement_route.stops_count} متبقية)
                     </span>
-                    <span className="text-[11px] font-bold text-orange-700">
+                    <span className="text-[11px] font-bold text-orange-700 shrink-0">
                       {selectedDriver.settlement_route.total_distance_km} كم • ~{selectedDriver.settlement_route.duration_mins} د
                     </span>
                   </div>
@@ -994,27 +994,27 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                     {(selectedDriver.settlement_route.settled_stops || []).map((st) => (
                       <div
                         key={`done-${st.restaurant_id}`}
-                        className="flex items-center justify-between bg-emerald-50/80 px-2.5 py-2 rounded-xl border border-emerald-200"
+                        className="flex items-center justify-between gap-2 bg-emerald-50/80 px-2.5 py-2 rounded-xl border border-emerald-200"
                       >
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span className="font-bold text-emerald-900">{st.restaurant_name}</span>
+                          <span className="font-bold text-emerald-900 truncate">{st.restaurant_name}</span>
                         </div>
-                        <span className="font-bold text-emerald-700">{formatEGP(st.total_goods_amount)} (تمت)</span>
+                        <span className="font-bold text-emerald-700 shrink-0 whitespace-nowrap">{formatEGP(st.total_goods_amount)} (تمت)</span>
                       </div>
                     ))}
                     {selectedDriver.settlement_route.stops.map((st) => (
                       <div
                         key={st.restaurant_id}
-                        className="flex items-center justify-between bg-orange-50/70 px-2.5 py-2 rounded-xl border border-orange-100"
+                        className="flex items-center justify-between gap-2 bg-orange-50/70 px-2.5 py-2 rounded-xl border border-orange-100"
                       >
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <span className="w-5 h-5 rounded-full bg-orange-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
                             {st.stop_order}
                           </span>
-                          <span className="font-bold text-slate-800">{st.restaurant_name}</span>
+                          <span className="font-bold text-slate-800 truncate">{st.restaurant_name}</span>
                         </div>
-                        <span className="font-bold text-orange-700">{formatEGP(st.total_goods_amount)}</span>
+                        <span className="font-bold text-orange-700 shrink-0 whitespace-nowrap">{formatEGP(st.total_goods_amount)}</span>
                       </div>
                     ))}
                   </div>
@@ -1105,7 +1105,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
               )}
             </div>
 
-            <div className="p-3 border-t border-slate-100 bg-slate-50/60">
+            <div className="p-3 border-t border-slate-100 bg-slate-50/60 shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -1136,39 +1136,39 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
         {/* Complete Map Legend (clear of bottom-left zoom controls) */}
         <div className="absolute bottom-3 left-14 right-3 sm:right-auto z-[400] bg-white/95 backdrop-blur-sm px-3 py-2 rounded-xl border border-slate-200 shadow-md text-[11px] text-slate-700 flex items-center gap-x-3 gap-y-1 overflow-x-auto sm:flex-wrap max-w-full sm:max-w-[calc(100%-13rem)]">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
             <span>متاح</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
             <span>في رحلة</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-full bg-blue-600 shrink-0" />
             <span>مساعد</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-purple-600" />
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-full bg-purple-600 shrink-0" />
             <span>إرجاع مرتجع</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-orange-600" />
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-full bg-orange-600 shrink-0" />
             <span>تصفية عهد</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0" />
             <span>غير متصل</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
             <span>تجاوز السقف</span>
           </div>
         </div>
       </div>
 
       {/* Driver List & Interactive Radar Panel */}
-      <div className="lg:col-span-1 border-t lg:border-t-0 lg:border-r border-slate-200 bg-white flex flex-col h-[400px] lg:h-[680px]">
+      <div className="xl:col-span-1 border-t xl:border-t-0 xl:border-r border-slate-200 bg-white flex flex-col h-[360px] sm:h-[420px] xl:h-[680px]">
         <div className="p-4 border-b border-slate-200 bg-slate-50/50">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">

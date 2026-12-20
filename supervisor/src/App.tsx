@@ -19,6 +19,7 @@ import {
   Store,
   Ticket,
   Megaphone,
+  Sliders,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -53,8 +54,9 @@ const PendingApprovals = lazy(() => import('./components/PendingApprovals').then
 const SupervisorsManagement = lazy(() => import('./components/SupervisorsManagement').then((m) => ({ default: m.SupervisorsManagement })));
 const AuditLogViewer = lazy(() => import('./components/AuditLogViewer').then((m) => ({ default: m.AuditLogViewer })));
 const OpsAnalytics = lazy(() => import('./components/OpsAnalytics').then((m) => ({ default: m.OpsAnalytics })));
+const ZonePricingManager = lazy(() => import('./components/ZonePricingManager').then((m) => ({ default: m.ZonePricingManager })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'store_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'pricing' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'store_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 const TAB_SUBTITLES: Record<TabId, string> = {
   radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
@@ -63,6 +65,7 @@ const TAB_SUBTITLES: Record<TabId, string> = {
   cash: 'مراقبة ومعالجة الكاش والتسويات المباشرة',
   settlements: 'تتبع رحلات تصفية العهد للمتاجر لحظياً',
   stores: 'دليل ومراقبة المتاجر وإحصائيات المبيعات والعمولات والجودة',
+  pricing: 'إدارة مناطق التوصيل والمضلعات الجغرافية والمشرفين وتسعير التوصيل والذروة',
   invoices: 'توليد واعتماد الفواتير الدورية ومراجعة إيصالات السداد للمتاجر',
   coupons: 'إدارة كوبونات المنصة ومراقبة والتحكم في كوبونات المتاجر',
   notifications: 'إنشاء وإرسال إشعارات Push ومركز الإشعارات للعملاء والكباتن والتجار',
@@ -94,7 +97,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>(() => {
     if (typeof window !== 'undefined') {
       const param = new URLSearchParams(window.location.search).get('tab');
-      const allowed: TabId[] = ['radar', 'orders', 'dispatch', 'cash', 'settlements', 'stores', 'invoices', 'coupons', 'notifications', 'driver_applications', 'store_applications', 'drivers', 'support', 'team', 'audit', 'approvals', 'analytics'];
+      const allowed: TabId[] = ['radar', 'orders', 'dispatch', 'cash', 'settlements', 'stores', 'pricing', 'invoices', 'coupons', 'notifications', 'driver_applications', 'store_applications', 'drivers', 'support', 'team', 'audit', 'approvals', 'analytics'];
       if (param === 'drivers') return 'driver_applications';
       if (param && allowed.includes(param as TabId)) return param as TabId;
     }
@@ -394,6 +397,7 @@ export function App() {
     },
     { id: 'settlements', label: 'تصفية العهد', icon: Route },
     { id: 'stores', label: 'المتاجر والإحصائيات', icon: Store },
+    { id: 'pricing', label: 'المناطق والتسعير', icon: Sliders },
     { id: 'coupons', label: 'الكوبونات والعروض', icon: Ticket },
     { id: 'notifications', label: 'إرسال الإشعارات', icon: Megaphone },
     ...(canApproveCash ? [{ id: 'invoices' as TabId, label: 'فواتير المتاجر', icon: Receipt }] : []),
@@ -449,7 +453,7 @@ export function App() {
 
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4" dir="rtl">
+      <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4" dir="rtl">
         <LoginModal
           isOpen={true}
           canClose={false}
@@ -463,7 +467,7 @@ export function App() {
   const activeNav = navItems.find((n) => n.id === activeTab);
 
   return (
-    <div className="h-screen bg-slate-50 text-slate-900 flex font-sans overflow-hidden" dir="rtl">
+    <div className="h-[100dvh] bg-slate-50 text-slate-900 flex font-sans overflow-hidden" dir="rtl">
       <Sidebar
         items={navItems}
         activeId={activeTab}
@@ -474,7 +478,7 @@ export function App() {
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 h-screen">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full">
         <Navbar
           user={currentUser}
           tabTitle={activeNav?.label || ''}
@@ -495,7 +499,7 @@ export function App() {
           onDismissError={() => setErrorNotice(null)}
         />
 
-        <main className="flex-1 p-4 md:p-6 overflow-y-auto">
+        <main className="flex-1 min-h-0 p-3 sm:p-4 md:p-6 overflow-y-auto overflow-x-hidden">
           {!selectedDriverProfile && (activeTab === 'radar' || activeTab === 'dispatch' || activeTab === 'cash' || activeTab === 'drivers') && (
             <StatsOverview stats={stats} isLoading={isLoading && !stats} onNavigateTab={(tab) => setActiveTab(tab as TabId)} />
           )}
@@ -582,6 +586,7 @@ export function App() {
                 isOpsManager={isOpsManager}
               />
             )}
+            {activeTab === 'pricing' && <ZonePricingManager onNotify={notify} canEdit={isOpsManager} />}
             {activeTab === 'coupons' && <CouponsManagement onNotify={notify} />}
             {activeTab === 'notifications' && <PushNotificationsPanel onNotify={notify} />}
             {activeTab === 'dispatch' && (

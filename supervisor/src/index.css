@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+  }
   body {
     @apply bg-slate-50 text-slate-900;
     font-family: 'Tajawal', system-ui, -apple-system, sans-serif;

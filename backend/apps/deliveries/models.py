@@ -20,6 +20,62 @@ def haversine_distance_km(lat1, lon1, lat2, lon2):
     return R * c
 
 
+def resolve_order_driver_earnings(order):
+    """
+    Returns the independent driver payout stored on the order when present,
+    falling back to legacy delivery_fee * 0.80 only for historical orders.
+    """
+    payout = getattr(order, 'driver_payout_amount', None)
+    if payout is not None and Decimal(str(payout)) > Decimal('0.00'):
+        return Decimal(str(payout)).quantize(Decimal('0.01'))
+    return (Decimal(str(order.delivery_fee or '0.00')) * Decimal('0.80')).quantize(Decimal('0.01'))
+
+
+def _resolve_order_pricing_zone(order):
+    if not order:
+        return None
+    zone = getattr(order, 'delivery_zone', None)
+    if zone is not None:
+        return zone
+    rest = getattr(order, 'restaurant', None)
+    if rest is not None:
+        return rest.delivery_zones.filter(is_active=True).first()
+    return None
+
+
+def resolve_zone_assistant_fee(order):
+    """Returns zone-configured assistant driver payout, defaulting to 15.00 EGP."""
+    zone = _resolve_order_pricing_zone(order)
+    if zone is not None and getattr(zone, 'driver_assistant_fee', None) is not None:
+        val = Decimal(str(zone.driver_assistant_fee))
+        if val > Decimal('0.00'):
+            return val.quantize(Decimal('0.01'))
+    return Decimal('15.00')
+
+
+def resolve_return_driver_earnings(order):
+    """
+    Computes physical return trip payout using zone's return_trip_payout_percent
+    and return_trip_min_earnings on top of the order's independent driver payout.
+    """
+    from decimal import ROUND_HALF_UP
+    zone = _resolve_order_pricing_zone(order)
+    pct = Decimal(str(zone.return_trip_payout_percent)) if (zone and zone.return_trip_payout_percent is not None) else Decimal('100.00')
+    min_earn = Decimal(str(zone.return_trip_min_earnings)) if (zone and zone.return_trip_min_earnings is not None) else Decimal('15.00')
+
+    trip = getattr(order, 'delivery_trip', None)
+    base_earn = None
+    if trip and getattr(trip, 'driver_earnings', None) and Decimal(str(trip.driver_earnings)) > Decimal('0.00'):
+        base_earn = Decimal(str(trip.driver_earnings))
+    elif order is not None:
+        base_earn = resolve_order_driver_earnings(order)
+    else:
+        base_earn = min_earn
+
+    computed = (base_earn * (pct / Decimal('100.00'))).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+    return max(min_earn, computed).quantize(Decimal('0.01'))
+
+
 class DriverProfile(models.Model):
     class VehicleTypes(models.TextChoices):
         MOTORCYCLE = 'MOTORCYCLE', 'دراجة نارية / سكوتر'
@@ -393,6 +449,8 @@ class SupervisorActionLog(models.Model):
         SUPERVISOR_STATUS_TOGGLE = 'SUPERVISOR_STATUS_TOGGLE', 'تعديل حالة حساب مشرف'
         ZONE_CREATED = 'ZONE_CREATED', 'إنشاء منطقة تشغيل جديدة'
         ZONE_ASSIGNED = 'ZONE_ASSIGNED', 'تعيين مشرفين لمنطقة تشغيل'
+        ZONE_PRICING_UPDATED = 'ZONE_PRICING_UPDATED', 'تعديل تسعير التوصيل وأجور الكباتن للمنطقة'
+        ZONE_DELETED = 'ZONE_DELETED', 'حذف منطقة توصيل'
         COD_CEILING_UPDATED = 'COD_CEILING_UPDATED', 'تعديل سقف مديونية الكاش'
         STORE_BUSY_TOGGLED = 'STORE_BUSY_TOGGLED', 'تعديل وضع انشغال متجر'
         STORE_STATUS_TOGGLED = 'STORE_STATUS_TOGGLED', 'تفعيل/تعطيل حساب متجر'
