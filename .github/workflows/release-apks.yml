@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: 'Release tag name (e.g., v1.1.46)'
+        description: 'Release tag name (e.g., v1.1.47)'
         required: true
-        default: 'v1.1.46'
+        default: 'v1.1.47'
         type: string
       platforms:
         description: 'Platforms to build'
@@ -29,6 +29,7 @@ jobs:
     name: Build ${{ matrix.app.label }} (${{ matrix.target.label }})
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -192,6 +193,9 @@ jobs:
           cat <<'EOF' >> ~/.gradle/gradle.properties
           systemProp.org.gradle.internal.http.connectionTimeout=60000
           systemProp.org.gradle.internal.http.socketTimeout=60000
+          org.gradle.daemon=false
+          org.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
           EOF
 
       - name: Build ${{ matrix.target.label }} locally with EAS
@@ -205,7 +209,7 @@ jobs:
           OUT_FILE="${{ matrix.app.name }}${{ matrix.target.suffix }}"
           for attempt in 1 2 3; do
             echo "=== EAS local build attempt $attempt/3 for ${{ matrix.app.name }} (${{ matrix.target.label }}) ==="
-            if eas build --platform android --profile "${{ matrix.target.profile }}" --local --non-interactive --output "$OUT_FILE"; then
+            if timeout --kill-after=30s 40m eas build --platform android --profile "${{ matrix.target.profile }}" --local --non-interactive --output "$OUT_FILE"; then
               ls -lh "$OUT_FILE"
               exit 0
             fi
@@ -227,6 +231,7 @@ jobs:
     name: Build ${{ matrix.app.label }} (iOS IPA)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'ios' }}
     runs-on: macos-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

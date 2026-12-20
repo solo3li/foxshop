@@ -1,12 +1,51 @@
 const fs = require('fs');
 const path = require('path');
-const { withAppBuildGradle, withDangerousMod } = require('@expo/config-plugins');
+const { withAppBuildGradle, withGradleProperties, withDangerousMod } = require('@expo/config-plugins');
 
 /**
  * Configures Android ABI splits so each APK only bundles the target ARM architecture
  * (or splits into arm64-v8a and armeabi-v7a), reducing APK size from ~110MB to ~18-25MB.
+ * Also raises Gradle JVM heap for R8 minification and disables the daemon for CI stability.
  */
 module.exports = function withApkSplits(config) {
+  const isAab = (process.env.HATLY_ANDROID_BUILD_TYPE || '').toLowerCase() === 'aab';
+  const targetAbi = process.env.HATLY_ANDROID_ABI;
+
+  config = withGradleProperties(config, (modConfig) => {
+    const keysToReplace = new Set(['org.gradle.jvmargs', 'org.gradle.daemon', 'org.gradle.workers.max']);
+    if (!isAab && targetAbi) {
+      keysToReplace.add('reactNativeArchitectures');
+    }
+    modConfig.modResults = modConfig.modResults.filter(
+      (item) => !(item.type === 'property' && keysToReplace.has(item.key))
+    );
+    modConfig.modResults.push(
+      {
+        type: 'property',
+        key: 'org.gradle.jvmargs',
+        value: '-Xmx6144m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8',
+      },
+      {
+        type: 'property',
+        key: 'org.gradle.daemon',
+        value: 'false',
+      },
+      {
+        type: 'property',
+        key: 'org.gradle.workers.max',
+        value: '2',
+      }
+    );
+    if (!isAab && targetAbi) {
+      modConfig.modResults.push({
+        type: 'property',
+        key: 'reactNativeArchitectures',
+        value: targetAbi,
+      });
+    }
+    return modConfig;
+  });
+
   config = withDangerousMod(config, [
     'android',
     async (modConfig) => {
@@ -29,8 +68,6 @@ module.exports = function withApkSplits(config) {
   ]);
 
   return withAppBuildGradle(config, (modConfig) => {
-    const isAab = (process.env.HATLY_ANDROID_BUILD_TYPE || '').toLowerCase() === 'aab';
-    const targetAbi = process.env.HATLY_ANDROID_ABI;
     const includeLine = targetAbi
       ? `include "${targetAbi}"`
       : `include "armeabi-v7a", "arm64-v8a"`;

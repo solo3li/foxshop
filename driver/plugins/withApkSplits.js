@@ -10,19 +10,40 @@ module.exports = function withApkSplits(config) {
   const isAab = (process.env.HATLY_ANDROID_BUILD_TYPE || '').toLowerCase() === 'aab';
   const targetAbi = process.env.HATLY_ANDROID_ABI;
 
-  if (!isAab && targetAbi) {
-    config = withGradleProperties(config, (modConfig) => {
-      modConfig.modResults = modConfig.modResults.filter(
-        (item) => !(item.type === 'property' && item.key === 'reactNativeArchitectures')
-      );
+  config = withGradleProperties(config, (modConfig) => {
+    const keysToReplace = new Set(['org.gradle.jvmargs', 'org.gradle.daemon', 'org.gradle.workers.max']);
+    if (!isAab && targetAbi) {
+      keysToReplace.add('reactNativeArchitectures');
+    }
+    modConfig.modResults = modConfig.modResults.filter(
+      (item) => !(item.type === 'property' && keysToReplace.has(item.key))
+    );
+    modConfig.modResults.push(
+      {
+        type: 'property',
+        key: 'org.gradle.jvmargs',
+        value: '-Xmx6144m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8',
+      },
+      {
+        type: 'property',
+        key: 'org.gradle.daemon',
+        value: 'false',
+      },
+      {
+        type: 'property',
+        key: 'org.gradle.workers.max',
+        value: '2',
+      }
+    );
+    if (!isAab && targetAbi) {
       modConfig.modResults.push({
         type: 'property',
         key: 'reactNativeArchitectures',
         value: targetAbi,
       });
-      return modConfig;
-    });
-  }
+    }
+    return modConfig;
+  });
 
   config = withDangerousMod(config, [
     'android',
