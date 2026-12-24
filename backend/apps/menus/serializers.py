@@ -104,7 +104,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
             'discount_source', 'is_discount_active',
             'discount_type', 'discount_value', 'discount_starts_at', 'discount_ends_at',
             'discount_disabled_by_supervisor',
-            'image', 'pricing_unit', 'weight_step', 'min_order_quantity',
+            'image', 'image_blurhash', 'pricing_unit', 'weight_step', 'min_order_quantity',
             'barcode', 'sku', 'stock_quantity', 'is_stock_tracked',
             'is_available', 'is_popular', 'modifier_groups'
         ]

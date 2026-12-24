@@ -100,6 +100,7 @@ class PromoBanner(models.Model):
     title = models.CharField(max_length=120, verbose_name="العنوان الرئيسي")
     subtitle = models.CharField(max_length=200, blank=True, verbose_name="النص الفرعي")
     image = models.ImageField(upload_to='promo_banners/', null=True, blank=True, verbose_name="صورة البنر")
+    image_blurhash = models.CharField(max_length=64, blank=True, default='', verbose_name="BlurHash للصورة")
     target_type = models.CharField(
         max_length=20,
         choices=TargetType.choices,

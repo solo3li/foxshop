@@ -48,6 +48,15 @@ def compress_uploaded_image(
 
             img.thumbnail(max_size, Image.Resampling.LANCZOS)
 
+            # Auto-compute standard BlurHash for instant client placeholders when target field exists
+            bh_field = 'cover_blurhash' if field_name == 'cover_image' else f'{field_name}_blurhash'
+            if hasattr(instance, bh_field):
+                try:
+                    from core.blurhash import encode_blurhash_from_image
+                    setattr(instance, bh_field, encode_blurhash_from_image(img))
+                except Exception:
+                    pass
+
             output = BytesIO()
             img.save(output, format='WEBP', quality=quality, method=4)
             size = output.tell()

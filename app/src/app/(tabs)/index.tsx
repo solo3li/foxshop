@@ -13,6 +13,7 @@ import {
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
+import { InteractionManager } from 'react-native';
 import { notificationService } from '../../services/notificationService';
 import { CategoryItem } from '../../components/CategoryItem';
 import { HomeSkeleton } from '../../components/Skeleton';
@@ -40,7 +41,7 @@ import { NotificationBellSvg } from '../../components/DiscoveryIcons';
 
 const HOME_CACHE_PREFIX = 'foxshop_home_feed_v1:';
 const memoryHomeCache: Record<string, HomeFeedResponse> = {};
-const INITIAL_VISIBLE_STORES = 10;
+const INITIAL_VISIBLE_STORES = 6;
 
 const CATEGORY_TO_SECTOR: Record<string, SectorKey> = {
   all_1: 'RESTAURANT',
@@ -114,6 +115,17 @@ export default function HomeScreen() {
     };
   }, [hasCoords, geoGrid]);
 
+  // Independent fast sectors query (~20ms, zero GPS dependency) so categories appear immediately
+  const { data: sectorsRes, isLoading: sectorsQueryLoading } = useQuery<BackendStoreSector[]>({
+    queryKey: ['customer-sectors'],
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
+    queryFn: async () => {
+      const res = await restaurantService.getSectors();
+      return res.data?.sectors || [];
+    },
+  });
+
   // Unified React Query Home Feed (1 Redis-cached request instead of 3 waterfall requests)
   const {
     data: homeFeed,
@@ -143,9 +155,10 @@ export default function HomeScreen() {
   });
 
   const activeFeed = homeFeed || persistedFeed || memoryHomeCache[geoGrid];
-  const dynamicSectors: BackendStoreSector[] = activeFeed?.sectors || [];
-  const sectorsLoading = !activeFeed && feedLoading;
-  const isLoading = !activeFeed && feedLoading;
+  const dynamicSectors: BackendStoreSector[] =
+    (activeFeed?.sectors && activeFeed.sectors.length > 0 ? activeFeed.sectors : sectorsRes) || [];
+  const sectorsLoading = dynamicSectors.length === 0 && (sectorsQueryLoading || feedLoading);
+  const isLoading = !activeFeed && (feedLoading || !addressInitialized);
 
   const restaurantList: Restaurant[] = useMemo(() => {
     if (!activeFeed?.stores) return [];
@@ -175,6 +188,7 @@ export default function HomeScreen() {
       id: sec.code,
       name: sec.short_title || sec.name,
       image: sec.image || 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=300&q=80',
+      imageBlurhash: sec.image_blurhash || undefined,
       searchPlaceholder: sec.search_placeholder,
     }));
   }, [dynamicSectors]);
@@ -188,38 +202,52 @@ export default function HomeScreen() {
     // Hydrate cached address immediately & refresh in background
     fetchAddresses();
 
-    if (isAuthenticated) {
-      notificationService
-        .getNotifications()
-        .then((res) => {
-          if (res.data) {
-            setUnreadNotificationsCount(res.data.unread_count || 0);
-          }
-        })
-        .catch(() => {});
-
-      orderService
-        .getOrderHistory()
-        .then((res) => {
-          if (res.data && res.data.length > 0) {
-            const ongoing = res.data.find(
-              (o) =>
-                o.status === 'PENDING' ||
-                o.status === 'CONFIRMED' ||
-                o.status === 'PREPARING' ||
-                o.status === 'READY_FOR_PICKUP' ||
-                o.status === 'ON_THE_WAY'
-            );
-            setActiveOrder(ongoing || null);
-          } else {
-            setActiveOrder(null);
-          }
-        })
-        .catch(() => {});
-    } else {
+    if (!isAuthenticated) {
       setUnreadNotificationsCount(0);
       setActiveOrder(null);
+      return;
     }
+
+    // Defer non-critical calls so visible categories, stores & images get full bandwidth first
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      InteractionManager.runAfterInteractions(() => {
+        if (cancelled) return;
+        notificationService
+          .getNotifications()
+          .then((res) => {
+            if (!cancelled && res.data) {
+              setUnreadNotificationsCount(res.data.unread_count || 0);
+            }
+          })
+          .catch(() => {});
+
+        orderService
+          .getOrderHistory()
+          .then((res) => {
+            if (cancelled) return;
+            if (res.data && res.data.length > 0) {
+              const ongoing = res.data.find(
+                (o) =>
+                  o.status === 'PENDING' ||
+                  o.status === 'CONFIRMED' ||
+                  o.status === 'PREPARING' ||
+                  o.status === 'READY_FOR_PICKUP' ||
+                  o.status === 'ON_THE_WAY'
+              );
+              setActiveOrder(ongoing || null);
+            } else {
+              setActiveOrder(null);
+            }
+          })
+          .catch(() => {});
+      });
+    }, 600);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [isAuthenticated, fetchAddresses]);
 
   // 0ms instant in-memory filtering when user taps any sector circle!
@@ -293,18 +321,7 @@ export default function HomeScreen() {
     extrapolate: 'clamp',
   });
 
-  if (!addressInitialized) {
-    return (
-      <SafeAreaView
-        edges={['top']}
-        style={{ flex: 1, backgroundColor: theme.background }}
-      >
-        <HomeSkeleton />
-      </SafeAreaView>
-    );
-  }
-
-  if (!selectedAddress) {
+  if (addressInitialized && !selectedAddress) {
     return <MandatoryAddressGate />;
   }
 
@@ -398,7 +415,7 @@ export default function HomeScreen() {
                 return (
                   <CategoryItem
                     key={cat.id}
-                    category={{ id: cat.id, name: cat.name, image: cat.image }}
+                    category={{ id: cat.id, name: cat.name, image: cat.image, imageBlurhash: cat.imageBlurhash }}
                     isSelected={isSelected}
                     onPress={() => setSelectedSector(isSelected ? 'ALL' : cat.id)}
                     index={index}
@@ -436,7 +453,7 @@ export default function HomeScreen() {
               contentContainerStyle={styles.promoBannersList}
               style={{ marginBottom: 18 }}
             >
-              {homeBanners.map((banner) => {
+              {homeBanners.map((banner, bannerIdx) => {
                 const bannerImg = banner.image ? normalizeMediaUrl(banner.image) : '';
                 return (
                   <TouchableOpacity
@@ -454,10 +471,13 @@ export default function HomeScreen() {
                     {bannerImg ? (
                       <ExpoImage
                         source={{ uri: bannerImg }}
+                        placeholder={banner.image_blurhash ? { blurhash: banner.image_blurhash } : undefined}
                         style={styles.promoBannerImage}
                         contentFit="cover"
                         cachePolicy="memory-disk"
-                        transition={150}
+                        priority={bannerIdx === 0 ? 'high' : 'normal'}
+                        recyclingKey={banner.id}
+                        transition={180}
                       />
                     ) : null}
                     <View

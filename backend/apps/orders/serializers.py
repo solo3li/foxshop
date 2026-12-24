@@ -371,31 +371,9 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             route_polyline = ''
             try:
                 from django.core.cache import cache as dj_cache
-                from apps.deliveries.osrm_service import get_driving_route
-
+                # Never block order serialization on synchronous OSRM HTTP; read precomputed/cached polyline only.
                 route_cache_key = f"return_order_route:{active_ret.id}:{active_ret.status}"
                 route_polyline = dj_cache.get(route_cache_key) or ''
-                if not route_polyline:
-                    rest_lat = getattr(obj.restaurant, 'latitude', None)
-                    rest_lng = getattr(obj.restaurant, 'longitude', None)
-                    addr = getattr(obj, 'delivery_address_snapshot', None) or {}
-                    cust_lat = addr.get('latitude') if isinstance(addr, dict) else None
-                    cust_lng = addr.get('longitude') if isinstance(addr, dict) else None
-                    if (cust_lat is None or cust_lng is None) and obj.delivery_address:
-                        cust_lat = obj.delivery_address.latitude
-                        cust_lng = obj.delivery_address.longitude
-
-                    orig_lat, orig_lng, dst_lat, dst_lng = None, None, None, None
-                    if active_ret.status in ('OFFERED', 'ASSIGNED') and driver_lat and driver_lng and cust_lat and cust_lng:
-                        orig_lat, orig_lng, dst_lat, dst_lng = float(driver_lat), float(driver_lng), float(cust_lat), float(cust_lng)
-                    elif active_ret.status == 'PICKED_UP_FROM_CUSTOMER' and driver_lat and driver_lng and rest_lat and rest_lng:
-                        orig_lat, orig_lng, dst_lat, dst_lng = float(driver_lat), float(driver_lng), float(rest_lat), float(rest_lng)
-
-                    if orig_lat is not None and dst_lat is not None:
-                        osrm_res = get_driving_route(orig_lat, orig_lng, dst_lat, dst_lng, overview=True)
-                        if osrm_res and osrm_res.get('polyline'):
-                            route_polyline = osrm_res['polyline']
-                            dj_cache.set(route_cache_key, route_polyline, timeout=60)
             except Exception:
                 pass
 
@@ -451,28 +429,9 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             route_polyline = ''
             try:
                 from django.core.cache import cache as dj_cache
-                from apps.deliveries.osrm_service import get_driving_route
-
+                # Never block order serialization on synchronous OSRM HTTP; read precomputed/cached polyline only.
                 route_cache_key = f"order_route:{trip.id}:{trip.status}"
                 route_polyline = dj_cache.get(route_cache_key) or ''
-                if not route_polyline:
-                    rest_lat = getattr(obj.restaurant, 'latitude', None)
-                    rest_lng = getattr(obj.restaurant, 'longitude', None)
-                    addr = getattr(obj, 'delivery_address_snapshot', None) or {}
-                    cust_lat = addr.get('latitude') if isinstance(addr, dict) else None
-                    cust_lng = addr.get('longitude') if isinstance(addr, dict) else None
-
-                    orig_lat, orig_lng, dst_lat, dst_lng = None, None, None, None
-                    if trip.status in ('ACCEPTED', 'ARRIVED_AT_STORE') and driver_lat and driver_lng and rest_lat and rest_lng:
-                        orig_lat, orig_lng, dst_lat, dst_lng = float(driver_lat), float(driver_lng), float(rest_lat), float(rest_lng)
-                    elif rest_lat and rest_lng and cust_lat and cust_lng:
-                        orig_lat, orig_lng, dst_lat, dst_lng = float(rest_lat), float(rest_lng), float(cust_lat), float(cust_lng)
-
-                    if orig_lat is not None and dst_lat is not None:
-                        osrm_res = get_driving_route(orig_lat, orig_lng, dst_lat, dst_lng, overview=True)
-                        if osrm_res and osrm_res.get('polyline'):
-                            route_polyline = osrm_res['polyline']
-                            dj_cache.set(route_cache_key, route_polyline, timeout=60)
             except Exception:
                 pass
 

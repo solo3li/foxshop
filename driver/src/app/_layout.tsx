@@ -71,14 +71,14 @@ export default function RootLayout() {
   }, [loadStoredAuth, loadTheme]);
 
   useEffect(() => {
-    if (fontsLoaded && isInitialized) {
+    if (isInitialized) {
       try {
         SplashScreen.hideAsync().catch(() => {});
       } catch {
         // Ignore splash hide errors
       }
     }
-  }, [fontsLoaded, isInitialized]);
+  }, [isInitialized]);
 
   useEffect(() => {
     if (isAuthenticated && userId) {
@@ -132,7 +132,7 @@ export default function RootLayout() {
   }, [isAuthenticated, isPendingApproval, router]);
 
   useEffect(() => {
-    if (!fontsLoaded || !isInitialized) return;
+    if (!isInitialized) return;
 
     const inAuthGroup = segments[0] === 'auth';
 
@@ -143,7 +143,7 @@ export default function RootLayout() {
     } else if (isAuthenticated && inAuthGroup) {
       router.replace('/(tabs)');
     }
-  }, [isAuthenticated, isPendingApproval, isInitialized, fontsLoaded, segments, router]);
+  }, [isAuthenticated, isPendingApproval, isInitialized, segments, router]);
 
   const handleReconnect = useCallback(() => {
     if (isAuthenticated && userId) {
@@ -153,7 +153,7 @@ export default function RootLayout() {
     }
   }, [isAuthenticated, userId]);
 
-  if (!fontsLoaded || !isInitialized) {
+  if (!isInitialized) {
     return (
       <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
         <ActivityIndicator size="large" color={colors.primary} />

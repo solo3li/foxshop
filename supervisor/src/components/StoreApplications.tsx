@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ProgressiveImage } from './ProgressiveImage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Search,
@@ -750,7 +751,7 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
                                 onClick={() => setLightbox({ photos: selectedPhotos, index: idx, storeName: selectedStore.name })}
                                 className="group relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 aspect-square text-right hover:border-primary transition"
                               >
-                                <img src={photo.thumb} alt={photo.label} className="w-full h-full object-cover group-hover:scale-105 transition" />
+                                <ProgressiveImage src={photo.thumb} alt={photo.label} className="w-full h-full object-cover group-hover:scale-105 transition" />
                                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-900/85 via-slate-900/40 to-transparent p-2">
                                   <span className="text-[10px] font-bold text-white block truncate">{photo.label}</span>
                                 </div>
@@ -778,7 +779,7 @@ export const StoreApplications: React.FC<StoreApplicationsProps> = ({ onRefreshS
                                 onClick={() => setLightbox({ photos: selectedPhotos, index: idx, storeName: selectedStore.name })}
                                 className="group relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 aspect-square text-right hover:border-primary transition"
                               >
-                                <img src={photo.thumb} alt={photo.label} className="w-full h-full object-cover group-hover:scale-105 transition" />
+                                <ProgressiveImage src={photo.thumb} alt={photo.label} className="w-full h-full object-cover group-hover:scale-105 transition" />
                                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-900/85 via-slate-900/40 to-transparent p-2">
                                   <span className="text-[10px] font-bold text-white block truncate">{photo.label}</span>
                                 </div>

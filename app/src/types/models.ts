@@ -15,6 +15,7 @@ export type FoodCategory = {
   id: string;
   name: string;
   image: string;
+  imageBlurhash?: string;
 };
 
 export type Modifier = {
@@ -43,6 +44,7 @@ export type FoodItem = {
   discountPercent?: number;
   discountSource?: 'ITEM' | 'CATEGORY' | null;
   image: string;
+  imageBlurhash?: string;
   restaurantId?: string;
   restaurantName?: string;
   restaurantLogo?: string | null;
@@ -69,7 +71,9 @@ export type Restaurant = {
   deliveryTime: string;
   deliveryFee: number;
   image: string;
+  coverBlurhash?: string;
   logo?: string | null;
+  logoBlurhash?: string;
   isBusy?: boolean;
   distanceKm?: number | null;
   store_type?: StoreType;
@@ -86,6 +90,7 @@ export type PromoBanner = {
   title: string;
   subtitle?: string;
   image?: string | null;
+  image_blurhash?: string;
   target_type: 'NONE' | 'STORE' | 'SECTOR' | 'COUPON';
   target_restaurant?: string | null;
   target_restaurant_name?: string | null;

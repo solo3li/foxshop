@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 PUBLIC_OSRM_URL = 'https://router.project-osrm.org'
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
+_HTTP_SESSION = requests.Session()
 
 
 def get_active_routing_config():
@@ -39,7 +40,7 @@ def _get_google_driving_route(origin_lat, origin_lng, dest_lat, dest_lng, api_ke
             'language': 'ar',
             'key': api_key,
         }
-        resp = requests.get(
+        resp = _HTTP_SESSION.get(
             'https://maps.googleapis.com/maps/api/directions/json',
             params=params,
             timeout=5.0,
@@ -104,7 +105,7 @@ def _get_google_multi_stop_route(waypoints, api_key):
         }
         if mids:
             params['waypoints'] = '|'.join(f"{float(lat)},{float(lng)}" for lat, lng in mids)
-        resp = requests.get(
+        resp = _HTTP_SESSION.get(
             'https://maps.googleapis.com/maps/api/directions/json',
             params=params,
             timeout=6.0,
@@ -158,7 +159,7 @@ def get_driving_route(origin_lat, origin_lng, dest_lat, dest_lng, overview=False
         endpoint = f"{base_url}/route/v1/driving/{origin_lng},{origin_lat};{dest_lng},{dest_lat}?{params}"
         timeout = 2.0 if 'osrm:' in base_url or 'localhost' in base_url else 5.0
         try:
-            resp = requests.get(endpoint, timeout=timeout)
+            resp = _HTTP_SESSION.get(endpoint, timeout=timeout)
             if resp.status_code == 200:
                 data = resp.json()
                 routes = data.get('routes', [])
@@ -219,7 +220,7 @@ def get_multi_stop_route(waypoints):
         endpoint = f"{base_url}/route/v1/driving/{coords_str}?overview=full&geometries=polyline"
         timeout = 3.0 if 'osrm:' in base_url or 'localhost' in base_url else 6.0
         try:
-            resp = requests.get(endpoint, timeout=timeout)
+            resp = _HTTP_SESSION.get(endpoint, timeout=timeout)
             if resp.status_code == 200:
                 data = resp.json()
                 routes = data.get('routes', [])

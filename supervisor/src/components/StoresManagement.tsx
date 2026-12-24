@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ProgressiveImage } from './ProgressiveImage';
 import {
   Store,
   BarChart3,
@@ -546,7 +547,7 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
                             <div className="flex items-start gap-3">
                               <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
                                 {logo ? (
-                                  <img src={logo} alt={st.name} className="w-full h-full object-cover" />
+                                  <ProgressiveImage src={logo} alt={st.name} className="w-full h-full object-cover" />
                                 ) : (
                                   <Store className="w-5 h-5 text-slate-400" />
                                 )}

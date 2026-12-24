@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ProgressiveImage } from './ProgressiveImage';
 import {
   ArrowRight,
   Award,
@@ -268,7 +269,7 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
           <div className="flex items-start gap-3 sm:gap-4 min-w-0">
             <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-primary-50 border border-primary-200 overflow-hidden flex items-center justify-center shrink-0">
               {avatar ? (
-                <img src={avatar} alt={driver.name} className="w-full h-full object-cover" />
+                <ProgressiveImage src={avatar} alt={driver.name} priority className="w-full h-full object-cover" />
               ) : driver.vehicle_type === 'CAR' ? (
                 <Car className="w-8 h-8 text-primary" />
               ) : (

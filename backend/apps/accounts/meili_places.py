@@ -106,6 +106,9 @@ def _build_synonyms_map() -> dict[str, list[str]]:
     return synonyms
 
 
+_MEILI_SESSION = requests.Session()
+
+
 def get_meili_config():
     url = (os.environ.get('MEILISEARCH_URL') or 'http://meilisearch:7700').rstrip('/')
     key = os.environ.get('MEILISEARCH_KEY') or 'foxshop_meili_master_key_2026'
@@ -116,15 +119,15 @@ def ensure_places_index():
     """Creates and configures the Meilisearch `places` index if needed."""
     url, headers = get_meili_config()
     try:
-        r = requests.get(f'{url}/indexes/{PLACES_INDEX_UID}', headers=headers, timeout=5)
+        r = _MEILI_SESSION.get(f'{url}/indexes/{PLACES_INDEX_UID}', headers=headers, timeout=5)
         if r.status_code == 404:
-            requests.post(
+            _MEILI_SESSION.post(
                 f'{url}/indexes',
                 headers=headers,
                 json={'uid': PLACES_INDEX_UID, 'primaryKey': 'id'},
                 timeout=5,
             )
-        requests.patch(
+        _MEILI_SESSION.patch(
             f'{url}/indexes/{PLACES_INDEX_UID}/settings',
             headers=headers,
             json={
@@ -166,7 +169,7 @@ def index_places_meilisearch(docs: list) -> bool:
         return True
     url, headers = get_meili_config()
     try:
-        r = requests.post(
+        r = _MEILI_SESSION.post(
             f'{url}/indexes/{PLACES_INDEX_UID}/documents',
             headers=headers,
             json=docs,
@@ -202,7 +205,7 @@ def search_places_meilisearch(
         payload['sort'] = ['priority:desc']
 
     try:
-        r = requests.post(
+        r = _MEILI_SESSION.post(
             f'{url}/indexes/{PLACES_INDEX_UID}/search',
             headers=headers,
             json=payload,

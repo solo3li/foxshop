@@ -1,4 +1,8 @@
+import requests
 from django.core.cache import cache
+
+_GEO_SESSION = requests.Session()
+_GEO_SESSION.headers.update({'User-Agent': 'HatlyApp/1.0'})
 from django.utils import timezone
 from rest_framework import generics, viewsets, status, permissions, parsers
 from rest_framework.decorators import action
@@ -535,7 +539,6 @@ class GeocodeSearchView(APIView):
 
     def get(self, request):
         import hashlib
-        import requests
         from django.core.cache import cache
 
         q = (request.query_params.get('q') or '').strip()
@@ -585,7 +588,7 @@ class GeocodeSearchView(APIView):
                     if customer_coords:
                         c_lat, c_lng = customer_coords
                         g_params['bounds'] = f"{c_lat - 0.35},{c_lng - 0.35}|{c_lat + 0.35},{c_lng + 0.35}"
-                    g_resp = requests.get(
+                    g_resp = _GEO_SESSION.get(
                         'https://maps.googleapis.com/maps/api/geocode/json',
                         params=g_params,
                         timeout=4,
@@ -648,10 +651,9 @@ class GeocodeSearchView(APIView):
                     if customer_coords:
                         photon_params['lat'] = customer_coords[0]
                         photon_params['lon'] = customer_coords[1]
-                    p_resp = requests.get(
+                    p_resp = _GEO_SESSION.get(
                         'https://photon.komoot.io/api/',
                         params=photon_params,
-                        headers={'User-Agent': 'HatlyApp/1.0'},
                         timeout=4,
                     )
                     if p_resp.status_code == 200:
@@ -688,10 +690,9 @@ class GeocodeSearchView(APIView):
                         if customer_coords:
                             c_lat, c_lng = customer_coords
                             nom_params['viewbox'] = f"{c_lng - 0.35},{c_lat + 0.35},{c_lng + 0.35},{c_lat - 0.35}"
-                        resp = requests.get(
+                        resp = _GEO_SESSION.get(
                             'https://nominatim.openstreetmap.org/search',
                             params=nom_params,
-                            headers={'User-Agent': 'HatlyApp/1.0'},
                             timeout=5,
                         )
                         for item in resp.json()[:8]:
@@ -848,7 +849,6 @@ _TILE_L2_MINIO_TTL = 7776000      # 90 days persistent cache in MinIO + HTTP Cac
 def _get_tile_session():
     global _tile_session
     if _tile_session is None:
-        import requests
         _tile_session = requests.Session()
         _tile_session.headers.update({
             'User-Agent': 'HatlyApp/1.1 (+https://github.com/solo3li/foxshop)',
@@ -1079,7 +1079,6 @@ class ReverseGeocodeView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        import requests
         from .map_styles import local_reverse_geocode
 
         lat_raw = request.query_params.get('lat')
@@ -1101,7 +1100,7 @@ class ReverseGeocodeView(APIView):
             if isinstance(cached_g, dict) and cached_g.get('display_name'):
                 return Response({**cached_g, 'cached': True, 'provider': 'GOOGLE'})
             try:
-                resp = requests.get(
+                resp = _GEO_SESSION.get(
                     'https://maps.googleapis.com/maps/api/geocode/json',
                     params={'latlng': f"{lat},{lng}", 'key': g_server_key, 'language': 'ar'},
                     timeout=4,

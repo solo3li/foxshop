@@ -7,40 +7,56 @@ from apps.menus.models import MenuItem, MenuCategory
 
 
 def attach_store_offer_stats(restaurants, now=None):
-    """Attach computed_max_discount_percent & computed_has_active_offers in 1 batched query."""
+    """Attach computed_max_discount_percent & computed_has_active_offers using cached per-store map + lean query."""
+    from django.core.cache import cache
+    from core.cache_utils import get_restaurants_version
+
     rest_list = list(restaurants)
     if not rest_list:
         return rest_list
-    current = now or timezone.now()
-    rest_ids = [r.id for r in rest_list]
-    max_by_rest = {rid: 0 for rid in rest_ids}
 
-    items = (
-        MenuItem.objects.filter(
-            category__restaurant_id__in=rest_ids,
-            is_available=True,
-        )
-        .filter(
-            Q(
-                discount_disabled_by_supervisor=False,
-                discount_type__in=[MenuItem.DiscountType.PERCENT, MenuItem.DiscountType.FIXED_PRICE],
+    ver = get_restaurants_version()
+    cache_key = f'foxshop:offer_stats:v{ver}'
+    cached_map = cache.get(cache_key)
+
+    if cached_map is None:
+        current = now or timezone.now()
+        cached_map = {}
+        items = (
+            MenuItem.objects.filter(
+                is_available=True,
+                category__restaurant__is_active=True,
             )
-            | Q(
-                category__discount_disabled_by_supervisor=False,
-                category__discount_type=MenuCategory.DiscountType.PERCENT,
+            .filter(
+                Q(
+                    discount_disabled_by_supervisor=False,
+                    discount_type__in=[MenuItem.DiscountType.PERCENT, MenuItem.DiscountType.FIXED_PRICE],
+                )
+                | Q(
+                    category__discount_disabled_by_supervisor=False,
+                    category__discount_type=MenuCategory.DiscountType.PERCENT,
+                )
+            )
+            .select_related('category')
+            .only(
+                'id', 'base_price', 'discount_type', 'discount_value',
+                'discount_starts_at', 'discount_ends_at', 'discount_disabled_by_supervisor',
+                'category_id', 'category__restaurant_id', 'category__discount_type',
+                'category__discount_value', 'category__discount_starts_at',
+                'category__discount_ends_at', 'category__discount_disabled_by_supervisor',
             )
         )
-        .select_related('category')
-    )
-    for item in items:
-        info = item.get_pricing_info(now=current)
-        if info['has_discount']:
-            rid = item.category.restaurant_id
-            if info['discount_percent'] > max_by_rest.get(rid, 0):
-                max_by_rest[rid] = info['discount_percent']
+        for item in items:
+            info = item.get_pricing_info(now=current)
+            if info['has_discount']:
+                rid = str(item.category.restaurant_id)
+                pct = info['discount_percent']
+                if pct > cached_map.get(rid, 0):
+                    cached_map[rid] = pct
+        cache.set(cache_key, cached_map, 120)
 
     for r in rest_list:
-        pct = max_by_rest.get(r.id, 0)
+        pct = int(cached_map.get(str(r.id), 0))
         r.computed_max_discount_percent = pct
         r.computed_has_active_offers = pct > 0
     return rest_list
@@ -53,7 +69,7 @@ class StoreSectorSerializer(serializers.ModelSerializer):
         model = StoreSector
         fields = [
             'id', 'code', 'name', 'short_title', 'search_placeholder',
-            'icon_name', 'icon_svg', 'image', 'sort_order', 'is_active'
+            'icon_name', 'icon_svg', 'image', 'image_blurhash', 'sort_order', 'is_active'
         ]
 
     def get_image(self, obj):
@@ -150,7 +166,7 @@ class RestaurantListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Restaurant
         fields = [
-            'id', 'name', 'slug', 'description', 'logo', 'cover_image',
+            'id', 'name', 'slug', 'description', 'logo', 'logo_blurhash', 'cover_image', 'cover_blurhash',
             'store_type', 'delivery_mode', 'business_kind', 'business_kind_display',
             'rating', 'rating_count', 'delivery_fee', 'estimated_prep_time_minutes',
             'currency', 'is_busy', 'distance_km',
@@ -169,11 +185,20 @@ class RestaurantListSerializer(serializers.ModelSerializer):
     def get_delivery_fee(self, obj):
         request = self.context.get('request')
         if request:
-            lat = request.query_params.get('lat')
-            lng = request.query_params.get('lng')
+            lat = request.query_params.get('lat') or request.query_params.get('latitude')
+            lng = request.query_params.get('lng') or request.query_params.get('longitude')
             if lat and lng:
                 try:
-                    fee_info = calculate_dynamic_delivery_fee(obj, lat, lng)
+                    zone_resolved = hasattr(obj, '_precomputed_zone')
+                    fee_info = calculate_dynamic_delivery_fee(
+                        obj,
+                        lat,
+                        lng,
+                        matched_zone=getattr(obj, '_precomputed_zone', None),
+                        zone_resolved=zone_resolved,
+                        straight_dist=getattr(obj, 'computed_distance', None),
+                        surge_context=self.context.get('surge_context'),
+                    )
                     return float(fee_info['delivery_fee'])
                 except Exception:
                     pass
@@ -201,7 +226,7 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Restaurant
         fields = [
-            'id', 'name', 'slug', 'description', 'logo', 'cover_image',
+            'id', 'name', 'slug', 'description', 'logo', 'logo_blurhash', 'cover_image', 'cover_blurhash',
             'store_type', 'delivery_mode', 'business_kind', 'business_kind_display',
             'address_text', 'latitude', 'longitude', 'delivery_radius_km',
             'currency', 'min_order_amount', 'delivery_fee', 'estimated_prep_time_minutes',
@@ -257,11 +282,20 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
     def get_delivery_fee(self, obj):
         request = self.context.get('request')
         if request:
-            lat = request.query_params.get('lat')
-            lng = request.query_params.get('lng')
+            lat = request.query_params.get('lat') or request.query_params.get('latitude')
+            lng = request.query_params.get('lng') or request.query_params.get('longitude')
             if lat and lng:
                 try:
-                    fee_info = calculate_dynamic_delivery_fee(obj, lat, lng)
+                    zone_resolved = hasattr(obj, '_precomputed_zone')
+                    fee_info = calculate_dynamic_delivery_fee(
+                        obj,
+                        lat,
+                        lng,
+                        matched_zone=getattr(obj, '_precomputed_zone', None),
+                        zone_resolved=zone_resolved,
+                        straight_dist=getattr(obj, 'computed_distance', None),
+                        surge_context=self.context.get('surge_context'),
+                    )
                     return float(fee_info['delivery_fee'])
                 except Exception:
                     pass
@@ -300,7 +334,7 @@ class SearchProductSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'description', 'base_price', 'price',
             'original_price', 'effective_price', 'has_discount', 'discount_percent', 'discount_source',
-            'image', 'pricing_unit', 'weight_step', 'min_order_quantity',
+            'image', 'image_blurhash', 'pricing_unit', 'weight_step', 'min_order_quantity',
             'barcode', 'sku',
             'stock_quantity', 'is_stock_tracked', 'is_available', 'is_popular',
             'restaurant_id', 'restaurant_name', 'restaurant_logo', 'store_type',
@@ -366,3 +400,13 @@ class SearchProductSerializer(serializers.ModelSerializer):
         if request:
             url = request.build_absolute_uri(url)
         return build_imgproxy_url(url, request=request, width=400, height=400, quality=75)
+
+
+class HomeProductCardSerializer(SearchProductSerializer):
+    """Lean serializer for home feed product cards (drops unused barcode/sku fields)."""
+
+    class Meta(SearchProductSerializer.Meta):
+        fields = [
+            f for f in SearchProductSerializer.Meta.fields
+            if f not in ('barcode', 'sku')
+        ]

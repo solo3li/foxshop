@@ -9,7 +9,9 @@ export interface BackendRestaurant {
   slug: string;
   description: string;
   logo: string | null;
+  logo_blurhash?: string;
   cover_image: string | null;
+  cover_blurhash?: string;
   rating: number;
   rating_count: number;
   delivery_fee: number;
@@ -64,6 +66,7 @@ export interface BackendMenuItem {
   discount_percent?: number;
   discount_source?: 'ITEM' | 'CATEGORY' | null;
   image: string | null;
+  image_blurhash?: string;
   is_available: boolean;
   is_popular: boolean;
   modifier_groups: BackendModifierGroup[];
@@ -102,6 +105,7 @@ export interface BackendStoreSector {
   icon_name?: string;
   icon_svg?: string;
   image?: string | null;
+  image_blurhash?: string;
   sort_order: number;
   is_active: boolean;
 }
@@ -305,7 +309,9 @@ export function mapBackendRestaurantToModel(r: BackendRestaurant): Restaurant {
       sanitizeImageUrl(r.cover_image) ||
       sanitizeImageUrl(r.logo) ||
       'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?q=80&w=600&auto=format&fit=crop',
+    coverBlurhash: r.cover_blurhash || undefined,
     logo: sanitizeImageUrl(r.logo),
+    logoBlurhash: r.logo_blurhash || undefined,
     isBusy: r.is_busy,
     distanceKm: r.distance_km,
     store_type: (r.store_type as StoreType) || 'RESTAURANT',
@@ -361,6 +367,7 @@ export function mapBackendMenuItemToFoodItem(
     discountPercent: hasDiscount ? (Number(item.discount_percent) || 0) : 0,
     discountSource: item.discount_source ?? null,
     image: sanitizeImageUrl(item.image) || '',
+    imageBlurhash: item.image_blurhash || undefined,
     restaurantId: restaurantId || searchItem.restaurant_id,
     restaurantName: restaurantName || searchItem.restaurant_name,
     restaurantLogo: sanitizeImageUrl(item.restaurant_logo || searchItem.restaurant_logo),

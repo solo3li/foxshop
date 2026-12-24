@@ -100,9 +100,10 @@ services:
       dockerfile: Dockerfile
     image: foxshop_web:latest
     container_name: foxshop_web
-    command: gunicorn core.asgi:application -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --workers 3 --reload
+    command: gunicorn core.asgi:application -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --workers ${GUNICORN_WORKERS:-3} --keep-alive 15
     environment:
-      - DEBUG=1
+      - DEBUG=${DJANGO_DEBUG:-0}
+      - DB_CONN_MAX_AGE=${DB_CONN_MAX_AGE:-60}
       - SECRET_KEY=${SECRET_KEY:-foxshop-super-insecure-dev-key-change-in-prod}
       - DATABASE_NAME=${POSTGRES_DB:-foxshop_db}
       - DATABASE_USER=${POSTGRES_USER:-foxshop_user}
@@ -131,6 +132,9 @@ services:
       - "traefik.enable=true"
       - "traefik.http.routers.web.rule=PathPrefix(`/`)"
       - "traefik.http.routers.web.entrypoints=web"
+      - "traefik.http.middlewares.foxshop-compress.compress=true"
+      - "traefik.http.middlewares.foxshop-compress.compress.minresponsebodybytes=512"
+      - "traefik.http.routers.web.middlewares=foxshop-compress"
       - "traefik.http.services.web.loadbalancer.server.port=8000"
     networks:
       - foxshop-network
@@ -169,6 +173,11 @@ services:
       - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER:-minio_admin}
       - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD:-minio_secret_pass_2026}
       - IMGPROXY_PATH_PREFIX=/imgproxy
+      - IMGPROXY_ENFORCE_WEBP=true
+      - IMGPROXY_STRIP_METADATA=true
+      - IMGPROXY_STRIP_COLOR_PROFILE=true
+      - IMGPROXY_QUALITY=72
+      - IMGPROXY_MAX_SRC_RESOLUTION=25
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.imgproxy.rule=PathPrefix(`/imgproxy/`)"
@@ -290,6 +299,32 @@ services:
     volumes:
       - ./supervisor:/app
       - /app/node_modules
+    networks:
+      - foxshop-network
+    restart: unless-stopped
+
+  # 13b. Customer Web Storefront (Next.js SSR & SEO)
+  customer_web:
+    build:
+      context: ./customer_web
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=https://api-foxshop.169.58.32.179.nip.io
+        - NEXT_PUBLIC_CENTRIFUGO_URL=wss://api-foxshop.169.58.32.179.nip.io/connection/websocket
+        - NEXT_PUBLIC_SITE_URL=https://customer-foxshop.169.58.32.179.nip.io
+        - INTERNAL_API_URL=http://web:8000
+    image: foxshop_customer_web:latest
+    container_name: foxshop_customer_web
+    environment:
+      - INTERNAL_API_URL=http://web:8000
+      - NEXT_PUBLIC_API_URL=https://api-foxshop.169.58.32.179.nip.io
+      - NEXT_PUBLIC_CENTRIFUGO_URL=wss://api-foxshop.169.58.32.179.nip.io/connection/websocket
+      - NEXT_PUBLIC_SITE_URL=https://customer-foxshop.169.58.32.179.nip.io
+      - NODE_OPTIONS=--max-old-space-size=512
+    ports:
+      - "${CUSTOMER_WEB_PORT:-3000}:3000"
+    depends_on:
+      - web
     networks:
       - foxshop-network
     restart: unless-stopped

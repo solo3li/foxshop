@@ -121,7 +121,7 @@ class PromoBannerSerializer(serializers.ModelSerializer):
     class Meta:
         model = PromoBanner
         fields = [
-            'id', 'title', 'subtitle', 'image', 'target_type', 'target_type_display',
+            'id', 'title', 'subtitle', 'image', 'image_blurhash', 'target_type', 'target_type_display',
             'target_restaurant', 'target_restaurant_name', 'target_sector_code',
             'coupon_code', 'sort_order', 'is_active', 'starts_at', 'ends_at',
             'is_currently_active', 'created_at',

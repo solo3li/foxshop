@@ -18,7 +18,9 @@ interface RestaurantCardProps {
 export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> = React.memo(({
   restaurant,
   horizontal,
+  index = 0,
 }) => {
+  const isAboveFold = index < 4;
   const router = useRouter();
   const theme = useTheme();
 
@@ -50,10 +52,13 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
           <View style={styles.imageContainer}>
             <Image
               source={{ uri: normalizeMediaUrl(restaurant.image) }}
+              placeholder={restaurant.coverBlurhash ? { blurhash: restaurant.coverBlurhash } : undefined}
               style={styles.image}
               contentFit="cover"
               cachePolicy="memory-disk"
-              transition={150}
+              priority={isAboveFold ? 'high' : 'normal'}
+              recyclingKey={restaurant.id}
+              transition={180}
             />
 
             <Pressable
@@ -91,9 +96,12 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
               >
                 <Image
                   source={{ uri: logoUri }}
+                  placeholder={restaurant.logoBlurhash ? { blurhash: restaurant.logoBlurhash } : undefined}
                   style={styles.storeLogoImg}
                   contentFit="cover"
                   cachePolicy="memory-disk"
+                  priority={isAboveFold ? 'high' : 'normal'}
+                  recyclingKey={`${restaurant.id}-logo`}
                   transition={120}
                 />
               </View>

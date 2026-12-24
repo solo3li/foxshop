@@ -7,13 +7,37 @@ from django.utils import timezone
 import hashlib
 import logging
 import re
-from core.image_utils import _is_https_request
-from .models import Restaurant, DeliveryZone, OperatingHours, StoreSector, haversine_distance_km
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    dumps_json_bytes,
+    get_cached_bytes,
+    get_home_version,
+    get_request_origin,
+    get_restaurants_version,
+    get_search_version,
+    get_sectors_version,
+    get_zones_version,
+    hydrate_bytes_origin,
+    invalidate_catalog_versions,
+    normalize_bytes_origin,
+    set_cached_bytes,
+    strip_vary_cookie,
+)
+from .models import (
+    Restaurant,
+    DeliveryZone,
+    OperatingHours,
+    StoreSector,
+    get_surge_context,
+    haversine_distance_km,
+)
 from .serializers import (
     RestaurantListSerializer, RestaurantDetailSerializer,
     OperatingHoursSerializer, SearchProductSerializer,
+    HomeProductCardSerializer,
     StoreSectorSerializer, DeliveryZoneSerializer,
     attach_store_offer_stats,
+    _is_privileged_store_viewer,
 )
 from apps.menus.models import MenuItem, MenuCategory
 from apps.promotions.models import PromoBanner
@@ -51,14 +75,44 @@ def _build_arabic_iregex(query: str) -> str:
     return ''.join(parts)
 
 
-def invalidate_search_cache():
-    """Atomic O(1) version invalidation on merchant inventory/status updates."""
-    try:
-        cache.incr('foxshop:search:version')
-    except Exception:
-        curr = cache.get('foxshop:search:version')
-        new_ver = (int(curr) + 1) if curr is not None else 2
-        cache.set('foxshop:search:version', new_ver, None)
+def invalidate_search_cache(restaurant_id=None, *, sectors=False, zones=False):
+    """Atomic O(1) scoped version invalidation on merchant/admin updates."""
+    invalidate_catalog_versions(
+        search=True,
+        home=True,
+        restaurants=True,
+        sectors=sectors,
+        zones=zones,
+        restaurant_id=restaurant_id,
+    )
+
+
+def _resolve_store_zone_once(rest, lat: float, lng: float):
+    """Match active delivery zone once and cache it on the instance for serializer reuse."""
+    if hasattr(rest, '_prefetched_objects_cache') and 'delivery_zones' in rest._prefetched_objects_cache:
+        active_zones = [z for z in rest.delivery_zones.all() if z.is_active]
+    else:
+        active_zones = list(rest.delivery_zones.filter(is_active=True))
+    matched_zone = None
+    for z in active_zones:
+        if z.contains_point(lat, lng):
+            matched_zone = z
+            break
+    if not matched_zone and active_zones:
+        matched_zone = active_zones[0]
+    rest._precomputed_zone = matched_zone
+    return matched_zone
+
+
+def _cached_json_response(raw_bytes: bytes, origin: str, cache_status: str, cache_control: str | None = None, extra_headers: dict | None = None):
+    body = hydrate_bytes_origin(raw_bytes, origin) if cache_status == 'HIT' else raw_bytes
+    headers = {'X-Cache': cache_status}
+    if cache_control:
+        headers['Cache-Control'] = cache_control
+    if extra_headers:
+        headers.update(extra_headers)
+    resp = PreSerializedJSONResponse(body, status=status.HTTP_200_OK, headers=headers)
+    return strip_vary_cookie(resp)
 
 
 class CustomerSearchView(APIView):
@@ -82,11 +136,9 @@ class CustomerSearchView(APIView):
             except (ValueError, TypeError):
                 customer_coords = None
 
-        # Build Redis cache key
-        version = cache.get('foxshop:search:version')
-        if version is None:
-            version = 1
-            cache.set('foxshop:search:version', 1, None)
+        # Build origin-independent Redis cache key (shared across SSR, web, and mobile)
+        version = get_search_version()
+        origin = get_request_origin(request)
 
         if customer_coords:
             grid = f"{customer_coords[0]:.2f}:{customer_coords[1]:.2f}"
@@ -95,23 +147,18 @@ class CustomerSearchView(APIView):
 
         norm_q = normalize_arabic(q)
         norm_barcode = barcode.lower()
-        req_proto = 'https' if _is_https_request(request) else 'http'
-        try:
-            req_host = request.get_host()
-        except Exception:
-            req_host = 'default'
         query_sig = f"q={norm_q}&b={norm_barcode}"
         q_hash = hashlib.md5(query_sig.encode('utf-8')).hexdigest()[:12]
-        cache_key = f"foxshop:search:v{version}:{req_proto}:{req_host}:{store_type}:{grid}:{q_hash}"
+        cache_key = f"foxshop:search:v{version}:{store_type}:{grid}:{q_hash}"
 
-        cached_response = cache.get(cache_key)
-        if cached_response is not None:
-            data = dict(cached_response)
-            data['cached'] = True
-            resp = Response(data, status=status.HTTP_200_OK)
-            resp['X-Cache'] = 'HIT'
-            resp['X-Cache-TTL'] = '120'
-            return resp
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return _cached_json_response(
+                cached_bytes,
+                origin,
+                'HIT',
+                extra_headers={'X-Cache-TTL': '120'},
+            )
 
         # 0. Meilisearch Integration with Graceful Independent DB Fallbacks
         meili_stores_used = False
@@ -122,9 +169,120 @@ class CustomerSearchView(APIView):
         if q:
             try:
                 from apps.menus.meilisearch_service import search_meilisearch
+                from core.image_utils import build_imgproxy_url
                 lat_val = customer_coords[0] if customer_coords else None
                 lng_val = customer_coords[1] if customer_coords else None
                 meili_res = search_meilisearch(q, lat=lat_val, lng=lng_val)
+                raw_m_rests = (meili_res or {}).get('restaurants') or []
+                raw_m_items = (meili_res or {}).get('menu_items') or []
+
+                # Zero-DB fast path: when Meilisearch returns display_ready docs and no polygon geofencing is needed
+                if (
+                    not customer_coords
+                    and not barcode
+                    and raw_m_rests
+                    and raw_m_items
+                    and all(isinstance(r, dict) and r.get('display_ready') for r in raw_m_rests)
+                    and all(isinstance(m, dict) and m.get('display_ready') for m in raw_m_items)
+                ):
+                    stores_data = []
+                    for r in raw_m_rests:
+                        if not r.get('is_active') or r.get('approval_status', 'APPROVED') != 'APPROVED':
+                            continue
+                        if store_type and store_type != 'ALL' and (r.get('store_type') or '').upper() != store_type:
+                            continue
+                        stores_data.append({
+                            'id': r['id'],
+                            'name': r['name'],
+                            'slug': r.get('slug', ''),
+                            'description': r.get('description', ''),
+                            'logo': build_imgproxy_url(r.get('logo_url'), request=request, width=300, height=300, quality=75),
+                            'logo_blurhash': r.get('logo_blurhash', ''),
+                            'cover_image': build_imgproxy_url(r.get('cover_url'), request=request, width=900, height=450, quality=75),
+                            'cover_blurhash': r.get('cover_blurhash', ''),
+                            'store_type': r.get('store_type', 'RESTAURANT'),
+                            'delivery_mode': r.get('delivery_mode', 'PLATFORM_MANAGED'),
+                            'business_kind': r.get('business_kind', 'COMMERCIAL_STORE'),
+                            'business_kind_display': r.get('business_kind_display', ''),
+                            'rating': float(r.get('rating') or 5.0),
+                            'rating_count': int(r.get('rating_count') or 0),
+                            'delivery_fee': float(r.get('delivery_fee') or 0.0),
+                            'estimated_prep_time_minutes': int(r.get('estimated_prep_time_minutes') or 25),
+                            'currency': r.get('currency', 'EGP'),
+                            'is_busy': bool(r.get('is_busy')),
+                            'distance_km': None,
+                            'has_active_offers': False,
+                            'max_discount_percent': 0,
+                        })
+                        if len(stores_data) >= 20:
+                            break
+
+                    products_data = []
+                    for m in raw_m_items:
+                        if not m.get('is_available') or not m.get('restaurant_is_active', True):
+                            continue
+                        if store_type and store_type != 'ALL' and (m.get('store_type') or '').upper() != store_type:
+                            continue
+                        raw_img = m.get('image_url')
+                        if raw_img and request:
+                            raw_img = request.build_absolute_uri(raw_img)
+                        raw_logo = m.get('restaurant_logo_url')
+                        if raw_logo and request:
+                            raw_logo = request.build_absolute_uri(raw_logo)
+                        products_data.append({
+                            'id': m['id'],
+                            'name': m['name'],
+                            'description': m.get('description', ''),
+                            'base_price': str(m.get('base_price', '0.00')),
+                            'price': float(m.get('price', m.get('base_price', 0.0))),
+                            'original_price': float(m.get('original_price', m.get('base_price', 0.0))),
+                            'effective_price': float(m.get('effective_price', m.get('price', m.get('base_price', 0.0)))),
+                            'has_discount': bool(m.get('has_discount')),
+                            'discount_percent': int(m.get('discount_percent') or 0),
+                            'discount_source': m.get('discount_source'),
+                            'image': build_imgproxy_url(raw_img, request=request, width=400, height=400, quality=75),
+                            'image_blurhash': m.get('image_blurhash', ''),
+                            'pricing_unit': m.get('pricing_unit', 'PIECE'),
+                            'weight_step': float(m.get('weight_step') or 1.0),
+                            'min_order_quantity': float(m.get('min_order_quantity') or 1.0),
+                            'barcode': m.get('barcode'),
+                            'sku': m.get('sku'),
+                            'stock_quantity': float(m.get('stock_quantity') or 0.0),
+                            'is_stock_tracked': bool(m.get('is_stock_tracked')),
+                            'is_available': bool(m.get('is_available', True)),
+                            'is_popular': bool(m.get('is_popular')),
+                            'restaurant_id': m.get('restaurant_id'),
+                            'restaurant_name': m.get('restaurant_name', ''),
+                            'restaurant_logo': build_imgproxy_url(raw_logo, request=request, width=160, height=160, quality=75),
+                            'store_type': m.get('store_type', 'RESTAURANT'),
+                            'category_id': m.get('category_id'),
+                            'category_name': m.get('category_name', ''),
+                            'has_required_modifiers': bool(m.get('has_required_modifiers')),
+                        })
+                        if len(products_data) >= 50:
+                            break
+
+                    if stores_data or products_data:
+                        response_data = {
+                            'query': q,
+                            'store_type': store_type,
+                            'total_stores': len(stores_data),
+                            'total_products': len(products_data),
+                            'cached': False,
+                            'stores': stores_data,
+                            'products': products_data,
+                        }
+                        cached_bytes = normalize_bytes_origin(
+                            dumps_json_bytes(dict(response_data, cached=True)), origin
+                        )
+                        set_cached_bytes(cache_key, cached_bytes, 120)
+                        return _cached_json_response(
+                            dumps_json_bytes(response_data),
+                            origin,
+                            'MISS',
+                            extra_headers={'X-Cache-TTL': '120'},
+                        )
+
                 if meili_res and (meili_res.get('restaurants') or meili_res.get('menu_items')):
                     rest_ids = [r['id'] for r in meili_res.get('restaurants', []) if isinstance(r, dict) and 'id' in r]
                     item_ids = [m['id'] for m in meili_res.get('menu_items', []) if isinstance(m, dict) and 'id' in m]
@@ -287,8 +445,15 @@ class CustomerSearchView(APIView):
             'category__modifier_groups',
         )
         top_stores = list(deliverable_stores[:20])
+        surge_context = None
+        if customer_coords and top_stores:
+            lat, lng = customer_coords
+            matched_zones = [_resolve_store_zone_once(r, lat, lng) for r in top_stores]
+            surge_context = get_surge_context(matched_zones)
         attach_store_offer_stats(top_stores)
-        stores_data = RestaurantListSerializer(top_stores, many=True, context={'request': request}).data
+        stores_data = RestaurantListSerializer(
+            top_stores, many=True, context={'request': request, 'surge_context': surge_context}
+        ).data
         products_data = SearchProductSerializer(deliverable_products, many=True, context={'request': request}).data
 
         response_data = {
@@ -301,29 +466,24 @@ class CustomerSearchView(APIView):
             'products': products_data
         }
 
-        # Cache with 120s TTL
-        cache.set(cache_key, dict(response_data, cached=True), 120)
+        # Cache pre-serialized JSON bytes (with cached=True and normalized origin) for 120s
+        cached_bytes = normalize_bytes_origin(dumps_json_bytes(dict(response_data, cached=True)), origin)
+        set_cached_bytes(cache_key, cached_bytes, 120)
 
-        response = Response(response_data, status=status.HTTP_200_OK)
-        response['X-Cache'] = 'MISS'
-        response['X-Cache-TTL'] = '120'
-        return response
+        miss_bytes = dumps_json_bytes(response_data)
+        return _cached_json_response(
+            miss_bytes,
+            origin,
+            'MISS',
+            extra_headers={'X-Cache-TTL': '120'},
+        )
 
 def _get_catalog_cache_version() -> int:
-    version = cache.get('foxshop:search:version')
-    if version is None:
-        version = 1
-        cache.set('foxshop:search:version', 1, None)
-    return int(version)
+    return get_search_version()
 
 
 def _request_origin_sig(request) -> str:
-    req_proto = 'https' if _is_https_request(request) else 'http'
-    try:
-        req_host = request.get_host()
-    except Exception:
-        req_host = 'default'
-    return f'{req_proto}:{req_host}'
+    return get_request_origin(request)
 
 
 class CustomerRestaurantListView(generics.ListAPIView):
@@ -331,39 +491,54 @@ class CustomerRestaurantListView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
 
     def list(self, request, *args, **kwargs):
-        version = _get_catalog_cache_version()
-        origin = _request_origin_sig(request)
+        version = get_restaurants_version()
+        origin = get_request_origin(request)
         store_type = (request.query_params.get('store_type') or 'ALL').strip().upper()
         q = normalize_arabic(request.query_params.get('q') or '')
         q_hash = hashlib.md5(q.encode('utf-8')).hexdigest()[:10] if q else 'all'
 
         lat_p = request.query_params.get('lat') or request.query_params.get('latitude')
         lng_p = request.query_params.get('lng') or request.query_params.get('longitude')
+        coords = None
         grid = 'nogeo'
         if lat_p is not None and lng_p is not None:
             try:
-                grid = f'{float(lat_p):.2f}:{float(lng_p):.2f}'
+                coords = (float(lat_p), float(lng_p))
+                grid = f'{coords[0]:.2f}:{coords[1]:.2f}'
             except (ValueError, TypeError):
                 grid = 'nogeo'
 
-        cache_key = f'foxshop:restaurants:v{version}:{origin}:{store_type}:{grid}:{q_hash}'
-        cached_data = cache.get(cache_key)
-        if cached_data is not None:
-            resp = Response(cached_data, status=status.HTTP_200_OK)
-            resp['X-Cache'] = 'HIT'
-            resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
-            return resp
+        cache_key = f'foxshop:restaurants:v{version}:{store_type}:{grid}:{q_hash}'
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return _cached_json_response(
+                cached_bytes,
+                origin,
+                'HIT',
+                cache_control='public, max-age=60, stale-while-revalidate=120',
+            )
 
         queryset = list(self.filter_queryset(self.get_queryset()))
+        surge_context = None
+        if coords and queryset:
+            lat, lng = coords
+            matched_zones = [_resolve_store_zone_once(r, lat, lng) for r in queryset]
+            surge_context = get_surge_context(matched_zones)
         attach_store_offer_stats(queryset)
-        serializer = self.get_serializer(queryset, many=True)
-        data = serializer.data
-        cache.set(cache_key, data, 120)
+        serializer = RestaurantListSerializer(
+            queryset,
+            many=True,
+            context={'request': request, 'surge_context': surge_context},
+        )
+        raw_bytes = dumps_json_bytes(serializer.data)
+        set_cached_bytes(cache_key, normalize_bytes_origin(raw_bytes, origin), 120)
 
-        resp = Response(data, status=status.HTTP_200_OK)
-        resp['X-Cache'] = 'MISS'
-        resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
-        return resp
+        return _cached_json_response(
+            raw_bytes,
+            origin,
+            'MISS',
+            cache_control='public, max-age=60, stale-while-revalidate=120',
+        )
 
     def get_queryset(self):
         qs = Restaurant.objects.filter(
@@ -407,7 +582,57 @@ class CustomerRestaurantDetailView(generics.RetrieveAPIView):
         return Restaurant.objects.filter(
             is_active=True,
             approval_status=Restaurant.ApprovalStatus.APPROVED,
+        ).prefetch_related('operating_hours', 'delivery_zones')
+
+    def retrieve(self, request, *args, **kwargs):
+        rest_id = str(kwargs.get(self.lookup_field))
+        lat_p = request.query_params.get('lat') or request.query_params.get('latitude')
+        lng_p = request.query_params.get('lng') or request.query_params.get('longitude')
+        grid = 'nogeo'
+        if lat_p is not None and lng_p is not None:
+            try:
+                grid = f'{float(lat_p):.2f}:{float(lng_p):.2f}'
+            except (ValueError, TypeError):
+                grid = 'nogeo'
+
+        # Only cache public (non-privileged) views so HOME_BASED privacy masking is never bypassed.
+        user = getattr(request, 'user', None)
+        is_anon_or_customer = (
+            not user
+            or not getattr(user, 'is_authenticated', False)
+            or (
+                not getattr(user, 'is_staff', False)
+                and not getattr(user, 'is_superuser', False)
+                and getattr(user, 'role', '') == 'CUSTOMER'
+            )
         )
+        origin = get_request_origin(request)
+        cache_key = None
+        if is_anon_or_customer:
+            ver = get_restaurants_version()
+            cache_key = f'foxshop:restaurant_detail:v{ver}:{rest_id}:{grid}'
+            cached_bytes = get_cached_bytes(cache_key)
+            if cached_bytes is not None:
+                return _cached_json_response(
+                    cached_bytes,
+                    origin,
+                    'HIT',
+                    cache_control='public, max-age=60, stale-while-revalidate=120',
+                )
+
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+        data = serializer.data
+        raw_bytes = dumps_json_bytes(data)
+        if cache_key and not _is_privileged_store_viewer(request, instance):
+            set_cached_bytes(cache_key, normalize_bytes_origin(raw_bytes, origin), 120)
+            return _cached_json_response(
+                raw_bytes,
+                origin,
+                'MISS',
+                cache_control='public, max-age=60, stale-while-revalidate=120',
+            )
+        return PreSerializedJSONResponse(raw_bytes, status=status.HTTP_200_OK)
 
 
 class MerchantRestaurantViewSet(viewsets.ModelViewSet):
@@ -424,16 +649,17 @@ class MerchantRestaurantViewSet(viewsets.ModelViewSet):
         return qs.prefetch_related('operating_hours', 'delivery_zones')
 
     def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
-        invalidate_search_cache()
+        inst = serializer.save(owner=self.request.user)
+        invalidate_search_cache(restaurant_id=inst.id)
 
     def perform_update(self, serializer):
-        serializer.save()
-        invalidate_search_cache()
+        inst = serializer.save()
+        invalidate_search_cache(restaurant_id=inst.id)
 
     def perform_destroy(self, instance):
+        rid = instance.id
         instance.delete()
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=rid)
 
 
 class MerchantToggleBusyView(APIView):
@@ -447,7 +673,7 @@ class MerchantToggleBusyView(APIView):
 
         restaurant.is_busy = not restaurant.is_busy
         restaurant.save(update_fields=['is_busy'])
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=restaurant.id)
         return Response({'is_busy': restaurant.is_busy, 'message': 'تم تغيير حالة الانشغال بنجاح'})
 
 
@@ -474,7 +700,7 @@ class MerchantUpdateStoreStatusView(APIView):
             return Response({'error': 'الحالة غير صالحة. الحالات المسموحة: OPEN, BUSY, CLOSED'}, status=status.HTTP_400_BAD_REQUEST)
 
         restaurant.save(update_fields=['is_active', 'is_busy'])
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=restaurant.id)
         return Response({
             'message': 'تم تحديث حالة المطعم بنجاح',
             'is_active': restaurant.is_active,
@@ -542,41 +768,45 @@ class MerchantOperatingHoursView(APIView):
 
 
 class CustomerSectorListView(APIView):
-    """Public endpoint returning dynamic StoreSectors managed in Django Admin (Redis cached)."""
+    """Public endpoint returning dynamic StoreSectors managed in Django Admin (raw-byte Redis cached)."""
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        version = _get_catalog_cache_version()
-        origin = _request_origin_sig(request)
-        cache_key = f'foxshop:sectors:v{version}:{origin}'
-        cached_payload = cache.get(cache_key)
-        if cached_payload is not None:
-            resp = Response(cached_payload, status=status.HTTP_200_OK)
-            resp['X-Cache'] = 'HIT'
-            resp['Cache-Control'] = 'public, max-age=180, stale-while-revalidate=300'
-            return resp
+        version = get_sectors_version()
+        origin = get_request_origin(request)
+        cache_key = f'foxshop:sectors:v{version}'
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return _cached_json_response(
+                cached_bytes,
+                origin,
+                'HIT',
+                cache_control='public, max-age=180, stale-while-revalidate=300',
+            )
 
         sectors = StoreSector.objects.filter(is_active=True).order_by('sort_order', 'name')
         serializer = StoreSectorSerializer(sectors, many=True, context={'request': request})
-        payload = {'sectors': serializer.data}
-        cache.set(cache_key, payload, 300)
+        raw_bytes = dumps_json_bytes({'sectors': serializer.data})
+        set_cached_bytes(cache_key, normalize_bytes_origin(raw_bytes, origin), 300)
 
-        resp = Response(payload, status=status.HTTP_200_OK)
-        resp['X-Cache'] = 'MISS'
-        resp['Cache-Control'] = 'public, max-age=180, stale-while-revalidate=300'
-        return resp
+        return _cached_json_response(
+            raw_bytes,
+            origin,
+            'MISS',
+            cache_control='public, max-age=180, stale-while-revalidate=300',
+        )
 
 
 class CustomerHomeFeedView(APIView):
     """
-    Unified, Redis-cached Home screen bootstrap endpoint.
+    Unified, raw-byte Redis-cached Home screen bootstrap endpoint.
     Returns sectors, deliverable stores, and curated quick_products in ONE compact request.
     """
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        version = _get_catalog_cache_version()
-        origin = _request_origin_sig(request)
+        version = get_home_version()
+        origin = get_request_origin(request)
 
         lat_p = request.query_params.get('lat') or request.query_params.get('latitude')
         lng_p = request.query_params.get('lng') or request.query_params.get('longitude')
@@ -589,14 +819,15 @@ class CustomerHomeFeedView(APIView):
             except (ValueError, TypeError):
                 coords = None
 
-        cache_key = f'foxshop:home:v{version}:{origin}:{grid}'
-        cached_payload = cache.get(cache_key)
-        if cached_payload is not None:
-            data = dict(cached_payload, cached=True)
-            resp = Response(data, status=status.HTTP_200_OK)
-            resp['X-Cache'] = 'HIT'
-            resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
-            return resp
+        cache_key = f'foxshop:home:v{version}:{grid}'
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return _cached_json_response(
+                cached_bytes,
+                origin,
+                'HIT',
+                cache_control='public, max-age=60, stale-while-revalidate=120',
+            )
 
         sectors_qs = StoreSector.objects.filter(is_active=True).order_by('sort_order', 'name')
         sectors_data = StoreSectorSerializer(sectors_qs, many=True, context={'request': request}).data
@@ -605,22 +836,29 @@ class CustomerHomeFeedView(APIView):
             is_active=True,
             approval_status=Restaurant.ApprovalStatus.APPROVED,
         ).prefetch_related('delivery_zones')
+        surge_context = None
         if coords:
             lat, lng = coords
             deliverable_stores = []
+            matched_zones = []
             for rest in stores_qs:
                 in_range, dist = rest.is_within_delivery_range(lat, lng)
                 if in_range:
                     rest.computed_distance = round(dist, 2)
+                    matched_zones.append(_resolve_store_zone_once(rest, lat, lng))
                     deliverable_stores.append(rest)
             deliverable_stores.sort(key=lambda x: getattr(x, 'computed_distance', 999))
+            if matched_zones:
+                surge_context = get_surge_context(matched_zones)
         else:
             deliverable_stores = list(stores_qs[:30])
 
         now = timezone.now()
         attach_store_offer_stats(deliverable_stores, now=now)
         stores_data = RestaurantListSerializer(
-            deliverable_stores, many=True, context={'request': request}
+            deliverable_stores,
+            many=True,
+            context={'request': request, 'surge_context': surge_context},
         ).data
 
         # Active home promo banners
@@ -686,10 +924,10 @@ class CustomerHomeFeedView(APIView):
             active_deals.sort(key=lambda t: (-t[0], -int(t[1])))
             deal_items = [t[2] for t in active_deals[:16]]
 
-        quick_products_data = SearchProductSerializer(
+        quick_products_data = HomeProductCardSerializer(
             quick_items, many=True, context={'request': request}
         ).data
-        deals_data = SearchProductSerializer(
+        deals_data = HomeProductCardSerializer(
             deal_items, many=True, context={'request': request}
         ).data
 
@@ -701,12 +939,18 @@ class CustomerHomeFeedView(APIView):
             'deals': deals_data,
             'cached': False,
         }
-        cache.set(cache_key, dict(payload, cached=True), 120)
+        cached_payload_bytes = normalize_bytes_origin(
+            dumps_json_bytes(dict(payload, cached=True)), origin
+        )
+        set_cached_bytes(cache_key, cached_payload_bytes, 120)
 
-        resp = Response(payload, status=status.HTTP_200_OK)
-        resp['X-Cache'] = 'MISS'
-        resp['Cache-Control'] = 'public, max-age=60, stale-while-revalidate=120'
-        return resp
+        miss_bytes = dumps_json_bytes(payload)
+        return _cached_json_response(
+            miss_bytes,
+            origin,
+            'MISS',
+            cache_control='public, max-age=60, stale-while-revalidate=120',
+        )
 
 
 class CustomerZoneDetectView(APIView):
@@ -717,23 +961,48 @@ class CustomerZoneDetectView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        zones = list(DeliveryZone.objects.filter(is_active=True).order_by('city', 'name'))
         lat_param = request.query_params.get('lat')
         lng_param = request.query_params.get('lng')
-
-        matched_zone = None
+        coords = None
+        grid = 'nogeo'
         if lat_param is not None and lng_param is not None:
             try:
-                lat = float(lat_param)
-                lng = float(lng_param)
-                for z in zones:
-                    if z.contains_point(lat, lng):
-                        matched_zone = z
-                        break
+                coords = (float(lat_param), float(lng_param))
+                grid = f'{coords[0]:.3f}:{coords[1]:.3f}'
             except (ValueError, TypeError):
-                pass
+                coords = None
 
-        return Response({
+        version = get_zones_version()
+        origin = get_request_origin(request)
+        cache_key = f'foxshop:zones:v{version}:{grid}'
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return _cached_json_response(
+                cached_bytes,
+                origin,
+                'HIT',
+                cache_control='public, max-age=180, stale-while-revalidate=300',
+            )
+
+        zones = list(DeliveryZone.objects.filter(is_active=True).order_by('city', 'name'))
+        matched_zone = None
+        if coords is not None:
+            lat, lng = coords
+            for z in zones:
+                if z.contains_point(lat, lng):
+                    matched_zone = z
+                    break
+
+        payload = {
             'matched_zone': DeliveryZoneSerializer(matched_zone, context={'request': request}).data if matched_zone else None,
             'zones': DeliveryZoneSerializer(zones, many=True, context={'request': request}).data,
-        }, status=status.HTTP_200_OK)
+        }
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, 300)
+
+        return _cached_json_response(
+            raw_bytes,
+            origin,
+            'MISS',
+            cache_control='public, max-age=180, stale-while-revalidate=300',
+        )

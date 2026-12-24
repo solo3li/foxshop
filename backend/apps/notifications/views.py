@@ -1,7 +1,17 @@
+from django.core.cache import cache
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    apply_safe_limit,
+    dumps_json_bytes,
+    get_cached_bytes,
+    get_unread_notif_cache_key,
+    invalidate_unread_notif_cache,
+    set_cached_bytes,
+)
 from .services import generate_centrifugo_connection_token
 from .models import Notification, DevicePushToken
 from .serializers import NotificationSerializer
@@ -31,9 +41,16 @@ class NotificationViewSet(viewsets.ModelViewSet):
         return Notification.objects.select_related('order__restaurant').filter(user=self.request.user)
 
     def list(self, request, *args, **kwargs):
-        queryset = self.filter_queryset(self.get_queryset())
-        serializer = self.get_serializer(queryset, many=True)
-        unread_count = self.get_queryset().filter(is_read=False).count()
+        base_qs = self.filter_queryset(self.get_queryset())
+        limited_qs = apply_safe_limit(base_qs, request, default_limit=50, max_limit=200)
+        serializer = self.get_serializer(limited_qs, many=True)
+
+        unread_key = get_unread_notif_cache_key(request.user.id)
+        unread_count = cache.get(unread_key)
+        if unread_count is None:
+            unread_count = self.get_queryset().filter(is_read=False).count()
+            cache.set(unread_key, unread_count, 60)
+
         return Response({
             'unread_count': unread_count,
             'notifications': serializer.data
@@ -44,16 +61,19 @@ class NotificationViewSet(viewsets.ModelViewSet):
         notification = self.get_object()
         notification.is_read = True
         notification.save(update_fields=['is_read'])
+        invalidate_unread_notif_cache(request.user.id)
         return Response({'status': 'marked_read', 'id': str(notification.id)})
 
     @action(detail=False, methods=['post'], url_path='mark-all-read')
     def mark_all_read(self, request):
         updated = self.get_queryset().filter(is_read=False).update(is_read=True)
+        invalidate_unread_notif_cache(request.user.id)
         return Response({'status': 'all_marked_read', 'updated_count': updated})
 
     @action(detail=False, methods=['delete', 'post'], url_path='clear-all')
     def clear_all(self, request):
         deleted_count, _ = self.get_queryset().delete()
+        invalidate_unread_notif_cache(request.user.id)
         return Response({'status': 'cleared', 'deleted_count': deleted_count})
 
 
@@ -107,11 +127,25 @@ class FcmWebConfigView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        cache_key = 'foxshop:fcm_web_config:v1'
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(
+                cached_bytes,
+                status=status.HTTP_200_OK,
+                headers={'X-Cache': 'HIT', 'Cache-Control': 'public, max-age=3600'},
+            )
         from django.conf import settings
         vapid_key = (getattr(settings, 'FCM_WEB_VAPID_KEY', '') or '').strip()
         web_config = dict(getattr(settings, 'FIREBASE_WEB_CONFIG', {}) or {})
-        return Response({
+        raw_bytes = dumps_json_bytes({
             'enabled': bool(vapid_key and web_config.get('apiKey') and web_config.get('appId')),
             'vapid_key': vapid_key,
             'config': web_config,
         })
+        set_cached_bytes(cache_key, raw_bytes, 3600)
+        return PreSerializedJSONResponse(
+            raw_bytes,
+            status=status.HTTP_200_OK,
+            headers={'X-Cache': 'MISS', 'Cache-Control': 'public, max-age=3600'},
+        )

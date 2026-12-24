@@ -132,6 +132,8 @@ class Order(models.Model):
             models.Index(fields=['restaurant', 'status', '-created_at']),
             models.Index(fields=['restaurant', 'status', 'payment_method', 'is_settled_with_merchant']),
             models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['customer', '-created_at'], name='order_cust_created_idx'),
+            models.Index(fields=['customer', 'status', '-created_at'], name='order_cust_stat_crt_idx'),
         ]
 
     def save(self, *args, **kwargs):

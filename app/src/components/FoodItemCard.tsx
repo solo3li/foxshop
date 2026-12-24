@@ -248,10 +248,12 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
           {showImage ? (
             <Image
               source={{ uri: normalizeMediaUrl(item.image) }}
+              placeholder={item.imageBlurhash ? { blurhash: item.imageBlurhash } : undefined}
               style={styles.image}
               contentFit="cover"
               cachePolicy="memory-disk"
-              transition={150}
+              recyclingKey={item.id}
+              transition={180}
               resizeMode="cover"
               onError={() => setImageError(true)}
             />

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ProgressiveImage } from './ProgressiveImage';
 import { 
   Store, 
   Clock, 
@@ -129,7 +130,7 @@ export const SettingsPage: React.FC = () => {
         <div className="flex items-center gap-4 pb-6 border-b border-slate-100">
           <div className="w-16 h-16 rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
             {restaurant.logo && !logoError ? (
-              <img src={normalizeMediaUrl(restaurant.logo)} alt={restaurant.name} loading="lazy" decoding="async" onError={() => setLogoError(true)} className="w-full h-full object-cover" />
+              <ProgressiveImage src={normalizeMediaUrl(restaurant.logo)} alt={restaurant.name} onError={() => setLogoError(true)} className="w-full h-full object-cover" />
             ) : (
               <Store size={32} className="text-slate-400" />
             )}

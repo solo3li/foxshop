@@ -70,6 +70,8 @@ except Exception:
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    'core.middleware.PermissionsPolicyMiddleware',
+    'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -78,7 +80,6 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'core.middleware.PermissionsPolicyMiddleware',
 ]
 
 # Disable COOP over plain HTTP to prevent Chrome untrustworthy origin warning
@@ -107,6 +108,7 @@ ASGI_APPLICATION = 'core.asgi.application'
 
 # Database configuration: PostGIS on Docker / Postgres, with fallback for local dev
 DATABASE_HOST = os.getenv('DATABASE_HOST')
+DB_CONN_MAX_AGE = int(os.getenv('DB_CONN_MAX_AGE', '60'))
 if DATABASE_HOST and HAS_GIS:
     DATABASES = {
         'default': {
@@ -116,6 +118,8 @@ if DATABASE_HOST and HAS_GIS:
             'PASSWORD': os.getenv('DATABASE_PASSWORD', 'foxshop_password'),
             'HOST': DATABASE_HOST,
             'PORT': os.getenv('DATABASE_PORT', '5432'),
+            'CONN_MAX_AGE': DB_CONN_MAX_AGE,
+            'CONN_HEALTH_CHECKS': True,
         }
     }
 elif DATABASE_HOST:
@@ -127,6 +131,8 @@ elif DATABASE_HOST:
             'PASSWORD': os.getenv('DATABASE_PASSWORD', 'foxshop_password'),
             'HOST': DATABASE_HOST,
             'PORT': os.getenv('DATABASE_PORT', '5432'),
+            'CONN_MAX_AGE': DB_CONN_MAX_AGE,
+            'CONN_HEALTH_CHECKS': True,
         }
     }
 else:
@@ -256,6 +262,11 @@ try:
         'default': {
             'BACKEND': 'django.core.cache.backends.redis.RedisCache',
             'LOCATION': REDIS_URL,
+            'OPTIONS': {
+                'socket_connect_timeout': 1,
+                'socket_timeout': 2,
+                'health_check_interval': 30,
+            },
         }
     }
 except ImportError:

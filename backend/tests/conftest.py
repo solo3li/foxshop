@@ -144,3 +144,23 @@ def isolate_test_cache(settings):
         }
     }
 
+
+@pytest.fixture(autouse=True)
+def isolate_test_meilisearch(monkeypatch):
+    """Prevent pytest runs from polluting or querying the live Meilisearch index."""
+    from apps.menus import meilisearch_service, signals
+    noop = lambda *a, **kw: None
+    for fn in (
+        'sync_restaurant_to_meili',
+        'delete_restaurant_from_meili',
+        'sync_menu_item_to_meili',
+        'delete_menu_item_from_meili',
+    ):
+        monkeypatch.setattr(meilisearch_service, fn, noop)
+        monkeypatch.setattr(signals, fn, noop)
+    monkeypatch.setattr(
+        meilisearch_service,
+        'search_meilisearch',
+        lambda *a, **kw: {'restaurants': [], 'menu_items': []},
+    )
+

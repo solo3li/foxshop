@@ -9,6 +9,12 @@ from rest_framework import permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    dumps_json_bytes,
+    get_cached_bytes,
+    set_cached_bytes,
+)
 from core.image_utils import build_imgproxy_url
 from apps.accounts.models import User, PlatformSetting
 from apps.deliveries.models import (
@@ -554,9 +560,9 @@ class SupervisorOpsAnalyticsView(APIView):
             days = 1
 
         cache_key = f"supervisor_ops_analytics:{days}"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return Response(cached)
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(cached_bytes, headers={'X-Cache': 'HIT'})
 
         today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
         period_start = today_start if days == 1 else today_start - timedelta(days=days - 1)
@@ -692,8 +698,9 @@ class SupervisorOpsAnalyticsView(APIView):
             'zones': zones_overview,
             'recent_events': recent_events
         }
-        cache.set(cache_key, payload, timeout=45)
-        return Response(payload)
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, timeout=45)
+        return PreSerializedJSONResponse(raw_bytes, headers={'X-Cache': 'MISS'})
 
 
 class SupervisorDeliveryZonesView(APIView):

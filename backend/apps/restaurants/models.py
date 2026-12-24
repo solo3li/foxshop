@@ -175,7 +175,70 @@ class DeliveryZone(models.Model):
         return f"{self.city} - {self.name} ({curr_code})"
 
 
-def calculate_dynamic_delivery_fee(restaurant, customer_lat, customer_lng):
+def get_surge_context(zones=None) -> dict:
+    """
+    Preload online driver count and active trips per zone in a single batch per request
+    (with 30s Redis TTL) so dynamic fee calculation never hits Redis/DB per restaurant.
+    """
+    from django.core.cache import cache
+    from django.db.models import Count
+    from apps.deliveries.models import DriverProfile, DeliveryTrip
+
+    online_drivers_count = cache.get("fleet:online_drivers_count")
+    if online_drivers_count is None:
+        online_drivers_count = DriverProfile.objects.filter(
+            is_online=True,
+            is_busy=False,
+        ).count()
+        cache.set("fleet:online_drivers_count", online_drivers_count, 30)
+
+    zone_trips = {}
+    if zones:
+        zone_ids = list({z.id for z in zones if z is not None})
+        missing_ids = []
+        for zid in zone_ids:
+            val = cache.get(f"zone:{zid}:trips_count")
+            if val is None:
+                missing_ids.append(zid)
+            else:
+                zone_trips[zid] = val
+        if missing_ids:
+            rows = (
+                DeliveryTrip.objects.filter(
+                    order__delivery_zone_id__in=missing_ids,
+                    status__in=[
+                        DeliveryTrip.Status.DISPATCHING,
+                        DeliveryTrip.Status.OFFERED,
+                        DeliveryTrip.Status.ACCEPTED,
+                        DeliveryTrip.Status.ARRIVED_AT_STORE,
+                    ],
+                )
+                .values('order__delivery_zone_id')
+                .annotate(cnt=Count('id'))
+            )
+            counts = {r['order__delivery_zone_id']: r['cnt'] for r in rows}
+            for zid in missing_ids:
+                cnt = counts.get(zid, 0)
+                zone_trips[zid] = cnt
+                cache.set(f"zone:{zid}:trips_count", cnt, 30)
+
+    return {
+        'online_drivers_count': online_drivers_count,
+        'zone_trips': zone_trips,
+        'h3_cache': {},
+    }
+
+
+def calculate_dynamic_delivery_fee(
+    restaurant,
+    customer_lat,
+    customer_lng,
+    *,
+    matched_zone=None,
+    zone_resolved: bool = False,
+    straight_dist=None,
+    surge_context: dict | None = None,
+):
     """
     Calculates dynamic delivery fee based on:
     - Tiered distance formula: Base Fee + max(0, Driving Distance - Base Km) * Rate/Km
@@ -186,26 +249,28 @@ def calculate_dynamic_delivery_fee(restaurant, customer_lat, customer_lng):
     """
     c_lat = float(customer_lat)
     c_lng = float(customer_lng)
-    
+
     # 1. Calculate distance (fast haversine straight line + road curvature factor, zero sync OSRM)
-    straight_dist = haversine_distance_km(restaurant.latitude, restaurant.longitude, c_lat, c_lng)
-    driving_dist = Decimal(str(round(straight_dist * 1.25, 2)))
+    if straight_dist is None:
+        straight_dist = haversine_distance_km(restaurant.latitude, restaurant.longitude, c_lat, c_lng)
+    driving_dist = Decimal(str(round(float(straight_dist) * 1.25, 2)))
 
-    # 2. Resolve DeliveryZone (utilize prefetched cache to prevent N+1 queries)
-    matched_zone = None
-    if hasattr(restaurant, '_prefetched_objects_cache') and 'delivery_zones' in restaurant._prefetched_objects_cache:
-        restaurant_zones = [z for z in restaurant.delivery_zones.all() if z.is_active]
-    else:
-        restaurant_zones = list(restaurant.delivery_zones.filter(is_active=True))
+    # 2. Resolve DeliveryZone (utilize precomputed match or prefetched cache to prevent N+1 queries)
+    if not zone_resolved:
+        matched_zone = None
+        if hasattr(restaurant, '_prefetched_objects_cache') and 'delivery_zones' in restaurant._prefetched_objects_cache:
+            restaurant_zones = [z for z in restaurant.delivery_zones.all() if z.is_active]
+        else:
+            restaurant_zones = list(restaurant.delivery_zones.filter(is_active=True))
 
-    for zone in restaurant_zones:
-        if zone.contains_point(c_lat, c_lng):
-            matched_zone = zone
-            break
+        for zone in restaurant_zones:
+            if zone.contains_point(c_lat, c_lng):
+                matched_zone = zone
+                break
 
-    # Fallback to first active restaurant zone if none matches polygon directly
-    if not matched_zone and restaurant_zones:
-        matched_zone = restaurant_zones[0]
+        # Fallback to first active restaurant zone if none matches polygon directly
+        if not matched_zone and restaurant_zones:
+            matched_zone = restaurant_zones[0]
 
     base_fee = Decimal(str(matched_zone.base_delivery_fee if matched_zone else restaurant.delivery_fee))
     base_km = Decimal(str(matched_zone.base_distance_km if matched_zone else Decimal('3.00')))
@@ -229,43 +294,59 @@ def calculate_dynamic_delivery_fee(restaurant, customer_lat, customer_lng):
 
         # B. Automatic Surge (Demand / Supply Imbalance)
         if matched_zone.is_auto_surge_enabled:
-            from django.core.cache import cache
-            from apps.deliveries.models import DriverProfile, DeliveryTrip
-            
-            # Active pending or dispatching trips in this zone (cached 30s)
-            cache_key_ztrips = f"zone:{matched_zone.id}:trips_count"
-            active_trips_count = cache.get(cache_key_ztrips)
-            if active_trips_count is None:
-                active_trips_count = DeliveryTrip.objects.filter(
-                    order__delivery_zone=matched_zone,
-                    status__in=[
-                        DeliveryTrip.Status.DISPATCHING,
-                        DeliveryTrip.Status.OFFERED,
-                        DeliveryTrip.Status.ACCEPTED,
-                        DeliveryTrip.Status.ARRIVED_AT_STORE
-                    ]
-                ).count()
-                cache.set(cache_key_ztrips, active_trips_count, 30)
+            if surge_context is not None:
+                active_trips_count = surge_context['zone_trips'].get(matched_zone.id)
+                online_drivers_count = surge_context['online_drivers_count']
+            else:
+                active_trips_count = None
+                online_drivers_count = None
 
-            # Online and ready drivers (cached 30s)
-            cache_key_odrivers = "fleet:online_drivers_count"
-            online_drivers_count = cache.get(cache_key_odrivers)
-            if online_drivers_count is None:
-                online_drivers_count = DriverProfile.objects.filter(
-                    is_online=True,
-                    is_busy=False
-                ).count()
-                cache.set(cache_key_odrivers, online_drivers_count, 30)
+            if active_trips_count is None or online_drivers_count is None:
+                from django.core.cache import cache
+                from apps.deliveries.models import DriverProfile, DeliveryTrip
+
+                if active_trips_count is None:
+                    cache_key_ztrips = f"zone:{matched_zone.id}:trips_count"
+                    active_trips_count = cache.get(cache_key_ztrips)
+                    if active_trips_count is None:
+                        active_trips_count = DeliveryTrip.objects.filter(
+                            order__delivery_zone=matched_zone,
+                            status__in=[
+                                DeliveryTrip.Status.DISPATCHING,
+                                DeliveryTrip.Status.OFFERED,
+                                DeliveryTrip.Status.ACCEPTED,
+                                DeliveryTrip.Status.ARRIVED_AT_STORE
+                            ]
+                        ).count()
+                        cache.set(cache_key_ztrips, active_trips_count, 30)
+                    if surge_context is not None:
+                        surge_context['zone_trips'][matched_zone.id] = active_trips_count
+
+                if online_drivers_count is None:
+                    cache_key_odrivers = "fleet:online_drivers_count"
+                    online_drivers_count = cache.get(cache_key_odrivers)
+                    if online_drivers_count is None:
+                        online_drivers_count = DriverProfile.objects.filter(
+                            is_online=True,
+                            is_busy=False
+                        ).count()
+                        cache.set(cache_key_odrivers, online_drivers_count, 30)
 
             threshold = float(matched_zone.auto_surge_threshold_ratio)
             if active_trips_count >= (max(1, online_drivers_count) * threshold):
                 surge_percent += matched_zone.auto_surge_percent
                 is_surge = True
 
-    # C. Uber H3 Hexagonal Cell Demand Clustering
+    # C. Uber H3 Hexagonal Cell Demand Clustering (memoized per request grid)
     try:
-        from apps.deliveries.h3_service import evaluate_h3_demand_surge
-        h3_res = evaluate_h3_demand_surge(c_lat, c_lng)
+        h3_key = (round(c_lat, 3), round(c_lng, 3))
+        if surge_context is not None and h3_key in surge_context['h3_cache']:
+            h3_res = surge_context['h3_cache'][h3_key]
+        else:
+            from apps.deliveries.h3_service import evaluate_h3_demand_surge
+            h3_res = evaluate_h3_demand_surge(c_lat, c_lng)
+            if surge_context is not None:
+                surge_context['h3_cache'][h3_key] = h3_res
         if h3_res.get('is_surge') and not is_surge:
             surge_percent += Decimal(str(h3_res.get('surge_percent', 25.0)))
             is_surge = True
@@ -535,6 +616,7 @@ class StoreSector(models.Model):
     )
     image_url = models.URLField(max_length=500, blank=True, verbose_name="رابط صورة القسم")
     image = models.ImageField(upload_to='sectors/', null=True, blank=True, verbose_name="صورة القسم (رفع)")
+    image_blurhash = models.CharField(max_length=64, blank=True, default='', verbose_name="BlurHash للصورة")
     sort_order = models.PositiveIntegerField(default=0, verbose_name="ترتيب الظهور")
     is_active = models.BooleanField(default=True, verbose_name="مفعل")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -685,7 +767,9 @@ class Restaurant(models.Model):
     slug = models.SlugField(max_length=255, unique=True, blank=True)
     description = models.TextField(blank=True, verbose_name="وصف المتجر")
     logo = models.ImageField(upload_to='restaurants/logos/', null=True, blank=True)
+    logo_blurhash = models.CharField(max_length=64, blank=True, default='', verbose_name="BlurHash للشعار")
     cover_image = models.ImageField(upload_to='restaurants/covers/', null=True, blank=True)
+    cover_blurhash = models.CharField(max_length=64, blank=True, default='', verbose_name="BlurHash للغلاف")
     
     address_text = models.CharField(max_length=255, verbose_name="العنوان النصي")
     latitude = models.DecimalField(max_digits=9, decimal_places=6)

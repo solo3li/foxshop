@@ -116,14 +116,15 @@ export default function RootLayout() {
   }, [isAuthenticated, router]);
 
   useEffect(() => {
+    // Hide splash immediately after mount so UI shell renders with system fallback font without blocking
+    SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
+  useEffect(() => {
     if (loaded || error) {
-      SplashScreen.hideAsync();
+      SplashScreen.hideAsync().catch(() => {});
     }
   }, [loaded, error]);
-
-  if (!loaded && !error) {
-    return null;
-  }
 
   return (
     <ErrorBoundary>

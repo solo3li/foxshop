@@ -6,6 +6,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
 from django.core.cache import cache
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    dumps_json_bytes,
+    get_cached_bytes,
+    set_cached_bytes,
+)
 from .models import (
     DriverProfile, DeliveryTrip, DeliveryOffer, DeliveryTripAssistant,
     haversine_distance_km,
@@ -703,20 +709,23 @@ class DriverRouteView(APIView):
         cache_key = f"trip_route:{trip.id}:{dest_type}"
 
         if not force_refresh:
-            cached_data = cache.get(cache_key)
-            if cached_data and cached_data.get('polyline') and (float(cached_data.get('distance_km', 0)) > 0):
-                c_orig = cached_data.get('origin') or {}
-                try:
-                    d_moved = haversine_distance_km(
-                        origin_lat, origin_lon,
-                        float(c_orig.get('latitude', origin_lat)),
-                        float(c_orig.get('longitude', origin_lon)),
-                    )
-                except Exception:
-                    d_moved = 0.0
-                if d_moved <= 0.15:
-                    cached_data['is_cached'] = True
-                    return Response(cached_data)
+            cached_bytes = get_cached_bytes(cache_key)
+            if cached_bytes is not None:
+                import orjson as _orjson
+                cached_data = _orjson.loads(cached_bytes)
+                if cached_data and cached_data.get('polyline') and (float(cached_data.get('distance_km', 0)) > 0):
+                    c_orig = cached_data.get('origin') or {}
+                    try:
+                        d_moved = haversine_distance_km(
+                            origin_lat, origin_lon,
+                            float(c_orig.get('latitude', origin_lat)),
+                            float(c_orig.get('longitude', origin_lon)),
+                        )
+                    except Exception:
+                        d_moved = 0.0
+                    if d_moved <= 0.15:
+                        cached_data['is_cached'] = True
+                        return PreSerializedJSONResponse(dumps_json_bytes(cached_data), headers={'X-Cache': 'HIT'})
 
         polyline_points = ""
         distance_km = round(trip.distance_km or 0.0, 2)
@@ -746,11 +755,12 @@ class DriverRouteView(APIView):
             'is_cached': False
         }
 
+        raw_bytes = dumps_json_bytes(result)
         # Cache for 15 minutes (or until phase transition / forced recalculation)
         if polyline_points:
-            cache.set(cache_key, result, timeout=900)
+            set_cached_bytes(cache_key, raw_bytes, timeout=900)
 
-        return Response(result)
+        return PreSerializedJSONResponse(raw_bytes, headers={'X-Cache': 'MISS'})
 
 
 class DriverAnalyticsView(APIView):
@@ -761,9 +771,9 @@ class DriverAnalyticsView(APIView):
         from datetime import timedelta
 
         cache_key = f"driver_analytics:{request.user.id}"
-        cached_payload = cache.get(cache_key)
-        if cached_payload is not None:
-            return Response(cached_payload)
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(cached_bytes, headers={'X-Cache': 'HIT'})
 
         profile = getattr(request.user, 'driver_profile', None)
         if not profile:
@@ -817,8 +827,9 @@ class DriverAnalyticsView(APIView):
             'current_latitude': float(profile.current_latitude) if profile.current_latitude else 30.1200,
             'current_longitude': float(profile.current_longitude) if profile.current_longitude else 31.6100,
         }
-        cache.set(cache_key, payload, timeout=30)
-        return Response(payload)
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, timeout=30)
+        return PreSerializedJSONResponse(raw_bytes, headers={'X-Cache': 'MISS'})
 
 
 class DriverWalletPayoutRequestView(APIView):

@@ -224,12 +224,50 @@ class CustomerOrderCreateView(generics.CreateAPIView):
         return Response(OrderDetailSerializer(order, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
 
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    apply_safe_limit,
+    dumps_json_bytes,
+    get_cached_bytes,
+    set_cached_bytes,
+)
+
+
+def _customer_order_queryset(user):
+    return (
+        Order.objects.filter(customer=user)
+        .select_related(
+            'customer',
+            'restaurant',
+            'restaurant__owner',
+            'delivery_address',
+            'delivery_trip',
+            'delivery_trip__driver',
+            'delivery_trip__driver__driver_profile',
+        )
+        .prefetch_related(
+            'items__modifiers',
+            'items__menu_item',
+            'status_history',
+            'returns',
+            'returns__driver',
+            'returns__driver__driver_profile',
+            'returns__customer',
+            'returns__restaurant',
+            'returns__restaurant__owner',
+            'returns__assistance_requests',
+            'delivery_trip__assistants__driver',
+            'delivery_trip__assistants__driver__driver_profile',
+        )
+    )
+
+
 class CustomerOrderListView(generics.ListAPIView):
     serializer_class = OrderDetailSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return Order.objects.filter(customer=self.request.user)
+        return apply_safe_limit(_customer_order_queryset(self.request.user), self.request, default_limit=50, max_limit=200)
 
 
 class CustomerOrderDetailView(generics.RetrieveAPIView):
@@ -238,7 +276,58 @@ class CustomerOrderDetailView(generics.RetrieveAPIView):
     lookup_field = 'id'
 
     def get_queryset(self):
-        return Order.objects.filter(customer=self.request.user)
+        return _customer_order_queryset(self.request.user)
+
+
+class CustomerOrderRouteView(APIView):
+    """GET /api/v1/customer/orders/<uuid:id>/route/ — Dedicated cached route polyline endpoint (keeps OrderSerializer non-blocking)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, id):
+        order = (
+            Order.objects.filter(id=id, customer=request.user)
+            .select_related('restaurant', 'delivery_address', 'delivery_trip', 'delivery_trip__driver', 'delivery_trip__driver__driver_profile')
+            .first()
+        )
+        if not order:
+            return Response({'error': 'الطلب غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+        trip = getattr(order, 'delivery_trip', None)
+        if not trip or order.status in (Order.Status.DELIVERED, Order.Status.CANCELLED):
+            return Response({'route_polyline': '', 'cached': True})
+
+        cache_key = f"order_route:{trip.id}:{trip.status}"
+        cached = cache.get(cache_key)
+        if cached:
+            return Response({'route_polyline': cached, 'cached': True})
+
+        from apps.deliveries.osrm_service import get_driving_route
+        rest_lat = getattr(order.restaurant, 'latitude', None)
+        rest_lng = getattr(order.restaurant, 'longitude', None)
+        addr = getattr(order, 'delivery_address_snapshot', None) or {}
+        cust_lat = addr.get('latitude') if isinstance(addr, dict) else None
+        cust_lng = addr.get('longitude') if isinstance(addr, dict) else None
+        if (cust_lat is None or cust_lng is None) and order.delivery_address:
+            cust_lat = order.delivery_address.latitude
+            cust_lng = order.delivery_address.longitude
+
+        driver = trip.driver
+        prof = getattr(driver, 'driver_profile', None) if driver else None
+        driver_lat = getattr(prof, 'current_latitude', None)
+        driver_lng = getattr(prof, 'current_longitude', None)
+
+        orig_lat, orig_lng, dst_lat, dst_lng = None, None, None, None
+        if trip.status in ('ACCEPTED', 'ARRIVED_AT_STORE') and driver_lat and driver_lng and rest_lat and rest_lng:
+            orig_lat, orig_lng, dst_lat, dst_lng = float(driver_lat), float(driver_lng), float(rest_lat), float(rest_lng)
+        elif rest_lat and rest_lng and cust_lat and cust_lng:
+            orig_lat, orig_lng, dst_lat, dst_lng = float(rest_lat), float(rest_lng), float(cust_lat), float(cust_lng)
+
+        polyline = ''
+        if orig_lat is not None and dst_lat is not None:
+            osrm_res = get_driving_route(orig_lat, orig_lng, dst_lat, dst_lng, overview=True)
+            if osrm_res and osrm_res.get('polyline'):
+                polyline = osrm_res['polyline']
+                cache.set(cache_key, polyline, timeout=60)
+        return Response({'route_polyline': polyline, 'cached': False})
 
 
 def _refund_or_release_order(order, note_prefix="استرداد قيمة الطلب الملغي"):
@@ -776,9 +865,9 @@ class MerchantAnalyticsView(APIView):
             range_key = 'week'
 
         cache_key = f"merchant_analytics:{user.id}:{range_key}"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return Response(cached, status=status.HTTP_200_OK)
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(cached_bytes, status=status.HTTP_200_OK, headers={'X-Cache': 'HIT'})
 
         from apps.restaurants.models import Restaurant
 
@@ -969,6 +1058,7 @@ class MerchantAnalyticsView(APIView):
             'peak_hours': peak_hours,
         }
 
-        cache.set(cache_key, payload, timeout=30)
-        return Response(payload, status=status.HTTP_200_OK)
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, timeout=30)
+        return PreSerializedJSONResponse(raw_bytes, status=status.HTTP_200_OK, headers={'X-Cache': 'MISS'})
 

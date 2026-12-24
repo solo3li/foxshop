@@ -8,6 +8,12 @@ from rest_framework import permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    dumps_json_bytes,
+    get_cached_bytes,
+    set_cached_bytes,
+)
 from core.image_utils import build_imgproxy_url
 from apps.accounts.models import User, Address, PlatformSetting
 from apps.orders.models import Order
@@ -132,9 +138,9 @@ class SupervisorStatsView(APIView):
 
     def get(self, request):
         cache_key = "supervisor_stats:v1"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return Response(cached)
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(cached_bytes, headers={'X-Cache': 'HIT'})
 
         settings = PlatformSetting.get_settings()
         cod_ceiling = float(settings.cod_max_ceiling)
@@ -239,8 +245,9 @@ class SupervisorStatsView(APIView):
                 'drivers_over_ceiling': over_ceiling_count,
             }
         }
-        cache.set(cache_key, payload, timeout=10)
-        return Response(payload)
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, timeout=10)
+        return PreSerializedJSONResponse(raw_bytes, headers={'X-Cache': 'MISS'})
 
 
 class SupervisorDriverRadarView(APIView):
@@ -942,9 +949,9 @@ class SupervisorCashReconciliationView(APIView):
 
     def get(self, request):
         cache_key = "supervisor_cash_reconciliation:v1"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return Response(cached)
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(cached_bytes, headers={'X-Cache': 'HIT'})
 
         settings = PlatformSetting.get_settings()
         cod_ceiling = float(settings.cod_max_ceiling)
@@ -1093,8 +1100,9 @@ class SupervisorCashReconciliationView(APIView):
             'recent_settlements': recent_settlements,
             'payout_requests': payout_requests,
         }
-        cache.set(cache_key, payload, timeout=10)
-        return Response(payload)
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, timeout=10)
+        return PreSerializedJSONResponse(raw_bytes, headers={'X-Cache': 'MISS'})
 
 
 class SupervisorPayoutActionView(APIView):
@@ -1939,9 +1947,9 @@ class SupervisorSettlementRoutesView(APIView):
 
     def get(self, request):
         cache_key = "supervisor_settlement_routes:v1"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return Response(cached)
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(cached_bytes, headers={'X-Cache': 'HIT'})
 
         from .models import ShiftSettlement
         from .services import get_cached_driver_settlement_route
@@ -2017,8 +2025,9 @@ class SupervisorSettlementRoutesView(APIView):
             'active_routes': active_routes,
             'recent_settlements': recent_list,
         }
-        cache.set(cache_key, payload, timeout=10)
-        return Response(payload)
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, timeout=10)
+        return PreSerializedJSONResponse(raw_bytes, headers={'X-Cache': 'MISS'})
 
 
 class SupervisorToggleLargeOrderView(APIView):

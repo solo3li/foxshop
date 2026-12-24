@@ -1,0 +1,34 @@
+{
+  "name": "hatly-customer-web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3000 --hostname 0.0.0.0",
+    "build": "next build",
+    "start": "next start --port 3000 --hostname 0.0.0.0",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mapbox/polyline": "^1.2.1",
+    "@tanstack/react-query": "^5.66.0",
+    "centrifuge": "^5.8.0",
+    "framer-motion": "^12.6.0",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^1.47.0",
+    "next": "^15.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "sonner": "^2.0.3",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.0.17",
+    "@types/leaflet": "^1.9.16",
+    "@types/mapbox__polyline": "^1.0.5",
+    "@types/node": "^22.10.1",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "tailwindcss": "4.0.17",
+    "typescript": "^5.7.2"
+  }
+}

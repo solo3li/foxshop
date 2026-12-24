@@ -8,6 +8,12 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    dumps_json_bytes,
+    get_cached_bytes,
+    set_cached_bytes,
+)
 from core.image_utils import build_imgproxy_url
 from apps.accounts.models import PlatformSetting
 from apps.deliveries.models import SupervisorActionLog
@@ -416,9 +422,9 @@ class SupervisorStoresListView(APIView):
             f"supervisor_stores:list:v{ver}:{days_label}:{sector}:{zone_id}:"
             f"{status_filter}:{delivery_mode}:{sort_by}:{page}:{page_size}:{q}"
         )
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return Response(cached)
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(cached_bytes, headers={'X-Cache': 'HIT'})
 
         qs = Restaurant.objects.filter(
             approval_status=Restaurant.ApprovalStatus.APPROVED,
@@ -509,8 +515,9 @@ class SupervisorStoresListView(APIView):
             'zones': zones_list,
             'stores': paginated_rows,
         }
-        cache.set(cache_key, payload, timeout=30)
-        return Response(payload)
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, timeout=30)
+        return PreSerializedJSONResponse(raw_bytes, headers={'X-Cache': 'MISS'})
 
 
 class SupervisorStoresAnalyticsView(APIView):
@@ -522,9 +529,9 @@ class SupervisorStoresAnalyticsView(APIView):
         days_label, period_start = _parse_days_param(request.query_params.get('days'))
         ver = _get_stores_cache_version()
         cache_key = f"supervisor_stores:analytics:v{ver}:{days_label}"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return Response(cached)
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(cached_bytes, headers={'X-Cache': 'HIT'})
 
         stores_list = list(
             Restaurant.objects.filter(
@@ -716,8 +723,9 @@ class SupervisorStoresAnalyticsView(APIView):
             'top_rated': top_rated,
             'watchlist': watchlist[:20],
         }
-        cache.set(cache_key, payload, timeout=45)
-        return Response(payload)
+        raw_bytes = dumps_json_bytes(payload)
+        set_cached_bytes(cache_key, raw_bytes, timeout=45)
+        return PreSerializedJSONResponse(raw_bytes, headers={'X-Cache': 'MISS'})
 
 
 class SupervisorStoreDetailView(APIView):

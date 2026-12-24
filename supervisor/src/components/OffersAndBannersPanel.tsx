@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ProgressiveImage } from './ProgressiveImage';
 import {
   Ban,
   CheckCircle2,
@@ -439,7 +440,7 @@ export const OffersAndBannersPanel: React.FC<OffersAndBannersPanelProps> = ({
                 <div>
                   <div className="h-32 bg-slate-100 relative flex items-center justify-center overflow-hidden">
                     {imgUrl ? (
-                      <img src={imgUrl} alt={b.title} className="w-full h-full object-cover" />
+                      <ProgressiveImage src={imgUrl} alt={b.title} className="w-full h-full object-cover" />
                     ) : (
                       <ImageIcon className="w-8 h-8 text-slate-300" />
                     )}

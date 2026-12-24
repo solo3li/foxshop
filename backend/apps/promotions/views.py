@@ -6,6 +6,14 @@ from django.utils import timezone
 from django.db import models
 from django.db.models import Count, F, Q
 from decimal import Decimal
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    dumps_json_bytes,
+    get_cached_bytes,
+    get_coupons_version,
+    invalidate_coupons_cache,
+    set_cached_bytes,
+)
 from .models import Coupon, CouponUsage
 from .serializers import (
     ValidateCouponInputSerializer,
@@ -71,9 +79,20 @@ class CustomerListCouponsView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        now = timezone.now()
-        restaurant_id = request.query_params.get('restaurant_id')
+        restaurant_id = request.query_params.get('restaurant_id') or ''
+        include_stores = '1' if request.query_params.get('include_stores') == '1' else '0'
+        ver = get_coupons_version()
+        cache_key = f'foxshop:coupons:v{ver}:{restaurant_id or "platform"}:{include_stores}'
 
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            return PreSerializedJSONResponse(
+                cached_bytes,
+                status=status.HTTP_200_OK,
+                headers={'X-Cache': 'HIT', 'Cache-Control': 'public, max-age=60, stale-while-revalidate=120'},
+            )
+
+        now = timezone.now()
         qs = (
             Coupon.objects.select_related('restaurant')
             .annotate(usage_count=Count('usages'))
@@ -82,12 +101,18 @@ class CustomerListCouponsView(APIView):
         )
         if restaurant_id:
             qs = qs.filter(models.Q(restaurant__isnull=True) | models.Q(restaurant_id=restaurant_id))
-        elif request.query_params.get('include_stores') != '1':
+        elif include_stores != '1':
             qs = qs.filter(restaurant__isnull=True)
 
         coupons = qs.order_by('-discount_value')
         serializer = CouponDetailSerializer(coupons, many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        raw_bytes = dumps_json_bytes(serializer.data)
+        set_cached_bytes(cache_key, raw_bytes, 120)
+        return PreSerializedJSONResponse(
+            raw_bytes,
+            status=status.HTTP_200_OK,
+            headers={'X-Cache': 'MISS', 'Cache-Control': 'public, max-age=60, stale-while-revalidate=120'},
+        )
 
 
 # --- Merchant Coupons APIs ---
@@ -132,6 +157,7 @@ class MerchantCouponListCreateView(APIView):
             restaurant=restaurant,
             funded_by=Coupon.FundedBy.MERCHANT
         )
+        invalidate_coupons_cache()
         return Response(MerchantCouponSerializer(coupon).data, status=status.HTTP_201_CREATED)
 
 
@@ -149,6 +175,7 @@ class MerchantCouponToggleView(APIView):
 
         coupon.is_active = not coupon.is_active
         coupon.save(update_fields=['is_active'])
+        invalidate_coupons_cache()
 
         return Response({
             'id': coupon.id,

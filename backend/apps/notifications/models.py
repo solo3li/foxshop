@@ -40,6 +40,10 @@ class Notification(models.Model):
         verbose_name = 'إشعار'
         verbose_name_plural = 'الإشعارات'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', 'is_read', '-created_at'], name='notif_user_read_crt_idx'),
+            models.Index(fields=['user', '-created_at'], name='notif_user_created_idx'),
+        ]
 
     def __str__(self):
         return f"{self.user.username} - {self.title} ({'مقروء' if self.is_read else 'جديد'})"
@@ -66,6 +70,9 @@ class DevicePushToken(models.Model):
 
     class Meta:
         ordering = ['-updated_at']
+        indexes = [
+            models.Index(fields=['user', 'is_active'], name='push_tok_user_active_idx'),
+        ]
 
     def __str__(self):
         return f"{self.user.username} ({self.platform})"

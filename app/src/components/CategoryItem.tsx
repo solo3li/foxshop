@@ -42,10 +42,13 @@ export const CategoryItem: React.FC<CategoryItemProps & { index: number }> = Rea
         >
           <Image
             source={{ uri: imageUri }}
+            placeholder={category.imageBlurhash ? { blurhash: category.imageBlurhash } : undefined}
             style={styles.image}
             contentFit="cover"
             cachePolicy="memory-disk"
-            transition={100}
+            priority="high"
+            recyclingKey={category.id}
+            transition={150}
           />
         </Animated.View>
         <Text

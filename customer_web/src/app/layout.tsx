@@ -1,0 +1,101 @@
+import type { Metadata, Viewport } from 'next';
+import { Tajawal } from 'next/font/google';
+import './globals.css';
+import { SITE_URL } from '@/lib/config';
+import { Providers } from '@/components/Providers';
+import { SiteHeader } from '@/components/layout/SiteHeader';
+import { BottomNav } from '@/components/layout/BottomNav';
+import { SiteFooter } from '@/components/layout/SiteFooter';
+import { CartDrawer } from '@/components/cart/CartDrawer';
+import { AddressPickerModal } from '@/components/address/AddressPickerModal';
+
+const tajawal = Tajawal({
+  subsets: ['arabic', 'latin'],
+  weight: ['400', '500', '700', '800'],
+  variable: '--font-tajawal',
+  display: 'swap',
+});
+
+export const viewport: Viewport = {
+  themeColor: '#D70F64',
+  width: 'device-width',
+  initialScale: 1,
+};
+
+export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: 'هاتلي Hatly | توصيل سريع للمطاعم والسوبرماركت والصيدليات',
+    template: '%s | هاتلي Hatly',
+  },
+  description:
+    'اطلب أشهى المأكولات، مقاضي السوبرماركت، أدوية الصيدلية، ومنتجات المشاريع المنزلية مع تتبع مباشر للطلب وتوصيل سريع لباب بيتك عبر هاتلي.',
+  keywords: [
+    'هاتلي',
+    'Hatly',
+    'توصيل طلبات',
+    'مطاعم',
+    'سوبرماركت',
+    'صيدلية',
+    'الشروق',
+    'food delivery Egypt',
+    'grocery delivery',
+  ],
+  openGraph: {
+    type: 'website',
+    locale: 'ar_EG',
+    alternateLocale: ['en_US'],
+    siteName: 'هاتلي Hatly',
+    title: 'هاتلي Hatly | توصيل سريع للمطاعم والسوبرماركت والصيدليات',
+    description:
+      'اطلب الآن من أفضل المطاعم والمتاجر والمشاريع المنزلية مع تتبع حي للطلب.',
+    images: [{ url: '/hatly-logo.png', width: 512, height: 512, alt: 'Hatly Logo' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'هاتلي Hatly',
+    description: 'توصيل سريع للمطاعم والسوبرماركت والصيدليات لباب بيتك.',
+    images: ['/hatly-logo.png'],
+  },
+  icons: {
+    icon: '/favicon.png',
+    apple: '/hatly-logo.png',
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const orgJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: 'Hatly - هاتلي',
+    url: SITE_URL,
+    logo: `${SITE_URL}/hatly-logo.png`,
+    description:
+      'Fast local delivery marketplace for restaurants, supermarkets, pharmacies, and home-based businesses.',
+  };
+
+  return (
+    <html lang="ar" dir="rtl" className={tajawal.variable} suppressHydrationWarning>
+      <head>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
+        />
+      </head>
+      <body className="min-h-screen flex flex-col bg-app text-main antialiased">
+        <Providers>
+          <SiteHeader />
+          <main className="flex-1 pb-20 md:pb-0">{children}</main>
+          <SiteFooter />
+          <BottomNav />
+          <CartDrawer />
+          <AddressPickerModal />
+        </Providers>
+      </body>
+    </html>
+  );
+}

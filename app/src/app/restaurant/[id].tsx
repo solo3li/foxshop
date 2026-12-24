@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  Image,
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
@@ -11,14 +10,18 @@ import {
   Modal,
   Platform,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { RestaurantDetailsSkeleton } from '../../components/Skeleton';
 import { Restaurant, FoodItem } from '../../types/models';
 import {
   restaurantService,
   sanitizeImageUrl,
+  mapBackendRestaurantToModel,
   mapBackendMenuItemToFoodItem,
   BackendMenuCategory,
+  HomeFeedResponse,
 } from '../../services/restaurantService';
 import { FoodItemCard } from '../../components/FoodItemCard';
 import { ArrowRight, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store, Home } from 'lucide-react-native';
@@ -39,13 +42,28 @@ export default function RestaurantScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const theme = useTheme();
+  const queryClient = useQueryClient();
 
-  const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
+  // Seed store header immediately (0ms) from already-cached Home feed in React Query
+  const seededStore = useMemo<Restaurant | null>(() => {
+    if (!id) return null;
+    const feeds = queryClient.getQueriesData<HomeFeedResponse>({
+      queryKey: ['customer-home-feed'],
+    });
+    for (const [, feed] of feeds) {
+      const hit = feed?.stores?.find((s) => String(s.id) === String(id));
+      if (hit) return mapBackendRestaurantToModel(hit);
+    }
+    return null;
+  }, [id, queryClient]);
+
+  const [restaurant, setRestaurant] = useState<Restaurant | null>(seededStore);
   const [categories, setCategories] = useState<CategoryWithItems[]>([]);
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showInfoModal, setShowInfoModal] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!seededStore);
+  const [menuLoading, setMenuLoading] = useState(true);
 
   const cartItems = useCartStore((state) => state.items);
   const totalItems = getCartDisplayCount(cartItems);
@@ -54,64 +72,56 @@ export default function RestaurantScreen() {
     if (!id) return;
 
     let isMounted = true;
+    let storeName = seededStore?.name;
 
-    const loadData = async () => {
+    if (seededStore) {
+      setRestaurant(seededStore);
+      setIsLoading(false);
+    } else {
       setIsLoading(true);
-      try {
-        const [detailRes, menuRes] = await Promise.all([
-          restaurantService.getRestaurantDetail(id),
-          restaurantService.getRestaurantMenu(id),
-        ]);
+    }
+    setMenuLoading(true);
 
-        if (isMounted && detailRes.data) {
-          const r = detailRes.data;
-          setRestaurant({
-            id: r.id,
-            name: r.name,
-            description: r.description,
-            rating: Number(r.rating) || 0,
-            ratingCount: r.rating_count,
-            deliveryTime: `${r.estimated_prep_time_minutes || 25} دقيقة`,
-            deliveryFee: Number(r.delivery_fee) || 0,
-            image:
-              sanitizeImageUrl(r.cover_image) ||
-              sanitizeImageUrl(r.logo) ||
-              'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?q=80&w=600&auto=format&fit=crop',
-            isBusy: r.is_busy,
-            distanceKm: r.distance_km,
-            store_type: (r.store_type as any) || 'RESTAURANT',
-            delivery_mode: r.delivery_mode,
-            businessKind: r.business_kind || 'COMMERCIAL_STORE',
-            businessKindDisplay: r.business_kind_display,
-            address: r.address_text,
-          });
+    // Fetch store detail and menu independently so neither blocks the other
+    restaurantService
+      .getRestaurantDetail(id)
+      .then((detailRes) => {
+        if (!isMounted) return;
+        if (detailRes.data) {
+          storeName = detailRes.data.name;
+          setRestaurant(mapBackendRestaurantToModel(detailRes.data));
         }
-
-        if (isMounted && menuRes.data) {
-          const parsedCategories: CategoryWithItems[] = menuRes.data.map(
-            (cat: BackendMenuCategory) => ({
-              id: cat.id,
-              name: cat.name,
-              activeDiscountPercent: Number(cat.active_discount_percent) || 0,
-              items: (cat.items || []).map((item) =>
-                mapBackendMenuItemToFoodItem(item, String(id), detailRes.data?.name)
-              ),
-            })
-          );
-          setCategories(parsedCategories);
-        }
-      } catch {
-        // Leave restaurant null → error screen will show
-      } finally {
+      })
+      .catch(() => {})
+      .finally(() => {
         if (isMounted) setIsLoading(false);
-      }
-    };
+      });
 
-    loadData();
+    restaurantService
+      .getRestaurantMenu(id)
+      .then((menuRes) => {
+        if (!isMounted || !menuRes.data) return;
+        const parsedCategories: CategoryWithItems[] = menuRes.data.map(
+          (cat: BackendMenuCategory) => ({
+            id: cat.id,
+            name: cat.name,
+            activeDiscountPercent: Number(cat.active_discount_percent) || 0,
+            items: (cat.items || []).map((item) =>
+              mapBackendMenuItemToFoodItem(item, String(id), storeName)
+            ),
+          })
+        );
+        setCategories(parsedCategories);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (isMounted) setMenuLoading(false);
+      });
+
     return () => {
       isMounted = false;
     };
-  }, [id]);
+  }, [id, seededStore]);
 
   // All flattened items
   const allMenuItems = useMemo(() => {
@@ -174,12 +184,17 @@ export default function RestaurantScreen() {
         
         {/* Cover Image & Header Controls */}
         <View style={styles.imageContainer}>
-          <Image
+          <ExpoImage
             source={{
               uri:
                 restaurant?.image ||
                 'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?q=80&w=600&auto=format&fit=crop',
             }}
+            placeholder={restaurant?.coverBlurhash ? { blurhash: restaurant.coverBlurhash } : undefined}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            priority="high"
+            transition={150}
             style={styles.coverImage}
           />
           <View style={styles.imageGradientOverlay} />
@@ -328,8 +343,13 @@ export default function RestaurantScreen() {
 
         {/* Menu Section */}
         <View style={styles.menuContainer}>
-          {isLoading ? (
-            <RestaurantDetailsSkeleton />
+          {menuLoading ? (
+            <View style={{ paddingVertical: 32, alignItems: 'center', gap: 10 }}>
+              <ActivityIndicator size="small" color={theme.primary} />
+              <Text style={{ fontSize: 13, fontFamily: 'Tajawal_500Medium', color: theme.textSecondary }}>
+                جاري تحميل القائمة...
+              </Text>
+            </View>
           ) : totalFilteredItemsCount === 0 ? (
             <View style={styles.emptyFilteredBox}>
               <View style={[styles.emptyFilterIconWrap, { backgroundColor: theme.surfaceSecondary }]}>
@@ -421,12 +441,16 @@ export default function RestaurantScreen() {
             <ScrollView showsVerticalScrollIndicator={false}>
               {/* Restaurant Headline */}
               <View style={styles.modalRestaurantHead}>
-                <Image
+                <ExpoImage
                   source={{
                     uri:
                       restaurant?.image ||
                       'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?q=80&w=600&auto=format&fit=crop',
                   }}
+                  placeholder={restaurant?.coverBlurhash ? { blurhash: restaurant.coverBlurhash } : undefined}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={150}
                   style={styles.modalLogo}
                 />
                 <Text style={[styles.modalRestaurantName, { color: theme.text }]}>{restaurant?.name}</Text>

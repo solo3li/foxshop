@@ -11,6 +11,18 @@ from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.db import transaction
 from django.db.models import Count, Q
+from core.cache_utils import (
+    PreSerializedJSONResponse,
+    dumps_json_bytes,
+    get_cached_bytes,
+    get_menu_version,
+    get_request_origin,
+    get_search_version,
+    hydrate_bytes_origin,
+    normalize_bytes_origin,
+    set_cached_bytes,
+    strip_vary_cookie,
+)
 from core.image_utils import build_imgproxy_url
 from .models import MenuCategory, MenuItem, ModifierGroup, Modifier
 from .serializers import (
@@ -37,6 +49,39 @@ class CustomerRestaurantMenuListView(generics.ListAPIView):
             'items__shared_modifier_groups__modifiers',
         )
 
+    def list(self, request, *args, **kwargs):
+        restaurant_id = str(self.kwargs.get('restaurant_id'))
+        ver = get_menu_version(restaurant_id)
+        origin = get_request_origin(request)
+        cache_key = f'foxshop:menu:v{ver}:{restaurant_id}'
+
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            resp = PreSerializedJSONResponse(
+                hydrate_bytes_origin(cached_bytes, origin),
+                status=status.HTTP_200_OK,
+                headers={
+                    'X-Cache': 'HIT',
+                    'Cache-Control': 'public, max-age=120, stale-while-revalidate=300',
+                },
+            )
+            return strip_vary_cookie(resp)
+
+        queryset = self.filter_queryset(self.get_queryset())
+        serializer = self.get_serializer(queryset, many=True)
+        raw_bytes = dumps_json_bytes(serializer.data)
+        set_cached_bytes(cache_key, normalize_bytes_origin(raw_bytes, origin), 300)
+
+        resp = PreSerializedJSONResponse(
+            raw_bytes,
+            status=status.HTTP_200_OK,
+            headers={
+                'X-Cache': 'MISS',
+                'Cache-Control': 'public, max-age=120, stale-while-revalidate=300',
+            },
+        )
+        return strip_vary_cookie(resp)
+
 
 class CustomerMenuItemDetailView(generics.RetrieveAPIView):
     serializer_class = MenuItemSerializer
@@ -47,6 +92,39 @@ class CustomerMenuItemDetailView(generics.RetrieveAPIView):
         'category__modifier_groups__modifiers',
     ).all()
     lookup_field = 'id'
+
+    def retrieve(self, request, *args, **kwargs):
+        item_id = str(kwargs.get(self.lookup_field))
+        ver = get_search_version()
+        origin = get_request_origin(request)
+        cache_key = f'foxshop:menu_item:v{ver}:{item_id}'
+
+        cached_bytes = get_cached_bytes(cache_key)
+        if cached_bytes is not None:
+            resp = PreSerializedJSONResponse(
+                hydrate_bytes_origin(cached_bytes, origin),
+                status=status.HTTP_200_OK,
+                headers={
+                    'X-Cache': 'HIT',
+                    'Cache-Control': 'public, max-age=120, stale-while-revalidate=300',
+                },
+            )
+            return strip_vary_cookie(resp)
+
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+        raw_bytes = dumps_json_bytes(serializer.data)
+        set_cached_bytes(cache_key, normalize_bytes_origin(raw_bytes, origin), 300)
+
+        resp = PreSerializedJSONResponse(
+            raw_bytes,
+            status=status.HTTP_200_OK,
+            headers={
+                'X-Cache': 'MISS',
+                'Cache-Control': 'public, max-age=120, stale-while-revalidate=300',
+            },
+        )
+        return strip_vary_cookie(resp)
 
 
 class MerchantMenuCategoryViewSet(viewsets.ModelViewSet):
@@ -66,16 +144,17 @@ class MerchantMenuCategoryViewSet(viewsets.ModelViewSet):
             restaurant = Restaurant.objects.filter(owner=self.request.user).first()
             if not restaurant:
                 raise ValidationError({'error': 'لا يوجد مطعم مرتبط بحسابك لإضافة تصنيف إليه'})
-        serializer.save(restaurant=restaurant)
-        invalidate_search_cache()
+        inst = serializer.save(restaurant=restaurant)
+        invalidate_search_cache(restaurant_id=inst.restaurant_id)
 
     def perform_update(self, serializer):
-        serializer.save()
-        invalidate_search_cache()
+        inst = serializer.save()
+        invalidate_search_cache(restaurant_id=inst.restaurant_id)
 
     def perform_destroy(self, instance):
+        rid = instance.restaurant_id
         instance.delete()
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=rid)
 
 
 class MerchantMenuItemViewSet(viewsets.ModelViewSet):
@@ -105,16 +184,17 @@ class MerchantMenuItemViewSet(viewsets.ModelViewSet):
         if not (self.request.user.is_staff or getattr(self.request.user, 'role', '') == 'ADMIN'):
             if category.restaurant.owner != self.request.user:
                 raise ValidationError({'category': 'ليس لديك صلاحية لإضافة صنف لهذا التصنيف'})
-        serializer.save()
-        invalidate_search_cache()
+        inst = serializer.save()
+        invalidate_search_cache(restaurant_id=inst.category.restaurant_id)
 
     def perform_update(self, serializer):
-        serializer.save()
-        invalidate_search_cache()
+        inst = serializer.save()
+        invalidate_search_cache(restaurant_id=inst.category.restaurant_id)
 
     def perform_destroy(self, instance):
+        rid = instance.category.restaurant_id
         instance.delete()
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=rid)
 
 
 class MerchantMenuItemImageUploadView(APIView):
@@ -197,7 +277,7 @@ class MerchantToggleItemAvailabilityView(APIView):
 
         item.is_available = not item.is_available
         item.save(update_fields=['is_available'])
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=item.category.restaurant_id)
         return Response({
             'item_id': item.id,
             'is_available': item.is_available,
@@ -237,7 +317,7 @@ class MerchantQuickStockUpdateView(APIView):
 
         if update_fields:
             item.save(update_fields=update_fields)
-            invalidate_search_cache()
+            invalidate_search_cache(restaurant_id=item.category.restaurant_id)
 
         return Response(MenuItemSerializer(item, context={'request': request}).data)
 
@@ -336,7 +416,7 @@ class MerchantModifierGroupViewSet(viewsets.ModelViewSet):
             sort_order=sort_order,
         )
         self._sync_group_relations(group, request.data, restaurant)
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=restaurant.id)
         group = self.get_queryset().get(pk=group.pk)
         return Response(self.get_serializer(group).data, status=status.HTTP_201_CREATED)
 
@@ -373,13 +453,14 @@ class MerchantModifierGroupViewSet(viewsets.ModelViewSet):
             group.save(update_fields=update_fields)
 
         self._sync_group_relations(group, request.data, restaurant)
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=restaurant.id)
         group = self.get_queryset().get(pk=group.pk)
         return Response(self.get_serializer(group).data)
 
     def perform_destroy(self, instance):
+        rid = instance.restaurant_id or (instance.menu_item.category.restaurant_id if instance.menu_item_id else None)
         instance.delete()
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=rid)
 
 
 class MerchantToggleModifierAvailabilityView(APIView):
@@ -398,7 +479,8 @@ class MerchantToggleModifierAvailabilityView(APIView):
             return Response({'error': 'الخيار غير موجود'}, status=status.HTTP_404_NOT_FOUND)
         mod.is_available = not mod.is_available
         mod.save(update_fields=['is_available'])
-        invalidate_search_cache()
+        rid = group.restaurant_id or (group.menu_item.category.restaurant_id if group.menu_item_id else None)
+        invalidate_search_cache(restaurant_id=rid)
         return Response({
             'id': str(mod.id),
             'is_available': mod.is_available,
@@ -424,7 +506,7 @@ class MerchantCategoryModifiersView(APIView):
             Q(restaurant=cat.restaurant) | Q(menu_item__category__restaurant=cat.restaurant)
         ).distinct()
         cat.modifier_groups.set(valid_groups)
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=cat.restaurant_id)
         return Response(MenuCategorySerializer(cat).data)
 
 
@@ -450,7 +532,7 @@ class MerchantItemModifiersView(APIView):
         item.shared_modifier_groups.set(valid_groups)
         # Clear legacy direct menu_item FK for groups unselected on this item
         item.modifier_groups.exclude(id__in=[g.id for g in valid_groups]).update(menu_item=None)
-        invalidate_search_cache()
+        invalidate_search_cache(restaurant_id=item.category.restaurant_id)
         item = MenuItem.objects.select_related('category__restaurant').prefetch_related(
             'modifier_groups__modifiers',
             'shared_modifier_groups__modifiers',

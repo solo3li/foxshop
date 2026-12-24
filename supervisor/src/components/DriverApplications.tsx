@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ProgressiveImage } from './ProgressiveImage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Search,
@@ -478,7 +479,7 @@ export const DriverApplications: React.FC<DriverApplicationsProps> = ({ stats, o
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-11 h-11 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
                         {personalThumb ? (
-                          <img src={personalThumb} alt={driver.name} className="w-full h-full object-cover" />
+                          <ProgressiveImage src={personalThumb} alt={driver.name} className="w-full h-full object-cover" />
                         ) : driver.vehicle_type === 'CAR' ? (
                           <Car className="w-5 h-5 text-slate-400" />
                         ) : (

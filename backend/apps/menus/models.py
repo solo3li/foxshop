@@ -115,6 +115,7 @@ class MenuItem(models.Model):
     stock_quantity = models.DecimalField(max_digits=10, decimal_places=2, default=0.00, verbose_name="كمية المخزون")
     is_stock_tracked = models.BooleanField(default=False, verbose_name="تتبع المخزون")
     image = models.ImageField(upload_to='menu_items/', null=True, blank=True)
+    image_blurhash = models.CharField(max_length=64, blank=True, default='', verbose_name="BlurHash للصورة")
     is_available = models.BooleanField(default=True, verbose_name="متوفر للطلب (Item 86'ing)")
     is_popular = models.BooleanField(default=False, verbose_name="مميز / الأكثر طلباً")
     created_at = models.DateTimeField(auto_now_add=True)
