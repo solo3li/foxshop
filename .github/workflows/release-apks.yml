@@ -100,6 +100,31 @@ jobs:
       - name: Install dependencies
         run: npm ci --include=dev
 
+      - name: Remove unused ktfmt formatter plugin from react-native gradle-plugin
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gp = Path("node_modules/@react-native/gradle-plugin")
+          if gp.is_dir():
+              root_bg = gp / "build.gradle.kts"
+              if root_bg.exists():
+                  txt = root_bg.read_text()
+                  txt = re.sub(r'^\s*alias\(libs\.plugins\.ktfmt\).*\n', '', txt, flags=re.M)
+                  txt = re.sub(r'\ntasks\.named\("ktfmtCheck"\)\s*\{[^}]*\}\n', '\n', txt)
+                  txt = re.sub(r'\ntasks\.named\("ktfmtFormat"\)\s*\{[^}]*\}\n', '\n', txt)
+                  txt = re.sub(r'\n// We intentionally disable the `ktfmtCheck`[\s\S]*$', '\n', txt)
+                  root_bg.write_text(txt)
+              for sub in ("react-native-gradle-plugin", "settings-plugin", "shared", "shared-testutil"):
+                  p = gp / sub / "build.gradle.kts"
+                  if p.exists():
+                      txt = p.read_text()
+                      txt = re.sub(r'^\s*alias\(libs\.plugins\.ktfmt\).*\n', '', txt, flags=re.M)
+                      p.write_text(txt)
+              print("Stripped unused ktfmt plugin cleanly from", gp)
+          PY
+
       - name: Ensure EAS project is linked
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -169,13 +194,11 @@ jobs:
           beforeSettings { settings ->
               settings.pluginManagement {
                   repositories {
+                      gradlePluginPortal()
                       maven {
                           name = 'GoogleMavenCentralMirror'
                           url = 'https://maven-central.storage-download.googleapis.com/maven2/'
                       }
-                      mavenCentral()
-                      google()
-                      gradlePluginPortal()
                   }
               }
           }
@@ -193,6 +216,9 @@ jobs:
           cat <<'EOF' >> ~/.gradle/gradle.properties
           systemProp.org.gradle.internal.http.connectionTimeout=60000
           systemProp.org.gradle.internal.http.socketTimeout=60000
+          systemProp.org.gradle.internal.http.retries=5
+          systemProp.org.gradle.internal.repository.max.retries=5
+          systemProp.org.gradle.internal.repository.initial.backoff=2000
           org.gradle.daemon=false
           org.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8
           org.gradle.workers.max=2
