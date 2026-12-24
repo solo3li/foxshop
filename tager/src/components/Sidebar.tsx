@@ -27,6 +27,7 @@ interface SidebarProps {
   setIsCollapsed: (collapsed: boolean) => void;
   isMobileOpen: boolean;
   setIsMobileOpen: (open: boolean) => void;
+  unreadSupportCount?: number;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -36,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setIsCollapsed,
   isMobileOpen,
   setIsMobileOpen,
+  unreadSupportCount = 0,
 }) => {
   const restaurant = useAuthStore((s) => s.restaurant);
   const logout = useAuthStore((s) => s.logout);
@@ -111,7 +113,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'support',
       label: 'الدعم الفني والمساعدة',
       icon: Headphones,
-      badge: null,
+      badge: unreadSupportCount > 0 ? unreadSupportCount : null,
+      badgeColor: 'bg-primary text-white',
     },
     {
       id: 'analytics',

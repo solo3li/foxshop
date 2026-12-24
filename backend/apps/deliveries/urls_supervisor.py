@@ -24,7 +24,8 @@ from .views_ops import (
     SupervisorAuditLogView,
     SupervisorPendingApprovalsView,
     SupervisorOpsAnalyticsView,
-    SupervisorDeliveryZonesView
+    SupervisorDeliveryZonesView,
+    SupervisorMapSettingsView,
 )
 
 urlpatterns = [
@@ -59,6 +60,7 @@ urlpatterns = [
     path('ops/approvals/<uuid:settlement_id>/', SupervisorPendingApprovalsView.as_view(), name='ops-approval-decision'),
     path('ops/analytics/', SupervisorOpsAnalyticsView.as_view(), name='ops-analytics-kpis'),
     path('ops/zones/', SupervisorDeliveryZonesView.as_view(), name='ops-delivery-zones'),
+    path('ops/map-settings/', SupervisorMapSettingsView.as_view(), name='ops-map-settings'),
 ]
 
 from apps.orders.views_returns import (

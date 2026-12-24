@@ -53,7 +53,7 @@ interface SettlementRouteCardProps {
   onRefreshRoute: (settledStop?: SettlementStop) => Promise<void>;
   onStopSettled?: (stop: SettlementStop) => void;
   onAllSettled: () => void;
-  onClose: () => void;
+  onClose?: () => void;
   onExitMode?: () => void;
 }
 
@@ -132,14 +132,16 @@ export const SettlementRouteCard: React.FC<SettlementRouteCardProps> = React.mem
               {formatEGP(routeData.cash_in_hand)}
             </Text>
           </View>
-          <TouchableOpacity
-            onPress={onClose}
-            hitSlop={6}
-            style={[styles.closeBtn, { backgroundColor: colors.surface }]}
-            accessibilityLabel="إغلاق تفاصيل تخليص العهد"
-          >
-            <X size={18} color={colors.text} />
-          </TouchableOpacity>
+          {onClose ? (
+            <TouchableOpacity
+              onPress={onClose}
+              hitSlop={6}
+              style={[styles.closeBtn, { backgroundColor: colors.surface }]}
+              accessibilityLabel="إغلاق تفاصيل تخليص العهد"
+            >
+              <X size={18} color={colors.text} />
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <ScrollView

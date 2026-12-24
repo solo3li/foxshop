@@ -28,6 +28,8 @@ import {
   X,
   AlertTriangle,
   Trash2,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { api, normalizeMediaUrl } from '../api/client';
 import type { SupervisorDriverDetailResponse } from '../types';
@@ -41,7 +43,7 @@ interface DriverProfilePageProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   onDriverAction: (
     driver_id: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => Promise<{ success: boolean; message: string }>;
   onSettleCash: (
@@ -105,6 +107,8 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteReason, setDeleteReason] = useState('');
+  const [showLockShiftModal, setShowLockShiftModal] = useState(false);
+  const [lockShiftReason, setLockShiftReason] = useState('');
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -128,7 +132,7 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
   }, [loadDetail]);
 
   const handleAction = async (
-    action: 'approve' | 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'toggle_approve' | 'toggle_online' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => {
     if (!data) return;
@@ -139,6 +143,10 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
       onNotify(res.message || 'تم تحديث حالة الكابتن بنجاح', 'success');
       if (action === 'delete_account') {
         setShowDeleteModal(false);
+      }
+      if (action === 'lock_shift_today') {
+        setShowLockShiftModal(false);
+        setLockShiftReason('');
       }
       await loadDetail();
     } else {
@@ -303,6 +311,15 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
                     ? 'في رحلة تصفية عهد'
                     : 'غير متصل'}
                 </span>
+                {driver.is_shift_locked && (
+                  <span
+                    title={driver.shift_lock_reason || ''}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    شفت مقفول اليوم{driver.shift_lock_reason ? `: ${driver.shift_lock_reason}` : ''}
+                  </span>
+                )}
                 {driver.is_over_limit && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold">
                     <AlertTriangle className="w-3.5 h-3.5" /> تجاوز سقف الكاش ({formatEGP(driver.cod_max_ceiling)})
@@ -338,19 +355,45 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
 
           {/* Quick Operational Controls */}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={actionBusy}
-              onClick={() => handleAction('toggle_online')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition ${
-                driver.is_online
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <Power className="w-4 h-4" />
-              <span>{driver.is_online ? 'إيقاف الوردية' : 'تفعيل أونلاين'}</span>
-            </button>
+            {driver.is_shift_locked ? (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => handleAction('unlock_shift')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700 text-xs font-extrabold transition"
+              >
+                <Unlock className="w-4 h-4" />
+                <span>فك قفل الشفت</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => handleAction('toggle_online')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition ${
+                    driver.is_online
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  <Power className="w-4 h-4" />
+                  <span>{driver.is_online ? 'إيقاف الوردية' : 'تفعيل أونلاين'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => {
+                    setLockShiftReason('');
+                    setShowLockShiftModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-extrabold transition"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>قفل الشفت لباقي اليوم</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -1263,6 +1306,77 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
                 className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold disabled:opacity-50"
               >
                 {actionBusy ? 'جاري التنفيذ...' : 'اعتماد وجدولة الحذف (30 يوم)'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Lock Driver Shift Today Modal */}
+      {showLockShiftModal && (
+        <div
+          className="fixed inset-0 z-[150] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+          dir="rtl"
+          onClick={() => !actionBusy && setShowLockShiftModal(false)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!lockShiftReason.trim()) {
+                onNotify('يرجى إدخال سبب قفل الشفت لباقي اليوم', 'error');
+                return;
+              }
+              void handleAction('lock_shift_today', lockShiftReason.trim());
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-black text-slate-900">قفل شفت الكابتن لباقي اليوم</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => !actionBusy && setShowLockShiftModal(false)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-slate-600 leading-relaxed">
+              لن يتمكن الكابتن <strong>{driver.name}</strong> من تفعيل حالة متصل حتى الساعة <strong>12:00 منتصف الليل بتوقيت القاهرة</strong>. لو لديه طلب نشط حالياً سيكمله ولن تصله أي طلبات جديدة، وسيصله إشعار فوري بالسبب.
+            </p>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">
+                سبب قفل الشفت <span className="text-rose-600">*</span>
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={lockShiftReason}
+                onChange={(e) => setLockShiftReason(e.target.value)}
+                placeholder="مثال: عدم الالتزام بتعليمات السلامة أو تأخر متكرر..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-rose-400 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => setShowLockShiftModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={actionBusy || !lockShiftReason.trim()}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold disabled:opacity-50"
+              >
+                {actionBusy ? 'جاري التنفيذ...' : 'تأكيد قفل الشفت'}
               </button>
             </div>
           </form>

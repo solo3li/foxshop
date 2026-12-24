@@ -42,6 +42,7 @@ import {
   getMapVendorBaseUrl,
   getOsmTileUrl,
   loadLeafletWithMapLibre,
+  useLiveMapConfig,
 } from '../utils/leafletLoader';
 
 const MAP_FONT_FAMILY = "'Tajawal', system-ui, -apple-system, sans-serif";
@@ -225,6 +226,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
   const mode = useThemeStore((s) => s.mode);
   const colors = useThemeStore((s) => s.colors);
   const mapEngine = useThemeStore((s) => s.mapEngine);
+  const liveMapConfig = useLiveMapConfig();
   const isOnline = useShiftStore((s) => s.isOnline);
   const isDark = mode === 'dark';
 
@@ -384,12 +386,30 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     }
 
     if (!webTileLayerRef.current) {
-      webTileLayerRef.current = L.tileLayer(getOsmTileUrl(), {
+      webTileLayerRef.current = L.tileLayer(getOsmTileUrl(liveMapConfig), {
         maxZoom: 19,
         crossOrigin: 'anonymous',
+        attribution: liveMapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
       }).addTo(map);
     }
-  }, []);
+  }, [liveMapConfig]);
+
+  // Swap Web Leaflet tile layer live when map provider or version changes
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const map = webMapRef.current;
+    const L = (window as any).L;
+    if (!map || !L) return;
+    if (webTileLayerRef.current && map.hasLayer(webTileLayerRef.current)) {
+      map.removeLayer(webTileLayerRef.current);
+    }
+    webTileLayerRef.current = L.tileLayer(getOsmTileUrl(liveMapConfig), {
+      maxZoom: 19,
+      crossOrigin: 'anonymous',
+      attribution: liveMapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
+    }).addTo(map);
+    webTileLayerRef.current.bringToBack?.();
+  }, [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 
   // Web Leaflet Map setup
   useEffect(() => {
@@ -780,7 +800,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     const initDark = isDark;
     const initBg = initDark ? '#0B1120' : '#F4F5F7';
     const vendorBase = getMapVendorBaseUrl();
-    const tileUrl = getOsmTileUrl();
+    const tileUrl = getOsmTileUrl(liveMapConfig);
     return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
       <link rel="stylesheet" href="${vendorBase}/leaflet.css"/>
       <link rel="stylesheet" href="${TAJAWAL_FONT_CSS}"/>
@@ -1296,10 +1316,10 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
         ]}
         accessibilityLabel={cameraMode === 'driving' ? 'عرض المسار كامل' : 'وضع القيادة'}
       >
-        {hasActiveTrip && cameraMode === 'overview' ? (
-          <Maximize2 size={18} color={colors.text} />
+        {hasActiveTrip && cameraMode === 'driving' ? (
+          <Maximize2 size={18} color="#FFFFFF" />
         ) : (
-          <Navigation size={18} color={hasActiveTrip && cameraMode === 'driving' ? '#FFFFFF' : colors.primary} />
+          <Navigation size={18} color={colors.primary} />
         )}
       </TouchableOpacity>
     </View>

@@ -408,6 +408,9 @@ class SupervisorDriverDetailView(APIView):
                 'is_online': profile.is_online,
                 'is_busy': profile.is_busy,
                 'is_settling_custody': bool(profile.is_settling_custody),
+                'is_shift_locked': profile.is_shift_locked,
+                'shift_locked_until': profile.shift_locked_until.isoformat() if profile.shift_locked_until else None,
+                'shift_lock_reason': profile.shift_lock_reason or '',
                 'work_mode': work_mode,
                 'active_return_order_number': (
                     active_return.order.order_number if (active_return and active_return.order) else None

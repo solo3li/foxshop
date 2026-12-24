@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, API_BASE_URL } from '../api/client';
+import { centrifugo } from '../api/centrifugo';
 import { useAuthStore } from '../store/authStore';
 
 interface RegisterStorePageProps {
@@ -273,6 +274,58 @@ export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLo
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<any>(null);
   const markerRef = useRef<any>(null);
+  const tileLayerRef = useRef<any>(null);
+  const leafletRef = useRef<any>(null);
+  const [mapConfig, setMapConfig] = useState<{ provider: 'OSM' | 'GOOGLE'; version: number }>({
+    provider: 'OSM',
+    version: 1,
+  });
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE_URL}/api/v1/auth/config/`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d) {
+          setMapConfig({
+            provider: d.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM',
+            version: Number(d.map_config_version || 1),
+          });
+        }
+      })
+      .catch(() => {});
+
+    const unsub = centrifugo.subscribe('platform:config', (data) => {
+      if (active && data && (data.event === 'map_config_updated' || data.effective_map_tiles_provider)) {
+        setMapConfig({
+          provider: data.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM',
+          version: Number(data.map_config_version || 1),
+        });
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  // Swap tile layer live whenever provider/version updates
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const L = leafletRef.current;
+    if (!map || !L) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    tileLayerRef.current = L.tileLayer(
+      `${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png?provider=${mapConfig.provider}&v=${mapConfig.version}`,
+      {
+        maxZoom: 19,
+        attribution: mapConfig.provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
+      }
+    ).addTo(map);
+    tileLayerRef.current.bringToBack?.();
+  }, [mapConfig.provider, mapConfig.version]);
 
   useEffect(() => {
     api.getSectors().then((res) => {
@@ -314,10 +367,14 @@ export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLo
       .then((L) => {
         if (cancelled || !mapContainerRef.current || mapInstanceRef.current) return;
         const map = L.map(mapContainerRef.current).setView([latitude, longitude], 13);
-        L.tileLayer(`${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png`, {
-          maxZoom: 19,
-          attribution: '© OpenStreetMap',
-        }).addTo(map);
+        leafletRef.current = L;
+        tileLayerRef.current = L.tileLayer(
+          `${API_BASE_URL}/api/v1/auth/tiles/{z}/{x}/{y}.png?provider=${mapConfig.provider}&v=${mapConfig.version}`,
+          {
+            maxZoom: 19,
+            attribution: mapConfig.provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
+          }
+        ).addTo(map);
 
         zones.forEach((z) => {
           if (z.polygon_coordinates && z.polygon_coordinates.length >= 3) {

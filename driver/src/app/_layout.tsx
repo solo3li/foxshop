@@ -29,6 +29,7 @@ import { useShiftStore } from '../store/shiftStore';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { initMonitoring, queryClient } from '../services/monitoring';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { SupportReplyBanner } from '../components/SupportReplyBanner';
 import { Fonts } from '../constants/theme';
 
 // Configure RTL layout before RootLayout
@@ -166,6 +167,7 @@ export default function RootLayout() {
         <SafeAreaProvider>
           <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
           <OfflineBanner onReconnect={handleReconnect} />
+          {isAuthenticated && userId ? <SupportReplyBanner userId={String(userId)} /> : null}
           <Stack
             screenOptions={{
               headerShown: false,

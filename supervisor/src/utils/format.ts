@@ -5,7 +5,7 @@ export function formatEGP(
   const num = typeof value === 'string' ? parseFloat(value) : Number(value ?? 0);
   const safe = Number.isFinite(num) ? num : 0;
   const decimals = options?.decimals ?? (Number.isInteger(safe) ? 0 : 2);
-  const formatted = safe.toLocaleString('ar-EG', {
+  const formatted = safe.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });

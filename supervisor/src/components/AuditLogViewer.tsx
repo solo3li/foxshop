@@ -152,6 +152,7 @@ export function AuditLogViewer() {
       case 'ZONE_CREATED':
       case 'ZONE_ASSIGNED':
       case 'ZONE_PRICING_UPDATED':
+      case 'MAP_SETTINGS_UPDATED':
         return {
           icon: <MapPin className="w-3.5 h-3.5" />,
           badgeClass: 'bg-primary/10 text-primary border-primary/20',

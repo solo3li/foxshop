@@ -544,9 +544,37 @@ class AddressSerializer(serializers.ModelSerializer):
 
 
 class PlatformSettingPublicSerializer(serializers.ModelSerializer):
+    has_google_server_key = serializers.SerializerMethodField()
+    effective_map_tiles_provider = serializers.SerializerMethodField()
+
     class Meta:
         model = PlatformSetting
-        fields = ['google_maps_client_key', 'default_search_radius_km', 'platform_commission_percent']
+        fields = [
+            'google_maps_client_key',
+            'has_google_server_key',
+            'map_tiles_provider',
+            'effective_map_tiles_provider',
+            'routing_provider',
+            'geocoding_provider',
+            'map_auto_fallback_to_osm',
+            'map_config_version',
+            'customer_show_in_app_map',
+            'customer_show_external_google_maps_btn',
+            'driver_show_in_app_map',
+            'driver_show_external_nav_btn',
+            'driver_default_nav_app',
+            'default_search_radius_km',
+            'platform_commission_percent',
+        ]
+
+    def get_has_google_server_key(self, obj) -> bool:
+        return bool((getattr(obj, 'google_maps_server_key', '') or '').strip())
+
+    def get_effective_map_tiles_provider(self, obj) -> str:
+        has_key = bool((getattr(obj, 'google_maps_server_key', '') or '').strip())
+        if getattr(obj, 'map_tiles_provider', 'OSM') == 'GOOGLE' and has_key:
+            return 'GOOGLE'
+        return 'OSM'
 
 
 def _validate_kyc_upload(file_obj, label: str):

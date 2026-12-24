@@ -142,6 +142,9 @@ export interface DriverRadarItem {
   is_online: boolean;
   is_busy: boolean;
   is_settling_custody?: boolean;
+  is_shift_locked?: boolean;
+  shift_locked_until?: string | null;
+  shift_lock_reason?: string;
   work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
   active_role?: 'LEADER' | 'ASSISTANT' | null;
   assistant_trip?: {
@@ -235,6 +238,9 @@ export interface DriverRadarItem {
     distance_km?: number;
     driver_earnings?: number;
     delivery_otp?: string;
+    route_polyline?: string;
+    remaining_route_polyline?: string;
+    route_provider?: 'OSRM' | 'GOOGLE' | string;
   } | null;
 }
 
@@ -404,6 +410,9 @@ export interface DriverRosterItem {
   is_online: boolean;
   is_busy: boolean;
   is_settling_custody?: boolean;
+  is_shift_locked?: boolean;
+  shift_locked_until?: string | null;
+  shift_lock_reason?: string;
   work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
   active_role?: 'LEADER' | 'ASSISTANT' | null;
   assistant_trip?: {
@@ -1005,6 +1014,9 @@ export interface SupervisorDriverDetailResponse {
     is_online: boolean;
     is_busy: boolean;
     is_settling_custody: boolean;
+    is_shift_locked?: boolean;
+    shift_locked_until?: string | null;
+    shift_lock_reason?: string;
     work_mode: string;
     active_return_order_number?: string | null;
     vehicle_type: string;

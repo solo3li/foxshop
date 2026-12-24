@@ -341,6 +341,8 @@ class SupervisorDriverRadarView(APIView):
                     active_assistants_by_driver[asst.driver_id] = asst
 
         from .services import get_cached_driver_settlement_route
+        from .osrm_service import get_driving_route, get_active_routing_config
+        active_routing_provider, _, _ = get_active_routing_config()
 
         results = []
         for idx, p in enumerate(profiles):
@@ -358,7 +360,7 @@ class SupervisorDriverRadarView(APIView):
                 speed = 0.0
             cash = float(p.cash_in_hand or 0.0)
 
-            # Active trip lookup (O(1) dict lookup, zero SQL queries)
+            # Active trip lookup (O(1) dict lookup + stage-aware cached road polyline)
             active_trip = None
             trip = active_trips_by_driver.get(user.id) if p.is_busy else None
             if trip and trip.order:
@@ -374,6 +376,55 @@ class SupervisorDriverRadarView(APIView):
                     or (order.delivery_address.title if order.delivery_address and order.delivery_address.title else '')
                     or 'عنوان العميل'
                 )
+                r_lat_val = float(restaurant.latitude or 24.7136) if restaurant else 24.7136
+                r_lng_val = float(restaurant.longitude or 46.6753) if restaurant else 46.6753
+                c_lat_val = float(deliv_lat or 24.7150)
+                c_lng_val = float(deliv_lng or 46.6780)
+
+                # Current stage road polyline + remaining leg (before pickup: store -> customer)
+                route_polyline = ''
+                remaining_route_polyline = ''
+                route_provider_used = active_routing_provider
+                is_heading_to_store = trip.status in (DeliveryTrip.Status.ACCEPTED, DeliveryTrip.Status.ARRIVED_AT_STORE)
+                trip_cache_key = f"radar_trip_route:{trip.id}:{trip.status}:{active_routing_provider}"
+                cached_trip_route = cache.get(trip_cache_key)
+                if isinstance(cached_trip_route, dict):
+                    route_polyline = cached_trip_route.get('polyline', '')
+                    remaining_route_polyline = cached_trip_route.get('remaining_polyline', '')
+                    route_provider_used = cached_trip_route.get('provider', active_routing_provider)
+                else:
+                    try:
+                        if is_heading_to_store:
+                            leg1 = get_driving_route(lat, lng, r_lat_val, r_lng_val, overview=True)
+                            if leg1:
+                                route_polyline = leg1.get('polyline', '')
+                                route_provider_used = leg1.get('provider', active_routing_provider)
+                            rem_cache_key = f"radar_trip_leg2:{trip.id}:{active_routing_provider}"
+                            cached_rem = cache.get(rem_cache_key)
+                            if isinstance(cached_rem, str) and cached_rem:
+                                remaining_route_polyline = cached_rem
+                            else:
+                                leg2 = get_driving_route(r_lat_val, r_lng_val, c_lat_val, c_lng_val, overview=True)
+                                if leg2 and leg2.get('polyline'):
+                                    remaining_route_polyline = leg2['polyline']
+                                    cache.set(rem_cache_key, remaining_route_polyline, timeout=300)
+                        else:
+                            leg = get_driving_route(lat, lng, c_lat_val, c_lng_val, overview=True)
+                            if leg:
+                                route_polyline = leg.get('polyline', '')
+                                route_provider_used = leg.get('provider', active_routing_provider)
+                        if route_polyline or remaining_route_polyline:
+                            cache.set(
+                                trip_cache_key,
+                                {
+                                    'polyline': route_polyline,
+                                    'remaining_polyline': remaining_route_polyline,
+                                    'provider': route_provider_used,
+                                },
+                                timeout=60,
+                            )
+                    except Exception:
+                        pass
 
                 active_trip = {
                     'trip_id': str(trip.id),
@@ -384,22 +435,25 @@ class SupervisorDriverRadarView(APIView):
                     'restaurant_name': restaurant.name if restaurant else '',
                     'restaurant_store_type': getattr(restaurant, 'store_type', '') if restaurant else '',
                     'restaurant_address': restaurant.address_text if restaurant else '',
-                    'restaurant_latitude': float(restaurant.latitude or 24.7136) if restaurant else 24.7136,
-                    'restaurant_longitude': float(restaurant.longitude or 46.6753) if restaurant else 46.6753,
+                    'restaurant_latitude': r_lat_val,
+                    'restaurant_longitude': r_lng_val,
                     'customer_name': (customer.get_full_name() or customer.username) if customer else 'عميل',
                     'customer_phone': customer.phone_number if customer else '',
                     'customer_address': deliv_text,
-                    'customer_latitude': float(deliv_lat or 24.7150),
-                    'customer_longitude': float(deliv_lng or 46.6780),
+                    'customer_latitude': c_lat_val,
+                    'customer_longitude': c_lng_val,
                     'distance_km': float(trip.distance_km),
                     'driver_earnings': float(trip.driver_earnings),
                     'delivery_otp': trip.delivery_otp,
+                    'route_polyline': route_polyline,
+                    'remaining_route_polyline': remaining_route_polyline,
+                    'route_provider': route_provider_used,
                 }
 
             is_over_limit = cash >= cod_ceiling
             limit_percent = round((cash / cod_ceiling) * 100, 1) if cod_ceiling > 0 else 0
 
-            # Active physical return lookup (O(1) dict lookup + 60s Redis cached OSRM polyline)
+            # Active physical return lookup (O(1) dict lookup + 60s Redis cached road polyline)
             active_return = None
             ret = active_returns_by_driver.get(user.id)
             if ret and ret.order:
@@ -420,13 +474,12 @@ class SupervisorDriverRadarView(APIView):
                 r_lng = float(r_rest.longitude) if r_rest and r_rest.longitude else None
 
                 ret_polyline = ''
-                ret_cache_key = f"return_route:{ret.id}"
+                ret_cache_key = f"return_route:{ret.id}:{active_routing_provider}"
                 cached_ret_route = cache.get(ret_cache_key)
                 if isinstance(cached_ret_route, dict) and cached_ret_route.get('status') == ret.status:
                     ret_polyline = cached_ret_route.get('polyline', '')
                 else:
                     try:
-                        from .osrm_service import get_driving_route
                         if ret.status == OrderReturn.Status.ASSIGNED and c_lat and c_lng:
                             osrm_res = get_driving_route(lat, lng, float(c_lat), float(c_lng), overview=True)
                             ret_polyline = osrm_res.get('polyline', '') if osrm_res else ''
@@ -506,6 +559,9 @@ class SupervisorDriverRadarView(APIView):
                 'is_online': p.is_online,
                 'is_busy': p.is_busy,
                 'is_settling_custody': bool(p.is_settling_custody),
+                'is_shift_locked': p.is_shift_locked,
+                'shift_locked_until': p.shift_locked_until.isoformat() if p.shift_locked_until else None,
+                'shift_lock_reason': p.shift_lock_reason or '',
                 'work_mode': work_mode,
                 'active_role': active_role,
                 'assistant_trip': assistant_trip_info,
@@ -1470,6 +1526,9 @@ class SupervisorDriversRosterView(APIView):
                 'is_online': p.is_online,
                 'is_busy': p.is_busy,
                 'is_settling_custody': bool(p.is_settling_custody),
+                'is_shift_locked': p.is_shift_locked,
+                'shift_locked_until': p.shift_locked_until.isoformat() if p.shift_locked_until else None,
+                'shift_lock_reason': p.shift_lock_reason or '',
                 'work_mode': work_mode,
                 'active_return_order_number': ret.order.order_number if (ret and ret.order) else None,
                 'vehicle_type': p.vehicle_type,
@@ -1684,6 +1743,11 @@ class SupervisorDriverActionView(APIView):
             })
 
         elif action_type == 'toggle_online':
+            if not profile.is_online and profile.is_shift_locked:
+                return Response(
+                    {'error': 'الشفت مقفول لباقي اليوم — استخدم زر «فك قفل الشفت» أولاً.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             profile.is_online = not profile.is_online
             profile.save(update_fields=['is_online'])
             log_supervisor_action(
@@ -1695,10 +1759,153 @@ class SupervisorDriverActionView(APIView):
                 details={'action': 'toggle_online', 'is_online': profile.is_online}
             )
             cache.delete('supervisor_stats:v1')
+            cache.delete(f'driver_analytics:{user.id}')
             return Response({
                 'message': f"الكابتن الآن {'متصل' if profile.is_online else 'غير متصل'}",
                 'driver_id': str(user.id),
                 'is_online': profile.is_online
+            })
+
+        elif action_type == 'lock_shift_today':
+            from datetime import datetime, time, timedelta
+            from zoneinfo import ZoneInfo
+            from apps.notifications.services import publish_centrifugo_event, send_fcm_push_notification_async
+            lock_reason = str(request.data.get('reason') or '').strip()
+            if not lock_reason:
+                return Response({'error': 'يجب إدخال سبب قفل الشفت لباقي اليوم.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            cairo_tz = ZoneInfo('Africa/Cairo')
+            now_cairo = timezone.now().astimezone(cairo_tz)
+            next_midnight_cairo = datetime.combine(now_cairo.date() + timedelta(days=1), time.min, tzinfo=cairo_tz)
+            locked_until_utc = next_midnight_cairo.astimezone(ZoneInfo('UTC'))
+
+            profile.is_online = False
+            profile.shift_locked_until = locked_until_utc
+            profile.shift_lock_reason = lock_reason[:255]
+            profile.shift_locked_by = request.user
+            profile.save(update_fields=['is_online', 'shift_locked_until', 'shift_lock_reason', 'shift_locked_by'])
+
+            has_active_trip = DeliveryTrip.objects.filter(
+                driver=user,
+                status__in=[
+                    DeliveryTrip.Status.ACCEPTED,
+                    DeliveryTrip.Status.ARRIVED_AT_STORE,
+                    DeliveryTrip.Status.PICKED_UP,
+                    DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+                ],
+            ).exists()
+
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.DRIVER_STATUS_CHANGE,
+                target_type='DriverProfile',
+                target_id=profile.id,
+                target_name=driver_name,
+                details={
+                    'action': 'lock_shift_today',
+                    'reason': profile.shift_lock_reason,
+                    'shift_locked_until': locked_until_utc.isoformat(),
+                    'had_active_trip': has_active_trip,
+                },
+            )
+            cache.delete('supervisor_stats:v1')
+            cache.delete('fleet:online_drivers_count')
+            cache.delete(f'driver_analytics:{user.id}')
+
+            unlock_label = next_midnight_cairo.strftime('%Y-%m-%d %H:%M')
+            publish_centrifugo_event(
+                channel=f'driver_{user.id}',
+                event_type='SHIFT_LOCKED',
+                data={
+                    'is_online': False,
+                    'is_shift_locked': True,
+                    'shift_locked_until': locked_until_utc.isoformat(),
+                    'shift_lock_reason': profile.shift_lock_reason,
+                },
+            )
+            publish_centrifugo_event(
+                channel='supervisor:operations',
+                event_type='DRIVER_SHIFT_LOCKED',
+                data={
+                    'driver_id': str(user.id),
+                    'driver_name': driver_name,
+                    'is_shift_locked': True,
+                    'shift_locked_until': locked_until_utc.isoformat(),
+                    'shift_lock_reason': profile.shift_lock_reason,
+                },
+            )
+            try:
+                note = ' يمكنك إتمام طلبك الحالي ولن تصلك طلبات جديدة.' if has_active_trip else ''
+                send_fcm_push_notification_async(
+                    user_id=user.id,
+                    title='تم إيقاف ورديتك لباقي اليوم',
+                    body=f'السبب: {profile.shift_lock_reason}. يُعاد الفتح تلقائياً الساعة {unlock_label}.{note}',
+                    data={'type': 'SHIFT_LOCKED', 'reason': profile.shift_lock_reason, 'shift_locked_until': locked_until_utc.isoformat()},
+                )
+            except Exception:
+                pass
+
+            return Response({
+                'message': f"تم قفل شفت ({driver_name}) لباقي اليوم حتى {unlock_label}" + (' — سيُكمل الطلب الحالي ولن يستقبل طلبات جديدة' if has_active_trip else ''),
+                'driver_id': str(user.id),
+                'is_online': False,
+                'is_shift_locked': True,
+                'shift_locked_until': locked_until_utc.isoformat(),
+                'shift_lock_reason': profile.shift_lock_reason,
+            })
+
+        elif action_type == 'unlock_shift':
+            from apps.notifications.services import publish_centrifugo_event, send_fcm_push_notification_async
+            profile.shift_locked_until = None
+            profile.shift_lock_reason = ''
+            profile.shift_locked_by = None
+            profile.save(update_fields=['shift_locked_until', 'shift_lock_reason', 'shift_locked_by'])
+
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.DRIVER_STATUS_CHANGE,
+                target_type='DriverProfile',
+                target_id=profile.id,
+                target_name=driver_name,
+                details={'action': 'unlock_shift'},
+            )
+            cache.delete('supervisor_stats:v1')
+            cache.delete(f'driver_analytics:{user.id}')
+
+            publish_centrifugo_event(
+                channel=f'driver_{user.id}',
+                event_type='SHIFT_UNLOCKED',
+                data={
+                    'is_shift_locked': False,
+                    'shift_locked_until': None,
+                    'shift_lock_reason': '',
+                },
+            )
+            publish_centrifugo_event(
+                channel='supervisor:operations',
+                event_type='DRIVER_SHIFT_UNLOCKED',
+                data={
+                    'driver_id': str(user.id),
+                    'driver_name': driver_name,
+                    'is_shift_locked': False,
+                },
+            )
+            try:
+                send_fcm_push_notification_async(
+                    user_id=user.id,
+                    title='تم فك قفل ورديتك',
+                    body='يمكنك الآن تفعيل حالة متصل واستقبال الطلبات مجدداً.',
+                    data={'type': 'SHIFT_UNLOCKED'},
+                )
+            except Exception:
+                pass
+
+            return Response({
+                'message': f"تم فك قفل شفت الكابتن ({driver_name}) بنجاح",
+                'driver_id': str(user.id),
+                'is_shift_locked': False,
+                'shift_locked_until': None,
+                'shift_lock_reason': '',
             })
 
         elif action_type == 'toggle_busy':

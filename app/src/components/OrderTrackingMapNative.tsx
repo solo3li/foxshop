@@ -9,6 +9,7 @@ import {
   type CameraRef,
 } from '@maplibre/maplibre-react-native';
 import { API_BASE_URL } from '../services/api';
+import { getOsmTileUrl, useLiveMapConfig } from '../utils/leafletLoader';
 import {
   ScooterPinSvg,
   AssistantScooterPin,
@@ -39,9 +40,7 @@ interface OrderTrackingMapNativeProps {
   remainingCoords: [number, number][];
 }
 
-function buildOsmStyle() {
-  const base = API_BASE_URL.replace(/\/$/, '');
-  const tileUrl = `${base}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
+function buildOsmStyle(tileUrl: string) {
   return {
     version: 8 as const,
     sources: {
@@ -110,7 +109,11 @@ export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
   remainingCoords,
 }) => {
   const cameraRef = useRef<CameraRef>(null);
-  const mapStyle = useMemo(() => buildOsmStyle(), []);
+  const liveMapConfig = useLiveMapConfig();
+  const mapStyle = useMemo(
+    () => buildOsmStyle(getOsmTileUrl(liveMapConfig)),
+    [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version],
+  );
 
   const hasFittedRef = useRef(false);
   const lastToggleSeqRef = useRef(0);

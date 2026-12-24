@@ -13,11 +13,14 @@ import { useShiftStore, ShiftStatus } from '../store/shiftStore';
 import { useTripStore } from '../store/tripStore';
 import { useThemeStore } from '../store/themeStore';
 import { Fonts, Radius, Shadows, Spacing } from '../constants/theme';
-import { Power, Coffee, PowerOff, AlertTriangle } from 'lucide-react-native';
+import { Power, Coffee, PowerOff, AlertTriangle, Lock } from 'lucide-react-native';
 
 export const ShiftSlider: React.FC = React.memo(() => {
   const colors = useThemeStore((s) => s.colors);
   const status = useShiftStore((s) => s.status);
+  const isShiftLocked = useShiftStore((s) => s.isShiftLocked);
+  const shiftLockedUntil = useShiftStore((s) => s.shiftLockedUntil);
+  const shiftLockReason = useShiftStore((s) => s.shiftLockReason);
   const isUpdating = useShiftStore((s) => s.isUpdating);
   const setShiftStatus = useShiftStore((s) => s.setShiftStatus);
   const activeTrip = useTripStore((s) => s.activeTrip);
@@ -60,8 +63,34 @@ export const ShiftSlider: React.FC = React.memo(() => {
     [colors.success, colors.warning, colors.danger]
   );
 
+  const formattedUnlockTime = useMemo(() => {
+    if (!shiftLockedUntil) return '12:00 منتصف الليل (بتوقيت القاهرة)';
+    try {
+      return new Date(shiftLockedUntil).toLocaleString('ar-EG', {
+        timeZone: 'Africa/Cairo',
+        hour: '2-digit',
+        minute: '2-digit',
+        day: 'numeric',
+        month: 'short',
+        numberingSystem: 'latn',
+      });
+    } catch {
+      return '12:00 منتصف الليل';
+    }
+  }, [shiftLockedUntil]);
+
   const handlePressOption = (nextKey: ShiftStatus) => {
     if (isUpdating || nextKey === status) return;
+
+    if (nextKey === 'ONLINE' && isShiftLocked) {
+      const msg = `تم قفل ورديتك من قِبل المشرف لباقي اليوم حتى ${formattedUnlockTime}.\nالسبب: ${shiftLockReason || 'قرار إداري'}`;
+      if (Platform.OS === 'web') {
+        setBlockedMessage(msg);
+      } else {
+        Alert.alert('الوردية مقفولة', msg);
+      }
+      return;
+    }
 
     if ((nextKey === 'BREAK' || nextKey === 'OFFLINE') && activeTrip) {
       const msg = `لا يمكنك الدخول في استراحة أو إنهاء العمل أثناء وجود طلب نشط (#${activeTrip.order_number}). يرجى إتمام تسليم الطلب أولاً.`;
@@ -98,21 +127,48 @@ export const ShiftSlider: React.FC = React.memo(() => {
 
   return (
     <>
+      {isShiftLocked ? (
+        <View
+          style={{
+            marginHorizontal: Spacing.lg,
+            marginBottom: Spacing.sm,
+            padding: Spacing.md,
+            borderRadius: Radius.lg,
+            borderWidth: 1,
+            borderColor: '#FECACA',
+            backgroundColor: '#FEF2F2',
+            gap: 4,
+          }}
+        >
+          <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
+            <Lock size={16} color="#DC2626" />
+            <Text style={{ color: '#991B1B', fontFamily: Fonts.bold, fontSize: 13 }}>
+              تم قفل ورديتك لباقي اليوم
+            </Text>
+          </View>
+          <Text style={{ color: '#7F1D1D', fontFamily: Fonts.regular, fontSize: 12, textAlign: 'right', lineHeight: 19 }}>
+            السبب: {shiftLockReason || 'قرار إداري'}
+            {'\n'}يُعاد الفتح تلقائياً: {formattedUnlockTime}
+          </Text>
+        </View>
+      ) : null}
       <View style={[styles.container, { backgroundColor: colors.card, borderColor: colors.border }]}>
         {options.map((opt) => {
           const isActive = status === opt.key;
-          const IconComponent = opt.icon;
+          const isLockedOption = opt.key === 'ONLINE' && isShiftLocked;
+          const IconComponent = isLockedOption ? Lock : opt.icon;
 
           return (
             <TouchableOpacity
               key={opt.key}
               onPress={() => handlePressOption(opt.key)}
               disabled={isUpdating}
-              activeOpacity={0.8}
+              activeOpacity={isLockedOption ? 0.95 : 0.8}
               style={[
                 styles.optionButton,
                 isActive && Shadows.soft,
                 isActive && { backgroundColor: opt.color },
+                isLockedOption && { opacity: 0.48 },
               ]}
             >
               {isUpdating && isActive ? (

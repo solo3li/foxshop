@@ -12,7 +12,8 @@ import { ColorPalette, Fonts, Radius, Shadows, Spacing } from '../../constants/t
 import { formatDistanceKm, formatEGP } from '../../utils/currency';
 import { normalizeMediaUrl } from '../../utils/media';
 import { Store, User, Phone, Navigation, Clock, ArrowRight, Package, MapPin } from 'lucide-react-native';
-import { openExternalNavigation } from '../../utils/navigation';
+import { openExternalNavigation, NavigationApp } from '../../utils/navigation';
+import { useLiveMapConfig } from '../../utils/leafletLoader';
 
 function getStatusBadge(status: DeliveryTrip['status'], colors: ColorPalette, display?: string) {
   switch (status) {
@@ -31,6 +32,11 @@ export default function DriverTripDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
+  const preferredNavApp = useThemeStore((s) => s.preferredNavApp);
+  const mapConfig = useLiveMapConfig();
+  const resolvedNavApp: NavigationApp =
+    preferredNavApp === 'default' ? (mapConfig.driver_default_nav_app || 'google') : preferredNavApp;
+  const showExternalNavBtn = mapConfig.driver_show_external_nav_btn !== false;
   const cachedTrip = useTripStore((s) => {
     if (!id) return undefined;
     const targetId = String(id);
@@ -279,33 +285,35 @@ export default function DriverTripDetailScreen() {
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              onPress={() => {
-                if (hasRestaurantCoords) {
-                  openExternalNavigation(restaurantLat, restaurantLon, restaurantName);
-                }
-              }}
-              disabled={!hasRestaurantCoords}
-              activeOpacity={0.8}
-              style={[
-                styles.smallActionBtn,
-                {
-                  backgroundColor: hasRestaurantCoords ? colors.primaryLight : colors.surface,
-                  borderColor: hasRestaurantCoords ? colors.primary : colors.border,
-                  opacity: hasRestaurantCoords ? 1 : 0.45,
-                },
-              ]}
-            >
-              <Navigation size={16} color={hasRestaurantCoords ? colors.primary : colors.textMuted} />
-              <Text
+            {showExternalNavBtn ? (
+              <TouchableOpacity
+                onPress={() => {
+                  if (hasRestaurantCoords) {
+                    openExternalNavigation(restaurantLat, restaurantLon, restaurantName, resolvedNavApp);
+                  }
+                }}
+                disabled={!hasRestaurantCoords}
+                activeOpacity={0.8}
                 style={[
-                  styles.smallActionText,
-                  { color: hasRestaurantCoords ? colors.primary : colors.textMuted, fontFamily: Fonts.medium },
+                  styles.smallActionBtn,
+                  {
+                    backgroundColor: hasRestaurantCoords ? colors.primaryLight : colors.surface,
+                    borderColor: hasRestaurantCoords ? colors.primary : colors.border,
+                    opacity: hasRestaurantCoords ? 1 : 0.45,
+                  },
                 ]}
               >
-                ملاحة
-              </Text>
-            </TouchableOpacity>
+                <Navigation size={16} color={hasRestaurantCoords ? colors.primary : colors.textMuted} />
+                <Text
+                  style={[
+                    styles.smallActionText,
+                    { color: hasRestaurantCoords ? colors.primary : colors.textMuted, fontFamily: Fonts.medium },
+                  ]}
+                >
+                  ملاحة
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
 
@@ -368,33 +376,35 @@ export default function DriverTripDetailScreen() {
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              onPress={() => {
-                if (hasCustomerCoords) {
-                  openExternalNavigation(customerLat, customerLon, customerName);
-                }
-              }}
-              disabled={!hasCustomerCoords}
-              activeOpacity={0.8}
-              style={[
-                styles.smallActionBtn,
-                {
-                  backgroundColor: hasCustomerCoords ? colors.primaryLight : colors.surface,
-                  borderColor: hasCustomerCoords ? colors.primary : colors.border,
-                  opacity: hasCustomerCoords ? 1 : 0.45,
-                },
-              ]}
-            >
-              <Navigation size={16} color={hasCustomerCoords ? colors.primary : colors.textMuted} />
-              <Text
+            {showExternalNavBtn ? (
+              <TouchableOpacity
+                onPress={() => {
+                  if (hasCustomerCoords) {
+                    openExternalNavigation(customerLat, customerLon, customerName, resolvedNavApp);
+                  }
+                }}
+                disabled={!hasCustomerCoords}
+                activeOpacity={0.8}
                 style={[
-                  styles.smallActionText,
-                  { color: hasCustomerCoords ? colors.primary : colors.textMuted, fontFamily: Fonts.medium },
+                  styles.smallActionBtn,
+                  {
+                    backgroundColor: hasCustomerCoords ? colors.primaryLight : colors.surface,
+                    borderColor: hasCustomerCoords ? colors.primary : colors.border,
+                    opacity: hasCustomerCoords ? 1 : 0.45,
+                  },
                 ]}
               >
-                ملاحة
-              </Text>
-            </TouchableOpacity>
+                <Navigation size={16} color={hasCustomerCoords ? colors.primary : colors.textMuted} />
+                <Text
+                  style={[
+                    styles.smallActionText,
+                    { color: hasCustomerCoords ? colors.primary : colors.textMuted, fontFamily: Fonts.medium },
+                  ]}
+                >
+                  ملاحة
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
 

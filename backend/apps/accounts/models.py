@@ -91,9 +91,76 @@ class Address(models.Model):
 
 
 class PlatformSetting(models.Model):
-    """Singleton model for platform-wide settings (Google Maps Key, default radiuses, etc.)"""
-    google_maps_server_key = models.CharField(max_length=255, blank=True, help_text="مفتاح Google Maps السري للباك إند (Geocoding / Distance Matrix)")
+    """Singleton model for platform-wide settings (Maps/Routing/Geocoding providers, Google Maps keys, etc.)"""
+    class MapTilesProvider(models.TextChoices):
+        OSM = 'OSM', 'OpenStreetMap (مجاني / محلي)'
+        GOOGLE = 'GOOGLE', 'Google Maps (2D Map Tiles API)'
+
+    class RoutingProvider(models.TextChoices):
+        OSRM = 'OSRM', 'OSRM المحلي (مجاني)'
+        GOOGLE = 'GOOGLE', 'Google Routes / Directions API'
+
+    class GeocodingProvider(models.TextChoices):
+        NOMINATIM = 'NOMINATIM', 'PostGIS + Photon / Nominatim (مجاني / محلي)'
+        GOOGLE = 'GOOGLE', 'Google Geocoding API'
+
+    class NavApp(models.TextChoices):
+        GOOGLE = 'google', 'Google Maps'
+        WAZE = 'waze', 'Waze'
+        APPLE = 'apple', 'Apple Maps (iOS)'
+
+    google_maps_server_key = models.CharField(max_length=255, blank=True, help_text="مفتاح Google Maps السري للباك إند (Map Tiles / Routes / Geocoding)")
     google_maps_client_key = models.CharField(max_length=255, blank=True, help_text="مفتاح Google Maps العام لتطبيقات الهاتف والويب")
+    map_tiles_provider = models.CharField(
+        max_length=20,
+        choices=MapTilesProvider.choices,
+        default=MapTilesProvider.OSM,
+        verbose_name="مزود خرائط العرض (Tiles)",
+    )
+    routing_provider = models.CharField(
+        max_length=20,
+        choices=RoutingProvider.choices,
+        default=RoutingProvider.OSRM,
+        verbose_name="مزود حساب المسارات والطرق (Routing)",
+    )
+    geocoding_provider = models.CharField(
+        max_length=20,
+        choices=GeocodingProvider.choices,
+        default=GeocodingProvider.NOMINATIM,
+        verbose_name="مزود البحث والعناوين (Geocoding)",
+    )
+    map_auto_fallback_to_osm = models.BooleanField(
+        default=True,
+        verbose_name="رجوع تلقائي إلى OSM/OSRM عند تعذر Google",
+        help_text="عند تفعيله يعود النظام تلقائياً للخدمات المحلية إذا لم يوجد مفتاح Google أو نفدت الكوتة أو حدث خطأ.",
+    )
+    map_config_version = models.PositiveIntegerField(
+        default=1,
+        verbose_name="إصدار إعدادات الخرائط (لكسر الكاش لحظياً)",
+    )
+    # Remote Feature Flags for Customer & Driver apps (InstaShop-style external Google Maps + live map control)
+    customer_show_in_app_map = models.BooleanField(
+        default=True,
+        verbose_name="إظهار الخريطة الحية في تطبيق العميل",
+    )
+    customer_show_external_google_maps_btn = models.BooleanField(
+        default=True,
+        verbose_name="إظهار زر «فتح المسار في خرائط Google» في تطبيق العميل",
+    )
+    driver_show_in_app_map = models.BooleanField(
+        default=True,
+        verbose_name="إظهار الخريطة الحية في تطبيق الكابتن",
+    )
+    driver_show_external_nav_btn = models.BooleanField(
+        default=True,
+        verbose_name="إظهار زر الملاحة الخارجية في تطبيق الكابتن",
+    )
+    driver_default_nav_app = models.CharField(
+        max_length=16,
+        choices=NavApp.choices,
+        default=NavApp.GOOGLE,
+        verbose_name="تطبيق الملاحة الخارجي الافتراضي للكابتن",
+    )
     default_search_radius_km = models.FloatField(default=10.0, help_text="نطاق البحث الافتراضي بالكيلومتر")
     cod_max_ceiling = models.DecimalField(max_digits=10, decimal_places=2, default=500.00, help_text="الحد الأقصى لمديونية الكاش المسموحة للكابتن")
     supervisor_max_settlement_limit = models.DecimalField(max_digits=10, decimal_places=2, default=500.00, help_text="الحد الأقصى المسموح للسوبر فايزر بتسويته مباشرة دون اعتماد المدير")
@@ -116,8 +183,75 @@ class PlatformSetting(models.Model):
 
     def save(self, *args, **kwargs):
         self.pk = 1  # Singleton guarantee
+        map_changed = False
+        if self.pk:
+            prev = PlatformSetting.objects.filter(pk=1).values(
+                'map_tiles_provider',
+                'routing_provider',
+                'geocoding_provider',
+                'map_auto_fallback_to_osm',
+                'google_maps_server_key',
+                'google_maps_client_key',
+                'customer_show_in_app_map',
+                'customer_show_external_google_maps_btn',
+                'driver_show_in_app_map',
+                'driver_show_external_nav_btn',
+                'driver_default_nav_app',
+            ).first()
+            if prev:
+                map_changed = any([
+                    prev['map_tiles_provider'] != self.map_tiles_provider,
+                    prev['routing_provider'] != self.routing_provider,
+                    prev['geocoding_provider'] != self.geocoding_provider,
+                    prev['map_auto_fallback_to_osm'] != self.map_auto_fallback_to_osm,
+                    prev['google_maps_server_key'] != self.google_maps_server_key,
+                    prev['google_maps_client_key'] != self.google_maps_client_key,
+                    prev['customer_show_in_app_map'] != self.customer_show_in_app_map,
+                    prev['customer_show_external_google_maps_btn'] != self.customer_show_external_google_maps_btn,
+                    prev['driver_show_in_app_map'] != self.driver_show_in_app_map,
+                    prev['driver_show_external_nav_btn'] != self.driver_show_external_nav_btn,
+                    prev['driver_default_nav_app'] != self.driver_default_nav_app,
+                ])
+                if map_changed and not kwargs.get('_skip_version_bump'):
+                    self.map_config_version = int(self.map_config_version or 1) + 1
+        kwargs.pop('_skip_version_bump', None)
         super().save(*args, **kwargs)
         cache.set(self.CACHE_KEY, self, timeout=86400)
+        if map_changed:
+            # Invalidate cached Google Map Tiles session & route caches when provider/keys change
+            try:
+                cache.delete('gmaps:tiles:session:v1')
+            except Exception:
+                pass
+            try:
+                from apps.notifications.services import publish_centrifugo_event
+                publish_centrifugo_event('platform:config', self.public_map_config())
+            except Exception:
+                pass
+
+    def public_map_config(self) -> dict:
+        has_server_key = bool((self.google_maps_server_key or '').strip())
+        tiles_eff = (
+            'GOOGLE'
+            if self.map_tiles_provider == 'GOOGLE' and has_server_key
+            else ('OSM' if self.map_auto_fallback_to_osm or not has_server_key else self.map_tiles_provider)
+        )
+        return {
+            'event': 'map_config_updated',
+            'google_maps_client_key': self.google_maps_client_key or '',
+            'has_google_server_key': has_server_key,
+            'map_tiles_provider': self.map_tiles_provider or 'OSM',
+            'effective_map_tiles_provider': tiles_eff,
+            'routing_provider': self.routing_provider or 'OSRM',
+            'geocoding_provider': self.geocoding_provider or 'NOMINATIM',
+            'map_auto_fallback_to_osm': bool(self.map_auto_fallback_to_osm),
+            'map_config_version': int(self.map_config_version or 1),
+            'customer_show_in_app_map': bool(self.customer_show_in_app_map),
+            'customer_show_external_google_maps_btn': bool(self.customer_show_external_google_maps_btn),
+            'driver_show_in_app_map': bool(self.driver_show_in_app_map),
+            'driver_show_external_nav_btn': bool(self.driver_show_external_nav_btn),
+            'driver_default_nav_app': self.driver_default_nav_app or 'google',
+        }
 
     @classmethod
     def get_settings(cls):

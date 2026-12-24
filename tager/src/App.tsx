@@ -119,13 +119,19 @@ export function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isMoreDrawerOpen, setIsMoreDrawerOpen] = useState(false);
+  const [unreadSupportCount, setUnreadSupportCount] = useState(0);
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeTabRef = useRef<TagerTab>(activeTab);
+  activeTabRef.current = activeTab;
 
   const handleTabChange = useCallback((tab: TagerTab) => {
     setSelectedOrderId(null);
     setActiveTab(tab);
     setIsMoreDrawerOpen(false);
+    if (tab === 'support') {
+      setUnreadSupportCount(0);
+    }
   }, []);
 
   // Initialize Auth once on mount
@@ -158,15 +164,42 @@ export function App() {
       }, 300);
     });
 
+    const unsubSupport = userId
+      ? centrifugo.subscribe(`support:user_${userId}`, (data: any) => {
+          if (!data) return;
+          if (data.event === 'new_message' && data.sender_id && String(data.sender_id) !== String(userId)) {
+            if (activeTabRef.current !== 'support') {
+              setUnreadSupportCount((n) => n + 1);
+            }
+            toast(`رد من الدعم الفني — تذكرة #${data.ticket_number || ''}`, {
+              description: (data.message_text || 'تم إرسال مرفق جديد').trim(),
+              action: {
+                label: 'عرض التذكرة',
+                onClick: () => handleTabChange('support'),
+              },
+            });
+          } else if (data.event === 'ticket_status_changed') {
+            toast(`تحديث تذكرة الدعم #${data.ticket_number || ''}`, {
+              description: `الحالة الجديدة: ${data.status_display || data.status || ''}`,
+              action: {
+                label: 'عرض التذكرة',
+                onClick: () => handleTabChange('support'),
+              },
+            });
+          }
+        })
+      : () => {};
+
     return () => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
       unsubscribe();
+      unsubSupport();
       centrifugo.close();
     };
-  }, [isAuthenticated, userId, restaurantId, fetchLiveOrders]);
+  }, [isAuthenticated, userId, restaurantId, fetchLiveOrders, handleTabChange]);
 
   if (isLoading && !isAuthenticated) {
     return (
@@ -239,6 +272,7 @@ export function App() {
         setIsCollapsed={setIsSidebarCollapsed}
         isMobileOpen={isMobileMenuOpen}
         setIsMobileOpen={setIsMobileMenuOpen}
+        unreadSupportCount={unreadSupportCount}
       />
 
       <div

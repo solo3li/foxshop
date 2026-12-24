@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Switch,
   Alert,
   Platform,
   Modal,
@@ -17,8 +16,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { useTripStore } from '../../store/tripStore';
-import { useThemeStore } from '../../store/themeStore';
+import { useThemeStore, PreferredNavApp } from '../../store/themeStore';
 import { useSoundStore } from '../../store/soundStore';
+import { useLiveMapConfig } from '../../utils/leafletLoader';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
 import {
   User,
@@ -42,6 +42,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { ShiftSlider } from '../../components/ShiftSlider';
+import { ToggleSwitch } from '../../components/ToggleSwitch';
 import { normalizeMediaUrl } from '../../utils/media';
 import { formatEGP } from '../../utils/currency';
 
@@ -58,6 +59,11 @@ export default function DriverSettingsScreen() {
   const colors = useThemeStore((s) => s.colors);
   const mapEngine = useThemeStore((s) => s.mapEngine);
   const setMapEngine = useThemeStore((s) => s.setMapEngine);
+  const preferredNavApp = useThemeStore((s) => s.preferredNavApp);
+  const setPreferredNavApp = useThemeStore((s) => s.setPreferredNavApp);
+  const autoOpenExternalNavOnAccept = useThemeStore((s) => s.autoOpenExternalNavOnAccept);
+  const setAutoOpenExternalNavOnAccept = useThemeStore((s) => s.setAutoOpenExternalNavOnAccept);
+  const mapConfig = useLiveMapConfig();
 
   const radarSoundEnabled = useSoundStore((s) => s.radarSoundEnabled);
   const orderSoundEnabled = useSoundStore((s) => s.orderSoundEnabled);
@@ -322,11 +328,11 @@ export default function DriverSettingsScreen() {
           <View style={[styles.cardGroup, Shadows.soft, { backgroundColor: colors.card }]}>
             {/* Dark Mode Toggle */}
             <View style={styles.settingItem}>
-              <Switch
+              <ToggleSwitch
                 value={mode === 'dark'}
                 onValueChange={toggleTheme}
-                trackColor={{ false: colors.switchTrackOff, true: colors.primary }}
-                thumbColor={colors.white}
+                activeColor="#D70F64"
+                inactiveColor={mode === 'dark' ? '#39393D' : '#E9E9EA'}
               />
               <View style={styles.settingItemRight}>
                 <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.medium }]}>
@@ -424,11 +430,11 @@ export default function DriverSettingsScreen() {
 
             {/* Order Sound Alerts */}
             <View style={styles.settingItem}>
-              <Switch
+              <ToggleSwitch
                 value={orderSoundEnabled}
                 onValueChange={setOrderSoundEnabled}
-                trackColor={{ false: colors.switchTrackOff, true: colors.primary }}
-                thumbColor={colors.white}
+                activeColor="#D70F64"
+                inactiveColor={mode === 'dark' ? '#39393D' : '#E9E9EA'}
               />
               <View style={styles.settingItemRight}>
                 <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.medium }]}>
@@ -444,11 +450,11 @@ export default function DriverSettingsScreen() {
 
             {/* Radar Pulse Sound */}
             <View style={styles.settingItem}>
-              <Switch
+              <ToggleSwitch
                 value={radarSoundEnabled}
                 onValueChange={setRadarSoundEnabled}
-                trackColor={{ false: colors.switchTrackOff, true: colors.primary }}
-                thumbColor={colors.white}
+                activeColor="#D70F64"
+                inactiveColor={mode === 'dark' ? '#39393D' : '#E9E9EA'}
               />
               <View style={styles.settingItemRight}>
                 <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.medium }]}>
@@ -456,6 +462,103 @@ export default function DriverSettingsScreen() {
                 </Text>
                 <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
                   <Radio size={18} color={colors.primary} />
+                </View>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Section: Maps & External Navigation */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+            الخريطة والملاحة
+          </Text>
+
+          <View style={[styles.cardGroup, Shadows.soft, { backgroundColor: colors.card }]}>
+            <View style={styles.mapEngineSection}>
+              <View style={styles.mapEngineHeader}>
+                <View style={styles.settingItemRight}>
+                  <View style={styles.mapEngineTextWrap}>
+                    <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.medium }]}>
+                      تطبيق الملاحة الخارجي المفضّل
+                    </Text>
+                    <Text
+                      style={[
+                        styles.mapEngineSubtitle,
+                        { color: colors.textSecondary, fontFamily: Fonts.regular },
+                      ]}
+                    >
+                      افتراضي المنصة حالياً:{' '}
+                      {mapConfig.driver_default_nav_app === 'waze'
+                        ? 'Waze'
+                        : mapConfig.driver_default_nav_app === 'apple'
+                        ? 'Apple Maps'
+                        : 'Google Maps'}
+                    </Text>
+                  </View>
+                  <View style={[styles.iconCircle, { backgroundColor: colors.primaryLight }]}>
+                    <Map size={18} color={colors.primary} />
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.mapEngineOptions}>
+                {(
+                  [
+                    { id: 'default', label: 'افتراضي المنصة (حسب إعداد المشرف)' },
+                    { id: 'google', label: 'خرائط Google (Google Maps)' },
+                    { id: 'waze', label: 'ويز (Waze)' },
+                    ...(Platform.OS === 'ios' ? [{ id: 'apple', label: 'خرائط Apple (Apple Maps)' }] : []),
+                  ] as Array<{ id: PreferredNavApp; label: string }>
+                ).map((opt) => (
+                  <TouchableOpacity
+                    key={opt.id}
+                    onPress={() => void setPreferredNavApp(opt.id)}
+                    activeOpacity={0.8}
+                    style={[
+                      styles.mapEngineOptionBtn,
+                      {
+                        backgroundColor: preferredNavApp === opt.id ? colors.primaryLight : colors.surface,
+                        borderColor: preferredNavApp === opt.id ? colors.primary : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.mapEngineOptionText,
+                        {
+                          color: preferredNavApp === opt.id ? colors.primary : colors.textSecondary,
+                          fontFamily: preferredNavApp === opt.id ? Fonts.bold : Fonts.medium,
+                        },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.surface }]} />
+
+            <View style={styles.settingItem}>
+              <ToggleSwitch
+                value={autoOpenExternalNavOnAccept}
+                onValueChange={(v) => void setAutoOpenExternalNavOnAccept(v)}
+                activeColor="#D70F64"
+                inactiveColor={mode === 'dark' ? '#39393D' : '#E9E9EA'}
+              />
+              <View style={[styles.settingItemRight, { flex: 1, justifyContent: 'flex-end' }]}>
+                <View style={{ alignItems: 'flex-end', flexShrink: 1 }}>
+                  <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.medium, textAlign: 'right' }]}>
+                    فتح خرائط الملاحة تلقائياً عند قبول الطلب
+                  </Text>
+                  <Text style={[styles.mapEngineSubtitle, { color: colors.textSecondary, fontFamily: Fonts.regular, textAlign: 'right' }]}>
+                    يفتح التطبيق المفضّل مباشرة إلى موقع المتجر فور القبول
+                  </Text>
+                </View>
+                <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
+                  <Route size={18} color={colors.primary} />
                 </View>
               </View>
             </View>

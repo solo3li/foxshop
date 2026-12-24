@@ -10,7 +10,7 @@ import {
   type CameraRef,
 } from '@maplibre/maplibre-react-native';
 import { Colors, Fonts } from '../constants/theme';
-import { API_BASE_URL } from '../services/api';
+import { getOsmTileUrl, useLiveMapConfig } from '../utils/leafletLoader';
 import type { SettlementMapStop } from './DriverMap';
 import {
   ScooterPinSvg,
@@ -43,12 +43,11 @@ export interface DriverMapNativeProps {
 
 const OPENFREEMAP_DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
 
-function buildMapStyle(isDark: boolean) {
-  if (isDark) {
+function buildMapStyle(isDark: boolean, tileUrl: string, provider: 'OSM' | 'GOOGLE') {
+  if (isDark && provider !== 'GOOGLE') {
     return OPENFREEMAP_DARK_STYLE;
   }
 
-  const tileUrl = `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/tiles/{z}/{x}/{y}.png`;
   return {
     version: 8 as const,
     sources: {
@@ -124,7 +123,16 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
 }) => {
   const colors = isDark ? Colors.dark : Colors.light;
   const cameraRef = useRef<CameraRef>(null);
-  const mapStyle = useMemo(() => buildMapStyle(isDark), [isDark]);
+  const liveMapConfig = useLiveMapConfig();
+  const mapStyle = useMemo(
+    () =>
+      buildMapStyle(
+        isDark,
+        getOsmTileUrl(liveMapConfig),
+        liveMapConfig.effective_map_tiles_provider,
+      ),
+    [isDark, liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version],
+  );
 
   const hasFittedRef = useRef(false);
   const hasFittedRouteRef = useRef(false);

@@ -96,3 +96,87 @@
     box-shadow: none !important;
   }
 }
+
+/* Unified iPhone-style Toggle Switch across all checkboxes in Merchant panel */
+input[type='checkbox']:not(.sr-only) {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  width: 42px;
+  height: 25px;
+  margin: 0;
+  border: 0 !important;
+  border-radius: 9999px !important;
+  background-color: #e9e9ea !important;
+  background-image: none !important;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+input[type='checkbox']:not(.sr-only)::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 21px;
+  height: 21px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  transition:
+    transform 240ms cubic-bezier(0.32, 0.72, 0, 1),
+    width 140ms ease;
+}
+
+input[type='checkbox']:not(.sr-only):checked {
+  background-color: #d70f64 !important;
+}
+
+input[type='checkbox']:not(.sr-only):checked::before {
+  transform: translateX(17px);
+}
+
+input[type='checkbox']:not(.sr-only):not(:disabled):active::before {
+  width: 26px;
+}
+
+input[type='checkbox']:not(.sr-only):not(:disabled):checked:active::before {
+  transform: translateX(12px);
+}
+
+input[type='checkbox']:not(.sr-only):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(215, 15, 100, 0.28);
+}
+
+input[type='checkbox']:not(.sr-only):disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* Standard iPhone 51x31 size for primary settings toggles */
+input[type='checkbox'].ios-switch-lg:not(.sr-only) {
+  width: 51px;
+  height: 31px;
+}
+
+input[type='checkbox'].ios-switch-lg:not(.sr-only)::before {
+  width: 27px;
+  height: 27px;
+}
+
+input[type='checkbox'].ios-switch-lg:not(.sr-only):checked::before {
+  transform: translateX(20px);
+}
+
+input[type='checkbox'].ios-switch-lg:not(.sr-only):not(:disabled):active::before {
+  width: 32px;
+}
+
+input[type='checkbox'].ios-switch-lg:not(.sr-only):not(:disabled):checked:active::before {
+  transform: translateX(15px);
+}

@@ -17,6 +17,8 @@ import {
   Trash2,
   RotateCcw,
   XCircle,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api/client';
@@ -28,7 +30,7 @@ interface DriversRosterProps {
   stats?: FleetStats | null;
   onDriverAction: (
     driver_id: string,
-    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => Promise<{ success: boolean; message: string }>;
   onSelectDriver?: (driverId: string) => void;
@@ -43,11 +45,12 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
   const [rejectReason, setRejectReason] = useState<string>('');
   const [confirmState, setConfirmState] = useState<{
     driver: DriverRosterItem;
-    action: 'reject' | 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete';
+    action: 'reject' | 'toggle_approve' | 'toggle_online' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete';
     title: string;
     description: string;
     confirmLabel: string;
     withReasonInput?: boolean;
+    reasonRequired?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -76,7 +79,7 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
 
   const executeAction = async (
     driverId: string,
-    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => {
     setLoadingDriverId(driverId);
@@ -95,8 +98,31 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
 
   const requestAction = (
     driver: DriverRosterItem,
-    action: 'approve' | 'reject' | 'toggle_approve' | 'toggle_online' | 'delete_account' | 'cancel_delete'
+    action: 'approve' | 'reject' | 'toggle_approve' | 'toggle_online' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete'
   ) => {
+    if (action === 'lock_shift_today') {
+      setRejectReason('');
+      setConfirmState({
+        driver,
+        action: 'lock_shift_today',
+        title: 'قفل شفت الكابتن لباقي اليوم',
+        description: `سيتم منع الكابتن (${driver.name}) من تفعيل حالة متصل حتى الساعة 12:00 منتصف الليل بتوقيت القاهرة. لو لديه طلب نشط حالياً سيكمله ولن تصله طلبات جديدة.`,
+        confirmLabel: 'تأكيد قفل الشفت',
+        withReasonInput: true,
+        reasonRequired: true,
+      });
+      return;
+    }
+    if (action === 'unlock_shift') {
+      setConfirmState({
+        driver,
+        action: 'unlock_shift',
+        title: 'فك قفل شفت الكابتن',
+        description: `هل تريد فك القفل عن شفت الكابتن (${driver.name}) والسماح له بالعودة للعمل الآن؟`,
+        confirmLabel: 'فك قفل الشفت',
+      });
+      return;
+    }
     if (action === 'reject') {
       setRejectReason('');
       setConfirmState({
@@ -405,8 +431,16 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                       </td>
 
                       <td className="py-4 px-4">
-                        <div className="flex items-center gap-2">
-                          {driver.work_mode === 'RETURNING_ORDER' ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {driver.is_shift_locked ? (
+                            <span
+                              title={driver.shift_lock_reason || 'مقفول من المشرف لباقي اليوم'}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold"
+                            >
+                              <Lock className="w-3 h-3" />
+                              شفت مقفول اليوم
+                            </span>
+                          ) : driver.work_mode === 'RETURNING_ORDER' ? (
                             <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 text-[11px] font-bold">
                               إرجاع مرتجع{driver.active_return_order_number ? ` #${driver.active_return_order_number}` : ''}
                             </span>
@@ -428,20 +462,48 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                             </span>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => requestAction(driver, 'toggle_online')}
-                            disabled={isRowLoading}
-                            className={`p-1.5 rounded-lg border transition ${
-                              driver.is_online
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                                : 'bg-slate-100 border-slate-200 text-slate-500 hover:text-slate-800'
-                            }`}
-                            title={driver.is_online ? 'إيقاف الوردية' : 'تفعيل الوردية أونلاين'}
-                          >
-                            <Power className="w-3.5 h-3.5" />
-                          </button>
+                          {driver.is_shift_locked ? (
+                            <button
+                              type="button"
+                              onClick={() => requestAction(driver, 'unlock_shift')}
+                              disabled={isRowLoading}
+                              className="p-1.5 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition"
+                              title="فك قفل الشفت"
+                            >
+                              <Unlock className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => requestAction(driver, 'toggle_online')}
+                                disabled={isRowLoading}
+                                className={`p-1.5 rounded-lg border transition ${
+                                  driver.is_online
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                                    : 'bg-slate-100 border-slate-200 text-slate-500 hover:text-slate-800'
+                                }`}
+                                title={driver.is_online ? 'إيقاف الوردية' : 'تفعيل الوردية أونلاين'}
+                              >
+                                <Power className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestAction(driver, 'lock_shift_today')}
+                                disabled={isRowLoading}
+                                className="p-1.5 rounded-lg border bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100 transition"
+                                title="قفل الشفت لباقي اليوم"
+                              >
+                                <Lock className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
+                        {driver.is_shift_locked && driver.shift_lock_reason ? (
+                          <div className="text-[10px] text-rose-600 mt-1 truncate max-w-[200px]">
+                            السبب: {driver.shift_lock_reason}
+                          </div>
+                        ) : null}
                       </td>
 
                       <td className="py-4 px-4">
@@ -554,21 +616,35 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
         description={confirmState?.description || ''}
         confirmLabel={confirmState?.confirmLabel || 'تأكيد'}
         variant="danger"
-        inputLabel={confirmState?.withReasonInput ? 'سبب الرفض (اختياري — سيظهر للكابتن)' : undefined}
-        inputPlaceholder="مثال: بيانات المركبة غير مكتملة أو رقم الهاتف غير واضح"
+        inputLabel={
+          confirmState?.withReasonInput
+            ? confirmState.action === 'lock_shift_today'
+              ? 'سبب قفل الشفت لباقي اليوم (إجباري — يظهر للكابتن)'
+              : 'سبب الرفض (اختياري — سيظهر للكابتن)'
+            : undefined
+        }
+        inputPlaceholder={
+          confirmState?.action === 'lock_shift_today'
+            ? 'مثال: عدم الالتزام بالمواعيد أو تأخر متكرر في التسليم'
+            : 'مثال: بيانات المركبة غير مكتملة أو رقم الهاتف غير واضح'
+        }
         inputValue={rejectReason}
         onInputChange={setRejectReason}
         isLoading={Boolean(confirmState && loadingDriverId === confirmState.driver.id)}
-        onConfirm={() =>
-          confirmState &&
-          executeAction(
+        onConfirm={() => {
+          if (!confirmState) return;
+          if (confirmState.reasonRequired && !rejectReason.trim()) {
+            toast.error('يرجى كتابة سبب قفل الشفت لباقي اليوم');
+            return;
+          }
+          void executeAction(
             confirmState.driver.id,
             confirmState.action,
-            confirmState.action === 'reject'
+            confirmState.action === 'reject' || confirmState.action === 'lock_shift_today'
               ? rejectReason.trim() || undefined
               : confirmState.driver.deletion_reason || undefined
-          )
-        }
+          );
+        }}
         onCancel={() => {
           setConfirmState(null);
           setRejectReason('');

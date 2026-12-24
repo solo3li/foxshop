@@ -20,6 +20,7 @@ import {
   Ticket,
   Megaphone,
   Sliders,
+  Map as MapIcon,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -55,8 +56,9 @@ const SupervisorsManagement = lazy(() => import('./components/SupervisorsManagem
 const AuditLogViewer = lazy(() => import('./components/AuditLogViewer').then((m) => ({ default: m.AuditLogViewer })));
 const OpsAnalytics = lazy(() => import('./components/OpsAnalytics').then((m) => ({ default: m.OpsAnalytics })));
 const ZonePricingManager = lazy(() => import('./components/ZonePricingManager').then((m) => ({ default: m.ZonePricingManager })));
+const MapSettingsPage = lazy(() => import('./components/MapSettingsPage').then((m) => ({ default: m.MapSettingsPage })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'pricing' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'store_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'pricing' | 'map_settings' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'store_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 const TAB_SUBTITLES: Record<TabId, string> = {
   radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
@@ -66,6 +68,7 @@ const TAB_SUBTITLES: Record<TabId, string> = {
   settlements: 'تتبع رحلات تصفية العهد للمتاجر لحظياً',
   stores: 'دليل ومراقبة المتاجر وإحصائيات المبيعات والعمولات والجودة',
   pricing: 'إدارة مناطق التوصيل والمضلعات الجغرافية والمشرفين وتسعير التوصيل والذروة',
+  map_settings: 'التبديل اللحظي بين OpenStreetMap و Google Maps للبلاطات والتوجيه والبحث',
   invoices: 'توليد واعتماد الفواتير الدورية ومراجعة إيصالات السداد للمتاجر',
   coupons: 'إدارة كوبونات المنصة ومراقبة والتحكم في كوبونات المتاجر',
   notifications: 'إنشاء وإرسال إشعارات Push ومركز الإشعارات للعملاء والكباتن والتجار',
@@ -97,7 +100,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>(() => {
     if (typeof window !== 'undefined') {
       const param = new URLSearchParams(window.location.search).get('tab');
-      const allowed: TabId[] = ['radar', 'orders', 'dispatch', 'cash', 'settlements', 'stores', 'pricing', 'invoices', 'coupons', 'notifications', 'driver_applications', 'store_applications', 'drivers', 'support', 'team', 'audit', 'approvals', 'analytics'];
+      const allowed: TabId[] = ['radar', 'orders', 'dispatch', 'cash', 'settlements', 'stores', 'pricing', 'map_settings', 'invoices', 'coupons', 'notifications', 'driver_applications', 'store_applications', 'drivers', 'support', 'team', 'audit', 'approvals', 'analytics'];
       if (param === 'drivers') return 'driver_applications';
       if (param && allowed.includes(param as TabId)) return param as TabId;
     }
@@ -333,7 +336,7 @@ export function App() {
 
   const handleDriverAction = async (
     driver_id: string,
-    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => {
     const res = await api.driverAction(driver_id, action, reason);
@@ -398,6 +401,7 @@ export function App() {
     { id: 'settlements', label: 'تصفية العهد', icon: Route },
     { id: 'stores', label: 'المتاجر والإحصائيات', icon: Store },
     { id: 'pricing', label: 'المناطق والتسعير', icon: Sliders },
+    { id: 'map_settings', label: 'إعدادات الخرائط', icon: MapIcon },
     { id: 'coupons', label: 'الكوبونات والعروض', icon: Ticket },
     { id: 'notifications', label: 'إرسال الإشعارات', icon: Megaphone },
     ...(canApproveCash ? [{ id: 'invoices' as TabId, label: 'فواتير المتاجر', icon: Receipt }] : []),
@@ -446,9 +450,9 @@ export function App() {
   ];
 
   const handleTabChange = (id: string) => {
+    setMobileSidebarOpen(false);
     setSelectedDriverProfile(null);
     setActiveTab(id as TabId);
-    setMobileSidebarOpen(false);
   };
 
   if (!currentUser) {
@@ -542,6 +546,7 @@ export function App() {
                 codCeiling={codCeiling}
                 focusDriverId={focusRadarDriverId}
                 onSelectDriverForDispatch={() => setActiveTab('dispatch')}
+                onOpenMapSettings={() => setActiveTab('map_settings')}
               />
             )}
             {activeTab === 'orders' && (
@@ -587,6 +592,7 @@ export function App() {
               />
             )}
             {activeTab === 'pricing' && <ZonePricingManager onNotify={notify} canEdit={isOpsManager} />}
+            {activeTab === 'map_settings' && <MapSettingsPage onNotify={notify} />}
             {activeTab === 'coupons' && <CouponsManagement onNotify={notify} />}
             {activeTab === 'notifications' && <PushNotificationsPanel onNotify={notify} />}
             {activeTab === 'dispatch' && (

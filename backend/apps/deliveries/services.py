@@ -156,12 +156,17 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
         )
 
 def find_nearest_driver(restaurant_lat, restaurant_lon, max_radius_km=10.0):
-    """Finds the nearest online and idle driver"""
+    """Finds the nearest online, idle, and non-shift-locked driver"""
+    from django.db.models import Q
+    from django.utils import timezone
+    now = timezone.now()
     available_drivers = DriverProfile.objects.filter(
         is_online=True,
         is_busy=False,
         current_latitude__isnull=False,
         current_longitude__isnull=False
+    ).filter(
+        Q(shift_locked_until__isnull=True) | Q(shift_locked_until__lte=now)
     ).select_related('user')
 
     best_driver = None

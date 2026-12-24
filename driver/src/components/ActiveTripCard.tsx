@@ -26,6 +26,8 @@ import { normalizeMediaUrl } from '../utils/media';
 import { formatEGP, formatDistanceKm } from '../utils/currency';
 import { useSupportStore } from '../store/supportStore';
 import { useThemeStore } from '../store/themeStore';
+import { useLiveMapConfig } from '../utils/leafletLoader';
+import { openExternalNavigation, openFullRoutePreview, NavigationApp } from '../utils/navigation';
 import { Fonts, Radius, Spacing } from '../constants/theme';
 import {
   Phone,
@@ -54,11 +56,19 @@ import {
 interface ActiveTripCardProps {
   trip: DeliveryTrip;
   onClose?: () => void;
+  fullPage?: boolean;
+  driverLocation?: { latitude: number; longitude: number } | null;
 }
 
-export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(({ trip, onClose }) => {
+export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(
+  ({ trip, onClose, fullPage = false, driverLocation = null }) => {
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
+  const preferredNavApp = useThemeStore((s) => s.preferredNavApp);
+  const mapConfig = useLiveMapConfig();
+  const resolvedNavApp: NavigationApp =
+    preferredNavApp === 'default' ? (mapConfig.driver_default_nav_app || 'google') : preferredNavApp;
+  const showExternalNavBtn = mapConfig.driver_show_external_nav_btn !== false;
 
   const pickupTrip = useTripStore((s) => s.pickupTrip);
   const verifyOtpAndComplete = useTripStore((s) => s.verifyOtpAndComplete);
@@ -306,7 +316,7 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(({ trip,
             >
               <X size={20} color={colors.text} />
             </TouchableOpacity>
-          ) : (
+          ) : !fullPage ? (
             <TouchableOpacity
               onPress={() => setIsCollapsed((prev) => !prev)}
               hitSlop={6}
@@ -319,7 +329,7 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(({ trip,
                 <ChevronDown size={18} color={colors.text} />
               )}
             </TouchableOpacity>
-          )}
+          ) : null}
         </View>
       </View>
 
@@ -387,6 +397,87 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(({ trip,
 
           <View style={[styles.hairlineDivider, { backgroundColor: colors.border }]} />
 
+          {/* 1.5 Full-Page External Navigation CTA Bar (when in-app map is disabled) */}
+          {fullPage && showExternalNavBtn && (() => {
+            const rLat = Number(trip.restaurant?.latitude ?? (trip as any).restaurant_latitude);
+            const rLng = Number(trip.restaurant?.longitude ?? (trip as any).restaurant_longitude);
+            const cLat = Number(trip.delivery_address?.latitude ?? (trip as any).delivery_address_latitude);
+            const cLng = Number(trip.delivery_address?.longitude ?? (trip as any).delivery_address_longitude);
+            const isToStore = localPhase === 'TO_STORE' || localPhase === 'AT_STORE';
+            const targetLat = isToStore ? rLat : cLat;
+            const targetLng = isToStore ? rLng : cLng;
+            const targetLabel = isToStore
+              ? trip.restaurant?.name || (trip as any).restaurant_name || 'المطعم'
+              : trip.customer
+              ? `${trip.customer.first_name || ''} ${trip.customer.last_name || ''}`.trim() || 'العميل'
+              : (trip as any).customer_name || 'العميل';
+            const hasTarget = Number.isFinite(targetLat) && Number.isFinite(targetLng) && Boolean(targetLat && targetLng);
+            const hasBoth =
+              Number.isFinite(rLat) && Number.isFinite(rLng) && Boolean(rLat && rLng) &&
+              Number.isFinite(cLat) && Number.isFinite(cLng) && Boolean(cLat && cLng);
+            if (!hasTarget) return null;
+            const appLabel =
+              resolvedNavApp === 'waze' ? 'Waze' : resolvedNavApp === 'apple' ? 'Apple Maps' : 'خرائط Google';
+            return (
+              <>
+                <View style={[styles.sectionBlock, { flexDirection: 'row-reverse', gap: 8 }]}>
+                  <TouchableOpacity
+                    onPress={() => openExternalNavigation(targetLat, targetLng, targetLabel, resolvedNavApp)}
+                    activeOpacity={0.85}
+                    style={{
+                      flex: 1,
+                      flexDirection: 'row-reverse',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 7,
+                      backgroundColor: '#1A73E8',
+                      paddingVertical: 11,
+                      paddingHorizontal: 14,
+                      borderRadius: Radius.lg,
+                    }}
+                  >
+                    <Navigation size={16} color="#FFFFFF" />
+                    <Text style={{ color: '#FFFFFF', fontSize: 13, fontFamily: Fonts.bold }}>
+                      بدء الملاحة ({appLabel})
+                    </Text>
+                  </TouchableOpacity>
+                  {hasBoth ? (
+                    <TouchableOpacity
+                      onPress={() =>
+                        openFullRoutePreview({
+                          origin:
+                            driverLocation && Number.isFinite(driverLocation.latitude)
+                              ? driverLocation
+                              : null,
+                          waypoint: isToStore ? { latitude: rLat, longitude: rLng } : null,
+                          destination: { latitude: cLat, longitude: cLng },
+                        })
+                      }
+                      activeOpacity={0.85}
+                      style={{
+                        flexDirection: 'row-reverse',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 5,
+                        backgroundColor: colors.surface,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: colors.border,
+                        paddingVertical: 11,
+                        paddingHorizontal: 12,
+                        borderRadius: Radius.lg,
+                      }}
+                    >
+                      <Text style={{ color: colors.text, fontSize: 12, fontFamily: Fonts.bold }}>
+                        كامل المسار
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                <View style={[styles.hairlineDivider, { backgroundColor: colors.border }]} />
+              </>
+            );
+          })()}
+
           {/* 2. Restaurant (Pickup) Details */}
           <View style={styles.sectionBlock}>
             <View style={styles.infoRow}>
@@ -420,6 +511,28 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(({ trip,
               </View>
 
               <View style={styles.quickActions}>
+                {showExternalNavBtn &&
+                Number(trip.restaurant?.latitude ?? (trip as any).restaurant_latitude) &&
+                Number(trip.restaurant?.longitude ?? (trip as any).restaurant_longitude) ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      const lat = Number(trip.restaurant?.latitude ?? (trip as any).restaurant_latitude);
+                      const lng = Number(trip.restaurant?.longitude ?? (trip as any).restaurant_longitude);
+                      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                        openExternalNavigation(
+                          lat,
+                          lng,
+                          trip.restaurant?.name || (trip as any).restaurant_name || 'المطعم',
+                          resolvedNavApp
+                        );
+                      }
+                    }}
+                    style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: '#1A73E8', backgroundColor: '#EFF6FF' }]}
+                    accessibilityLabel="ملاحة إلى المطعم"
+                  >
+                    <Navigation size={16} color="#1A73E8" />
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity
                   onPress={() => handleCall(trip.restaurant?.phone_number || (trip as any).restaurant_phone)}
                   style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surface }]}
@@ -484,6 +597,26 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(({ trip,
               </View>
 
               <View style={styles.quickActions}>
+                {showExternalNavBtn &&
+                Number(trip.delivery_address?.latitude ?? (trip as any).delivery_address_latitude) &&
+                Number(trip.delivery_address?.longitude ?? (trip as any).delivery_address_longitude) ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      const lat = Number(trip.delivery_address?.latitude ?? (trip as any).delivery_address_latitude);
+                      const lng = Number(trip.delivery_address?.longitude ?? (trip as any).delivery_address_longitude);
+                      const cName = trip.customer
+                        ? `${trip.customer.first_name || ''} ${trip.customer.last_name || ''}`.trim() || 'العميل'
+                        : ((trip as any).customer_name || 'العميل');
+                      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                        openExternalNavigation(lat, lng, cName, resolvedNavApp);
+                      }
+                    }}
+                    style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: '#1A73E8', backgroundColor: '#EFF6FF' }]}
+                    accessibilityLabel="ملاحة إلى العميل"
+                  >
+                    <Navigation size={16} color="#1A73E8" />
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity
                   onPress={() => setShowQuickChatModal(true)}
                   style={[styles.circleButton, { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.surface }]}

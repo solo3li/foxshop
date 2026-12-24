@@ -10,6 +10,9 @@ export type ShiftStatus = 'ONLINE' | 'BREAK' | 'OFFLINE';
 interface ShiftState {
   isOnline: boolean;
   status: ShiftStatus;
+  isShiftLocked: boolean;
+  shiftLockedUntil: string | null;
+  shiftLockReason: string;
   isUpdating: boolean;
   shiftError: string | null;
   lastLatitude: number | null;
@@ -17,6 +20,12 @@ interface ShiftState {
   lastHeading: number;
   lastSpeed: number;
   setShiftStatus: (newStatus: ShiftStatus) => Promise<boolean>;
+  applyShiftLock: (payload: {
+    is_shift_locked: boolean;
+    shift_locked_until?: string | null;
+    shift_lock_reason?: string;
+    is_online?: boolean;
+  }) => void;
   toggleOnline: () => Promise<boolean>;
   updateLocation: (latitude: number, longitude: number, heading?: number, speed?: number) => Promise<void>;
   setLocationDirectly: (latitude: number, longitude: number, heading?: number) => void;
@@ -63,12 +72,30 @@ function persistLocationThrottled(lat: number, lon: number) {
 export const useShiftStore = create<ShiftState>((set, get) => ({
   isOnline: false,
   status: 'OFFLINE',
+  isShiftLocked: false,
+  shiftLockedUntil: null,
+  shiftLockReason: '',
   isUpdating: false,
   shiftError: null,
   lastLatitude: null,
   lastLongitude: null,
   lastHeading: 0,
   lastSpeed: 0,
+
+  applyShiftLock: (payload) => {
+    const locked = Boolean(payload.is_shift_locked);
+    set((prev) => ({
+      isShiftLocked: locked,
+      shiftLockedUntil: locked ? payload.shift_locked_until || null : null,
+      shiftLockReason: locked ? payload.shift_lock_reason || '' : '',
+      ...(locked || payload.is_online === false ? { isOnline: false, status: 'OFFLINE' as ShiftStatus } : {}),
+      ...(locked ? { shiftError: payload.shift_lock_reason || prev.shiftError } : { shiftError: null }),
+    }));
+    if (locked) {
+      syncOfferCredentials(false);
+      stopBackgroundLocationTracking();
+    }
+  },
 
   setShiftStatus: async (newStatus: ShiftStatus) => {
     set({ isUpdating: true, shiftError: null });
@@ -78,6 +105,9 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
         set({
           isOnline: res.data.is_online,
           status: res.data.status as ShiftStatus,
+          isShiftLocked: Boolean(res.data.is_shift_locked),
+          shiftLockedUntil: res.data.shift_locked_until || null,
+          shiftLockReason: res.data.shift_lock_reason || '',
           isUpdating: false,
           shiftError: null,
         });
@@ -89,7 +119,20 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
         }
         return true;
       }
-      set({ isUpdating: false, shiftError: res.error || 'تعذر تحديث حالة العمل' });
+      const errData = (res as any)?.raw;
+      set({
+        isUpdating: false,
+        shiftError: res.error || 'تعذر تحديث حالة العمل',
+        ...(errData?.is_shift_locked
+          ? {
+              isOnline: false,
+              status: 'OFFLINE' as ShiftStatus,
+              isShiftLocked: true,
+              shiftLockedUntil: errData.shift_locked_until || null,
+              shiftLockReason: errData.shift_lock_reason || '',
+            }
+          : {}),
+      });
       return false;
     } catch (e: any) {
       console.warn('Shift status update error:', e);
@@ -193,6 +236,9 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           set({
             isOnline,
             status: isOnline ? 'ONLINE' : 'OFFLINE',
+            isShiftLocked: Boolean(res.data.is_shift_locked),
+            shiftLockedUntil: res.data.shift_locked_until || null,
+            shiftLockReason: res.data.shift_lock_reason || '',
             lastLatitude: finalLat,
             lastLongitude: finalLon,
           });

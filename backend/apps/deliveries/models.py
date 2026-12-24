@@ -122,6 +122,20 @@ class DriverProfile(models.Model):
     is_online = models.BooleanField(default=False, verbose_name="متصل ومستعد للعمل")
     is_busy = models.BooleanField(default=False, verbose_name="في مهمة توصيل حالية")
     is_settling_custody = models.BooleanField(default=False, verbose_name="في رحلة تصفية عهد")
+    shift_locked_until = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="قفل الوردية حتى")
+    shift_lock_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب قفل الوردية")
+    shift_locked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='locked_driver_shifts',
+        verbose_name="المشرف الذي قفل الوردية",
+    )
+
+    @property
+    def is_shift_locked(self):
+        return bool(self.shift_locked_until and self.shift_locked_until > timezone.now())
     
     current_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     current_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
@@ -458,6 +472,7 @@ class SupervisorActionLog(models.Model):
         STORE_REJECTED = 'STORE_REJECTED', 'رفض طلب انضمام متجر'
         STORE_SETTINGS_UPDATED = 'STORE_SETTINGS_UPDATED', 'تعديل الإعدادات التجارية لمتجر'
         FINANCE_SETTINGS_UPDATED = 'FINANCE_SETTINGS_UPDATED', 'تعديل بيانات التحصيل و InstaPay'
+        MAP_SETTINGS_UPDATED = 'MAP_SETTINGS_UPDATED', 'تعديل إعدادات ومزودي الخرائط والتوجيه'
         COUPON_CREATED = 'COUPON_CREATED', 'إنشاء كوبون خصم'
         COUPON_UPDATED = 'COUPON_UPDATED', 'تعديل كوبون خصم'
         COUPON_TOGGLED = 'COUPON_TOGGLED', 'تفعيل/تعطيل كوبون خصم'

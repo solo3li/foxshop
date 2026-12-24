@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import { Pencil, Undo2, Trash2, Store, Search, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { API_BASE_URL } from '../api/client';
 import type { ZoneMapStorePin } from '../types';
+import { buildTileAttribution, buildTileUrl, useLiveMapConfig } from '../utils/mapConfig';
 
 export interface OtherZoneOutline {
   id: string;
@@ -53,9 +54,11 @@ export const ZonePolygonMap: React.FC<ZonePolygonMapProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const activeLayerRef = useRef<L.LayerGroup | null>(null);
   const othersLayerRef = useRef<L.LayerGroup | null>(null);
   const storesLayerRef = useRef<L.LayerGroup | null>(null);
+  const liveMapConfig = useLiveMapConfig();
 
   const [isDrawing, setIsDrawing] = useState(false);
   const [showStores, setShowStores] = useState(true);
@@ -99,9 +102,8 @@ export const ZonePolygonMap: React.FC<ZonePolygonMapProps> = ({
     });
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
 
-    const apiBase = API_BASE_URL.replace(/\/$/, '');
-    L.tileLayer(`${apiBase}/api/v1/auth/tiles/{z}/{x}/{y}.png`, {
-      attribution: '&copy; OpenStreetMap contributors',
+    tileLayerRef.current = L.tileLayer(buildTileUrl(liveMapConfig), {
+      attribution: buildTileAttribution(liveMapConfig),
       maxZoom: 19,
     }).addTo(map);
 
@@ -122,11 +124,26 @@ export const ZonePolygonMap: React.FC<ZonePolygonMapProps> = ({
     return () => {
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       activeLayerRef.current = null;
       othersLayerRef.current = null;
       storesLayerRef.current = null;
     };
   }, []);
+
+  // Swap tile layer live when map provider or version changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    tileLayerRef.current = L.tileLayer(buildTileUrl(liveMapConfig), {
+      attribution: buildTileAttribution(liveMapConfig),
+      maxZoom: 19,
+    }).addTo(map);
+    tileLayerRef.current.bringToBack();
+  }, [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 
   // Update cursor style during drawing
   useEffect(() => {

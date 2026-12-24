@@ -527,9 +527,9 @@ class PublicPlatformConfigView(APIView):
 class GeocodeSearchView(APIView):
     """
     Hybrid Address Search:
-    - Uses Google Geocoding API (when server key is configured) for superior Arabic POI/place matching
-    - Caches results in Redis for 24h to minimize API cost
-    - Falls back to OpenStreetMap Nominatim automatically
+    - Respects PlatformSetting.geocoding_provider ('GOOGLE' vs 'NOMINATIM')
+    - When 'GOOGLE' and server key configured: queries Google Geocoding API (cached 24h)
+    - Automatically falls back to local Meilisearch/PostGIS + Photon/Nominatim on missing key or error
     """
     permission_classes = [permissions.AllowAny]
 
@@ -551,21 +551,78 @@ class GeocodeSearchView(APIView):
             except (ValueError, TypeError):
                 customer_coords = None
 
+        setting = PlatformSetting.get_settings()
+        geo_provider = getattr(setting, 'geocoding_provider', 'NOMINATIM') or 'NOMINATIM'
+        g_server_key = (getattr(setting, 'google_maps_server_key', '') or '').strip()
+        allow_fallback = bool(getattr(setting, 'map_auto_fallback_to_osm', True))
+
         from .meili_places import search_places_meilisearch
         from .place_search import ensure_places_seeded, search_places_redis, index_places_batch
 
         coord_suffix = f"{round(customer_coords[0], 2)}:{round(customer_coords[1], 2)}" if customer_coords else "eg"
-        cache_key = f"geocode_search:eg_v3:{coord_suffix}:{hashlib.md5(q.lower().encode('utf-8')).hexdigest()}"
+        q_hash = hashlib.md5(q.lower().encode('utf-8')).hexdigest()
+        cache_key = f"geocode_search:eg_v3:{coord_suffix}:{q_hash}"
 
-        meili_results = search_places_meilisearch(
-            q,
-            lat=customer_coords[0] if customer_coords else None,
-            lng=customer_coords[1] if customer_coords else None,
-            limit=8,
-            matching_strategy='all',
-        )
-        raw_results = list(meili_results)
-        is_cached = len(meili_results) >= 2
+        raw_results = []
+        is_cached = False
+        used_provider = 'NOMINATIM'
+
+        if geo_provider == 'GOOGLE' and g_server_key:
+            g_cache_key = f"geocode_search:google_v1:{coord_suffix}:{q_hash}"
+            cached_g = cache.get(g_cache_key)
+            if isinstance(cached_g, list) and cached_g:
+                raw_results = cached_g
+                is_cached = True
+                used_provider = 'GOOGLE'
+            else:
+                try:
+                    g_params = {
+                        'address': q,
+                        'key': g_server_key,
+                        'language': 'ar',
+                        'region': 'eg',
+                    }
+                    if customer_coords:
+                        c_lat, c_lng = customer_coords
+                        g_params['bounds'] = f"{c_lat - 0.35},{c_lng - 0.35}|{c_lat + 0.35},{c_lng + 0.35}"
+                    g_resp = requests.get(
+                        'https://maps.googleapis.com/maps/api/geocode/json',
+                        params=g_params,
+                        timeout=4,
+                    )
+                    if g_resp.status_code == 200:
+                        g_data = g_resp.json() or {}
+                        if g_data.get('status') == 'OK':
+                            for item in (g_data.get('results') or [])[:8]:
+                                loc = (item.get('geometry') or {}).get('location') or {}
+                                if 'lat' not in loc or 'lng' not in loc:
+                                    continue
+                                raw_results.append({
+                                    'display_name': item.get('formatted_address') or q,
+                                    'lat': float(loc['lat']),
+                                    'lng': float(loc['lng']),
+                                    'source': 'google',
+                                })
+                            if raw_results:
+                                cache.set(g_cache_key, raw_results, timeout=86400)
+                                index_places_batch(raw_results, default_score=20.0)
+                                used_provider = 'GOOGLE'
+                except Exception:
+                    pass
+
+            if not raw_results and not allow_fallback:
+                return Response({'results': [], 'cached': False, 'provider': 'GOOGLE'})
+
+        if not raw_results:
+            meili_results = search_places_meilisearch(
+                q,
+                lat=customer_coords[0] if customer_coords else None,
+                lng=customer_coords[1] if customer_coords else None,
+                limit=8,
+                matching_strategy='all',
+            )
+            raw_results = list(meili_results)
+            is_cached = len(meili_results) >= 2
 
         if len(raw_results) < 4:
             ensure_places_seeded()
@@ -712,7 +769,7 @@ class GeocodeSearchView(APIView):
         # Priority: 1. Customer's current polygon, 2. Other active polygons, 3. Out-of-zone
         enriched.sort(key=lambda x: (not x['is_current_zone'], not x['is_in_zone']))
 
-        return Response({'results': enriched, 'cached': is_cached})
+        return Response({'results': enriched, 'cached': is_cached, 'provider': used_provider})
 
 
 class DriverCheckStatusView(APIView):
@@ -823,18 +880,47 @@ def _get_tile_minio():
     return _tile_s3_client, bucket
 
 
+def _get_google_tiles_session(api_key: str) -> str | None:
+    """Create & cache a Google 2D Map Tiles API session token (valid up to 14 days, cached 24h in Redis)."""
+    import hashlib
+    key_hash = hashlib.md5(api_key.encode('utf-8')).hexdigest()[:10]
+    cache_key = f"gmaps:tiles:session:{key_hash}"
+    token = cache.get(cache_key)
+    if isinstance(token, str) and token:
+        return token
+    try:
+        resp = _get_tile_session().post(
+            f"https://tile.googleapis.com/v1/createSession?key={api_key}",
+            json={
+                'mapType': 'roadmap',
+                'language': 'ar-EG',
+                'region': 'EG',
+                'highDpi': False,
+            },
+            timeout=5,
+        )
+        if resp.status_code == 200:
+            data = resp.json() or {}
+            sess = data.get('session')
+            if sess:
+                cache.set(cache_key, sess, timeout=86400)
+                return sess
+    except Exception:
+        pass
+    return None
+
+
 class OsmTileProxyView(APIView):
-    """Two-tier cached OpenStreetMap PNG tile proxy (Redis L1 24h + MinIO L2 90d)."""
+    """
+    Two-tier cached PNG tile proxy supporting BOTH OpenStreetMap and Google 2D Map Tiles API.
+    - Respects PlatformSetting.map_tiles_provider (or explicit ?provider=OSM|GOOGLE override for preview)
+    - Uses Redis L1 + MinIO L2 cache with separate namespaces per provider
+    - Automatically falls back to OSM when Google key is missing/invalid/quota-exceeded and fallback is enabled
+    """
     permission_classes = [permissions.AllowAny]
 
-    def get(self, request, z, x, y):
+    def _fetch_osm_tile(self, z: int, x: int, y: int):
         from datetime import datetime, timezone
-        from django.core.cache import cache
-        from django.http import HttpResponse
-
-        if z < 0 or z > 19 or x < 0 or y < 0:
-            return HttpResponse(status=400)
-
         cache_key = f"osm_tile:v2:{z}:{x}:{y}"
         tile_bytes = cache.get(cache_key)
         cache_hit_src = 'REDIS' if tile_bytes is not None else 'MISS'
@@ -888,26 +974,112 @@ class OsmTileProxyView(APIView):
                     tile_bytes = stale_bytes
                     cache_hit_src = 'MINIO_STALE'
                 else:
-                    return HttpResponse(status=resp.status_code)
+                    return None, resp.status_code, 'MISS'
             except Exception:
                 if stale_bytes is not None:
                     tile_bytes = stale_bytes
                     cache_hit_src = 'MINIO_STALE'
                 else:
-                    return HttpResponse(status=502)
+                    return None, 502, 'MISS'
+
+        return tile_bytes, 200, cache_hit_src
+
+    def _fetch_google_tile(self, z: int, x: int, y: int, api_key: str):
+        # Cache Google tiles in Redis briefly (12h) to respect policy & save quota while keeping tiles fresh
+        cache_key = f"gmaps_tile:v1:{z}:{x}:{y}"
+        tile_bytes = cache.get(cache_key)
+        if tile_bytes is not None:
+            return tile_bytes, 200, 'REDIS'
+
+        session_token = _get_google_tiles_session(api_key)
+        if not session_token:
+            return None, 502, 'NO_SESSION'
+
+        try:
+            resp = _get_tile_session().get(
+                f"https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}",
+                params={'session': session_token, 'key': api_key},
+                timeout=6,
+            )
+            if resp.status_code == 400 or resp.status_code == 401:
+                # Session may have expired — refresh once
+                import hashlib
+                key_hash = hashlib.md5(api_key.encode('utf-8')).hexdigest()[:10]
+                cache.delete(f"gmaps:tiles:session:{key_hash}")
+                session_token = _get_google_tiles_session(api_key)
+                if session_token:
+                    resp = _get_tile_session().get(
+                        f"https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}",
+                        params={'session': session_token, 'key': api_key},
+                        timeout=6,
+                    )
+            if resp.status_code == 200 and len(resp.content) > 100:
+                tile_bytes = resp.content
+                cache.set(cache_key, tile_bytes, timeout=43200)  # 12h
+                return tile_bytes, 200, 'GOOGLE_ORIGIN'
+            return None, resp.status_code, 'GOOGLE_ERR'
+        except Exception:
+            return None, 502, 'GOOGLE_ERR'
+
+    def get(self, request, z, x, y):
+        from django.http import HttpResponse
+
+        if z < 0 or z > 19 or x < 0 or y < 0:
+            return HttpResponse(status=400)
+
+        setting = PlatformSetting.get_settings()
+        requested = (request.query_params.get('provider') or setting.map_tiles_provider or 'OSM').upper()
+        if requested not in ('OSM', 'GOOGLE'):
+            requested = 'OSM'
+        g_server_key = (getattr(setting, 'google_maps_server_key', '') or '').strip()
+        allow_fallback = bool(getattr(setting, 'map_auto_fallback_to_osm', True))
+        versioned = bool(request.query_params.get('v'))
+
+        used_provider = 'OSM'
+        fallback_from = None
+        tile_bytes = None
+        status_code = 200
+        cache_hit_src = 'MISS'
+
+        if requested == 'GOOGLE':
+            if g_server_key:
+                tile_bytes, status_code, cache_hit_src = self._fetch_google_tile(z, x, y, g_server_key)
+                if tile_bytes is not None:
+                    used_provider = 'GOOGLE'
+            if tile_bytes is None:
+                if allow_fallback:
+                    fallback_from = 'GOOGLE'
+                    tile_bytes, status_code, cache_hit_src = self._fetch_osm_tile(z, x, y)
+                else:
+                    return HttpResponse(status=status_code or 502)
+        else:
+            tile_bytes, status_code, cache_hit_src = self._fetch_osm_tile(z, x, y)
+
+        if tile_bytes is None:
+            return HttpResponse(status=status_code or 502)
 
         http_resp = HttpResponse(tile_bytes, content_type='image/png')
-        http_resp['Cache-Control'] = f'public, max-age={_TILE_L2_MINIO_TTL}'
+        # Versioned URLs (?v=...) can be cached long-term safely; unversioned URLs (legacy installed apps) use short TTL so switches propagate fast
+        max_age = 604800 if (versioned and used_provider == 'OSM') else (43200 if (versioned and used_provider == 'GOOGLE') else 300)
+        http_resp['Cache-Control'] = f'public, max-age={max_age}'
         http_resp['Access-Control-Allow-Origin'] = '*'
         http_resp['X-Tile-Cache'] = cache_hit_src
+        http_resp['X-Tile-Provider'] = used_provider
+        if fallback_from:
+            http_resp['X-Tile-Fallback'] = fallback_from
         return http_resp
 
 
 class ReverseGeocodeView(APIView):
-    """Local-first Arabic reverse geocoding (PostGIS buildings/streets/areas + OSRM + Meilisearch) with ~1.1m cache."""
+    """
+    Arabic reverse geocoding:
+    - Respects PlatformSetting.geocoding_provider ('GOOGLE' vs 'NOMINATIM')
+    - Local-first PostGIS buildings/streets/areas + OSRM + Meilisearch when NOMINATIM or on fallback
+    """
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        import requests
         from .map_styles import local_reverse_geocode
 
         lat_raw = request.query_params.get('lat')
@@ -918,19 +1090,54 @@ class ReverseGeocodeView(APIView):
         except (TypeError, ValueError):
             return Response({'display_name': ''}, status=status.HTTP_400_BAD_REQUEST)
 
+        setting = PlatformSetting.get_settings()
+        geo_provider = getattr(setting, 'geocoding_provider', 'NOMINATIM') or 'NOMINATIM'
+        g_server_key = (getattr(setting, 'google_maps_server_key', '') or '').strip()
+        allow_fallback = bool(getattr(setting, 'map_auto_fallback_to_osm', True))
+
+        if geo_provider == 'GOOGLE' and g_server_key:
+            g_cache_key = f"revgeo:google_v1:{round(lat, 5)}:{round(lng, 5)}"
+            cached_g = cache.get(g_cache_key)
+            if isinstance(cached_g, dict) and cached_g.get('display_name'):
+                return Response({**cached_g, 'cached': True, 'provider': 'GOOGLE'})
+            try:
+                resp = requests.get(
+                    'https://maps.googleapis.com/maps/api/geocode/json',
+                    params={'latlng': f"{lat},{lng}", 'key': g_server_key, 'language': 'ar'},
+                    timeout=4,
+                )
+                if resp.status_code == 200:
+                    data = resp.json() or {}
+                    results = data.get('results') or []
+                    if data.get('status') == 'OK' and results:
+                        formatted = results[0].get('formatted_address') or ''
+                        if formatted:
+                            payload = {
+                                'display_name': formatted,
+                                'street': formatted,
+                                'source': 'google',
+                                'provider': 'GOOGLE',
+                            }
+                            cache.set(g_cache_key, payload, timeout=86400 * 7)
+                            return Response({**payload, 'cached': False})
+            except Exception:
+                pass
+            if not allow_fallback:
+                return Response({'display_name': '', 'source': 'google', 'provider': 'GOOGLE', 'cached': False})
+
         # ~1.1m precision (5 decimal places) resolves individual buildings cleanly
         cache_key = f"revgeo:v4:{round(lat, 5)}:{round(lng, 5)}"
         cached = cache.get(cache_key)
         if isinstance(cached, dict):
-            return Response({**cached, 'cached': True})
+            return Response({**cached, 'cached': True, 'provider': 'NOMINATIM'})
         if isinstance(cached, str) and cached:
-            return Response({'display_name': cached, 'cached': True, 'source': 'cache'})
+            return Response({'display_name': cached, 'cached': True, 'source': 'cache', 'provider': 'NOMINATIM'})
 
         geo = local_reverse_geocode(lat, lng)
         if geo.get('display_name'):
             cache.set(cache_key, geo, timeout=2592000)  # 30 days
 
-        return Response({**geo, 'cached': False})
+        return Response({**geo, 'cached': False, 'provider': 'NOMINATIM'})
 
 
 def _resolve_public_origin(request) -> str:

@@ -14,12 +14,14 @@ import { useRouter } from 'expo-router';
 import polyline from '@mapbox/polyline';
 import * as Location from 'expo-location';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { Clock, Package, Store, MapPin, Route, RefreshCw, RotateCcw } from 'lucide-react-native';
+import { Clock, Package, Store, MapPin, Route, RefreshCw, RotateCcw, ExternalLink } from 'lucide-react-native';
 
 import { useAuthStore } from '../../store/authStore';
 import { useShiftStore } from '../../store/shiftStore';
 import { useTripStore } from '../../store/tripStore';
 import { useThemeStore } from '../../store/themeStore';
+import { useLiveMapConfig } from '../../utils/leafletLoader';
+import { openExternalNavigation, NavigationApp } from '../../utils/navigation';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
 import { formatEGP, formatDistanceKm } from '../../utils/currency';
 import { normalizeMediaUrl } from '../../utils/media';
@@ -45,6 +47,13 @@ export default function DriverHomeScreen() {
 
   // Atomic Zustand selectors
   const colors = useThemeStore((s) => s.colors);
+  const preferredNavApp = useThemeStore((s) => s.preferredNavApp);
+  const autoOpenExternalNavOnAccept = useThemeStore((s) => s.autoOpenExternalNavOnAccept);
+  const mapConfig = useLiveMapConfig();
+  const resolvedNavApp: NavigationApp =
+    preferredNavApp === 'default' ? (mapConfig.driver_default_nav_app || 'google') : preferredNavApp;
+  const showInAppMap = mapConfig.driver_show_in_app_map !== false;
+  const showExternalNavBtn = mapConfig.driver_show_external_nav_btn !== false;
 
   const userId = useAuthStore((s) => s.user?.id);
   const userFirstName = useAuthStore((s) => s.user?.first_name);
@@ -52,6 +61,9 @@ export default function DriverHomeScreen() {
 
   const isOnline = useShiftStore((s) => s.isOnline);
   const status = useShiftStore((s) => s.status);
+  const isShiftLocked = useShiftStore((s) => s.isShiftLocked);
+  const shiftLockedUntil = useShiftStore((s) => s.shiftLockedUntil);
+  const shiftLockReason = useShiftStore((s) => s.shiftLockReason);
   const updateLocation = useShiftStore((s) => s.updateLocation);
   const syncStatus = useShiftStore((s) => s.syncStatus);
   const lastLatitude = useShiftStore((s) => s.lastLatitude);
@@ -231,7 +243,14 @@ export default function DriverHomeScreen() {
     });
 
     const unsubDriver = centrifugo.subscribe(`driver_${userId}`, (data: any) => {
-      if (data?.event === 'RETURN_OFFER' || data?.is_return_offer) {
+      if (data?.event === 'SHIFT_LOCKED' || data?.event === 'SHIFT_UNLOCKED') {
+        useShiftStore.getState().applyShiftLock({
+          is_shift_locked: data.event === 'SHIFT_LOCKED' || Boolean(data.is_shift_locked),
+          shift_locked_until: data.shift_locked_until || null,
+          shift_lock_reason: data.shift_lock_reason || '',
+          is_online: data.is_online,
+        });
+      } else if (data?.event === 'RETURN_OFFER' || data?.is_return_offer) {
         setOfferedReturn(data as DriverReturnTask);
       } else if (
         data?.return_id ||
@@ -1023,199 +1042,347 @@ export default function DriverHomeScreen() {
         )}
       </View>
 
-      {/* Full-Screen OSRM Map + Floating Order Button + Side Drawer */}
+      {/* Full-Screen Map (with Side Drawer) OR Inline Full-Page Trip Screen when Map is disabled */}
       <View style={styles.mapFullContainer}>
-        <DriverMap
-          driverLocation={resolvedDriverLoc}
-          destinationLocation={mapDestinationLocation}
-          destinationName={
-            isSettlementMode && settlementRoute?.stops[0]?.restaurant_name
-              ? settlementRoute.stops[0].restaurant_name
-              : !activeTrip && activeReturn && returnRoute?.destination
-                ? returnRoute.destination.name
-                : !activeTrip && activeReturn
-                  ? activeReturn.status === 'ASSIGNED'
-                    ? activeReturn.customer_name
-                    : activeReturn.restaurant_name
-                  : dest?.name
-          }
-          destinationType={
-            isSettlementMode
-              ? 'RESTAURANT'
-              : !activeTrip && activeReturn && returnRoute?.destination
-                ? returnRoute.destination.type
-                : !activeTrip && activeReturn
-                  ? activeReturn.status === 'ASSIGNED'
-                    ? 'CUSTOMER'
-                    : 'RESTAURANT'
-                  : dest?.type
-          }
-          restaurantLocation={mapRestaurantLocation}
-          restaurantName={
-            !activeTrip && activeReturn
-              ? activeReturn.restaurant_name
-              : activeTrip?.restaurant?.name || (activeTrip as any)?.restaurant_name
-          }
-          customerLocation={mapCustomerLocation}
-          customerName={
-            !activeTrip && activeReturn
-              ? activeReturn.customer_name
-              : activeTrip?.customer
-                ? `${activeTrip.customer.first_name || ''} ${activeTrip.customer.last_name || ''}`.trim()
-                : (activeTrip as any)?.customer_name
-          }
-          settlementStops={settlementMapStops}
-          teamMembers={mapTeamMembers}
-          routePolyline={activePolyline}
-          decodedRouteCoords={decodedRouteCoords}
-          routeProgress={routeProgress}
-          distanceKm={
-            isSettlementMode
-              ? settlementRoute?.total_distance_km
-              : !activeTrip && activeReturn
-                ? returnRoute?.distance_km
-                : currentRoute?.distance_km
-          }
-          durationMins={
-            isSettlementMode
-              ? settlementRoute?.duration_mins
-              : !activeTrip && activeReturn
-                ? returnRoute?.duration_mins
-                : currentRoute?.duration_minutes
-          }
-          steps={!activeTrip && activeReturn ? returnRoute?.steps : currentRoute?.steps}
-          onRerouteNeeded={handleRerouteNeeded}
-          hasActiveTrip={
-            !!activeTrip || (isSettlementMode && !!settlementRoute?.polyline) || !!activeReturn
-          }
-          isTripCardOpen={isTripCardOpen || isReturnCardOpen}
-          onToggleTripCard={handleToggleTripCard}
-          bottomOffset={hasFloatingSettlementBtn ? 86 : 24}
-        />
+        {showInAppMap ? (
+          <>
+            <DriverMap
+              driverLocation={resolvedDriverLoc}
+              destinationLocation={mapDestinationLocation}
+              destinationName={
+                isSettlementMode && settlementRoute?.stops[0]?.restaurant_name
+                  ? settlementRoute.stops[0].restaurant_name
+                  : !activeTrip && activeReturn && returnRoute?.destination
+                    ? returnRoute.destination.name
+                    : !activeTrip && activeReturn
+                      ? activeReturn.status === 'ASSIGNED'
+                        ? activeReturn.customer_name
+                        : activeReturn.restaurant_name
+                      : dest?.name
+              }
+              destinationType={
+                isSettlementMode
+                  ? 'RESTAURANT'
+                  : !activeTrip && activeReturn && returnRoute?.destination
+                    ? returnRoute.destination.type
+                    : !activeTrip && activeReturn
+                      ? activeReturn.status === 'ASSIGNED'
+                        ? 'CUSTOMER'
+                        : 'RESTAURANT'
+                      : dest?.type
+              }
+              restaurantLocation={mapRestaurantLocation}
+              restaurantName={
+                !activeTrip && activeReturn
+                  ? activeReturn.restaurant_name
+                  : activeTrip?.restaurant?.name || (activeTrip as any)?.restaurant_name
+              }
+              customerLocation={mapCustomerLocation}
+              customerName={
+                !activeTrip && activeReturn
+                  ? activeReturn.customer_name
+                  : activeTrip?.customer
+                    ? `${activeTrip.customer.first_name || ''} ${activeTrip.customer.last_name || ''}`.trim()
+                    : (activeTrip as any)?.customer_name
+              }
+              settlementStops={settlementMapStops}
+              teamMembers={mapTeamMembers}
+              routePolyline={activePolyline}
+              decodedRouteCoords={decodedRouteCoords}
+              routeProgress={routeProgress}
+              distanceKm={
+                isSettlementMode
+                  ? settlementRoute?.total_distance_km
+                  : !activeTrip && activeReturn
+                    ? returnRoute?.distance_km
+                    : currentRoute?.distance_km
+              }
+              durationMins={
+                isSettlementMode
+                  ? settlementRoute?.duration_mins
+                  : !activeTrip && activeReturn
+                    ? returnRoute?.duration_mins
+                    : currentRoute?.duration_minutes
+              }
+              steps={!activeTrip && activeReturn ? returnRoute?.steps : currentRoute?.steps}
+              onRerouteNeeded={handleRerouteNeeded}
+              hasActiveTrip={
+                !!activeTrip || (isSettlementMode && !!settlementRoute?.polyline) || !!activeReturn
+              }
+              isTripCardOpen={isTripCardOpen || isReturnCardOpen}
+              onToggleTripCard={handleToggleTripCard}
+              bottomOffset={hasFloatingSettlementBtn ? 86 : 24}
+            />
 
-        {hasFloatingSettlementBtn && (
-          <TouchableOpacity
-            onPress={() => loadSettlementRoute(true)}
-            activeOpacity={0.85}
-            style={[
-              styles.floatingSettlementBtn,
-              Shadows.floating,
-              { backgroundColor: colors.custody },
-            ]}
-            accessibilityLabel="بدء رحلة تخليص العهد"
-          >
-            <Store size={16} color={colors.white} />
-            <Text style={[styles.floatingSettlementText, { color: colors.white, fontFamily: Fonts.bold }]}>
-              تخليص العهد ({formatEGP(analytics?.cash_in_hand)})
-            </Text>
-          </TouchableOpacity>
-        )}
+            {showExternalNavBtn && mapDestinationLocation && !hasFloatingSettlementBtn && (activeTrip || activeReturn || isSettlementMode) ? (
+              <TouchableOpacity
+                onPress={() =>
+                  openExternalNavigation(
+                    mapDestinationLocation.latitude,
+                    mapDestinationLocation.longitude,
+                    dest?.name ||
+                      settlementRoute?.stops[0]?.restaurant_name ||
+                      activeReturn?.restaurant_name ||
+                      'الوجهة',
+                    resolvedNavApp
+                  )
+                }
+                activeOpacity={0.88}
+                style={[styles.floatingExternalNavBtn, Shadows.floating, { backgroundColor: '#1A73E8' }]}
+                accessibilityLabel="فتح في تطبيق الملاحة الخارجي"
+              >
+                <ExternalLink size={15} color="#FFFFFF" />
+                <Text style={[styles.floatingExternalNavText, { fontFamily: Fonts.bold }]}>
+                  {resolvedNavApp === 'waze' ? 'Waze' : resolvedNavApp === 'apple' ? 'Apple Maps' : 'خرائط Google'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
 
-        {isSettlementMode && settlementRoute && !isSettlementCardOpen && !activeTrip && (
-          <TouchableOpacity
-            onPress={() => setIsSettlementCardOpen(true)}
-            activeOpacity={0.85}
-            style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: colors.custody }]}
-            accessibilityLabel="فتح تفاصيل رحلة تخليص العهد"
-          >
-            <Store size={22} color={colors.white} />
-          </TouchableOpacity>
-        )}
+            {hasFloatingSettlementBtn && (
+              <TouchableOpacity
+                onPress={() => loadSettlementRoute(true)}
+                activeOpacity={0.85}
+                style={[
+                  styles.floatingSettlementBtn,
+                  Shadows.floating,
+                  { backgroundColor: colors.custody },
+                ]}
+                accessibilityLabel="بدء رحلة تخليص العهد"
+              >
+                <Store size={16} color={colors.white} />
+                <Text style={[styles.floatingSettlementText, { color: colors.white, fontFamily: Fonts.bold }]}>
+                  تخليص العهد ({formatEGP(analytics?.cash_in_hand)})
+                </Text>
+              </TouchableOpacity>
+            )}
 
-        {activeTrip && !isTripCardOpen && (
-          <TouchableOpacity
-            onPress={() => setIsTripCardOpen((prev) => !prev)}
-            activeOpacity={0.85}
-            style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: colors.primary }]}
-            accessibilityLabel="فتح تفاصيل الطلب"
-          >
-            <Package size={22} color={colors.white} />
-          </TouchableOpacity>
-        )}
+            {isSettlementMode && settlementRoute && !isSettlementCardOpen && !activeTrip && (
+              <TouchableOpacity
+                onPress={() => setIsSettlementCardOpen(true)}
+                activeOpacity={0.85}
+                style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: colors.custody }]}
+                accessibilityLabel="فتح تفاصيل رحلة تخليص العهد"
+              >
+                <Store size={22} color={colors.white} />
+              </TouchableOpacity>
+            )}
 
-        {!activeTrip && !isSettlementMode && activeReturn && !isReturnCardOpen && (
-          <TouchableOpacity
-            onPress={() => setIsReturnCardOpen(true)}
-            activeOpacity={0.85}
-            style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: colors.custody }]}
-            accessibilityLabel="فتح تفاصيل رحلة الإرجاع"
-          >
-            <RotateCcw size={22} color={colors.white} />
-          </TouchableOpacity>
+            {activeTrip && !isTripCardOpen && (
+              <TouchableOpacity
+                onPress={() => setIsTripCardOpen((prev) => !prev)}
+                activeOpacity={0.85}
+                style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: colors.primary }]}
+                accessibilityLabel="فتح تفاصيل الطلب"
+              >
+                <Package size={22} color={colors.white} />
+              </TouchableOpacity>
+            )}
+
+            {!activeTrip && !isSettlementMode && activeReturn && !isReturnCardOpen && (
+              <TouchableOpacity
+                onPress={() => setIsReturnCardOpen(true)}
+                activeOpacity={0.85}
+                style={[styles.floatingOrderBtn, Shadows.floating, { backgroundColor: colors.custody }]}
+                accessibilityLabel="فتح تفاصيل رحلة الإرجاع"
+              >
+                <RotateCcw size={22} color={colors.white} />
+              </TouchableOpacity>
+            )}
+          </>
+        ) : activeTrip ? (
+          <View style={{ flex: 1, backgroundColor: colors.card }}>
+            <ActiveTripCard trip={activeTrip} fullPage driverLocation={resolvedDriverLoc} />
+          </View>
+        ) : !isSettlementMode && activeReturn ? (
+          <View style={{ flex: 1, backgroundColor: colors.card }}>
+            <ActiveReturnCard
+              task={activeReturn}
+              onRefresh={fetchReturns}
+              onCompleted={async () => {
+                setIsReturnCardOpen(false);
+                await Promise.all([fetchReturns(), syncStatus()]);
+              }}
+            />
+          </View>
+        ) : isSettlementMode && settlementRoute ? (
+          <View style={{ flex: 1, backgroundColor: colors.card }}>
+            <SettlementRouteCard
+              routeData={settlementRoute}
+              onStopSettled={(stop) => {
+                setSettledStopsHistory((prev) =>
+                  prev.some((p) => p.restaurant_id === stop.restaurant_id) ? prev : [...prev, stop]
+                );
+              }}
+              onRefreshRoute={async (settledStop) => {
+                const origin =
+                  settledStop?.latitude && settledStop?.longitude
+                    ? { lat: Number(settledStop.latitude), lng: Number(settledStop.longitude) }
+                    : undefined;
+                await Promise.all([
+                  loadSettlementRoute(false, origin),
+                  useTripStore.getState().fetchAnalytics(),
+                ]);
+              }}
+              onAllSettled={() => {
+                setIsSettlementMode(false);
+                setIsSettlementCardOpen(false);
+                setSettlementRoute(null);
+                setSettledStopsHistory([]);
+                syncStatus();
+              }}
+              onExitMode={() => {
+                setIsSettlementMode(false);
+                setIsSettlementCardOpen(false);
+                setSettledStopsHistory([]);
+              }}
+            />
+          </View>
+        ) : (
+          <View style={[styles.mapDisabledWrap, { backgroundColor: colors.background }]}>
+            <View style={[styles.mapDisabledCard, Shadows.soft, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={[styles.mapDisabledIcon, { backgroundColor: isOnline ? colors.successLight : colors.surface }]}>
+                <Package size={28} color={isOnline ? colors.success : colors.textSecondary} />
+              </View>
+              <Text style={[styles.mapDisabledTitle, { color: isShiftLocked ? '#991B1B' : colors.text, fontFamily: Fonts.bold }]}>
+                {isShiftLocked
+                  ? 'تم قفل ورديتك لباقي اليوم'
+                  : isOnline
+                  ? 'أنت متصل وجاهز لاستقبال الطلبات'
+                  : 'أنت غير متصل حالياً'}
+              </Text>
+              <Text style={[styles.mapDisabledSub, { color: isShiftLocked ? '#7F1D1D' : colors.textSecondary, fontFamily: Fonts.regular }]}>
+                {isShiftLocked
+                  ? `السبب: ${shiftLockReason || 'قرار إداري'}\nيُعاد الفتح تلقائياً الساعة 12:00 منتصف الليل بتوقيت القاهرة${shiftLockedUntil ? '' : ''}.`
+                  : isOnline
+                  ? 'فور قبول طلب جديد ستظهر لك هنا كامل تفاصيله وأزرار الاتصال والملاحة الخارجية.'
+                  : 'فعّل حالة الاتصال من الإعدادات لبدء استقبال طلبات التوصيل.'}
+              </Text>
+              <View style={{ width: '100%', flexDirection: 'row-reverse', justifyContent: 'space-around', paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }}>
+                <View style={{ alignItems: 'center', gap: 2 }}>
+                  <Text style={{ fontSize: 11, color: colors.textSecondary, fontFamily: Fonts.regular }}>الكاش بيدك</Text>
+                  <Text style={{ fontSize: 14, color: colors.text, fontFamily: Fonts.bold }}>{formatEGP(analytics?.cash_in_hand)}</Text>
+                </View>
+                <View style={{ alignItems: 'center', gap: 2 }}>
+                  <Text style={{ fontSize: 11, color: colors.textSecondary, fontFamily: Fonts.regular }}>حالة الوردية</Text>
+                  <Text style={{ fontSize: 14, color: statusColor, fontFamily: Fonts.bold }}>{statusLabel}</Text>
+                </View>
+              </View>
+              {hasFloatingSettlementBtn ? (
+                <TouchableOpacity
+                  onPress={() => loadSettlementRoute(true)}
+                  activeOpacity={0.85}
+                  style={[styles.externalNavPrimaryBtn, { backgroundColor: colors.custody }]}
+                >
+                  <Store size={16} color={colors.white} />
+                  <Text style={[styles.externalNavPrimaryText, { fontFamily: Fonts.bold }]}>
+                    بدء تخليص العهد ({formatEGP(analytics?.cash_in_hand)})
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                onPress={() => router.push('/(tabs)/settings')}
+                activeOpacity={0.85}
+                style={[styles.externalNavPrimaryBtn, { backgroundColor: colors.primary }]}
+              >
+                <Text style={[styles.externalNavPrimaryText, { fontFamily: Fonts.bold }]}>
+                  إعدادات الوردية والملاحة
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         )}
       </View>
 
-      {/* Side Drawer Modal for Active Trip OR Return Trip OR Settlement Route */}
-      <Modal
-        visible={
-          (!!activeTrip && isTripCardOpen) ||
-          (!activeTrip && !isSettlementMode && !!activeReturn && isReturnCardOpen) ||
-          (isSettlementMode && !!settlementRoute && isSettlementCardOpen && !activeTrip)
-        }
-        transparent
-        animationType="fade"
-        onRequestClose={handleCloseDrawer}
-      >
-        <View style={[styles.drawerOverlay, { backgroundColor: colors.overlay }]}>
-          <Pressable style={styles.drawerBackdrop} onPress={handleCloseDrawer} />
-          <SafeAreaView
-            edges={['top', 'bottom']}
-            style={[styles.sideDrawer, { backgroundColor: colors.card }]}
-          >
-            {activeTrip ? (
-              <ActiveTripCard trip={activeTrip} onClose={() => setIsTripCardOpen(false)} />
-            ) : !isSettlementMode && activeReturn ? (
-              <ActiveReturnCard
-                task={activeReturn}
-                onRefresh={fetchReturns}
-                onCompleted={async () => {
-                  setIsReturnCardOpen(false);
-                  await Promise.all([fetchReturns(), syncStatus()]);
-                }}
-                onClose={() => setIsReturnCardOpen(false)}
-              />
-            ) : isSettlementMode && settlementRoute ? (
-              <SettlementRouteCard
-                routeData={settlementRoute}
-                onStopSettled={(stop) => {
-                  setSettledStopsHistory((prev) =>
-                    prev.some((p) => p.restaurant_id === stop.restaurant_id) ? prev : [...prev, stop]
-                  );
-                }}
-                onRefreshRoute={async (settledStop) => {
-                  const origin =
-                    settledStop?.latitude && settledStop?.longitude
-                      ? { lat: Number(settledStop.latitude), lng: Number(settledStop.longitude) }
-                      : undefined;
-                  await Promise.all([
-                    loadSettlementRoute(false, origin),
-                    useTripStore.getState().fetchAnalytics(),
-                  ]);
-                }}
-                onAllSettled={() => {
-                  setIsSettlementMode(false);
-                  setIsSettlementCardOpen(false);
-                  setSettlementRoute(null);
-                  setSettledStopsHistory([]);
-                  syncStatus();
-                }}
-                onClose={() => setIsSettlementCardOpen(false)}
-                onExitMode={() => {
-                  setIsSettlementMode(false);
-                  setIsSettlementCardOpen(false);
-                  setSettledStopsHistory([]);
-                }}
-              />
-            ) : null}
-          </SafeAreaView>
-        </View>
-      </Modal>
+      {/* Side Drawer Modal ONLY when in-app map is enabled */}
+      {showInAppMap ? (
+        <Modal
+          visible={
+            (!!activeTrip && isTripCardOpen) ||
+            (!activeTrip && !isSettlementMode && !!activeReturn && isReturnCardOpen) ||
+            (isSettlementMode && !!settlementRoute && isSettlementCardOpen && !activeTrip)
+          }
+          transparent
+          animationType="fade"
+          onRequestClose={handleCloseDrawer}
+        >
+          <View style={[styles.drawerOverlay, { backgroundColor: colors.overlay }]}>
+            <Pressable style={styles.drawerBackdrop} onPress={handleCloseDrawer} />
+            <SafeAreaView
+              edges={['top', 'bottom']}
+              style={[styles.sideDrawer, { backgroundColor: colors.card }]}
+            >
+              {activeTrip ? (
+                <ActiveTripCard trip={activeTrip} onClose={() => setIsTripCardOpen(false)} />
+              ) : !isSettlementMode && activeReturn ? (
+                <ActiveReturnCard
+                  task={activeReturn}
+                  onRefresh={fetchReturns}
+                  onCompleted={async () => {
+                    setIsReturnCardOpen(false);
+                    await Promise.all([fetchReturns(), syncStatus()]);
+                  }}
+                  onClose={() => setIsReturnCardOpen(false)}
+                />
+              ) : isSettlementMode && settlementRoute ? (
+                <SettlementRouteCard
+                  routeData={settlementRoute}
+                  onStopSettled={(stop) => {
+                    setSettledStopsHistory((prev) =>
+                      prev.some((p) => p.restaurant_id === stop.restaurant_id) ? prev : [...prev, stop]
+                    );
+                  }}
+                  onRefreshRoute={async (settledStop) => {
+                    const origin =
+                      settledStop?.latitude && settledStop?.longitude
+                        ? { lat: Number(settledStop.latitude), lng: Number(settledStop.longitude) }
+                        : undefined;
+                    await Promise.all([
+                      loadSettlementRoute(false, origin),
+                      useTripStore.getState().fetchAnalytics(),
+                    ]);
+                  }}
+                  onAllSettled={() => {
+                    setIsSettlementMode(false);
+                    setIsSettlementCardOpen(false);
+                    setSettlementRoute(null);
+                    setSettledStopsHistory([]);
+                    syncStatus();
+                  }}
+                  onClose={() => setIsSettlementCardOpen(false)}
+                  onExitMode={() => {
+                    setIsSettlementMode(false);
+                    setIsSettlementCardOpen(false);
+                    setSettledStopsHistory([]);
+                  }}
+                />
+              ) : null}
+            </SafeAreaView>
+          </View>
+        </Modal>
+      ) : null}
 
       {/* Incoming Offer Modal (Normal Trip or Return Trip) */}
       <TripOfferModal
         offer={incomingOffer}
         onAccept={async (tripId) => {
+          const acceptedOffer = incomingOffer;
           await acceptTrip(tripId);
+          if (autoOpenExternalNavOnAccept && showExternalNavBtn) {
+            const rawLat =
+              acceptedOffer?.restaurant?.latitude ?? (acceptedOffer as any)?.restaurant_latitude;
+            const rawLon =
+              acceptedOffer?.restaurant?.longitude ?? (acceptedOffer as any)?.restaurant_longitude;
+            const lat = rawLat != null ? Number(rawLat) : NaN;
+            const lon = rawLon != null ? Number(rawLon) : NaN;
+            if (Number.isFinite(lat) && Number.isFinite(lon)) {
+              openExternalNavigation(
+                lat,
+                lon,
+                acceptedOffer?.restaurant?.name || (acceptedOffer as any)?.restaurant_name || 'المطعم',
+                resolvedNavApp
+              );
+            }
+          }
         }}
         onReject={async (tripId) => {
           await rejectTrip(tripId);
@@ -1391,6 +1558,69 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 50,
+  },
+  floatingExternalNavBtn: {
+    position: 'absolute',
+    bottom: 80,
+    left: 16,
+    zIndex: 45,
+    minHeight: 40,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 6,
+  },
+  floatingExternalNavText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+  },
+  mapDisabledWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.lg,
+  },
+  mapDisabledCard: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: Radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: Spacing.xl,
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  mapDisabledIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mapDisabledTitle: {
+    fontSize: 15,
+    textAlign: 'center',
+  },
+  mapDisabledSub: {
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  externalNavPrimaryBtn: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#1A73E8',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: Radius.lg,
+    width: '100%',
+  },
+  externalNavPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 13,
   },
   drawerOverlay: {
     flex: 1,

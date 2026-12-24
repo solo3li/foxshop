@@ -773,3 +773,296 @@ class SupervisorDeliveryZonesView(APIView):
             'name': zone.name,
             'code': zone.code
         }, status=status.HTTP_201_CREATED)
+
+
+def _is_ops_manager_or_admin(user) -> bool:
+    return bool(
+        user
+        and user.is_authenticated
+        and (
+            user.is_superuser
+            or getattr(user, 'role', '') in (User.Roles.ADMIN, User.Roles.OPS_MANAGER)
+        )
+    )
+
+
+def _mask_key(key: str) -> str:
+    k = (key or '').strip()
+    if not k:
+        return ''
+    if len(k) <= 10:
+        return '•' * len(k)
+    return f"{k[:6]}...{k[-4:]}"
+
+
+def _serialize_map_settings(setting: PlatformSetting, can_edit: bool) -> dict:
+    return {
+        'map_tiles_provider': setting.map_tiles_provider or 'OSM',
+        'effective_map_tiles_provider': setting.public_map_config()['effective_map_tiles_provider'],
+        'routing_provider': setting.routing_provider or 'OSRM',
+        'geocoding_provider': setting.geocoding_provider or 'NOMINATIM',
+        'map_auto_fallback_to_osm': bool(setting.map_auto_fallback_to_osm),
+        'map_config_version': int(setting.map_config_version or 1),
+        'customer_show_in_app_map': bool(setting.customer_show_in_app_map),
+        'customer_show_external_google_maps_btn': bool(setting.customer_show_external_google_maps_btn),
+        'driver_show_in_app_map': bool(setting.driver_show_in_app_map),
+        'driver_show_external_nav_btn': bool(setting.driver_show_external_nav_btn),
+        'driver_default_nav_app': setting.driver_default_nav_app or 'google',
+        'google_maps_client_key': setting.google_maps_client_key or '',
+        'has_google_server_key': bool((setting.google_maps_server_key or '').strip()),
+        'google_maps_server_key_masked': _mask_key(setting.google_maps_server_key),
+        'can_edit': can_edit,
+        'updated_at': setting.updated_at.isoformat() if setting.updated_at else None,
+    }
+
+
+def _get_recent_map_audit_logs(limit: int = 10) -> list:
+    rows = (
+        SupervisorActionLog.objects.filter(
+            action_type=SupervisorActionLog.ActionType.MAP_SETTINGS_UPDATED
+        )
+        .select_related('actor')
+        .order_by('-created_at')[:limit]
+    )
+    out = []
+    for lg in rows:
+        actor_name = 'النظام'
+        if lg.actor:
+            actor_name = lg.actor.get_full_name() or lg.actor.username
+        out.append({
+            'id': str(lg.id),
+            'actor_name': actor_name,
+            'actor_role': lg.actor_role,
+            'details': lg.details or {},
+            'created_at': lg.created_at.isoformat() if lg.created_at else None,
+        })
+    return out
+
+
+class SupervisorMapSettingsView(APIView):
+    """
+    GET/PATCH/POST /api/v1/supervisor/ops/map-settings/
+    - GET: Any supervisor can view current active providers & recent map audit logs (server key masked).
+    - PATCH: OPS_MANAGER or ADMIN only — updates providers/keys/app feature flags, bumps map_config_version,
+      clears Google tile session cache, logs SupervisorActionLog, and broadcasts via Centrifugo.
+    - POST {action: 'test_google'}: Live connectivity check for Google Tiles, Directions, and Geocoding APIs.
+    - POST {action: 'preview_route', routing_provider?: 'OSRM'|'GOOGLE'}: Returns real Al-Shorouk demo route.
+    """
+    permission_classes = [IsSupervisorOrAbove]
+
+    def get(self, request):
+        setting = PlatformSetting.get_settings()
+        return Response({
+            'map_settings': _serialize_map_settings(setting, _is_ops_manager_or_admin(request.user)),
+            'recent_logs': _get_recent_map_audit_logs(10),
+        })
+
+    def patch(self, request):
+        if not _is_ops_manager_or_admin(request.user):
+            return Response(
+                {'error': 'تعديل إعدادات الخرائط ومفاتيح API متاح لمدير العمليات والأدمن فقط.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        setting = PlatformSetting.get_settings()
+        data = request.data or {}
+        changes = {}
+
+        if 'map_tiles_provider' in data:
+            val = str(data.get('map_tiles_provider') or '').upper()
+            if val not in ('OSM', 'GOOGLE'):
+                return Response({'error': 'قيمة مزود بلاطات الخريطة غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+            if setting.map_tiles_provider != val:
+                changes['map_tiles_provider'] = {'from': setting.map_tiles_provider, 'to': val}
+                setting.map_tiles_provider = val
+
+        if 'routing_provider' in data:
+            val = str(data.get('routing_provider') or '').upper()
+            if val not in ('OSRM', 'GOOGLE'):
+                return Response({'error': 'قيمة مزود التوجيه غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+            if setting.routing_provider != val:
+                changes['routing_provider'] = {'from': setting.routing_provider, 'to': val}
+                setting.routing_provider = val
+
+        if 'geocoding_provider' in data:
+            val = str(data.get('geocoding_provider') or '').upper()
+            if val not in ('NOMINATIM', 'GOOGLE'):
+                return Response({'error': 'قيمة مزود البحث والعناوين غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+            if setting.geocoding_provider != val:
+                changes['geocoding_provider'] = {'from': setting.geocoding_provider, 'to': val}
+                setting.geocoding_provider = val
+
+        for bool_field in (
+            'map_auto_fallback_to_osm',
+            'customer_show_in_app_map',
+            'customer_show_external_google_maps_btn',
+            'driver_show_in_app_map',
+            'driver_show_external_nav_btn',
+        ):
+            if bool_field in data:
+                val = bool(data.get(bool_field))
+                if getattr(setting, bool_field) != val:
+                    changes[bool_field] = {'from': bool(getattr(setting, bool_field)), 'to': val}
+                    setattr(setting, bool_field, val)
+
+        if 'driver_default_nav_app' in data:
+            val = str(data.get('driver_default_nav_app') or '').lower()
+            if val not in ('google', 'waze', 'apple'):
+                return Response({'error': 'تطبيق الملاحة الافتراضي غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+            if setting.driver_default_nav_app != val:
+                changes['driver_default_nav_app'] = {'from': setting.driver_default_nav_app, 'to': val}
+                setting.driver_default_nav_app = val
+
+        if 'google_maps_client_key' in data:
+            val = str(data.get('google_maps_client_key') or '').strip()
+            if setting.google_maps_client_key != val:
+                changes['google_maps_client_key_updated'] = True
+                setting.google_maps_client_key = val
+
+        # Only update server key if explicitly provided non-empty (or clear_server_key flag)
+        if data.get('clear_google_server_key'):
+            changes['google_maps_server_key_cleared'] = True
+            setting.google_maps_server_key = ''
+        elif 'google_maps_server_key' in data:
+            raw_srv = str(data.get('google_maps_server_key') or '').strip()
+            if raw_srv:
+                changes['google_maps_server_key_updated'] = True
+                setting.google_maps_server_key = raw_srv
+
+        setting.save()
+
+        log_supervisor_action(
+            request,
+            SupervisorActionLog.ActionType.MAP_SETTINGS_UPDATED,
+            target_type='PlatformSetting',
+            target_id='1',
+            target_name='إعدادات الخرائط والتوجيه',
+            details=changes,
+        )
+
+        return Response({
+            'message': 'تم حفظ إعدادات الخرائط وبث التحديث لحظياً لجميع التطبيقات.',
+            'map_settings': _serialize_map_settings(setting, True),
+            'recent_logs': _get_recent_map_audit_logs(10),
+        })
+
+    def post(self, request):
+        import requests
+        action = str((request.data or {}).get('action') or 'test_google').strip()
+
+        if action == 'preview_route':
+            from apps.deliveries.osrm_service import (
+                _get_google_driving_route,
+                get_driving_route,
+            )
+            setting = PlatformSetting.get_settings()
+            req_provider = str((request.data or {}).get('routing_provider') or setting.routing_provider or 'OSRM').upper()
+            origin = (30.16199, 31.61026)
+            store = (30.145962, 31.638703)
+            customer = (30.150328, 31.605802)
+
+            if req_provider == 'GOOGLE' and (setting.google_maps_server_key or '').strip():
+                leg1 = _get_google_driving_route(origin[0], origin[1], store[0], store[1], setting.google_maps_server_key, overview=True)
+                leg2 = _get_google_driving_route(store[0], store[1], customer[0], customer[1], setting.google_maps_server_key, overview=True)
+                if not leg1:
+                    leg1 = get_driving_route(origin[0], origin[1], store[0], store[1], overview=True)
+                if not leg2:
+                    leg2 = get_driving_route(store[0], store[1], customer[0], customer[1], overview=True)
+            else:
+                # Force OSRM preview cleanly
+                import os
+                osrm_url = os.environ.get('OSRM_BACKEND_URL', 'http://osrm:5000').rstrip('/')
+                def _osrm(a, b):
+                    try:
+                        rr = requests.get(f"{osrm_url}/route/v1/driving/{a[1]},{a[0]};{b[1]},{b[0]}?overview=full&geometries=polyline", timeout=3)
+                        if rr.status_code == 200:
+                            routes = (rr.json() or {}).get('routes') or []
+                            if routes:
+                                return {
+                                    'distance_km': round(routes[0]['distance'] / 1000.0, 2),
+                                    'duration_mins': max(1, round(routes[0]['duration'] / 60.0)),
+                                    'polyline': routes[0].get('geometry', ''),
+                                    'provider': 'OSRM',
+                                }
+                    except Exception:
+                        pass
+                    return get_driving_route(a[0], a[1], b[0], b[1], overview=True)
+                leg1 = _osrm(origin, store)
+                leg2 = _osrm(store, customer)
+
+            return Response({
+                'origin': {'lat': origin[0], 'lng': origin[1], 'label': 'موقع الكابتن (تجريبي)'},
+                'store': {'lat': store[0], 'lng': store[1], 'label': 'شاورما - الشروق'},
+                'customer': {'lat': customer[0], 'lng': customer[1], 'label': 'العميل - المجاورة 2'},
+                'leg1': leg1,
+                'leg2': leg2,
+                'requested_provider': req_provider,
+            })
+
+        if not _is_ops_manager_or_admin(request.user):
+            return Response(
+                {'error': 'فحص مفاتيح Google Maps متاح لمدير العمليات والأدمن فقط.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        setting = PlatformSetting.get_settings()
+        override_key = str((request.data or {}).get('google_maps_server_key') or '').strip()
+        api_key = override_key or (setting.google_maps_server_key or '').strip()
+        if not api_key:
+            return Response(
+                {'error': 'لا يوجد مفتاح Google Maps سري (Server Key) محفوظ أو مُدخل للفحص.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        results = {
+            'tiles': {'ok': False, 'detail': ''},
+            'directions': {'ok': False, 'detail': ''},
+            'geocoding': {'ok': False, 'detail': ''},
+        }
+
+        # 1. Google 2D Map Tiles API
+        try:
+            r = requests.post(
+                f"https://tile.googleapis.com/v1/createSession?key={api_key}",
+                json={'mapType': 'roadmap', 'language': 'ar-EG', 'region': 'EG'},
+                timeout=5,
+            )
+            if r.status_code == 200 and (r.json() or {}).get('session'):
+                results['tiles'] = {'ok': True, 'detail': 'متصل بنجاح (Session created)'}
+            else:
+                msg = ((r.json() or {}).get('error') or {}).get('message') or f"HTTP {r.status_code}"
+                results['tiles'] = {'ok': False, 'detail': msg}
+        except Exception as e:
+            results['tiles'] = {'ok': False, 'detail': str(e)}
+
+        # 2. Google Directions API
+        try:
+            r = requests.get(
+                'https://maps.googleapis.com/maps/api/directions/json',
+                params={'origin': '30.1200,31.6100', 'destination': '30.1300,31.6200', 'mode': 'driving', 'key': api_key},
+                timeout=5,
+            )
+            d = r.json() if r.status_code == 200 else {}
+            if d.get('status') == 'OK':
+                results['directions'] = {'ok': True, 'detail': 'متصل بنجاح'}
+            else:
+                results['directions'] = {'ok': False, 'detail': d.get('error_message') or d.get('status') or f"HTTP {r.status_code}"}
+        except Exception as e:
+            results['directions'] = {'ok': False, 'detail': str(e)}
+
+        # 3. Google Geocoding API
+        try:
+            r = requests.get(
+                'https://maps.googleapis.com/maps/api/geocode/json',
+                params={'latlng': '30.1200,31.6100', 'language': 'ar', 'key': api_key},
+                timeout=5,
+            )
+            d = r.json() if r.status_code == 200 else {}
+            if d.get('status') == 'OK':
+                results['geocoding'] = {'ok': True, 'detail': 'متصل بنجاح'}
+            else:
+                results['geocoding'] = {'ok': False, 'detail': d.get('error_message') or d.get('status') or f"HTTP {r.status_code}"}
+        except Exception as e:
+            results['geocoding'] = {'ok': False, 'detail': str(e)}
+
+        return Response({'results': results})

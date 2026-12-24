@@ -15,12 +15,15 @@ import {
   Send,
   Crosshair,
   CheckCircle2,
+  ExternalLink,
 } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { API_BASE_URL } from '../api/client';
+import { toast } from 'sonner';
 import type { DriverRadarItem } from '../types';
 import { escapeHtml, formatEGP, formatVehicleType } from '../utils/format';
+import { buildTileAttribution, buildTileUrl, useLiveMapConfig } from '../utils/mapConfig';
+import { MapSettingsModal } from './MapSettingsModal';
 
 if (typeof window !== 'undefined') {
   (window as any).L = L;
@@ -33,6 +36,7 @@ interface RadarMapProps {
   codCeiling: number;
   focusDriverId?: string | null;
   onSelectDriverForDispatch?: (driver: DriverRadarItem) => void;
+  onOpenMapSettings?: () => void;
 }
 
 function decodePolyline(str: string): [number, number][] {
@@ -235,16 +239,20 @@ export const RadarMap: React.FC<RadarMapProps> = ({
   codCeiling,
   focusDriverId,
   onSelectDriverForDispatch,
+  onOpenMapSettings,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
 
   // Persistent Leaflet refs (no teardown on GPS ticks)
   const leafletMapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const leafletMarkersLayerRef = useRef<L.LayerGroup | null>(null);
   const driverMarkersMapRef = useRef<Map<string, L.Marker>>(new Map());
   const driverMetaMapRef = useRef<Map<string, { iconKey: string; popupKey: string; heading: number }>>(new Map());
   const leafletRouteLayerRef = useRef<L.LayerGroup | null>(null);
   const hasInitialFitRef = useRef<boolean>(false);
+  const liveMapConfig = useLiveMapConfig();
+  const [showMapSettings, setShowMapSettings] = useState(false);
 
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -320,9 +328,8 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
 
-    const apiBase = API_BASE_URL.replace(/\/$/, '');
-    L.tileLayer(`${apiBase}/api/v1/auth/tiles/{z}/{x}/{y}.png`, {
-      attribution: '&copy; OpenStreetMap contributors',
+    tileLayerRef.current = L.tileLayer(buildTileUrl(liveMapConfig), {
+      attribution: buildTileAttribution(liveMapConfig),
       maxZoom: 19,
     }).addTo(map);
 
@@ -333,6 +340,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
     return () => {
       driverMarkersMapRef.current.clear();
       driverMetaMapRef.current.clear();
+      tileLayerRef.current = null;
       leafletMarkersLayerRef.current = null;
       leafletRouteLayerRef.current = null;
       hasInitialFitRef.current = false;
@@ -340,6 +348,20 @@ export const RadarMap: React.FC<RadarMapProps> = ({
       leafletMapRef.current = null;
     };
   }, []);
+
+  // Swap tile layer live when map provider or config version changes (zero teardown, keeps all markers & popups)
+  useEffect(() => {
+    const map = leafletMapRef.current;
+    if (!map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    tileLayerRef.current = L.tileLayer(buildTileUrl(liveMapConfig), {
+      attribution: buildTileAttribution(liveMapConfig),
+      maxZoom: 19,
+    }).addTo(map);
+    tileLayerRef.current.bringToBack();
+  }, [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 
   // In-place driver marker reconciliation (NO clearLayers(), NO popup closing, NO camera hijack!)
   useEffect(() => {
@@ -461,48 +483,66 @@ export const RadarMap: React.FC<RadarMapProps> = ({
       `);
       routeLayer.addLayer(custMarker);
 
-      const rawPoly = (trip as any).route_polyline;
+      const rawPoly = trip.route_polyline;
+      const rawRemPoly = trip.remaining_route_polyline;
       const polyCoords: [number, number][] = rawPoly ? decodePolyline(rawPoly) : [];
+      const remCoords: [number, number][] = rawRemPoly ? decodePolyline(rawRemPoly) : [];
+      const isHeadingToStore =
+        trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE';
+
+      // Draw next leg (Store -> Customer) softly when driver is still heading to the store
+      if (isHeadingToStore && remCoords.length > 1) {
+        routeLayer.addLayer(
+          L.polyline(remCoords, {
+            color: '#64748b',
+            weight: 3,
+            opacity: 0.55,
+            dashArray: '6, 6',
+          })
+        );
+      }
+
       if (polyCoords.length > 1) {
         const startGap = Math.abs(driverLat - polyCoords[0][0]) + Math.abs(driverLng - polyCoords[0][1]);
         if (startGap > 0.00015) {
           routeLayer.addLayer(
             L.polyline([[driverLat, driverLng], polyCoords[0]], {
               color: '#38BDF8',
-              weight: 3.5,
+              weight: 3,
               opacity: 0.65,
               dashArray: '4, 8',
             })
           );
         }
-        const targetPt: [number, number] =
-          trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE'
-            ? [restLat, restLng]
-            : [custLat, custLng];
+        const targetPt: [number, number] = isHeadingToStore
+          ? [restLat, restLng]
+          : [custLat, custLng];
         const endPt = polyCoords[polyCoords.length - 1];
         if (Math.abs(endPt[0] - targetPt[0]) + Math.abs(endPt[1] - targetPt[1]) > 0.00015) {
           routeLayer.addLayer(
             L.polyline([endPt, targetPt], {
               color: '#38BDF8',
-              weight: 3.5,
+              weight: 3,
               opacity: 0.65,
               dashArray: '4, 8',
             })
           );
         }
         routeLayer.addLayer(
-          L.polyline(polyCoords, { color: '#D70F64', weight: 4, opacity: 0.9 })
+          L.polyline(polyCoords, { color: '#D70F64', weight: 4.5, opacity: 0.92 })
         );
       } else {
+        // Fallback only when routing service returned no geometry
+        const targetPt: [number, number] = isHeadingToStore
+          ? [restLat, restLng]
+          : [custLat, custLng];
         routeLayer.addLayer(
-          L.polyline(
-            [
-              [driverLat, driverLng],
-              [restLat, restLng],
-              [custLat, custLng],
-            ],
-            { color: '#D70F64', weight: 4, opacity: 0.85, dashArray: '8, 8' }
-          )
+          L.polyline([[driverLat, driverLng], targetPt], {
+            color: '#D70F64',
+            weight: 3.5,
+            opacity: 0.75,
+            dashArray: '6, 8',
+          })
         );
       }
     } else if (selectedDriver.active_return) {
@@ -839,11 +879,25 @@ export const RadarMap: React.FC<RadarMapProps> = ({
             <span>احتواء الكل</span>
           </button>
 
-          <div className="hidden sm:flex items-center gap-1.5 bg-white/95 backdrop-blur-sm px-3 py-2 rounded-2xl border border-slate-200 shadow-sm text-xs font-bold text-slate-700 shrink-0">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenMapSettings) onOpenMapSettings();
+              else setShowMapSettings(true);
+            }}
+            title="فتح صفحة إعدادات الخرائط والتوجيه والبحث (OSM / Google)"
+            className="flex items-center gap-1.5 bg-white/95 hover:bg-white backdrop-blur-sm px-3 py-2 rounded-2xl border border-slate-200 shadow-sm text-xs font-bold text-slate-700 shrink-0 transition cursor-pointer"
+          >
+            <span
+              className={`w-2 h-2 rounded-full animate-pulse ${
+                liveMapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'bg-blue-500' : 'bg-emerald-500'
+              }`}
+            />
             <Layers className="w-3.5 h-3.5 text-slate-500" />
-            <span>OSM مباشر</span>
-          </div>
+            <span>
+              {liveMapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'Google Maps مباشر' : 'OSM مباشر'}
+            </span>
+          </button>
         </div>
 
         {/* Floating Button to open Side Drawer */}
@@ -977,6 +1031,32 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                       <span>أرباح الكابتن: <strong>{formatEGP(selectedDriver.active_return.driver_earnings)}</strong></span>
                     </div>
                   </div>
+                  {(() => {
+                    const ret = selectedDriver.active_return!;
+                    const dLat = selectedDriver.latitude;
+                    const dLng = selectedDriver.longitude;
+                    const cLat = ret.customer_latitude;
+                    const cLng = ret.customer_longitude;
+                    const rLat = ret.restaurant_latitude;
+                    const rLng = ret.restaurant_longitude;
+                    if (!rLat || !rLng) return null;
+                    const isBeforePickup = ret.status === 'ASSIGNED';
+                    const params = new URLSearchParams({ api: '1', travelmode: 'driving' });
+                    if (dLat && dLng) params.set('origin', `${dLat},${dLng}`);
+                    if (isBeforePickup && cLat && cLng) params.set('waypoints', `${cLat},${cLng}`);
+                    params.set('destination', `${rLat},${rLng}`);
+                    return (
+                      <a
+                        href={`https://www.google.com/maps/dir/?${params.toString()}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2 px-3 rounded-xl bg-white hover:bg-blue-50 border border-blue-200 text-blue-700 text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>فتح المسار في خرائط Google</span>
+                      </a>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1090,6 +1170,40 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                     <Maximize2 className="w-3.5 h-3.5" />
                     <span>عرض كامل المسار ({selectedDriver.active_trip.distance_km || 0} كم)</span>
                   </button>
+
+                  {(() => {
+                    const trip = selectedDriver.active_trip!;
+                    const dLat = selectedDriver.latitude;
+                    const dLng = selectedDriver.longitude;
+                    const rLat = trip.restaurant_latitude;
+                    const rLng = trip.restaurant_longitude;
+                    const cLat = trip.customer_latitude;
+                    const cLng = trip.customer_longitude;
+                    if (!cLat || !cLng) return null;
+                    const isBeforePickup =
+                      trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE';
+                    const params = new URLSearchParams({ api: '1', travelmode: 'driving' });
+                    if (dLat && dLng) {
+                      params.set('origin', `${dLat},${dLng}`);
+                      if (isBeforePickup && rLat && rLng) {
+                        params.set('waypoints', `${rLat},${rLng}`);
+                      }
+                    } else if (isBeforePickup && rLat && rLng) {
+                      params.set('origin', `${rLat},${rLng}`);
+                    }
+                    params.set('destination', `${cLat},${cLng}`);
+                    return (
+                      <a
+                        href={`https://www.google.com/maps/dir/?${params.toString()}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2 px-3 rounded-xl bg-white hover:bg-blue-50 border border-blue-200 text-blue-700 text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>فتح المسار في خرائط Google</span>
+                      </a>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1223,7 +1337,11 @@ export const RadarMap: React.FC<RadarMapProps> = ({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-xs font-bold text-slate-900 truncate">{driver.name}</span>
-                        {driver.is_settling_custody ? (
+                        {driver.is_shift_locked ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold">
+                            شفت مقفول
+                          </span>
+                        ) : driver.is_settling_custody ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold">
                             تصفية عهد
                           </span>
@@ -1300,6 +1418,15 @@ export const RadarMap: React.FC<RadarMapProps> = ({
           </div>
         )}
       </div>
+      <MapSettingsModal
+        isOpen={showMapSettings}
+        onClose={() => setShowMapSettings(false)}
+        onNotify={(msg, type) => {
+          if (type === 'error') toast.error(msg);
+          else if (type === 'info') toast.info(msg);
+          else toast.success(msg);
+        }}
+      />
     </div>
   );
 };

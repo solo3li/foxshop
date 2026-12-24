@@ -438,7 +438,7 @@ class SupervisorApiClient {
   // Driver Action (Approve, Reject, Deactivate, Toggle Online, Toggle Busy, Schedule Delete 30d, Cancel Delete)
   async driverAction(
     driver_id: string,
-    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) {
     return this.request<{
@@ -943,6 +943,116 @@ class SupervisorApiClient {
         body: JSON.stringify(payload),
       }
     );
+  }
+
+  async getMapSettings() {
+    return this.request<{
+      map_settings: {
+        map_tiles_provider: 'OSM' | 'GOOGLE';
+        effective_map_tiles_provider: 'OSM' | 'GOOGLE';
+        routing_provider: 'OSRM' | 'GOOGLE';
+        geocoding_provider: 'NOMINATIM' | 'GOOGLE';
+        map_auto_fallback_to_osm: boolean;
+        map_config_version: number;
+        customer_show_in_app_map: boolean;
+        customer_show_external_google_maps_btn: boolean;
+        driver_show_in_app_map: boolean;
+        driver_show_external_nav_btn: boolean;
+        driver_default_nav_app: 'google' | 'waze' | 'apple';
+        google_maps_client_key: string;
+        has_google_server_key: boolean;
+        google_maps_server_key_masked: string;
+        can_edit: boolean;
+        updated_at: string | null;
+      };
+      recent_logs?: Array<{
+        id: string;
+        actor_name: string;
+        actor_role: string;
+        details: Record<string, any>;
+        created_at: string | null;
+      }>;
+    }>('/api/v1/supervisor/ops/map-settings/');
+  }
+
+  async updateMapSettings(payload: {
+    map_tiles_provider?: 'OSM' | 'GOOGLE';
+    routing_provider?: 'OSRM' | 'GOOGLE';
+    geocoding_provider?: 'NOMINATIM' | 'GOOGLE';
+    map_auto_fallback_to_osm?: boolean;
+    customer_show_in_app_map?: boolean;
+    customer_show_external_google_maps_btn?: boolean;
+    driver_show_in_app_map?: boolean;
+    driver_show_external_nav_btn?: boolean;
+    driver_default_nav_app?: 'google' | 'waze' | 'apple';
+    google_maps_client_key?: string;
+    google_maps_server_key?: string;
+    clear_google_server_key?: boolean;
+  }) {
+    return this.request<{
+      message: string;
+      map_settings: {
+        map_tiles_provider: 'OSM' | 'GOOGLE';
+        effective_map_tiles_provider: 'OSM' | 'GOOGLE';
+        routing_provider: 'OSRM' | 'GOOGLE';
+        geocoding_provider: 'NOMINATIM' | 'GOOGLE';
+        map_auto_fallback_to_osm: boolean;
+        map_config_version: number;
+        customer_show_in_app_map: boolean;
+        customer_show_external_google_maps_btn: boolean;
+        driver_show_in_app_map: boolean;
+        driver_show_external_nav_btn: boolean;
+        driver_default_nav_app: 'google' | 'waze' | 'apple';
+        google_maps_client_key: string;
+        has_google_server_key: boolean;
+        google_maps_server_key_masked: string;
+        can_edit: boolean;
+        updated_at: string | null;
+      };
+      recent_logs?: Array<{
+        id: string;
+        actor_name: string;
+        actor_role: string;
+        details: Record<string, any>;
+        created_at: string | null;
+      }>;
+    }>('/api/v1/supervisor/ops/map-settings/', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async previewMapRoute(routing_provider?: 'OSRM' | 'GOOGLE') {
+    return this.request<{
+      origin: { lat: number; lng: number; label: string };
+      store: { lat: number; lng: number; label: string };
+      customer: { lat: number; lng: number; label: string };
+      leg1: { distance_km?: number; duration_mins?: number; polyline?: string; provider?: string } | null;
+      leg2: { distance_km?: number; duration_mins?: number; polyline?: string; provider?: string } | null;
+      requested_provider: string;
+    }>('/api/v1/supervisor/ops/map-settings/', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'preview_route',
+        ...(routing_provider ? { routing_provider } : {}),
+      }),
+    });
+  }
+
+  async testGoogleMapsKey(google_maps_server_key?: string) {
+    return this.request<{
+      results: {
+        tiles: { ok: boolean; detail: string };
+        directions: { ok: boolean; detail: string };
+        geocoding: { ok: boolean; detail: string };
+      };
+    }>('/api/v1/supervisor/ops/map-settings/', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'test_google',
+        ...(google_maps_server_key ? { google_maps_server_key } : {}),
+      }),
+    });
   }
 
   // --- Stores Directory & Analytics ---

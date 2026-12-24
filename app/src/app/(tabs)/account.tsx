@@ -289,33 +289,31 @@ export default function AccountScreen() {
         {/* Clean Hero Header (No ambient radial glow) */}
         <View style={styles.heroSection}>
           {/* 72px Avatar */}
-          <View style={styles.avatarHalo}>
-            <View
-              style={[
-                styles.avatarCircle,
-                {
-                  backgroundColor: isAuthenticated
-                    ? theme.text
-                    : theme.surfaceSecondary,
-                  borderColor: theme.borderSubtle,
-                  overflow: 'hidden',
-                },
-              ]}
-            >
-              {isAuthenticated && user?.avatar ? (
-                <Image
-                  source={{ uri: normalizeMediaUrl(user.avatar) }}
-                  style={{ width: '100%', height: '100%' }}
-                  contentFit="cover"
-                  cachePolicy="memory-disk"
-                  transition={150}
-                />
-              ) : isAuthenticated ? (
-                <Text style={styles.avatarText}>{userInitial}</Text>
-              ) : (
-                <UserIcon size={34} color={theme.primary} strokeWidth={2} />
-              )}
-            </View>
+          <View
+            style={[
+              styles.avatarCircle,
+              {
+                backgroundColor: isAuthenticated
+                  ? theme.text
+                  : theme.surfaceSecondary,
+                borderColor: theme.borderSubtle,
+                overflow: 'hidden',
+              },
+            ]}
+          >
+            {isAuthenticated && user?.avatar ? (
+              <Image
+                source={{ uri: normalizeMediaUrl(user.avatar) }}
+                style={{ width: '100%', height: '100%' }}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={150}
+              />
+            ) : isAuthenticated ? (
+              <Text style={styles.avatarText}>{userInitial}</Text>
+            ) : (
+              <UserIcon size={34} color={theme.primary} strokeWidth={2} />
+            )}
           </View>
 
           {/* User Name & Details */}
@@ -603,15 +601,6 @@ const styles = StyleSheet.create({
     right: 0,
     height: 240,
   },
-  avatarHalo: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    backgroundColor: 'rgba(215, 15, 100, 0.08)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
   avatarCircle: {
     width: 72,
     height: 72,
@@ -619,6 +608,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2.5,
+    marginBottom: 12,
   },
   avatarText: {
     color: '#FFFFFF',

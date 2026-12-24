@@ -191,7 +191,7 @@ export default function SettingsScreen() {
                 value={orderNotifs}
                 onValueChange={setOrderNotifs}
                 activeColor={theme.primary}
-                inactiveColor={theme.isDark ? '#27272E' : '#E4E4E7'}
+                inactiveColor={theme.isDark ? '#39393D' : '#E9E9EA'}
                 accessibilityLabel="إشعارات الطلبات المباشرة"
               />
             </View>
@@ -212,7 +212,7 @@ export default function SettingsScreen() {
                 value={promoNotifs}
                 onValueChange={setPromoNotifs}
                 activeColor={theme.primary}
-                inactiveColor={theme.isDark ? '#27272E' : '#E4E4E7'}
+                inactiveColor={theme.isDark ? '#39393D' : '#E9E9EA'}
                 accessibilityLabel="العروض والخصومات"
               />
             </View>
@@ -233,7 +233,7 @@ export default function SettingsScreen() {
                 value={smsNotifs}
                 onValueChange={setSmsNotifs}
                 activeColor={theme.primary}
-                inactiveColor={theme.isDark ? '#27272E' : '#E4E4E7'}
+                inactiveColor={theme.isDark ? '#39393D' : '#E9E9EA'}
                 accessibilityLabel="تنبيهات الرسائل القصيرة"
               />
             </View>

@@ -55,11 +55,16 @@ def find_candidate_drivers(order, radius_km=5.0, limit=3, exclude_user_ids=None)
         except Exception as e:
             logger.warning(f"Redis geosearch query warning: {e}")
 
-    # Query active, online, non-busy drivers
+    # Query active, online, non-busy, non-shift-locked drivers
+    from django.db.models import Q
+    from django.utils import timezone
+    now = timezone.now()
     candidates = DriverProfile.objects.filter(
         is_online=True,
         is_busy=False,
         cash_in_hand__lte=max_cod
+    ).filter(
+        Q(shift_locked_until__isnull=True) | Q(shift_locked_until__lte=now)
     )
     if rejected_ids:
         candidates = candidates.exclude(user_id__in=rejected_ids)

@@ -84,6 +84,20 @@ def broadcast_ticket_message(ticket_message, request=None):
                         'url': f'/support/{ticket.id}',
                     },
                 )
+                publish_centrifugo_event(
+                    f"notifications:user_{ticket.user_id}",
+                    "new_notification",
+                    {
+                        'notification_id': str(notif.id),
+                        'notification_type': 'support',
+                        'title': notif_title,
+                        'message': preview,
+                        'ticket_id': str(ticket.id),
+                        'ticket_number': ticket.ticket_number,
+                        'image_url': brand_logo,
+                        'url': f'/support/{ticket.id}',
+                    },
+                )
                 send_fcm_push_notification_async(
                     user_id=ticket.user_id,
                     title=notif_title,
@@ -169,6 +183,21 @@ def broadcast_ticket_event(ticket, event_type, request=None):
                 message=notif_body,
                 notification_type=Notification.NotificationType.SUPPORT,
                 data={
+                    'ticket_id': str(ticket.id),
+                    'ticket_number': ticket.ticket_number,
+                    'status': ticket.status,
+                    'image_url': brand_logo,
+                    'url': f'/support/{ticket.id}',
+                },
+            )
+            publish_centrifugo_event(
+                f"notifications:user_{ticket.user_id}",
+                "new_notification",
+                {
+                    'notification_id': str(notif.id),
+                    'notification_type': 'support',
+                    'title': notif_title,
+                    'message': notif_body,
                     'ticket_id': str(ticket.id),
                     'ticket_number': ticket.ticket_number,
                     'status': ticket.status,

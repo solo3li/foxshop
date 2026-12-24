@@ -48,11 +48,27 @@ class DriverToggleOnlineView(APIView):
 
     def post(self, request):
         profile, _ = DriverProfile.objects.get_or_create(user=request.user)
+        if not profile.is_online and profile.is_shift_locked:
+            from zoneinfo import ZoneInfo
+            cairo_tz = ZoneInfo('Africa/Cairo')
+            unlock_str = profile.shift_locked_until.astimezone(cairo_tz).strftime('%Y-%m-%d %H:%M')
+            return Response(
+                {
+                    'error': f"تم قفل ورديتك من قِبل المشرف لباقي اليوم حتى {unlock_str}. السبب: {profile.shift_lock_reason or 'قرار إداري'}",
+                    'is_shift_locked': True,
+                    'shift_locked_until': profile.shift_locked_until.isoformat(),
+                    'shift_lock_reason': profile.shift_lock_reason or '',
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
         profile.is_online = not profile.is_online
         profile.save(update_fields=['is_online'])
         _invalidate_driver_analytics(request.user.id)
         return Response({
             'is_online': profile.is_online,
+            'is_shift_locked': profile.is_shift_locked,
+            'shift_locked_until': profile.shift_locked_until.isoformat() if profile.shift_locked_until else None,
+            'shift_lock_reason': profile.shift_lock_reason or '',
             'message': f"الكابتن الآن {'متصل ومستعد لاستقبال الطلبات' if profile.is_online else 'غير متصل'}"
         })
 
@@ -485,6 +501,21 @@ class DriverShiftView(APIView):
         status_val = request.data.get('status', 'TOGGLE').upper()
         profile, _ = DriverProfile.objects.get_or_create(user=request.user)
 
+        wants_online = status_val == 'ONLINE' or (status_val not in ('BREAK', 'OFFLINE') and not profile.is_online)
+        if wants_online and profile.is_shift_locked:
+            from zoneinfo import ZoneInfo
+            cairo_tz = ZoneInfo('Africa/Cairo')
+            unlock_str = profile.shift_locked_until.astimezone(cairo_tz).strftime('%Y-%m-%d %H:%M')
+            return Response(
+                {
+                    'error': f"تم قفل ورديتك من قِبل المشرف لباقي اليوم حتى {unlock_str}. السبب: {profile.shift_lock_reason or 'قرار إداري'}",
+                    'is_shift_locked': True,
+                    'shift_locked_until': profile.shift_locked_until.isoformat(),
+                    'shift_lock_reason': profile.shift_lock_reason or '',
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         wants_unavailable = status_val in ('BREAK', 'OFFLINE') or (
             status_val not in ('ONLINE',) and profile.is_online
         )
@@ -522,6 +553,9 @@ class DriverShiftView(APIView):
         return Response({
             'is_online': profile.is_online,
             'status': 'ONLINE' if profile.is_online else ('BREAK' if status_val == 'BREAK' else 'OFFLINE'),
+            'is_shift_locked': profile.is_shift_locked,
+            'shift_locked_until': profile.shift_locked_until.isoformat() if profile.shift_locked_until else None,
+            'shift_lock_reason': profile.shift_lock_reason or '',
             'message': msg
         })
 
@@ -777,6 +811,9 @@ class DriverAnalyticsView(APIView):
             'vehicle_type_code': profile.vehicle_type,
             'license_plate': profile.license_plate,
             'is_online': profile.is_online,
+            'is_shift_locked': profile.is_shift_locked,
+            'shift_locked_until': profile.shift_locked_until.isoformat() if profile.shift_locked_until else None,
+            'shift_lock_reason': profile.shift_lock_reason or '',
             'current_latitude': float(profile.current_latitude) if profile.current_latitude else 30.1200,
             'current_longitude': float(profile.current_longitude) if profile.current_longitude else 31.6100,
         }

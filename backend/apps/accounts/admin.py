@@ -29,15 +29,37 @@ class AddressAdmin(admin.ModelAdmin):
 class PlatformSettingAdmin(admin.ModelAdmin):
     list_display = (
         '__str__',
-        'platform_instapay_name',
-        'platform_instapay_phone',
-        'platform_instapay_address',
+        'map_tiles_provider',
+        'routing_provider',
+        'geocoding_provider',
+        'map_auto_fallback_to_osm',
         'platform_commission_percent',
         'updated_at',
     )
+    readonly_fields = ('map_config_version', 'updated_at')
     fieldsets = (
+        ('نظام الخرائط والتوجيه والبحث (تبديل لحظي أثناء التشغيل)', {
+            'description': 'يمكنك التبديل المستقل بين OpenStreetMap/OSRM المجاني و Google Maps فوراً بدون إعادة تشغيل أو إعادة بناء التطبيقات.',
+            'fields': (
+                'map_tiles_provider',
+                'routing_provider',
+                'geocoding_provider',
+                'map_auto_fallback_to_osm',
+                'map_config_version',
+            )
+        }),
+        ('التحكم في الخرائط والملاحة الخارجية (العميل والكابتن)', {
+            'description': 'إعدادات لحظية للتحكم في إظهار الخريطة الحية وزر فتح المسار في خرائط Google داخل التطبيقات.',
+            'fields': (
+                'customer_show_in_app_map',
+                'customer_show_external_google_maps_btn',
+                'driver_show_in_app_map',
+                'driver_show_external_nav_btn',
+                'driver_default_nav_app',
+            )
+        }),
         ('مفاتيح Google Maps (إدخال يدوي)', {
-            'description': 'قم بوضع مفتاح Google Maps هنا ليتم تطبيقه على كافة خدمات الخرائط والمسافات فوراً.',
+            'description': 'قم بوضع مفتاح Google Maps السري للباك إند (مفعّل فيه Map Tiles API + Directions/Routes API + Geocoding API) والمفتاح العام لتطبيقات الويب.',
             'fields': ('google_maps_server_key', 'google_maps_client_key')
         }),
         ('إعدادات المنصة والعمولات الافتراضية', {

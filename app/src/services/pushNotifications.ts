@@ -55,6 +55,16 @@ export async function registerCustomerPushToken(): Promise<string | null> {
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         showBadge: true,
       });
+      await Notifications.setNotificationChannelAsync('general_alerts_v2', {
+        name: 'الدعم الفني والتنبيهات العامة',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 250, 120, 250],
+        lightColor: '#D70F64',
+        sound: 'hatly_order_alert.wav',
+        enableVibrate: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        showBadge: true,
+      });
     }
 
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
