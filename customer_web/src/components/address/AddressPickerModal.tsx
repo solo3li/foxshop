@@ -3,8 +3,8 @@
 import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { X, MapPin, Plus, Crosshair, Check, Trash2 } from 'lucide-react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { toast } from 'sonner';
+import { useGsapOverlay } from '@/lib/animations';
 import { APP_CONFIG } from '@/lib/config';
 import { useUiStore, useT } from '@/store/uiStore';
 import { useAuthStore } from '@/store/authStore';
@@ -40,6 +40,7 @@ export function AddressPickerModal() {
   const [instructions, setInstructions] = useState('');
   const [zoneName, setZoneName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const { backdropRef, panelRef } = useGsapOverlay<HTMLDivElement>(open, 'y');
 
   const checkZone = async (lat: number, lng: number) => {
     const res = await catalogService.detectZone(lat, lng);
@@ -92,23 +93,19 @@ export function AddressPickerModal() {
     }
   };
 
+  if (!open) return null;
+
   return (
-    <AnimatePresence>
-      {open && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setOpen(false)}
-            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]"
-          />
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 12 }}
-            className="fixed inset-x-4 top-[6%] bottom-[6%] md:inset-auto md:top-1/2 md:left-1/2 md:-translate-x-1/2 md:-translate-y-1/2 md:w-full md:max-w-xl md:max-h-[88vh] z-50 bg-card rounded-3xl shadow-2xl flex flex-col overflow-hidden"
-          >
+    <>
+      <div
+        ref={backdropRef}
+        onClick={() => setOpen(false)}
+        className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]"
+      />
+      <div
+        ref={panelRef}
+        className="fixed inset-x-4 top-[6%] bottom-[6%] md:inset-auto md:top-1/2 md:left-1/2 md:-translate-x-1/2 md:-translate-y-1/2 md:w-full md:max-w-xl md:max-h-[88vh] z-50 bg-card rounded-3xl shadow-2xl flex flex-col overflow-hidden"
+      >
             <div className="px-5 h-16 border-b border-subtle flex items-center justify-between shrink-0">
               <h2 className="font-extrabold text-base text-main flex items-center gap-2">
                 <MapPin className="w-5 h-5 text-brand" />
@@ -283,9 +280,7 @@ export function AddressPickerModal() {
                 </form>
               )}
             </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+      </div>
+    </>
   );
 }

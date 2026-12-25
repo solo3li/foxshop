@@ -103,14 +103,30 @@ export function Providers({ children }: { children: React.ReactNode }) {
     hydrateCart();
     hydrateGuestAddress();
     hydrateFavorites();
-    initMapConfig();
-    void hydrateAuth();
+    // Defer non-critical network calls so first paint, static assets & hero images load first
+    const timer = setTimeout(() => {
+      initMapConfig();
+      void hydrateAuth();
+    }, 150);
+    // Register static-asset cache Service Worker (separate from firebase-messaging-sw.js)
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      window.addEventListener(
+        'load',
+        () => {
+          navigator.serviceWorker.register('/hatly-cache-sw.js', { scope: '/' }).catch(() => {});
+        },
+        { once: true }
+      );
+    }
+    return () => clearTimeout(timer);
   }, [hydrateUi, hydrateCart, hydrateGuestAddress, hydrateFavorites, initMapConfig, hydrateAuth]);
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (!isAuthenticated) return;
+    const timer = setTimeout(() => {
       void fetchAddresses();
-    }
+    }, 250);
+    return () => clearTimeout(timer);
   }, [isAuthenticated, fetchAddresses]);
 
   return (

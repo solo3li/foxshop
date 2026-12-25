@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
+import { useGsapEntrance } from '@/lib/animations';
 import { Eye, EyeOff, Lock, User, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/store/authStore';
@@ -39,11 +39,12 @@ export default function LoginPage() {
     }
   };
 
+  const cardRef = useGsapEntrance<HTMLDivElement>([], { y: 16, duration: 0.35 });
+
   return (
     <div className="min-h-[75vh] flex items-center justify-center px-4 py-10">
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
+      <div
+        ref={cardRef}
         className="w-full max-w-md bg-card rounded-3xl border border-subtle p-6 sm:p-8 shadow-sm space-y-6"
       >
         <div className="text-center space-y-2">
@@ -61,14 +62,10 @@ export default function LoginPage() {
         </div>
 
         {errors.form && (
-          <motion.div
-            initial={{ opacity: 0, x: -6 }}
-            animate={{ opacity: 1, x: 0 }}
-            className="p-3 rounded-2xl bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-2"
-          >
+          <div className="p-3 rounded-2xl bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-bold flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errors.form}</span>
-          </motion.div>
+          </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -146,7 +143,7 @@ export default function LoginPage() {
             {t('register')}
           </Link>
         </p>
-      </motion.div>
+      </div>
     </div>
   );
 }

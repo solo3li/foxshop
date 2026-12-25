@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Clock, Star, Bike, Heart, Home } from 'lucide-react';
 import { formatCurrency } from '@/lib/config';
 import { getSectorLabel } from '@/lib/sectors';
@@ -12,11 +13,21 @@ import type { Restaurant } from '@/types/models';
 
 export function RestaurantCard({ restaurant, priority = false }: { restaurant: Restaurant; priority?: boolean }) {
   const { t, locale } = useT();
+  const router = useRouter();
   const isFav = useFavoriteStore((s) => s.restaurants.some((x) => x.id === restaurant.id));
   const toggleRestaurant = useFavoriteStore((s) => s.toggleRestaurant);
 
+  const handlePrefetch = useCallback(() => {
+    router.prefetch(`/store/${restaurant.id}`);
+  }, [router, restaurant.id]);
+
   return (
-    <div className="group relative bg-card rounded-2xl overflow-hidden border border-subtle hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 flex flex-col">
+    <div
+      onMouseEnter={handlePrefetch}
+      onFocus={handlePrefetch}
+      onTouchStart={handlePrefetch}
+      className="group relative bg-card rounded-2xl overflow-hidden border border-subtle hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 flex flex-col"
+    >
       <Link href={`/store/${restaurant.id}`} className="block relative aspect-[16/10] bg-surface overflow-hidden">
         <ProgressiveImage
           src={restaurant.image}

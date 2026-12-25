@@ -4,15 +4,17 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Search, Sparkles, ArrowLeft, ArrowRight, Store, Bike } from 'lucide-react';
+import { Search, ArrowLeft, ArrowRight, Store, Bike } from 'lucide-react';
 import { catalogService, mapMenuItem, mapRestaurant } from '@/services/catalogService';
-import { SECTOR_EMOJI, getSectorLabel } from '@/lib/sectors';
+import { getSectorLabel } from '@/lib/sectors';
+import { SectorTile } from '@/components/catalog/SectorVisual';
 import { sanitizeImageUrl } from '@/lib/media';
 import { useT } from '@/store/uiStore';
 import { useAddressStore } from '@/store/addressStore';
 import { RestaurantCard } from '@/components/catalog/RestaurantCard';
 import { FoodItemCard } from '@/components/catalog/FoodItemCard';
 import { ProgressiveImage } from '@/components/ui/ProgressiveImage';
+import { useGsapEntrance } from '@/lib/animations';
 import type { FoodItem, PromoBanner, Restaurant, StoreSector } from '@/types/models';
 
 interface HomeClientProps {
@@ -22,6 +24,8 @@ interface HomeClientProps {
   initialDeals: FoodItem[];
   initialBanners: PromoBanner[];
 }
+
+const INITIAL_VISIBLE_STORES = 8;
 
 export function HomeClient({
   initialSectors,
@@ -34,6 +38,7 @@ export function HomeClient({
   const router = useRouter();
   const activeAddress = useAddressStore((s) => s.activeAddress);
   const [selectedSector, setSelectedSector] = useState<string>('ALL');
+  const [visibleStoreCount, setVisibleStoreCount] = useState<number>(INITIAL_VISIBLE_STORES);
   const [heroQuery, setHeroQuery] = useState('');
   const ArrowIcon = isRtl ? ArrowLeft : ArrowRight;
 
@@ -79,57 +84,41 @@ export function HomeClient({
     }
   };
 
+  const visibleStores = useMemo(
+    () => filteredStores.slice(0, visibleStoreCount),
+    [filteredStores, visibleStoreCount]
+  );
+
+  const storesGridRef = useGsapEntrance<HTMLDivElement>([selectedSector, visibleStores.length], {
+    y: 12,
+    duration: 0.28,
+    stagger: 0.025,
+    selector: '[data-anim="store-card"]',
+  });
+
   return (
-    <div className="max-w-7xl mx-auto px-4 py-5 md:py-8 space-y-8 md:space-y-10">
-      {/* Hero Section */}
-      <section className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#D70F64] via-[#B80C54] to-[#7A0839] text-white p-6 md:p-10 shadow-lg">
-        <div className="absolute -end-16 -top-16 w-64 h-64 rounded-full bg-white/10 blur-2xl pointer-events-none" />
-        <div className="absolute -start-10 -bottom-20 w-72 h-72 rounded-full bg-pink-300/15 blur-3xl pointer-events-none" />
-        <div className="relative max-w-2xl space-y-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-sm text-xs font-bold">
-            <Sparkles className="w-3.5 h-3.5" />
-            {locale === 'ar'
-              ? 'توصيل أسرع في مدينتك مع تتبع مباشر'
-              : 'Faster local delivery with live tracking'}
-          </div>
-          <h1 className="text-2xl sm:text-4xl font-extrabold leading-tight">
-            {locale === 'ar'
-              ? 'كل اللي تحتاجه… يوصلك لحد باب بيتك'
-              : 'Everything you need, delivered to your door'}
-          </h1>
-          <p className="text-sm sm:text-base text-white/85 max-w-xl">
-            {t('tagline')}
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              router.push(
-                heroQuery.trim()
-                  ? `/search?q=${encodeURIComponent(heroQuery.trim())}`
-                  : '/search'
-              );
-            }}
-            className="flex flex-col sm:flex-row gap-2.5 pt-1"
-          >
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-zinc-500 absolute top-1/2 -translate-y-1/2 start-4 pointer-events-none" />
-              <input
-                type="search"
-                value={heroQuery}
-                onChange={(e) => setHeroQuery(e.target.value)}
-                placeholder={t('searchPlaceholder')}
-                className="w-full h-12 rounded-2xl bg-white text-zinc-900 placeholder:text-zinc-400 ps-11 pe-4 text-sm font-medium outline-none shadow-sm"
-              />
-            </div>
-            <button
-              type="submit"
-              className="h-12 px-6 rounded-2xl bg-zinc-950 hover:bg-zinc-900 text-white font-extrabold text-sm shadow-sm transition-colors shrink-0"
-            >
-              {t('search')}
-            </button>
-          </form>
-        </div>
-      </section>
+    <div className="max-w-7xl mx-auto px-4 py-4 md:py-6 space-y-6 md:space-y-8">
+      {/* Slim 1-line mobile search pill (desktop uses header autocomplete search) */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          router.push(
+            heroQuery.trim()
+              ? `/search?q=${encodeURIComponent(heroQuery.trim())}`
+              : '/search'
+          );
+        }}
+        className="lg:hidden relative"
+      >
+        <Search className="w-4 h-4 text-brand absolute top-1/2 -translate-y-1/2 start-4 pointer-events-none" />
+        <input
+          type="search"
+          value={heroQuery}
+          onChange={(e) => setHeroQuery(e.target.value)}
+          placeholder={t('searchPlaceholder')}
+          className="w-full h-11 rounded-2xl bg-surface text-main placeholder:text-muted ps-11 pe-4 text-sm font-medium outline-none focus:ring-2 focus:ring-[#D70F64]/25"
+        />
+      </form>
 
       {/* Promotional Banners */}
       {banners.length > 0 && (
@@ -170,35 +159,34 @@ export function HomeClient({
         </section>
       )}
 
-      {/* Sector Chips */}
+      {/* Sector Photo Tiles (Talabat-style backend images) */}
       <section className="space-y-3">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          <button
-            onClick={() => setSelectedSector('ALL')}
-            className={`shrink-0 h-11 px-4 rounded-2xl text-sm font-bold flex items-center gap-2 transition-all ${
-              selectedSector === 'ALL'
-                ? 'bg-brand text-white shadow-sm'
-                : 'bg-surface text-sub hover:bg-surface-2'
-            }`}
-          >
-            <span>🌐</span>
-            <span>{getSectorLabel('ALL', locale)}</span>
-          </button>
+        <div className="flex items-start gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2 pt-1 px-0.5">
+          <SectorTile
+            label={getSectorLabel('ALL', locale)}
+            active={selectedSector === 'ALL'}
+            onClick={() => {
+              setSelectedSector('ALL');
+              setVisibleStoreCount(INITIAL_VISIBLE_STORES);
+            }}
+          />
           {sectors.map((sec) => {
-            const active = selectedSector === sec.code;
+            const label =
+              locale === 'ar'
+                ? sec.short_title || sec.name
+                : getSectorLabel(sec.code, 'en');
             return (
-              <button
+              <SectorTile
                 key={sec.id || sec.code}
-                onClick={() => setSelectedSector(sec.code)}
-                className={`shrink-0 h-11 px-4 rounded-2xl text-sm font-bold flex items-center gap-2 transition-all ${
-                  active
-                    ? 'bg-brand text-white shadow-sm'
-                    : 'bg-surface text-sub hover:bg-surface-2'
-                }`}
-              >
-                <span>{SECTOR_EMOJI[sec.code] || '🛍️'}</span>
-                <span>{locale === 'ar' ? sec.short_title || sec.name : getSectorLabel(sec.code, 'en')}</span>
-              </button>
+                sector={sec}
+                label={label}
+                active={selectedSector === sec.code}
+                priority
+                onClick={() => {
+                  setSelectedSector(sec.code);
+                  setVisibleStoreCount(INITIAL_VISIBLE_STORES);
+                }}
+              />
             );
           })}
         </div>
@@ -257,11 +245,28 @@ export function HomeClient({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-            {filteredStores.map((r, idx) => (
-              <RestaurantCard key={r.id} restaurant={r} priority={idx < 4} />
-            ))}
-          </div>
+          <>
+            <div ref={storesGridRef} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+              {visibleStores.map((r, idx) => (
+                <div key={r.id} data-anim="store-card">
+                  <RestaurantCard restaurant={r} priority={idx < 4} />
+                </div>
+              ))}
+            </div>
+            {filteredStores.length > visibleStoreCount && (
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleStoreCount((n) => n + INITIAL_VISIBLE_STORES)}
+                  className="h-11 px-6 rounded-2xl bg-surface hover:bg-surface-2 text-main text-sm font-extrabold border border-subtle transition-colors"
+                >
+                  {locale === 'ar'
+                    ? `عرض المزيد من المتاجر (${filteredStores.length - visibleStoreCount} متبقية)`
+                    : `Show more stores (${filteredStores.length - visibleStoreCount} remaining)`}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
 

@@ -172,7 +172,12 @@ class CustomerSearchView(APIView):
                 from core.image_utils import build_imgproxy_url
                 lat_val = customer_coords[0] if customer_coords else None
                 lng_val = customer_coords[1] if customer_coords else None
-                meili_res = search_meilisearch(q, lat=lat_val, lng=lng_val)
+                meili_res = search_meilisearch(
+                    q,
+                    lat=lat_val,
+                    lng=lng_val,
+                    store_type=store_type if store_type and store_type != 'ALL' else None,
+                )
                 raw_m_rests = (meili_res or {}).get('restaurants') or []
                 raw_m_items = (meili_res or {}).get('menu_items') or []
 

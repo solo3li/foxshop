@@ -14,8 +14,8 @@ import {
   ShoppingBag,
   Home,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { toast } from 'sonner';
+import { useGsapOverlay } from '@/lib/animations';
 import { formatCurrency } from '@/lib/config';
 import { getSectorLabel } from '@/lib/sectors';
 import { useT } from '@/store/uiStore';
@@ -265,22 +265,8 @@ export function StoreDetailClient({
       </div>
 
       {/* Modifier Modal */}
-      <AnimatePresence>
-        {modalItem && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setModalItem(null)}
-              className="fixed inset-0 z-50 bg-black/50"
-            />
-            <motion.div
-              initial={{ opacity: 0, y: 24 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 24 }}
-              className="fixed inset-x-4 bottom-4 md:inset-auto md:top-1/2 md:left-1/2 md:-translate-x-1/2 md:-translate-y-1/2 md:w-full md:max-w-lg max-h-[85vh] z-50 bg-card rounded-3xl shadow-2xl flex flex-col overflow-hidden"
-            >
+      {modalItem && (
+        <ModifierModalShell onClose={() => setModalItem(null)}>
               <div className="p-4 border-b border-subtle flex items-center justify-between">
                 <h3 className="font-extrabold text-base text-main">{modalItem.name}</h3>
                 <button
@@ -351,10 +337,23 @@ export function StoreDetailClient({
                   {t('addToCart')}
                 </button>
               </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+        </ModifierModalShell>
+      )}
     </div>
+  );
+}
+
+function ModifierModalShell({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const { backdropRef, panelRef } = useGsapOverlay<HTMLDivElement>(true, 'y');
+  return (
+    <>
+      <div ref={backdropRef} onClick={onClose} className="fixed inset-0 z-50 bg-black/50" />
+      <div
+        ref={panelRef}
+        className="fixed inset-x-4 bottom-4 md:inset-auto md:top-1/2 md:left-1/2 md:-translate-x-1/2 md:-translate-y-1/2 md:w-full md:max-w-lg max-h-[85vh] z-50 bg-card rounded-3xl shadow-2xl flex flex-col overflow-hidden"
+      >
+        {children}
+      </div>
+    </>
   );
 }

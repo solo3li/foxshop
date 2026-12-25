@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 
 const B83 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~';
 
@@ -30,8 +30,8 @@ interface ProgressiveImageProps extends React.ImgHTMLAttributes<HTMLImageElement
 }
 
 /**
- * Progressive image with instant BlurHash dominant-color fill, shimmer pulse,
- * smooth fade-in on decode, and priority control for above-the-fold vs lazy below-the-fold.
+ * Progressive image with instant BlurHash dominant-color fill, hydration-safe
+ * complete check (never gets stuck at opacity-0 on SSR), and priority loading.
  */
 export function ProgressiveImage({
   blurhash,
@@ -44,13 +44,20 @@ export function ProgressiveImage({
   onError,
   ...rest
 }: ProgressiveImageProps) {
-  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [loaded, setLoaded] = useState(priority);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    setLoaded(false);
     setFailed(false);
-  }, [src]);
+    const el = imgRef.current;
+    // Catch SSR-loaded or browser-cached images whose load event fired before React hydration
+    if (el && el.complete && el.naturalWidth > 0) {
+      setLoaded(true);
+    } else if (!priority) {
+      setLoaded(false);
+    }
+  }, [src, priority]);
 
   const bgColor = blurhashToColor(blurhash);
 
@@ -72,6 +79,7 @@ export function ProgressiveImage({
       )}
       {!failed && src && (
         <img
+          ref={imgRef}
           src={src}
           alt={alt}
           loading={priority ? 'eager' : 'lazy'}
@@ -85,7 +93,7 @@ export function ProgressiveImage({
             setFailed(true);
             onError?.(e);
           }}
-          className={`${className} transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+          className={`${className} transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
           style={style}
           {...rest}
         />

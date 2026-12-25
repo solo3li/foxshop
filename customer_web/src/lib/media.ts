@@ -44,10 +44,6 @@ export function normalizeMediaUrl(url?: string | null): string {
     cleaned = `${getPublicApiBaseUrl()}${cleaned}`;
   }
 
-  // Prefer compact q:72 WebP from imgproxy (smallest & fastest on mobile)
-  if (cleaned.includes('/imgproxy/')) {
-    cleaned = cleaned.replace('/q:75/', '/q:72/').replace('/q:80/', '/q:72/');
-  }
   return cleaned;
 }
 

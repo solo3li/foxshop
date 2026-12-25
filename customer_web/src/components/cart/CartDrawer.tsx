@@ -3,8 +3,8 @@
 import React from 'react';
 import Link from 'next/link';
 import { X, Plus, Minus, Trash2, ShoppingBag, ArrowLeft, ArrowRight } from 'lucide-react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { useUiStore, useT } from '@/store/uiStore';
+import { useGsapOverlay } from '@/lib/animations';
 import { useCartStore } from '@/store/cartStore';
 import { formatCurrency } from '@/lib/config';
 import { computeLineTotal, formatQuantityDisplay } from '@/lib/quantity';
@@ -23,27 +23,23 @@ export function CartDrawer() {
 
   const subtotal = getTotalPrice();
   const ArrowIcon = isRtl ? ArrowLeft : ArrowRight;
+  const { backdropRef, panelRef } = useGsapOverlay<HTMLElement>(open, isRtl ? 'x-left' : 'x-right');
+
+  if (!open) return null;
 
   return (
-    <AnimatePresence>
-      {open && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setOpen(false)}
-            className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px]"
-          />
-          <motion.aside
-            initial={{ x: isRtl ? '-100%' : '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: isRtl ? '-100%' : '100%' }}
-            transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-            className={`fixed top-0 bottom-0 z-50 w-full max-w-md bg-card shadow-2xl flex flex-col ${
-              isRtl ? 'left-0' : 'right-0'
-            }`}
-          >
+    <>
+      <div
+        ref={backdropRef}
+        onClick={() => setOpen(false)}
+        className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px]"
+      />
+      <aside
+        ref={panelRef}
+        className={`fixed top-0 bottom-0 z-50 w-full max-w-md bg-card shadow-2xl flex flex-col ${
+          isRtl ? 'left-0' : 'right-0'
+        }`}
+      >
             <div className="h-16 px-5 border-b border-subtle flex items-center justify-between">
               <div>
                 <h2 className="font-extrabold text-base text-main">{t('cart')}</h2>
@@ -165,9 +161,7 @@ export function CartDrawer() {
                 </Link>
               </div>
             )}
-          </motion.aside>
-        </>
-      )}
-    </AnimatePresence>
+      </aside>
+    </>
   );
 }

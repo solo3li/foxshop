@@ -2,11 +2,23 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { serverFetch } from '@/services/api';
-import { mapMenuItem, type BackendMenuItem } from '@/services/catalogService';
+import { mapMenuItem, type BackendMenuItem, type HomeFeedResponse } from '@/services/catalogService';
 import { SITE_URL } from '@/lib/config';
 import { ItemDetailClient } from '@/components/catalog/ItemDetailClient';
 
 export const revalidate = 60;
+
+export async function generateStaticParams() {
+  const feed = await serverFetch<HomeFeedResponse>('/api/v1/customer/home/', 300);
+  const ids = new Set<string>();
+  for (const it of feed?.deals || []) {
+    if (it?.id) ids.add(String(it.id));
+  }
+  for (const it of feed?.quick_products || []) {
+    if (it?.id) ids.add(String(it.id));
+  }
+  return Array.from(ids).slice(0, 60).map((id) => ({ id }));
+}
 
 export async function generateMetadata({
   params,

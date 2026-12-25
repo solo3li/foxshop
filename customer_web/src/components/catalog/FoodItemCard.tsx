@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Plus, Heart } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '@/lib/config';
@@ -28,10 +29,15 @@ export function FoodItemCard({
   priority?: boolean;
 }) {
   const { t, locale } = useT();
+  const router = useRouter();
   const addItem = useCartStore((s) => s.addItem);
   const currentResId = useCartStore((s) => s.restaurantId);
   const isFav = useFavoriteStore((s) => s.items.some((x) => x.id === item.id));
   const toggleItem = useFavoriteStore((s) => s.toggleItem);
+
+  const handlePrefetch = useCallback(() => {
+    router.prefetch(`/item/${item.id}`);
+  }, [router, item.id]);
 
   const unitSuffix = getUnitShortSuffix(item.pricing_unit, locale);
   const targetResId = restaurantId || item.restaurantId;
@@ -59,6 +65,9 @@ export function FoodItemCard({
 
   return (
     <div
+      onMouseEnter={handlePrefetch}
+      onFocus={handlePrefetch}
+      onTouchStart={handlePrefetch}
       className={`group relative bg-card rounded-2xl border border-subtle overflow-hidden hover:shadow-md transition-all flex ${
         compact ? 'flex-col' : 'flex-row gap-3 p-3'
       }`}

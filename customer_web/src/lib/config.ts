@@ -33,9 +33,8 @@ export function getPublicApiBaseUrl(): string {
     return `${protocol}//${hostname}:8180`;
   }
   return (
-    process.env.INTERNAL_API_URL?.replace(/\/$/, '') ||
     process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ||
-    'http://127.0.0.1:8180'
+    'https://api-foxshop.169.58.32.179.nip.io'
   );
 }
 

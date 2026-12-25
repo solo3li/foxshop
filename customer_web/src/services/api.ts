@@ -256,7 +256,16 @@ export async function serverFetch<T = any>(
       next: { revalidate },
     });
     if (!res.ok) return null;
-    return (await res.json()) as T;
+    const rawText = await res.text();
+    const publicBase =
+      process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || '';
+    const fixedText = publicBase
+      ? rawText.replace(
+          /http:\/\/(?:web:8000|127\.0\.0\.1:8180|localhost:8180|127\.0\.0\.1:8000|localhost:8000)/g,
+          publicBase
+        )
+      : rawText;
+    return JSON.parse(fixedText) as T;
   } catch {
     return null;
   }

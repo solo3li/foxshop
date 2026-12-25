@@ -178,6 +178,19 @@ services:
       - IMGPROXY_STRIP_COLOR_PROFILE=true
       - IMGPROXY_QUALITY=72
       - IMGPROXY_MAX_SRC_RESOLUTION=25
+    networks:
+      - foxshop-network
+    depends_on:
+      - minio
+    restart: unless-stopped
+
+  # 8b. Nginx Disk Cache in front of imgproxy (~2ms cached WebP hits)
+  imgproxy_cache:
+    image: nginx:alpine
+    container_name: foxshop_imgproxy_cache
+    volumes:
+      - ./nginx/imgproxy-cache.conf:/etc/nginx/conf.d/default.conf:ro
+      - imgproxy_cache_data:/var/cache/nginx/imgproxy
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.imgproxy.rule=PathPrefix(`/imgproxy/`)"
@@ -186,7 +199,7 @@ services:
     networks:
       - foxshop-network
     depends_on:
-      - minio
+      - imgproxy
     restart: unless-stopped
 
   # 9. Meilisearch Instant Typo-Tolerant Search Engine (Routed via Traefik on 8180)
@@ -366,3 +379,4 @@ volumes:
   minio_data:
   meili_data:
   glitchtip_uploads:
+  imgproxy_cache_data:

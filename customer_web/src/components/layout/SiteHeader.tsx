@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
@@ -16,12 +16,15 @@ import {
   ChevronDown,
   Heart,
   TicketPercent,
+  Store,
+  Loader2,
 } from 'lucide-react';
 import { useUiStore, useT } from '@/store/uiStore';
 import { useAuthStore } from '@/store/authStore';
 import { useCartStore, getCartDisplayCount } from '@/store/cartStore';
 import { useAddressStore } from '@/store/addressStore';
 import { notificationService } from '@/services/notificationService';
+import { catalogService, mapMenuItem, mapRestaurant } from '@/services/catalogService';
 import { formatCurrency } from '@/lib/config';
 
 export function SiteHeader() {
@@ -37,7 +40,46 @@ export function SiteHeader() {
   const items = useCartStore((s) => s.items);
   const getTotalPrice = useCartStore((s) => s.getTotalPrice);
   const activeAddress = useAddressStore((s) => s.activeAddress);
+  const addSearchHistory = useUiStore((s) => s.addSearchHistory);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedTerm, setDebouncedTerm] = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const searchBoxRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    const tmr = setTimeout(() => setDebouncedTerm(searchTerm.trim()), 220);
+    return () => clearTimeout(tmr);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  const { data: quickResults, isFetching: quickLoading } = useQuery({
+    queryKey: ['header-autocomplete', debouncedTerm],
+    queryFn: async () => {
+      const res = await catalogService.searchUniversal(debouncedTerm);
+      return {
+        stores: (res.data?.stores || []).slice(0, 4).map(mapRestaurant),
+        items: (res.data?.products || res.data?.items || []).slice(0, 5).map((p) => mapMenuItem(p)),
+      };
+    },
+    enabled: dropdownOpen && debouncedTerm.length >= 2,
+    staleTime: 60_000,
+  });
 
   const cartCount = getCartDisplayCount(items);
   const cartTotal = getTotalPrice();
@@ -56,6 +98,8 @@ export function SiteHeader() {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchTerm.trim();
+    if (q) addSearchHistory(q);
+    setDropdownOpen(false);
     router.push(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
   };
 
@@ -96,16 +140,100 @@ export function SiteHeader() {
           <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" />
         </button>
 
-        {/* Desktop Search Bar */}
-        <form onSubmit={handleSearch} className="hidden lg:flex flex-1 max-w-xl relative">
+        {/* Desktop Search Bar with Instant Autocomplete */}
+        <form ref={searchBoxRef} onSubmit={handleSearch} className="hidden lg:flex flex-1 max-w-xl relative">
           <Search className="w-4 h-4 text-muted absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" />
           <input
             type="search"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onFocus={() => setDropdownOpen(true)}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setDropdownOpen(true);
+            }}
             placeholder={t('searchPlaceholder')}
-            className="w-full h-11 rounded-2xl bg-surface ps-10 pe-4 text-sm text-main placeholder:text-muted outline-none focus:ring-2 focus:ring-[#D70F64]/25 transition-all"
+            className="w-full h-11 rounded-2xl bg-surface ps-10 pe-10 text-sm text-main placeholder:text-muted outline-none focus:ring-2 focus:ring-[#D70F64]/25 transition-all"
           />
+          {quickLoading && (
+            <Loader2 className="w-4 h-4 text-brand animate-spin absolute top-1/2 -translate-y-1/2 end-3.5" />
+          )}
+
+          {dropdownOpen && debouncedTerm.length >= 2 && (
+            <div className="absolute top-[calc(100%+8px)] inset-x-0 bg-card rounded-2xl border border-subtle shadow-xl overflow-hidden z-50 max-h-[70vh] overflow-y-auto">
+              {quickLoading && !quickResults ? (
+                <div className="p-4 text-xs text-muted text-center">
+                  {locale === 'ar' ? 'جاري البحث...' : 'Searching...'}
+                </div>
+              ) : (quickResults?.stores.length || 0) === 0 && (quickResults?.items.length || 0) === 0 ? (
+                <div className="p-4 text-xs text-sub text-center">
+                  {locale === 'ar' ? `لا توجد نتائج لـ "${debouncedTerm}"` : `No results for "${debouncedTerm}"`}
+                </div>
+              ) : (
+                <div className="divide-y divide-subtle">
+                  {quickResults && quickResults.stores.length > 0 && (
+                    <div className="p-2">
+                      <div className="px-2 py-1 text-[11px] font-bold text-muted flex items-center gap-1">
+                        <Store className="w-3.5 h-3.5" />
+                        {locale === 'ar' ? 'المتاجر' : 'Stores'}
+                      </div>
+                      {quickResults.stores.map((st) => (
+                        <Link
+                          key={st.id}
+                          href={`/store/${st.id}`}
+                          onClick={() => {
+                            addSearchHistory(debouncedTerm);
+                            setDropdownOpen(false);
+                          }}
+                          className="flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-surface transition-colors"
+                        >
+                          <img src={st.logo || st.image} alt={st.name} className="w-9 h-9 rounded-lg object-cover bg-surface shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-bold text-main truncate">{st.name}</div>
+                            <div className="text-[11px] text-muted truncate">{st.prepMinutes || 25} {t('min')}</div>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                  {quickResults && quickResults.items.length > 0 && (
+                    <div className="p-2">
+                      <div className="px-2 py-1 text-[11px] font-bold text-muted">
+                        {locale === 'ar' ? 'المنتجات' : 'Products'}
+                      </div>
+                      {quickResults.items.map((it) => (
+                        <Link
+                          key={it.id}
+                          href={`/item/${it.id}`}
+                          onClick={() => {
+                            addSearchHistory(debouncedTerm);
+                            setDropdownOpen(false);
+                          }}
+                          className="flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-surface transition-colors"
+                        >
+                          <img src={it.image} alt={it.name} className="w-9 h-9 rounded-lg object-cover bg-surface shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-bold text-main truncate">{it.name}</div>
+                            {it.restaurantName && (
+                              <div className="text-[11px] text-muted truncate">{it.restaurantName}</div>
+                            )}
+                          </div>
+                          <span className="text-xs font-extrabold text-brand shrink-0">
+                            {formatCurrency(it.price, locale)}
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 text-center text-xs font-extrabold text-brand hover:bg-surface transition-colors"
+                  >
+                    {locale === 'ar' ? `عرض كل النتائج لـ "${debouncedTerm}"` : `View all results for "${debouncedTerm}"`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </form>
 
         {/* Spacer on mobile/tablet */}

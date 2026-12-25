@@ -13,6 +13,15 @@ import { StoreDetailClient } from '@/components/catalog/StoreDetailClient';
 
 export const revalidate = 60;
 
+export async function generateStaticParams() {
+  const stores = await serverFetch<BackendRestaurant[]>(
+    '/api/v1/customer/restaurants/',
+    300
+  );
+  if (!Array.isArray(stores)) return [];
+  return stores.slice(0, 50).map((s) => ({ id: String(s.id) }));
+}
+
 export async function generateMetadata({
   params,
 }: {

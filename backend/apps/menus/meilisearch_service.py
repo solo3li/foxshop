@@ -47,13 +47,13 @@ def init_meilisearch_indexes():
         # 1. Restaurants Index
         rest_idx = client.index('restaurants')
         rest_idx.update_searchable_attributes(['name', 'description', 'address_text'])
-        rest_idx.update_filterable_attributes(['is_active', 'is_busy', 'rating', '_geo'])
+        rest_idx.update_filterable_attributes(['is_active', 'is_busy', 'rating', 'store_type', 'approval_status', '_geo'])
         rest_idx.update_sortable_attributes(['rating', 'delivery_fee'])
 
         # 2. Menu Items Index
         items_idx = client.index('menu_items')
         items_idx.update_searchable_attributes(['name', 'description', 'category_name', 'restaurant_name'])
-        items_idx.update_filterable_attributes(['is_available', 'restaurant_id', 'base_price', '_geo'])
+        items_idx.update_filterable_attributes(['is_available', 'restaurant_id', 'base_price', 'store_type', 'restaurant_is_active', '_geo'])
         items_idx.update_sortable_attributes(['base_price'])
     except Exception as e:
         logger.warning(f"Could not initialize Meilisearch indexes: {e}")
@@ -165,15 +165,19 @@ def delete_menu_item_from_meili(item_id):
         logger.warning(f"Failed to delete menu item {item_id} from Meilisearch: {e}")
 
 
-def search_meilisearch(query, lat=None, lng=None, radius_meters=10000, limit=20):
+def search_meilisearch(query, lat=None, lng=None, radius_meters=10000, limit=20, store_type=None):
     """
     Single HTTP round-trip Meilisearch multi-search using a persistent keep-alive client.
-    Filters active restaurants and available items server-side inside Meilisearch.
+    Filters active restaurants, available items, and store_type server-side BEFORE limit.
     """
     try:
         geo_filter = f"_geoRadius({lat}, {lng}, {radius_meters})" if (lat is not None and lng is not None) else None
         rest_filters = ["is_active = true"]
         item_filters = ["is_available = true"]
+        if store_type and str(store_type).upper() != 'ALL':
+            st = str(store_type).upper().replace('"', '')
+            rest_filters.append(f'store_type = "{st}"')
+            item_filters.append(f'store_type = "{st}"')
         if geo_filter:
             rest_filters.append(geo_filter)
             item_filters.append(geo_filter)

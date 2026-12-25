@@ -81,6 +81,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ar" dir="rtl" className={tajawal.variable} suppressHydrationWarning>
       <head>
+        <link rel="preconnect" href="https://api-foxshop.169.58.32.179.nip.io" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://api-foxshop.169.58.32.179.nip.io" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}

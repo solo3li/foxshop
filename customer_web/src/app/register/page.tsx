@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
+import { useGsapEntrance } from '@/lib/animations';
 import { AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/store/authStore';
@@ -76,11 +76,12 @@ export default function RegisterPage() {
       ? 'bg-red-500'
       : 'bg-surface-2';
 
+  const cardRef = useGsapEntrance<HTMLDivElement>([], { y: 16, duration: 0.35 });
+
   return (
     <div className="min-h-[80vh] flex items-center justify-center px-4 py-10">
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
+      <div
+        ref={cardRef}
         className="w-full max-w-lg bg-card rounded-3xl border border-subtle p-6 sm:p-8 shadow-sm space-y-5"
       >
         <div className="text-center space-y-1.5">
@@ -209,7 +210,7 @@ export default function RegisterPage() {
             {t('login')}
           </Link>
         </p>
-      </motion.div>
+      </div>
     </div>
   );
 }
