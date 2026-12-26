@@ -1,7 +1,7 @@
 import { getPublicApiBaseUrl } from '@/lib/config';
 import { notificationService } from './notificationService';
 
-const STORAGE_KEY = 'hatly_customer_web_fcm_token';
+const STORAGE_KEY = 'nawlny_customer_web_fcm_token';
 const FIREBASE_APP_SCRIPT = 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js';
 const FIREBASE_MSG_SCRIPT = 'https://www.gstatic.com/firebasejs/11.6.1/firebase-messaging-compat.js';
 

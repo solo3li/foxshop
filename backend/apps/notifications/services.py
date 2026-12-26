@@ -84,19 +84,19 @@ def get_public_api_base() -> str:
     return (
         os.getenv('PUBLIC_API_BASE_URL')
         or os.getenv('API_PUBLIC_URL')
-        or 'https://api-foxshop.169.58.32.179.nip.io'
+        or 'https://api-nawlny.169.58.32.179.nip.io'
     ).strip().rstrip('/')
 
 
 def get_brand_logo_url() -> str:
-    custom = (os.getenv('HATLY_PUBLIC_LOGO_URL') or '').strip()
+    custom = (os.getenv('NAWLNY_PUBLIC_LOGO_URL') or os.getenv('HATLY_PUBLIC_LOGO_URL') or '').strip()
     if custom:
         return custom
-    return f"{get_public_api_base()}/static/hatly-logo.png"
+    return f"{get_public_api_base()}/static/nawlny-logo.png"
 
 
 def resolve_store_logo_url(restaurant) -> str:
-    """Resolve store logo (or cover) as an absolute 256x256 PNG URL, falling back to Hatly logo."""
+    """Resolve store logo (or cover) as an absolute 256x256 PNG URL, falling back to Nawlny logo."""
     if not restaurant:
         return get_brand_logo_url()
     img_field = getattr(restaurant, 'logo', None) or getattr(restaurant, 'cover_image', None)
@@ -168,9 +168,9 @@ def _resolve_channel_sounds(channel_id):
     else:
         resolved = raw
     if resolved in ('offers_urgent', 'offers_urgent_v2'):
-        return resolved, 'hatly_offer_alert', 'hatly_offer_alert.wav'
+        return resolved, 'nawlny_offer_alert', 'nawlny_offer_alert.wav'
     if resolved in ('orders_updates', 'orders_updates_v2'):
-        return resolved, 'hatly_order_alert', 'hatly_order_alert.wav'
+        return resolved, 'nawlny_order_alert', 'nawlny_order_alert.wav'
     return resolved, 'default', 'default'
 
 
@@ -189,7 +189,7 @@ def send_fcm_push_notification(
     """
     Sends push notifications via Expo Push API or FCM HTTP v1 directly.
     When data_only=True, Android tokens receive a high-priority data-only payload so
-    HatlyFirebaseMessagingService always wakes even when the app is killed and renders
+    NawlnyFirebaseMessagingService always wakes even when the app is killed and renders
     the native heads-up notification with Accept/Reject buttons cleanly without polling.
     """
     from .models import DevicePushToken
@@ -327,7 +327,7 @@ def send_fcm_push_notification(
                                 'notification': {
                                     'title': title,
                                     'body': body,
-                                    'icon': resolved_image_url or '/hatly-logo.png',
+                                    'icon': resolved_image_url or '/nawlny-logo.png',
                                     'badge': '/notification-badge.png',
                                     'dir': 'rtl',
                                     'lang': 'ar',

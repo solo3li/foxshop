@@ -675,7 +675,7 @@ export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }
                   required
                   value={form.code}
                   onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/\s+/g, '') })}
-                  placeholder="مثال: HATLY30"
+                  placeholder="مثال: NAWLNY30"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 font-mono text-sm font-black uppercase"
                 />
               </div>

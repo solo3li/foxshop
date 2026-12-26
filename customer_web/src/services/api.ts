@@ -7,9 +7,9 @@ export interface ApiResponse<T = any> {
   errorData?: any;
 }
 
-const ACCESS_KEY = 'hatly_web_access_token';
-const REFRESH_KEY = 'hatly_web_refresh_token';
-const USER_KEY = 'hatly_web_user';
+const ACCESS_KEY = 'nawlny_web_access_token';
+const REFRESH_KEY = 'nawlny_web_refresh_token';
+const USER_KEY = 'nawlny_web_user';
 
 export function getStoredToken(key: string): string | null {
   if (typeof window === 'undefined') return null;

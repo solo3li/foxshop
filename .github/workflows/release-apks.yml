@@ -1,4 +1,4 @@
-name: Build & Release Hatly Apps (Android & iOS)
+name: Build & Release Nawlny Apps (Android & iOS)
 
 on:
   push:
@@ -35,8 +35,8 @@ jobs:
       matrix:
         app:
           - dir: app
-            name: hatly-customer
-            label: Hatly Customer
+            name: nawlny-customer
+            label: Nawlny Customer
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_APP
             default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-foxshop.169.58.32.179.nip.io/1
             keystore_secret: ANDROID_KEYSTORE_BASE64_CUSTOMER
@@ -44,8 +44,8 @@ jobs:
             key_alias_secret: ANDROID_KEY_ALIAS_CUSTOMER
             key_pass_secret: ANDROID_KEY_PASSWORD_CUSTOMER
           - dir: driver
-            name: hatly-captain
-            label: Hatly Captain
+            name: nawlny-captain
+            label: Nawlny Captain
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_DRIVER
             default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-foxshop.169.58.32.179.nip.io/2
             keystore_secret: ANDROID_KEYSTORE_BASE64_DRIVER
@@ -229,8 +229,8 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
           EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
-          HATLY_ANDROID_BUILD_TYPE: ${{ matrix.target.build_type }}
-          HATLY_ANDROID_ABI: ${{ matrix.target.abi }}
+          NAWLNY_ANDROID_BUILD_TYPE: ${{ matrix.target.build_type }}
+          NAWLNY_ANDROID_ABI: ${{ matrix.target.abi }}
         run: |
           OUT_FILE="${{ matrix.app.name }}${{ matrix.target.suffix }}"
           for attempt in 1 2 3; do
@@ -263,14 +263,14 @@ jobs:
       matrix:
         app:
           - dir: app
-            name: hatly-customer
-            label: Hatly Customer
+            name: nawlny-customer
+            label: Nawlny Customer
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_APP
             default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-foxshop.169.58.32.179.nip.io/1
             profile_secret: APPLE_PROVISIONING_PROFILE_BASE64_CUSTOMER
           - dir: driver
-            name: hatly-captain
-            label: Hatly Captain
+            name: nawlny-captain
+            label: Nawlny Captain
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_DRIVER
             default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-foxshop.169.58.32.179.nip.io/2
             profile_secret: APPLE_PROVISIONING_PROFILE_BASE64_DRIVER
@@ -469,7 +469,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
-          name: Hatly Apps ${{ steps.tag.outputs.name }}
+          name: Nawlny Apps ${{ steps.tag.outputs.name }}
           generate_release_notes: true
           files: |
             release-assets/*.apk

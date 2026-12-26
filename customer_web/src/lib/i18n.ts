@@ -2,8 +2,8 @@ export type Locale = 'ar' | 'en';
 
 export const DICT = {
   ar: {
-    brand: 'هاتلي',
-    brandEn: 'Hatly',
+    brand: 'ناولني',
+    brandEn: 'Nawlny',
     tagline: 'توصيل سريع وأشهى المأكولات والمقاضي لباب بيتك',
     home: 'الرئيسية',
     stores: 'المتاجر',
@@ -77,8 +77,8 @@ export const DICT = {
     retry: 'إعادة المحاولة',
   },
   en: {
-    brand: 'Hatly',
-    brandEn: 'Hatly',
+    brand: 'Nawlny',
+    brandEn: 'Nawlny',
     tagline: 'Fast delivery of food, groceries & essentials to your door',
     home: 'Home',
     stores: 'Stores',

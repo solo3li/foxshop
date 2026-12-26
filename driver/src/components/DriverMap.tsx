@@ -1263,12 +1263,12 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
         <NativeWebView
           ref={webViewRef}
           originWhitelist={['*']}
-          source={{ html: nativeHtml, baseUrl: 'https://hatly.app' }}
+          source={{ html: nativeHtml, baseUrl: 'https://nawlny.app' }}
           style={{ flex: 1, backgroundColor: isDark ? '#0B1120' : '#F5F7FA' }}
           javaScriptEnabled
           domStorageEnabled
           mixedContentMode="compatibility"
-          userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
+          userAgent="NawlnyApp/1.1 (Mobile; Android/iOS)"
           onLoadEnd={handleWebViewLoadEnd}
           onMessage={(e: any) => {
             if (e?.nativeEvent?.data === 'free') setCameraMode('free');

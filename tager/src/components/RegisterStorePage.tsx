@@ -77,7 +77,7 @@ function loadLeaflet(): Promise<any> {
   if (leafletPromise) return leafletPromise;
 
   leafletPromise = new Promise((resolve, reject) => {
-    const cssId = 'hatly-leaflet-css';
+    const cssId = 'nawlny-leaflet-css';
     if (!document.getElementById(cssId)) {
       const link = document.createElement('link');
       link.id = cssId;
@@ -85,7 +85,7 @@ function loadLeaflet(): Promise<any> {
       link.href = `${API_BASE_URL}/api/v1/auth/map-vendor/leaflet.css`;
       document.head.appendChild(link);
     }
-    const existingScript = document.querySelector('script[data-hatly-leaflet="1"]') as HTMLScriptElement | null;
+    const existingScript = document.querySelector('script[data-nawlny-leaflet="1"]') as HTMLScriptElement | null;
     if (existingScript) {
       existingScript.addEventListener('load', () => resolve((window as any).L), { once: true });
       existingScript.addEventListener('error', () => reject(new Error('Leaflet failed')), { once: true });
@@ -94,7 +94,7 @@ function loadLeaflet(): Promise<any> {
     const script = document.createElement('script');
     script.src = `${API_BASE_URL}/api/v1/auth/map-vendor/leaflet.js`;
     script.async = true;
-    script.dataset.hatlyLeaflet = '1';
+    script.dataset.nawlnyLeaflet = '1';
     script.onload = () => {
       if ((window as any).L) resolve((window as any).L);
       else reject(new Error('Leaflet global missing'));
@@ -578,11 +578,11 @@ export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLo
         {/* Header */}
         <div className="px-6 py-5 bg-gradient-to-l from-primary/5 via-white to-violet-50/60 border-b border-slate-100 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <img src="/hatly-logo.png" alt="هاتلي" className="w-11 h-11 rounded-2xl object-cover shadow-sm" />
+            <img src="/nawlny-logo.png" alt="ناولني" className="w-11 h-11 rounded-2xl object-cover shadow-sm" />
             <div>
               <h1 className="text-lg font-black text-slate-900">سجّل متجرك أو مشروعك المنزلي</h1>
               <p className="text-[11px] text-slate-500 font-medium">
-                انضم لشركاء هاتلي بخطوات بسيطة وتوثيق آمن — سواء كنت محل تجاري أو تعمل من البيت
+                انضم لشركاء ناولني بخطوات بسيطة وتوثيق آمن — سواء كنت محل تجاري أو تعمل من البيت
               </p>
             </div>
           </div>
@@ -769,7 +769,7 @@ export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLo
             <div className="space-y-4">
               <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-blue-900 font-semibold flex items-start gap-2">
                 <ShieldCheck size={16} className="text-blue-600 shrink-0 mt-0.5" />
-                <span>تُحفظ بيانات وصور الهوية بسرية تامة لدى إدارة هاتلي فقط للتحقق من صاحب النشاط وحماية العملاء.</span>
+                <span>تُحفظ بيانات وصور الهوية بسرية تامة لدى إدارة ناولني فقط للتحقق من صاحب النشاط وحماية العملاء.</span>
               </div>
 
               <div>
@@ -942,7 +942,7 @@ export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLo
                       onChange={(e) => setDeliveryMode(e.target.value as any)}
                       className="w-full pr-9 pl-3 py-2.5 text-xs font-bold rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-primary outline-none"
                     >
-                      <option value="PLATFORM_MANAGED">أسطول هاتلي (كباتن المنصة)</option>
+                      <option value="PLATFORM_MANAGED">أسطول ناولني (كباتن المنصة)</option>
                       <option value="STORE_OWN_FLEET">طيارين المتجر الخاصين</option>
                     </select>
                   </div>

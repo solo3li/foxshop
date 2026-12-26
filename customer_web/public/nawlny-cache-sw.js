@@ -1,7 +1,7 @@
-/* Hatly Customer Web Static Asset Cache Service Worker (separate from firebase-messaging-sw.js) */
-const CACHE_NAME = 'hatly-web-static-v1';
+/* Nawlny Customer Web Static Asset Cache Service Worker (separate from firebase-messaging-sw.js) */
+const CACHE_NAME = 'nawlny-web-static-v1';
 const PRECACHE_URLS = [
-  '/hatly-logo.png',
+  '/nawlny-logo.png',
   '/favicon.png',
   '/notification-badge.png',
 ];
@@ -33,7 +33,7 @@ self.addEventListener('fetch', (event) => {
 
   const isStaticAsset =
     url.pathname.startsWith('/_next/static/') ||
-    url.pathname === '/hatly-logo.png' ||
+    url.pathname === '/nawlny-logo.png' ||
     url.pathname === '/favicon.png' ||
     url.pathname === '/notification-badge.png';
 

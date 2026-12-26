@@ -1,15 +1,15 @@
 {
   "expo": {
-    "name": "Hatly Captain",
-    "slug": "hatly-captain",
+    "name": "Nawlny Captain",
+    "slug": "nawlny-captain",
     "owner": "solo3lihamed",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "hatly-captain",
+    "scheme": "nawlny-captain",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "com.hatly.driver",
+      "bundleIdentifier": "com.nawlny.driver",
       "buildNumber": "1",
       "supportsTablet": false,
       "icon": "./assets/images/icon.png",
@@ -25,15 +25,15 @@
           "fetch",
           "remote-notification"
         ],
-        "NSLocationWhenInUseUsageDescription": "يحتاج تطبيق هاتلي كابتن لتتبع موقعك أثناء توصيل الطلبات.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "يحتاج تطبيق هاتلي كابتن لتتبع موقعك في الخلفية أثناء رحلات التوصيل النشطة.",
-        "NSCameraUsageDescription": "يحتاج تطبيق هاتلي كابتن لاستخدام الكاميرا لتصوير إيصالات التوريد والمستندات.",
-        "NSPhotoLibraryUsageDescription": "يحتاج تطبيق هاتلي كابتن للوصول إلى الصور لرفع إيصالات التوريد والمرفقات.",
-        "NSMicrophoneUsageDescription": "يحتاج تطبيق هاتلي كابتن لاستخدام الميكروفون لإرسال الرسائل الصوتية في الدعم الفني."
+        "NSLocationWhenInUseUsageDescription": "يحتاج تطبيق ناولني كابتن لتتبع موقعك أثناء توصيل الطلبات.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "يحتاج تطبيق ناولني كابتن لتتبع موقعك في الخلفية أثناء رحلات التوصيل النشطة.",
+        "NSCameraUsageDescription": "يحتاج تطبيق ناولني كابتن لاستخدام الكاميرا لتصوير إيصالات التوريد والمستندات.",
+        "NSPhotoLibraryUsageDescription": "يحتاج تطبيق ناولني كابتن للوصول إلى الصور لرفع إيصالات التوريد والمرفقات.",
+        "NSMicrophoneUsageDescription": "يحتاج تطبيق ناولني كابتن لاستخدام الميكروفون لإرسال الرسائل الصوتية في الدعم الفني."
       }
     },
     "android": {
-      "package": "com.hatly.driver",
+      "package": "com.nawlny.driver",
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
@@ -70,7 +70,7 @@
           "color": "#D70F64",
           "defaultChannel": "offers_urgent_v2",
           "sounds": [
-            "./assets/sounds/hatly_offer_alert.wav"
+            "./assets/sounds/nawlny_offer_alert.wav"
           ]
         }
       ],
@@ -85,7 +85,7 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "يحتاج تطبيق هاتلي كابتن لتتبع موقعك أثناء توصيل الطلبات.",
+          "locationAlwaysAndWhenInUsePermission": "يحتاج تطبيق ناولني كابتن لتتبع موقعك أثناء توصيل الطلبات.",
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true
         }
@@ -93,14 +93,14 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "يحتاج تطبيق هاتلي كابتن للوصول إلى الصور لرفع إيصالات التوريد والمرفقات.",
-          "cameraPermission": "يحتاج تطبيق هاتلي كابتن لاستخدام الكاميرا لتصوير إيصالات التوريد."
+          "photosPermission": "يحتاج تطبيق ناولني كابتن للوصول إلى الصور لرفع إيصالات التوريد والمرفقات.",
+          "cameraPermission": "يحتاج تطبيق ناولني كابتن لاستخدام الكاميرا لتصوير إيصالات التوريد."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "يحتاج تطبيق هاتلي كابتن لاستخدام الميكروفون لإرسال الرسائل الصوتية في الدعم الفني."
+          "microphonePermission": "يحتاج تطبيق ناولني كابتن لاستخدام الميكروفون لإرسال الرسائل الصوتية في الدعم الفني."
         }
       ],
       [

@@ -459,7 +459,7 @@ class SupervisorApiClient {
     });
   }
 
-  // Ops Manager Methods (Hatly Operations Suite)
+  // Ops Manager Methods (Nawlny Operations Suite)
 
   // Team of Supervisors
   async getSupervisors(roleFilter: string = 'all', search: string = '') {

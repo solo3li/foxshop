@@ -40,10 +40,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <div className={`flex items-center border-b border-slate-100 ${collapsed ? 'lg:justify-center p-3' : 'gap-3 px-4 py-4'}`}>
           <div className="w-10 h-10 rounded-xl overflow-hidden shadow-md shadow-primary/20 shrink-0">
-            <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
+            <img src="/nawlny-logo.png" alt="ناولني" className="w-full h-full object-cover" />
           </div>
           <div className={`overflow-hidden flex-1 ${collapsed ? 'lg:hidden' : ''}`}>
-            <div className="font-black text-base text-slate-900 tracking-tight whitespace-nowrap">هاتلي</div>
+            <div className="font-black text-base text-slate-900 tracking-tight whitespace-nowrap">ناولني</div>
             <div className="text-[11px] text-primary font-bold whitespace-nowrap">غرفة العمليات المركزية</div>
           </div>
           <button

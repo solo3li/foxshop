@@ -33,7 +33,7 @@
   <div class="sheet">
     <div class="header">
       <div>
-        <h1 class="title">{{ platform_setting.platform_legal_name|default:"هاتلي لخدمات التوصيل" }}</h1>
+        <h1 class="title">{{ platform_setting.platform_legal_name|default:"ناولني لخدمات التوصيل" }}</h1>
         <div class="meta">
           {% if platform_setting.platform_tax_number %}الرقم الضريبي للمنصة: {{ platform_setting.platform_tax_number }}<br>{% endif %}
           حالة الفاتورة: <strong>{{ invoice.get_status_display }}</strong><br>

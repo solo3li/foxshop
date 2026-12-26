@@ -328,7 +328,7 @@ export default function MyStoresScreen() {
               </View>
               <Text style={[styles.emptyTitle, { color: colors.text }]}>لا توجد متاجر مرتبطة بحسابك</Text>
               <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-                يمكنك تقديم طلب تسجيل متجر جديد والانضمام لشركاء هاتلي بسهولة.
+                يمكنك تقديم طلب تسجيل متجر جديد والانضمام لشركاء ناولني بسهولة.
               </Text>
               <TouchableOpacity
                 onPress={() => router.push('/partner-apply' as any)}

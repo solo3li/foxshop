@@ -49,8 +49,8 @@ export default function LoginPage() {
       >
         <div className="text-center space-y-2">
           <img
-            src="/hatly-logo.png"
-            alt="Hatly"
+            src="/nawlny-logo.png"
+            alt="Nawlny"
             className="w-16 h-16 rounded-2xl mx-auto shadow-sm"
           />
           <h1 className="text-2xl font-extrabold text-main">{t('login')}</h1>

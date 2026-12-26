@@ -779,7 +779,7 @@ export default function PartnerApplyScreen() {
               <View style={styles.privacyInfoBox}>
                 <ShieldCheck size={18} color="#2563EB" />
                 <Text style={styles.privacyInfoText}>
-                  تُحفظ صور وبيانات الهوية بسرية تامة لدى إدارة هاتلي فقط للتحقق وحماية العملاء.
+                  تُحفظ صور وبيانات الهوية بسرية تامة لدى إدارة ناولني فقط للتحقق وحماية العملاء.
                 </Text>
               </View>
 
@@ -951,7 +951,7 @@ export default function PartnerApplyScreen() {
                 >
                   <Bike size={16} color={deliveryMode === 'PLATFORM_MANAGED' ? theme.primary : theme.textMuted} />
                   <Text style={[styles.modeText, { color: deliveryMode === 'PLATFORM_MANAGED' ? theme.primary : theme.text }]}>
-                    أسطول هاتلي
+                    أسطول ناولني
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity

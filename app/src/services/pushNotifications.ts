@@ -50,7 +50,7 @@ export async function registerCustomerPushToken(): Promise<string | null> {
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 350, 150, 350],
         lightColor: '#D70F64',
-        sound: 'hatly_order_alert.wav',
+        sound: 'nawlny_order_alert.wav',
         enableVibrate: true,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         showBadge: true,
@@ -60,7 +60,7 @@ export async function registerCustomerPushToken(): Promise<string | null> {
         importance: Notifications.AndroidImportance.HIGH,
         vibrationPattern: [0, 250, 120, 250],
         lightColor: '#D70F64',
-        sound: 'hatly_order_alert.wav',
+        sound: 'nawlny_order_alert.wav',
         enableVibrate: true,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         showBadge: true,
@@ -137,7 +137,7 @@ export function startCustomerForegroundNotificationFeedback(): () => void {
     if (AppState.currentState === 'active') {
       try {
         setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
-        const player = createAudioPlayer(require('../../assets/sounds/hatly_order_alert.wav'));
+        const player = createAudioPlayer(require('../../assets/sounds/nawlny_order_alert.wav'));
         player.volume = 0.95;
         player.play();
         setTimeout(() => {

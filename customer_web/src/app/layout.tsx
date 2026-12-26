@@ -25,14 +25,14 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: 'هاتلي Hatly | توصيل سريع للمطاعم والسوبرماركت والصيدليات',
-    template: '%s | هاتلي Hatly',
+    default: 'ناولني Nawlny | توصيل سريع للمطاعم والسوبرماركت والصيدليات',
+    template: '%s | ناولني Nawlny',
   },
   description:
-    'اطلب أشهى المأكولات، مقاضي السوبرماركت، أدوية الصيدلية، ومنتجات المشاريع المنزلية مع تتبع مباشر للطلب وتوصيل سريع لباب بيتك عبر هاتلي.',
+    'اطلب أشهى المأكولات، مقاضي السوبرماركت، أدوية الصيدلية، ومنتجات المشاريع المنزلية مع تتبع مباشر للطلب وتوصيل سريع لباب بيتك عبر ناولني.',
   keywords: [
-    'هاتلي',
-    'Hatly',
+    'ناولني',
+    'Nawlny',
     'توصيل طلبات',
     'مطاعم',
     'سوبرماركت',
@@ -45,21 +45,21 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'ar_EG',
     alternateLocale: ['en_US'],
-    siteName: 'هاتلي Hatly',
-    title: 'هاتلي Hatly | توصيل سريع للمطاعم والسوبرماركت والصيدليات',
+    siteName: 'ناولني Nawlny',
+    title: 'ناولني Nawlny | توصيل سريع للمطاعم والسوبرماركت والصيدليات',
     description:
       'اطلب الآن من أفضل المطاعم والمتاجر والمشاريع المنزلية مع تتبع حي للطلب.',
-    images: [{ url: '/hatly-logo.png', width: 512, height: 512, alt: 'Hatly Logo' }],
+    images: [{ url: '/nawlny-logo.png', width: 512, height: 512, alt: 'Nawlny Logo' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'هاتلي Hatly',
+    title: 'ناولني Nawlny',
     description: 'توصيل سريع للمطاعم والسوبرماركت والصيدليات لباب بيتك.',
-    images: ['/hatly-logo.png'],
+    images: ['/nawlny-logo.png'],
   },
   icons: {
     icon: '/favicon.png',
-    apple: '/hatly-logo.png',
+    apple: '/nawlny-logo.png',
   },
   robots: {
     index: true,
@@ -71,9 +71,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const orgJsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Organization',
-    name: 'Hatly - هاتلي',
+    name: 'Nawlny - ناولني',
     url: SITE_URL,
-    logo: `${SITE_URL}/hatly-logo.png`,
+    logo: `${SITE_URL}/nawlny-logo.png`,
     description:
       'Fast local delivery marketplace for restaurants, supermarkets, pharmacies, and home-based businesses.',
   };
@@ -81,8 +81,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ar" dir="rtl" className={tajawal.variable} suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://api-foxshop.169.58.32.179.nip.io" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://api-foxshop.169.58.32.179.nip.io" />
+        <link rel="preconnect" href="https://api-nawlny.169.58.32.179.nip.io" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://api-nawlny.169.58.32.179.nip.io" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}

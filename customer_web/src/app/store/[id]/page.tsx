@@ -36,9 +36,9 @@ export async function generateMetadata({
   const store = mapRestaurant(raw);
   return {
     title: store.name,
-    description: store.description || `Order online from ${store.name} on Hatly.`,
+    description: store.description || `Order online from ${store.name} on Nawlny.`,
     openGraph: {
-      title: `${store.name} | هاتلي Hatly`,
+      title: `${store.name} | ناولني Nawlny`,
       description: store.description || `Fast delivery from ${store.name}`,
       images: [store.image],
     },

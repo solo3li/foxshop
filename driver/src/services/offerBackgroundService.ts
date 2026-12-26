@@ -2,7 +2,7 @@ import { NativeModules, Platform } from 'react-native';
 import { api } from './api';
 import { storage } from './storage';
 
-interface HatlyOfferNativeModule {
+interface NawlnyOfferNativeModule {
   updateCredentials: (
     baseUrl: string,
     accessToken: string,
@@ -13,8 +13,8 @@ interface HatlyOfferNativeModule {
   openAppNotificationSettings: () => Promise<boolean>;
 }
 
-const nativeModule: HatlyOfferNativeModule | undefined =
-  Platform.OS === 'android' ? NativeModules.HatlyOfferService : undefined;
+const nativeModule: NawlnyOfferNativeModule | undefined =
+  Platform.OS === 'android' ? NativeModules.NawlnyOfferService : undefined;
 
 async function readTokens() {
   const [accessToken, refreshToken] = await Promise.all([
@@ -29,8 +29,8 @@ async function readTokens() {
 }
 
 /**
- * Syncs JWT credentials with the native Android HatlyFirebaseMessagingService &
- * HatlyOfferActionReceiver so background FCM Accept/Reject buttons & token rotation work.
+ * Syncs JWT credentials with the native Android NawlnyFirebaseMessagingService &
+ * NawlnyOfferActionReceiver so background FCM Accept/Reject buttons & token rotation work.
  */
 export async function syncOfferCredentials(isOnline: boolean): Promise<void> {
   if (Platform.OS !== 'android' || !nativeModule) return;

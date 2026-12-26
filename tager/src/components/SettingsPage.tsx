@@ -97,7 +97,7 @@ export const SettingsPage: React.FC = () => {
   const deliveryModesList = [
     {
       id: 'PLATFORM_MANAGED',
-      label: 'كباتن منصة هاتلي',
+      label: 'كباتن منصة ناولني',
       icon: Bike,
       desc: 'إسناد وتوجيه آلي لكباتن المنصة عبر نظام الرادار المباشر، ومتابعة كاملة من مشرفي التوصيل.',
       badge: 'توصيل المنصة الموصى به',
@@ -121,7 +121,7 @@ export const SettingsPage: React.FC = () => {
           <span>إعدادات المتجر والتشغيل</span>
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          إدارة حالة المتجر ومعلومات التشغيل ونموذج العمل المعتمد في منصة هاتلي.
+          إدارة حالة المتجر ومعلومات التشغيل ونموذج العمل المعتمد في منصة ناولني.
         </p>
       </div>
 
@@ -137,7 +137,7 @@ export const SettingsPage: React.FC = () => {
           </div>
           <div>
             <h3 className="text-lg font-black text-slate-800">{restaurant.name}</h3>
-            <p className="text-xs text-slate-400 mt-0.5">{restaurant.description || 'متجر معتمد في هاتلي'}</p>
+            <p className="text-xs text-slate-400 mt-0.5">{restaurant.description || 'متجر معتمد في ناولني'}</p>
             <div className="flex flex-wrap items-center gap-2 mt-2">
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-pink-50 text-primary border border-pink-200">
                 كود المتجر: {restaurant.id.slice(0, 8).toUpperCase()}
@@ -263,7 +263,7 @@ export const SettingsPage: React.FC = () => {
               <span>نموذج التوصيل والأسطول</span>
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
-              اختر ما إذا كان التوصيل يعتمد على كباتن منصة هاتلي أو يتم عبر أسطول المتجر الداخلي.
+              اختر ما إذا كان التوصيل يعتمد على كباتن منصة ناولني أو يتم عبر أسطول المتجر الداخلي.
             </p>
           </div>
 

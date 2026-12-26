@@ -1,6 +1,6 @@
 export const APP_CONFIG = {
-  appName: 'Hatly',
-  appNameAr: 'هاتلي',
+  appName: 'Nawlny',
+  appNameAr: 'ناولني',
   currency: 'ج.م',
   currencyEn: 'EGP',
   currencyCode: 'EGP',
@@ -18,10 +18,9 @@ export function getPublicApiBaseUrl(): string {
   if (typeof window !== 'undefined' && window.location?.hostname) {
     const { protocol, hostname } = window.location;
     if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-      const apiHost = hostname.replace(
-        /^(web-foxshop|hatly-foxshop|app-foxshop|customer-foxshop|foxshop)\./,
-        'api-foxshop.'
-      );
+      const apiHost = hostname
+        .replace(/^(customer-nawlny|app-nawlny|web-nawlny|nawlny)\./, 'api-nawlny.')
+        .replace(/^(web-foxshop|hatly-foxshop|app-foxshop|customer-foxshop|foxshop)\./, 'api-foxshop.');
       return `https://${apiHost}`;
     }
     if (process.env.NEXT_PUBLIC_API_URL) {
@@ -34,7 +33,7 @@ export function getPublicApiBaseUrl(): string {
   }
   return (
     process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ||
-    'https://api-foxshop.169.58.32.179.nip.io'
+    'https://api-nawlny.169.58.32.179.nip.io'
   );
 }
 
@@ -42,10 +41,9 @@ export function getCentrifugoWsUrl(): string {
   if (typeof window !== 'undefined' && window.location?.hostname) {
     const { protocol, hostname } = window.location;
     if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-      const apiHost = hostname.replace(
-        /^(web-foxshop|hatly-foxshop|app-foxshop|customer-foxshop|foxshop)\./,
-        'api-foxshop.'
-      );
+      const apiHost = hostname
+        .replace(/^(customer-nawlny|app-nawlny|web-nawlny|nawlny)\./, 'api-nawlny.')
+        .replace(/^(web-foxshop|hatly-foxshop|app-foxshop|customer-foxshop|foxshop)\./, 'api-foxshop.');
       return `wss://${apiHost}/connection/websocket`;
     }
   }

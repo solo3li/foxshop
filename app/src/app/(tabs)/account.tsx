@@ -318,7 +318,7 @@ export default function AccountScreen() {
 
           {/* User Name & Details */}
           <Text style={[styles.userName, { color: theme.text }]}>
-            {isAuthenticated ? displayName : 'مرحباً بك في هاتلي'}
+            {isAuthenticated ? displayName : 'مرحباً بك في ناولني'}
           </Text>
           <Text style={[styles.userSubtitle, { color: theme.textSecondary }]}>
             {isAuthenticated
@@ -371,7 +371,7 @@ export default function AccountScreen() {
               if (Platform.OS === 'web') {
                 window.alert(msg);
               } else {
-                Alert.alert('محفظة هاتلي (رصيد المرتجعات)', msg);
+                Alert.alert('محفظة ناولني (رصيد المرتجعات)', msg);
               }
             }}
           >
@@ -499,7 +499,7 @@ export default function AccountScreen() {
         {/* Brand Footer */}
         <View style={styles.footerContainer}>
           <Text style={[styles.footerText, { color: theme.textMuted }]}>
-            هاتلي • الإصدار 1.0.0
+            ناولني • الإصدار 1.0.0
           </Text>
         </View>
       </ScrollView>
@@ -537,7 +537,7 @@ export default function AccountScreen() {
                 </Text>
               </View>
               <Text style={[styles.policyText, { color: theme.textSecondary }]}>
-                نحن في هاتلي نولي خصوصية بياناتك اهتماماً بالغاً. لا يتم استخدام بيانات موقعك
+                نحن في ناولني نولي خصوصية بياناتك اهتماماً بالغاً. لا يتم استخدام بيانات موقعك
                 الجغرافي أو رقم هاتفك إلا لغرض إتمام وتوصيل الطلبات وتوفير أفضل تجربة مستخدم
                 ممكنة. يتم تشفير جميع المعاملات والبيانات الحساسة وفقاً لأعلى معايير الأمان
                 العالمية.
@@ -563,7 +563,7 @@ export default function AccountScreen() {
                 </Text>
               </View>
               <Text style={[styles.policyText, { color: theme.textSecondary }]}>
-                باستخدامك لتطبيق هاتلي، فإنك توافق على الالتزام بشروط الخدمة وسياسات التوصيل
+                باستخدامك لتطبيق ناولني، فإنك توافق على الالتزام بشروط الخدمة وسياسات التوصيل
                 المعتمدة. نحرص دائماً على تقديم وجبات طازجة وسريعة بأعلى معايير الجودة ورضا
                 العملاء. في حال وجود أي استفسار أو شكوى يمكنك التواصل مباشرة مع مركز المساعدة.
               </Text>

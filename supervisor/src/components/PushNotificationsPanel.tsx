@@ -147,7 +147,7 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
             <div>
               <h2 className="text-lg font-black text-slate-900">إرسال الإشعارات (Push & In-App)</h2>
               <p className="text-xs text-slate-500">
-                إنشاء وإرسال إشعارات فورية بشعار هاتلي للعملاء والكباتن والتجار مع تسجيلها في مركز الإشعارات
+                إنشاء وإرسال إشعارات فورية بشعار ناولني للعملاء والكباتن والتجار مع تسجيلها في مركز الإشعارات
               </p>
             </div>
           </div>
@@ -296,7 +296,7 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
               type="text"
               required
               maxLength={150}
-              placeholder="مثال: خصم 20% اليوم فقط — استخدم كود HATLY20"
+              placeholder="مثال: خصم 20% اليوم فقط — استخدم كود NAWLNY20"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 font-bold focus:outline-none focus:border-primary"
@@ -332,7 +332,7 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">صورة مرفقة (اختياري — افتراضي شعار هاتلي)</label>
+              <label className="block font-bold text-slate-700 mb-1">صورة مرفقة (اختياري — افتراضي شعار ناولني)</label>
               <input
                 type="file"
                 accept="image/*"
@@ -368,7 +368,7 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
                   <span className="w-4 h-4 rounded bg-primary text-white flex items-center justify-center text-[9px] font-black">
                     H
                   </span>
-                  <span className="font-bold text-slate-700">هاتلي</span>
+                  <span className="font-bold text-slate-700">ناولني</span>
                 </div>
                 <span>الآن</span>
               </div>
@@ -383,8 +383,8 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
                   </p>
                 </div>
                 <img
-                  src={imagePreview || '/hatly-logo.png'}
-                  alt="Hatly"
+                  src={imagePreview || '/nawlny-logo.png'}
+                  alt="Nawlny"
                   className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
                 />
               </div>
@@ -420,7 +420,7 @@ export const PushNotificationsPanel: React.FC<PushNotificationsPanelProps> = ({
               <div key={c.id} className="py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-4 text-xs">
                 <div className="flex items-start gap-3 min-w-0">
                   <img
-                    src={normalizeMediaUrl(c.image_url) || '/hatly-logo.png'}
+                    src={normalizeMediaUrl(c.image_url) || '/nawlny-logo.png'}
                     alt={c.title}
                     className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
                   />

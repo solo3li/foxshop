@@ -322,17 +322,17 @@ services:
       context: ./customer_web
       dockerfile: Dockerfile
       args:
-        - NEXT_PUBLIC_API_URL=https://api-foxshop.169.58.32.179.nip.io
-        - NEXT_PUBLIC_CENTRIFUGO_URL=wss://api-foxshop.169.58.32.179.nip.io/connection/websocket
-        - NEXT_PUBLIC_SITE_URL=https://customer-foxshop.169.58.32.179.nip.io
+        - NEXT_PUBLIC_API_URL=https://api-nawlny.169.58.32.179.nip.io
+        - NEXT_PUBLIC_CENTRIFUGO_URL=wss://api-nawlny.169.58.32.179.nip.io/connection/websocket
+        - NEXT_PUBLIC_SITE_URL=https://customer-nawlny.169.58.32.179.nip.io
         - INTERNAL_API_URL=http://web:8000
     image: foxshop_customer_web:latest
     container_name: foxshop_customer_web
     environment:
       - INTERNAL_API_URL=http://web:8000
-      - NEXT_PUBLIC_API_URL=https://api-foxshop.169.58.32.179.nip.io
-      - NEXT_PUBLIC_CENTRIFUGO_URL=wss://api-foxshop.169.58.32.179.nip.io/connection/websocket
-      - NEXT_PUBLIC_SITE_URL=https://customer-foxshop.169.58.32.179.nip.io
+      - NEXT_PUBLIC_API_URL=https://api-nawlny.169.58.32.179.nip.io
+      - NEXT_PUBLIC_CENTRIFUGO_URL=wss://api-nawlny.169.58.32.179.nip.io/connection/websocket
+      - NEXT_PUBLIC_SITE_URL=https://customer-nawlny.169.58.32.179.nip.io
       - NODE_OPTIONS=--max-old-space-size=512
     ports:
       - "${CUSTOMER_WEB_PORT:-3000}:3000"
@@ -350,7 +350,7 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-foxshop_user}:${POSTGRES_PASSWORD:-foxshop_password}@db:5432/glitchtip
       - REDIS_URL=redis://redis:6379/2
       - SECRET_KEY=${GLITCHTIP_SECRET_KEY:-foxshop-glitchtip-secret-key-2026-change-me}
-      - GLITCHTIP_DOMAIN=https://errors-foxshop.169.58.32.179.nip.io
+      - GLITCHTIP_DOMAIN=https://errors-nawlny.169.58.32.179.nip.io
       - PORT=8080
       - ENABLE_OPEN_USER_REGISTRATION=true
       - EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend

@@ -802,7 +802,7 @@ STORES_DATA = [
 
 
 class Command(BaseCommand):
-    help = 'Seed full realistic Hatly catalog (8 sectors, 25 stores, ~100+ items, MinIO photos, modifiers, Meilisearch).'
+    help = 'Seed full realistic Nawlny catalog (8 sectors, 25 stores, ~100+ items, MinIO photos, modifiers, Meilisearch).'
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -815,7 +815,7 @@ class Command(BaseCommand):
             try:
                 req = urllib.request.Request(
                     candidate,
-                    headers={'User-Agent': 'Mozilla/5.0 (HatlyCatalogSeeder/1.0)'},
+                    headers={'User-Agent': 'Mozilla/5.0 (NawlnyCatalogSeeder/1.0)'},
                 )
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     data = resp.read()
@@ -889,11 +889,11 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         self.stdout.write(self.style.NOTICE('1) Preparing default merchant owner & delivery zone...'))
         default_owner, _ = User.objects.get_or_create(
-            username='hatly_catalog_merchant',
+            username='nawlny_catalog_merchant',
             defaults={
-                'email': 'catalog@hatly.local',
+                'email': 'catalog@nawlny.local',
                 'first_name': 'شريك',
-                'last_name': 'هاتلي',
+                'last_name': 'ناولني',
                 'role': 'MERCHANT',
                 'phone_number': '01090001000',
             },

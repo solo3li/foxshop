@@ -159,7 +159,7 @@ export function loadLeafletWithMapLibre(): Promise<any> {
   const vendorBase = getMapVendorBaseUrl();
 
   leafletPromise = (async () => {
-    ensureCss(`${vendorBase}/leaflet.css`, 'hatly-leaflet-css');
+    ensureCss(`${vendorBase}/leaflet.css`, 'nawlny-leaflet-css');
     await loadScriptOnce(`${vendorBase}/leaflet.js`, () => Boolean(win.L?.map));
 
     if (!win.L) throw new Error('Leaflet loaded but window.L missing');

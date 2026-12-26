@@ -311,7 +311,7 @@ def build_maplibre_style(theme: str, base_origin: str) -> dict:
     has_overture = _martin_has_overture()
 
     style = _load_style_template('dark.json' if is_dark else 'bright.json')
-    style['name'] = f"Hatly Egypt {'Dark' if is_dark else 'OSM Carto'}"
+    style['name'] = f"Nawlny Egypt {'Dark' if is_dark else 'OSM Carto'}"
     style['sprite'] = sprite_url
     style['glyphs'] = glyphs_url
     sources = {
@@ -695,7 +695,7 @@ def local_reverse_geocode(lat: float, lng: float) -> dict:
             resp = _local_http.get(
                 'https://nominatim.openstreetmap.org/reverse',
                 params={'format': 'json', 'lat': lat, 'lon': lng, 'accept-language': 'ar'},
-                headers={'User-Agent': 'HatlyApp/1.1 (+https://github.com/solo3li/foxshop)'},
+                headers={'User-Agent': 'NawlnyApp/1.1 (+https://github.com/solo3li/foxshop)'},
                 timeout=4,
             )
             if resp.status_code == 200:

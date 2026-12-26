@@ -109,7 +109,7 @@ export const PaymentSettingsModal: React.FC<PaymentSettingsModalProps> = ({
                 type="text"
                 value={form.platform_instapay_name}
                 onChange={(e) => setForm((s) => ({ ...s, platform_instapay_name: e.target.value }))}
-                placeholder="مثال: شركة هاتلي لخدمات التوصيل"
+                placeholder="مثال: شركة ناولني لخدمات التوصيل"
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold focus:outline-none focus:border-primary"
               />
             </div>
@@ -131,7 +131,7 @@ export const PaymentSettingsModal: React.FC<PaymentSettingsModalProps> = ({
                 dir="ltr"
                 value={form.platform_instapay_address}
                 onChange={(e) => setForm((s) => ({ ...s, platform_instapay_address: e.target.value }))}
-                placeholder="hatly.settlement@instapay"
+                placeholder="nawlny.settlement@instapay"
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 font-semibold focus:outline-none focus:border-primary"
               />
             </div>

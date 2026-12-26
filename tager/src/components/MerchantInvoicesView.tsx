@@ -164,7 +164,7 @@ export const MerchantInvoicesView: React.FC = () => {
       </style></head><body>
       <div class="head">
         <div>
-          <h1>${escapeHtml(platformFinance?.platform_legal_name || 'هاتلي لخدمات التوصيل')}</h1>
+          <h1>${escapeHtml(platformFinance?.platform_legal_name || 'ناولني لخدمات التوصيل')}</h1>
           <div>${escapeHtml(inv.restaurant_name)}</div>
           <div>الحالة: <strong>${escapeHtml(inv.status_display)}</strong></div>
         </div>

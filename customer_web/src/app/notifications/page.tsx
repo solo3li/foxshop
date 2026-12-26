@@ -93,8 +93,8 @@ export default function NotificationsPage() {
               }`}
             >
               <img
-                src={n.image_url || '/hatly-logo.png'}
-                alt="Hatly"
+                src={n.image_url || '/nawlny-logo.png'}
+                alt="Nawlny"
                 className="w-10 h-10 rounded-xl object-cover shrink-0"
               />
               <div className="min-w-0 flex-1">

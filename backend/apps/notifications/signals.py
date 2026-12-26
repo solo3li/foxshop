@@ -27,7 +27,7 @@ STATUS_NOTIFICATIONS = {
     },
     Order.Status.DELIVERED: {
         'title': 'تم توصيل طلبك بنجاح',
-        'message': 'نتمنى لك تجربة رائعة مع طلبك من {restaurant_name} عبر هاتلي.',
+        'message': 'نتمنى لك تجربة رائعة مع طلبك من {restaurant_name} عبر ناولني.',
     },
     Order.Status.CANCELLED: {
         'title': 'تم إلغاء الطلب #{order_number}',

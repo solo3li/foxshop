@@ -83,7 +83,7 @@ export default function DriverLoginScreen() {
               <Bike size={44} color={colors.white} strokeWidth={2.2} />
             </View>
             <Text style={[styles.appName, { color: colors.primary, fontFamily: Fonts.extraBold }]}>
-              هاتلي كابتن
+              ناولني كابتن
             </Text>
             <Text style={[styles.tagline, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
               بوابة الكباتن والتوصيل السريع
@@ -197,7 +197,7 @@ export default function DriverLoginScreen() {
               <Text style={[styles.registerLinkText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
                 لست مسجلاً ككابتن بعد؟{' '}
                 <Text style={{ color: colors.primary, fontFamily: Fonts.bold }}>
-                  انضم إلى فريق هاتلي
+                  انضم إلى فريق ناولني
                 </Text>
               </Text>
             </TouchableOpacity>

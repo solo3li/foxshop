@@ -16,12 +16,12 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage((payload) => {
   const notif = payload.notification || {};
   const data = payload.data || {};
-  const title = notif.title || data.title || 'هاتلي';
+  const title = notif.title || data.title || 'ناولني';
   const body = notif.body || data.body || '';
   if (!title && !body) return;
 
   const targetUrl = data.url || '/';
-  const brandIcon = data.image_url || notif.image || notif.icon || '/hatly-logo.png';
+  const brandIcon = data.image_url || notif.image || notif.icon || '/nawlny-logo.png';
   self.registration.showNotification(title, {
     body,
     icon: brandIcon,

@@ -7,9 +7,9 @@ const {
   withDangerousMod,
 } = require('@expo/config-plugins');
 
-const OFFER_PACKAGE_NAME = 'com.hatly.driver.offer';
+const OFFER_PACKAGE_NAME = 'com.nawlny.driver.offer';
 
-const HATLY_FIREBASE_MESSAGING_SERVICE_KT = `package ${OFFER_PACKAGE_NAME}
+const NAWLNY_FIREBASE_MESSAGING_SERVICE_KT = `package ${OFFER_PACKAGE_NAME}
 
 import android.app.ActivityManager
 import android.app.Notification
@@ -35,10 +35,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
+class NawlnyFirebaseMessagingService : ExpoFirebaseMessagingService() {
 
     companion object {
-        const val PREFS_NAME = "HatlyOfferPrefs"
+        const val PREFS_NAME = "NawlnyOfferPrefs"
         const val KEY_BASE_URL = "base_url"
         const val KEY_ACCESS_TOKEN = "access_token"
         const val KEY_REFRESH_TOKEN = "refresh_token"
@@ -163,7 +163,7 @@ class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
     }
 
     private fun resolveOfferSoundUri(): Uri {
-        val rawId = resources.getIdentifier("hatly_offer_alert", "raw", packageName)
+        val rawId = resources.getIdentifier("nawlny_offer_alert", "raw", packageName)
         if (rawId != 0) {
             return Uri.parse("android.resource://$packageName/$rawId")
         }
@@ -236,16 +236,16 @@ class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
         }
         val openPendingIntent = PendingIntent.getActivity(this, notifId, openIntent, piFlags)
 
-        val acceptIntent = Intent(this, HatlyOfferActionReceiver::class.java).apply {
-            action = HatlyOfferActionReceiver.ACTION_ACCEPT
+        val acceptIntent = Intent(this, NawlnyOfferActionReceiver::class.java).apply {
+            action = NawlnyOfferActionReceiver.ACTION_ACCEPT
             putExtra("offer_kind", offerKind)
             putExtra("offer_id", offerId)
             putExtra("notification_id", notifId)
         }
         val acceptPendingIntent = PendingIntent.getBroadcast(this, notifId + 1, acceptIntent, piFlags)
 
-        val rejectIntent = Intent(this, HatlyOfferActionReceiver::class.java).apply {
-            action = HatlyOfferActionReceiver.ACTION_REJECT
+        val rejectIntent = Intent(this, NawlnyOfferActionReceiver::class.java).apply {
+            action = NawlnyOfferActionReceiver.ACTION_REJECT
             putExtra("offer_kind", offerKind)
             putExtra("offer_id", offerId)
             putExtra("notification_id", notifId)
@@ -325,7 +325,7 @@ class HatlyFirebaseMessagingService : ExpoFirebaseMessagingService() {
 }
 `;
 
-const HATLY_OFFER_ACTION_RECEIVER_KT = `package ${OFFER_PACKAGE_NAME}
+const NAWLNY_OFFER_ACTION_RECEIVER_KT = `package ${OFFER_PACKAGE_NAME}
 
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
@@ -335,11 +335,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-class HatlyOfferActionReceiver : BroadcastReceiver() {
+class NawlnyOfferActionReceiver : BroadcastReceiver() {
 
     companion object {
-        const val ACTION_ACCEPT = "com.hatly.driver.ACTION_ACCEPT_OFFER"
-        const val ACTION_REJECT = "com.hatly.driver.ACTION_REJECT_OFFER"
+        const val ACTION_ACCEPT = "com.nawlny.driver.ACTION_ACCEPT_OFFER"
+        const val ACTION_REJECT = "com.nawlny.driver.ACTION_REJECT_OFFER"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -352,17 +352,17 @@ class HatlyOfferActionReceiver : BroadcastReceiver() {
         Executors.newSingleThreadExecutor().execute {
             try {
                 val prefs = context.getSharedPreferences(
-                    HatlyFirebaseMessagingService.PREFS_NAME,
+                    NawlnyFirebaseMessagingService.PREFS_NAME,
                     Context.MODE_PRIVATE
                 )
-                val baseUrl = prefs.getString(HatlyFirebaseMessagingService.KEY_BASE_URL, "")?.trim()?.trimEnd('/') ?: ""
-                var token = prefs.getString(HatlyFirebaseMessagingService.KEY_ACCESS_TOKEN, "")?.trim() ?: ""
+                val baseUrl = prefs.getString(NawlnyFirebaseMessagingService.KEY_BASE_URL, "")?.trim()?.trimEnd('/') ?: ""
+                var token = prefs.getString(NawlnyFirebaseMessagingService.KEY_ACCESS_TOKEN, "")?.trim() ?: ""
 
                 if (baseUrl.isNotEmpty() && token.isNotEmpty()) {
                     val verb = if (action == ACTION_ACCEPT) "accept" else "reject"
                     var code = dispatchOfferAction(baseUrl, offerKind, offerId, verb, token)
                     if (code == 401) {
-                        val refreshed = HatlyFirebaseMessagingService.refreshAccessTokenSync(context, baseUrl)
+                        val refreshed = NawlnyFirebaseMessagingService.refreshAccessTokenSync(context, baseUrl)
                         if (!refreshed.isNullOrEmpty()) {
                             token = refreshed
                             dispatchOfferAction(baseUrl, offerKind, offerId, verb, token)
@@ -433,7 +433,7 @@ class HatlyOfferActionReceiver : BroadcastReceiver() {
 }
 `;
 
-const HATLY_OFFER_MODULE_KT = `package ${OFFER_PACKAGE_NAME}
+const NAWLNY_OFFER_MODULE_KT = `package ${OFFER_PACKAGE_NAME}
 
 import android.content.Context
 import android.content.Intent
@@ -445,10 +445,10 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 
-class HatlyOfferModule(private val reactContext: ReactApplicationContext) :
+class NawlnyOfferModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
-    override fun getName(): String = "HatlyOfferService"
+    override fun getName(): String = "NawlnyOfferService"
 
     @ReactMethod
     fun updateCredentials(
@@ -458,14 +458,14 @@ class HatlyOfferModule(private val reactContext: ReactApplicationContext) :
         isOnline: Boolean
     ) {
         val prefs = reactContext.getSharedPreferences(
-            HatlyFirebaseMessagingService.PREFS_NAME,
+            NawlnyFirebaseMessagingService.PREFS_NAME,
             Context.MODE_PRIVATE
         )
         prefs.edit().apply {
-            putString(HatlyFirebaseMessagingService.KEY_BASE_URL, baseUrl)
-            putString(HatlyFirebaseMessagingService.KEY_ACCESS_TOKEN, accessToken)
-            putString(HatlyFirebaseMessagingService.KEY_REFRESH_TOKEN, refreshToken)
-            putBoolean(HatlyFirebaseMessagingService.KEY_IS_ONLINE, isOnline)
+            putString(NawlnyFirebaseMessagingService.KEY_BASE_URL, baseUrl)
+            putString(NawlnyFirebaseMessagingService.KEY_ACCESS_TOKEN, accessToken)
+            putString(NawlnyFirebaseMessagingService.KEY_REFRESH_TOKEN, refreshToken)
+            putBoolean(NawlnyFirebaseMessagingService.KEY_IS_ONLINE, isOnline)
             apply()
         }
     }
@@ -474,13 +474,13 @@ class HatlyOfferModule(private val reactContext: ReactApplicationContext) :
     fun clearCredentials(promise: Promise) {
         try {
             val prefs = reactContext.getSharedPreferences(
-                HatlyFirebaseMessagingService.PREFS_NAME,
+                NawlnyFirebaseMessagingService.PREFS_NAME,
                 Context.MODE_PRIVATE
             )
             prefs.edit().apply {
-                remove(HatlyFirebaseMessagingService.KEY_ACCESS_TOKEN)
-                remove(HatlyFirebaseMessagingService.KEY_REFRESH_TOKEN)
-                putBoolean(HatlyFirebaseMessagingService.KEY_IS_ONLINE, false)
+                remove(NawlnyFirebaseMessagingService.KEY_ACCESS_TOKEN)
+                remove(NawlnyFirebaseMessagingService.KEY_REFRESH_TOKEN)
+                putBoolean(NawlnyFirebaseMessagingService.KEY_IS_ONLINE, false)
                 apply()
             }
             promise.resolve(true)
@@ -511,16 +511,16 @@ class HatlyOfferModule(private val reactContext: ReactApplicationContext) :
 }
 `;
 
-const HATLY_OFFER_PACKAGE_KT = `package ${OFFER_PACKAGE_NAME}
+const NAWLNY_OFFER_PACKAGE_KT = `package ${OFFER_PACKAGE_NAME}
 
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ViewManager
 
-class HatlyOfferPackage : ReactPackage {
+class NawlnyOfferPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
-        return listOf(HatlyOfferModule(reactContext))
+        return listOf(NawlnyOfferModule(reactContext))
     }
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> {
@@ -546,10 +546,10 @@ module.exports = function withOfferFcmService(config) {
     if (!Array.isArray(app.service)) app.service = [];
     // Remove legacy dataSync foreground polling service if present
     app.service = app.service.filter(
-      (s) => s?.$?.['android:name'] !== '.offer.HatlyOfferForegroundService'
+      (s) => s?.$?.['android:name'] !== '.offer.NawlnyOfferForegroundService'
     );
 
-    const fcmServiceName = '.offer.HatlyFirebaseMessagingService';
+    const fcmServiceName = '.offer.NawlnyFirebaseMessagingService';
     if (!app.service.some((s) => s?.$?.['android:name'] === fcmServiceName)) {
       app.service.push({
         $: {
@@ -566,7 +566,7 @@ module.exports = function withOfferFcmService(config) {
     }
 
     if (!Array.isArray(app.receiver)) app.receiver = [];
-    const receiverName = '.offer.HatlyOfferActionReceiver';
+    const receiverName = '.offer.NawlnyOfferActionReceiver';
     if (!app.receiver.some((r) => r?.$?.['android:name'] === receiverName)) {
       app.receiver.push({
         $: {
@@ -595,16 +595,16 @@ module.exports = function withOfferFcmService(config) {
 
   config = withMainApplication(config, (modConfig) => {
     let contents = modConfig.modResults.contents;
-    if (!contents.includes('import com.hatly.driver.offer.HatlyOfferPackage')) {
+    if (!contents.includes('import com.nawlny.driver.offer.NawlnyOfferPackage')) {
       contents = contents.replace(
         /(package\s+[^\n]+\n)/,
-        '$1\nimport com.hatly.driver.offer.HatlyOfferPackage\n'
+        '$1\nimport com.nawlny.driver.offer.NawlnyOfferPackage\n'
       );
     }
-    if (!contents.includes('HatlyOfferPackage()')) {
+    if (!contents.includes('NawlnyOfferPackage()')) {
       contents = contents.replace(
         /(PackageList\(this\)\.packages\.apply\s*\{)/,
-        '$1\n              add(HatlyOfferPackage())'
+        '$1\n              add(NawlnyOfferPackage())'
       );
     }
     modConfig.modResults.contents = contents;
@@ -616,28 +616,28 @@ module.exports = function withOfferFcmService(config) {
     async (modConfig) => {
       const offerDir = path.join(
         modConfig.modRequest.platformProjectRoot,
-        'app/src/main/java/com/hatly/driver/offer'
+        'app/src/main/java/com/nawlny/driver/offer'
       );
       fs.mkdirSync(offerDir, { recursive: true });
-      const legacyServicePath = path.join(offerDir, 'HatlyOfferForegroundService.kt');
+      const legacyServicePath = path.join(offerDir, 'NawlnyOfferForegroundService.kt');
       if (fs.existsSync(legacyServicePath)) {
         fs.unlinkSync(legacyServicePath);
       }
       fs.writeFileSync(
-        path.join(offerDir, 'HatlyFirebaseMessagingService.kt'),
-        HATLY_FIREBASE_MESSAGING_SERVICE_KT
+        path.join(offerDir, 'NawlnyFirebaseMessagingService.kt'),
+        NAWLNY_FIREBASE_MESSAGING_SERVICE_KT
       );
       fs.writeFileSync(
-        path.join(offerDir, 'HatlyOfferActionReceiver.kt'),
-        HATLY_OFFER_ACTION_RECEIVER_KT
+        path.join(offerDir, 'NawlnyOfferActionReceiver.kt'),
+        NAWLNY_OFFER_ACTION_RECEIVER_KT
       );
       fs.writeFileSync(
-        path.join(offerDir, 'HatlyOfferModule.kt'),
-        HATLY_OFFER_MODULE_KT
+        path.join(offerDir, 'NawlnyOfferModule.kt'),
+        NAWLNY_OFFER_MODULE_KT
       );
       fs.writeFileSync(
-        path.join(offerDir, 'HatlyOfferPackage.kt'),
-        HATLY_OFFER_PACKAGE_KT
+        path.join(offerDir, 'NawlnyOfferPackage.kt'),
+        NAWLNY_OFFER_PACKAGE_KT
       );
       return modConfig;
     },

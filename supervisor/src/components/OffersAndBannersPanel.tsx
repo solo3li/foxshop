@@ -635,7 +635,7 @@ export const OffersAndBannersPanel: React.FC<OffersAndBannersPanelProps> = ({
                 <label className="block font-bold text-slate-700 mb-1">كود الكوبون</label>
                 <input
                   type="text"
-                  placeholder="HATLY20"
+                  placeholder="NAWLNY20"
                   value={bannerForm.coupon_code}
                   onChange={(e) =>
                     setBannerForm({ ...bannerForm, coupon_code: e.target.value.toUpperCase() })

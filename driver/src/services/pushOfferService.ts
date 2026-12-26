@@ -122,7 +122,7 @@ export async function setupOfferNotificationChannelAndCategory() {
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 600, 250, 600, 250, 600],
       lightColor: '#D70F64',
-      sound: 'hatly_offer_alert.wav',
+      sound: 'nawlny_offer_alert.wav',
       bypassDnd: true,
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       enableVibrate: true,
@@ -197,7 +197,7 @@ export async function scheduleLocalOfferNotification(
       content: {
         title,
         body,
-        sound: 'hatly_offer_alert.wav',
+        sound: 'nawlny_offer_alert.wav',
         sticky: true,
         categoryIdentifier: OFFER_CATEGORY_ID,
         priority: Notifications.AndroidNotificationPriority.MAX,
@@ -268,7 +268,7 @@ export function startFcmForegroundOfferFallback(onOffer: () => void): () => void
     if (AppState.currentState === 'active') {
       try {
         setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
-        const player = createAudioPlayer(require('../../assets/sounds/hatly_offer_alert.wav'));
+        const player = createAudioPlayer(require('../../assets/sounds/nawlny_offer_alert.wav'));
         player.volume = 0.8;
         player.play();
         setTimeout(() => {
@@ -296,7 +296,7 @@ export async function presentLocalDriverStatusNotification(title: string, body: 
       content: {
         title,
         body,
-        sound: 'hatly_offer_alert.wav',
+        sound: 'nawlny_offer_alert.wav',
         data: { event: 'DRIVER_APPROVED' },
         ...(Platform.OS === 'android' ? { channelId: OFFER_CHANNEL_ID, color: '#D70F64' } : {}),
       },

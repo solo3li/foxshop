@@ -98,7 +98,7 @@ const OrderCardComponent: React.FC<OrderCardProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-slate-800 flex items-center gap-1.5 truncate">
                 <User size={13} className="text-slate-400 shrink-0" />
-                <span className="truncate">{order.customer_name || 'عميل هاتلي'}</span>
+                <span className="truncate">{order.customer_name || 'عميل ناولني'}</span>
               </span>
               <span className="font-extrabold text-primary shrink-0">
                 {formatEGP(order.total_amount)}

@@ -205,7 +205,7 @@ export function App() {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-rose-50/50 flex flex-col items-center justify-center text-slate-800 p-4">
         <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-xl shadow-primary/25 mb-4">
-          <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
+          <img src="/nawlny-logo.png" alt="ناولني" className="w-full h-full object-cover" />
         </div>
         <div className="flex items-center gap-2 text-slate-500 font-bold text-sm">
           <RefreshCw size={16} className="animate-spin text-primary" />
@@ -221,7 +221,7 @@ export function App() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 shadow-lg p-7 text-center space-y-4">
           <div className="w-14 h-14 rounded-2xl overflow-hidden shadow-md mx-auto">
-            <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
+            <img src="/nawlny-logo.png" alt="ناولني" className="w-full h-full object-cover" />
           </div>
           <h2 className="text-lg font-black text-slate-900">تعذر الاتصال بالخادم مؤقتاً</h2>
           <p className="text-xs text-slate-500 font-medium leading-relaxed">{authError}</p>

@@ -42,6 +42,44 @@
           "other_platform_oauth_client": []
         }
       }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:925972697036:android:2065cfee0d6382eba51769",
+        "android_client_info": {
+          "package_name": "com.nawlny.customer"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA4-m1rBxy-M5iIoDJoOdFVxPezYfh8Y80"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:925972697036:android:fe6a3744d04ba6e0a51769",
+        "android_client_info": {
+          "package_name": "com.nawlny.driver"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA4-m1rBxy-M5iIoDJoOdFVxPezYfh8Y80"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
     }
   ],
   "configuration_version": "1"

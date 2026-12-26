@@ -18,6 +18,9 @@ import {
   TicketPercent,
   Store,
   Loader2,
+  ReceiptText,
+  Settings,
+  LogOut,
 } from 'lucide-react';
 import { useUiStore, useT } from '@/store/uiStore';
 import { useAuthStore } from '@/store/authStore';
@@ -26,6 +29,8 @@ import { useAddressStore } from '@/store/addressStore';
 import { notificationService } from '@/services/notificationService';
 import { catalogService, mapMenuItem, mapRestaurant } from '@/services/catalogService';
 import { formatCurrency } from '@/lib/config';
+import { sanitizeImageUrl } from '@/lib/media';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 
 export function SiteHeader() {
   const { t, locale } = useT();
@@ -37,14 +42,22 @@ export function SiteHeader() {
   const setAddressModalOpen = useUiStore((s) => s.setAddressModalOpen);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
   const items = useCartStore((s) => s.items);
-  const getTotalPrice = useCartStore((s) => s.getTotalPrice);
   const activeAddress = useAddressStore((s) => s.activeAddress);
   const addSearchHistory = useUiStore((s) => s.addSearchHistory);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedTerm, setDebouncedTerm] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const searchBoxRef = useRef<HTMLFormElement | null>(null);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const avatar = sanitizeImageUrl(user?.avatar || user?.profile_image);
+  const showAvatar = Boolean(avatar && failedAvatarUrl !== avatar);
+  const userInitial = (user?.first_name || user?.username || 'U')[0].toUpperCase();
+  const fullName = `${user?.first_name || ''} ${user?.last_name || ''}`.trim() || user?.username || '';
 
   useEffect(() => {
     const tmr = setTimeout(() => setDebouncedTerm(searchTerm.trim()), 220);
@@ -56,9 +69,15 @@ export function SiteHeader() {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
         setDropdownOpen(false);
       }
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDropdownOpen(false);
+      if (e.key === 'Escape') {
+        setDropdownOpen(false);
+        setMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKey);
@@ -82,7 +101,6 @@ export function SiteHeader() {
   });
 
   const cartCount = getCartDisplayCount(items);
-  const cartTotal = getTotalPrice();
 
   const { data: notifData } = useQuery({
     queryKey: ['notifications'],
@@ -109,8 +127,8 @@ export function SiteHeader() {
         {/* Brand */}
         <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
           <img
-            src="/hatly-logo.png"
-            alt="Hatly"
+            src="/nawlny-logo.png"
+            alt="Nawlny"
             className="w-9 h-9 md:w-10 md:h-10 rounded-xl object-cover shadow-sm group-hover:scale-105 transition-transform"
           />
           <div className="hidden sm:flex flex-col leading-tight">
@@ -141,7 +159,7 @@ export function SiteHeader() {
         </button>
 
         {/* Desktop Search Bar with Instant Autocomplete */}
-        <form ref={searchBoxRef} onSubmit={handleSearch} className="hidden lg:flex flex-1 max-w-xl relative">
+        <form ref={searchBoxRef} onSubmit={handleSearch} className="hidden lg:flex flex-1 max-w-2xl relative">
           <Search className="w-4 h-4 text-muted absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" />
           <input
             type="search"
@@ -239,8 +257,8 @@ export function SiteHeader() {
         {/* Spacer on mobile/tablet */}
         <div className="flex-1 lg:hidden" />
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Left Controls (RTL) / Right Controls (LTR) */}
+        <div className="flex items-center gap-2 shrink-0">
           {/* Mobile Search Icon */}
           <Link
             href="/search"
@@ -250,81 +268,239 @@ export function SiteHeader() {
             <Search className="w-4 h-4" />
           </Link>
 
-          {/* Desktop Quick Links */}
-          <Link
-            href="/vouchers"
-            className="hidden xl:flex w-9 h-9 rounded-xl bg-surface hover:bg-surface-2 items-center justify-center text-sub"
-            title={t('vouchers')}
-          >
-            <TicketPercent className="w-4 h-4" />
-          </Link>
-          <Link
-            href="/favorites"
-            className="hidden xl:flex w-9 h-9 rounded-xl bg-surface hover:bg-surface-2 items-center justify-center text-sub"
-            title={t('favorites')}
-          >
-            <Heart className="w-4 h-4" />
-          </Link>
-
-          {/* Language toggle */}
+          {/* Cart Button (Innermost: right in RTL, left in LTR) */}
           <button
-            onClick={toggleLocale}
-            className="h-9 px-2.5 rounded-xl bg-surface hover:bg-surface-2 flex items-center gap-1 text-xs font-bold text-sub transition-colors"
-            title={t('language')}
+            type="button"
+            onClick={() => setCartDrawerOpen(true)}
+            title={t('cart')}
+            aria-label={cartCount > 0 ? `${t('cart')} (${cartCount})` : t('cart')}
+            className={`hidden md:flex relative w-10 h-10 rounded-full items-center justify-center transition-all ${
+              cartCount > 0
+                ? 'bg-brand hover:opacity-95 text-white shadow-sm'
+                : 'bg-surface hover:bg-surface-2 text-sub'
+            }`}
           >
-            <Globe className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{locale === 'ar' ? 'EN' : 'عربي'}</span>
+            <ShoppingBag className="w-[18px] h-[18px]" />
+            {cartCount > 0 && (
+              <span className="absolute -top-0.5 -end-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-brand text-[10px] font-extrabold shadow-sm flex items-center justify-center ring-1 ring-brand/20">
+                {cartCount > 9 ? '+9' : cartCount}
+              </span>
+            )}
           </button>
 
-          {/* Theme toggle */}
-          <button
-            onClick={toggleTheme}
-            className="w-9 h-9 rounded-xl bg-surface hover:bg-surface-2 flex items-center justify-center text-sub transition-colors"
-            title={theme === 'dark' ? t('lightMode') : t('darkMode')}
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-
-          {/* Notifications */}
+          {/* Notifications (Center) */}
           {isAuthenticated && (
             <Link
               href="/notifications"
-              className="relative w-9 h-9 rounded-xl bg-surface hover:bg-surface-2 flex items-center justify-center text-sub"
+              className="relative w-9 h-9 md:w-10 md:h-10 rounded-full bg-surface hover:bg-surface-2 flex items-center justify-center text-sub transition-colors"
               title={t('notifications')}
+              aria-label={t('notifications')}
             >
-              <Bell className="w-4 h-4" />
+              <Bell className="w-4 h-4 md:w-[18px] md:h-[18px]" />
               {unreadCount > 0 && (
-                <span className="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-brand text-white text-[10px] font-bold flex items-center justify-center">
+                <span className="absolute -top-0.5 -end-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-brand text-white text-[10px] font-bold flex items-center justify-center">
                   {unreadCount > 9 ? '+9' : unreadCount}
                 </span>
               )}
             </Link>
           )}
 
-          {/* Account / Login (Desktop) */}
-          <Link
-            href={isAuthenticated ? '/account' : '/login'}
-            className="hidden md:flex items-center gap-2 h-9 px-3 rounded-xl bg-surface hover:bg-surface-2 text-sm font-bold text-main transition-colors"
-          >
-            <User className="w-4 h-4 text-brand" />
-            <span className="max-w-[100px] truncate">
-              {isAuthenticated ? user?.first_name || user?.username : t('login')}
-            </span>
-          </Link>
+          {/* Profile Avatar & Dropdown Menu */}
+          <div ref={profileMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label={isAuthenticated ? t('account') : t('login')}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              className={`w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center overflow-hidden transition-all ring-2 ${
+                menuOpen ? 'ring-brand/50' : 'ring-transparent hover:ring-brand/25'
+              } ${
+                isAuthenticated
+                  ? 'bg-brand text-white font-extrabold text-sm md:text-base'
+                  : 'bg-surface hover:bg-surface-2 text-brand'
+              }`}
+            >
+              {isAuthenticated ? (
+                showAvatar ? (
+                  <img
+                    src={avatar!}
+                    alt={fullName}
+                    onError={() => setFailedAvatarUrl(avatar!)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  userInitial
+                )
+              ) : (
+                <User className="w-4 h-4 md:w-[18px] md:h-[18px]" />
+              )}
+            </button>
 
-          {/* Cart Button */}
-          <button
-            onClick={() => setCartDrawerOpen(true)}
-            className="hidden md:flex items-center gap-2 h-10 px-3.5 rounded-xl bg-brand hover:opacity-95 text-white font-bold text-sm shadow-sm transition-all"
-          >
-            <ShoppingBag className="w-4 h-4" />
-            <span>{cartCount}</span>
-            {cartTotal > 0 && (
-              <span className="border-s border-white/30 ps-2 text-xs font-semibold">
-                {formatCurrency(cartTotal, locale)}
-              </span>
+            {menuOpen && (
+              <div
+                role="menu"
+                className="absolute top-[calc(100%+10px)] end-0 w-72 max-w-[calc(100vw-2rem)] bg-card rounded-2xl border border-subtle shadow-xl overflow-hidden z-50"
+              >
+                {isAuthenticated && user ? (
+                  <div className="p-3.5 bg-surface/60 border-b border-subtle flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-full bg-brand text-white flex items-center justify-center font-extrabold text-base overflow-hidden shrink-0">
+                      {showAvatar ? (
+                        <img
+                          src={avatar!}
+                          alt={fullName}
+                          onError={() => setFailedAvatarUrl(avatar!)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        userInitial
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-extrabold text-main truncate">{fullName}</div>
+                      <div className="text-xs text-muted truncate">
+                        {user.phone_number || user.email}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3.5 bg-surface/60 border-b border-subtle space-y-2.5">
+                    <div className="text-sm font-extrabold text-main">{t('guestTitle')}</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Link
+                        href="/login"
+                        role="menuitem"
+                        onClick={() => setMenuOpen(false)}
+                        className="h-9 rounded-xl bg-brand text-white text-xs font-extrabold flex items-center justify-center hover:opacity-95 transition-opacity"
+                      >
+                        {t('login')}
+                      </Link>
+                      <Link
+                        href="/register"
+                        role="menuitem"
+                        onClick={() => setMenuOpen(false)}
+                        className="h-9 rounded-xl bg-card border border-subtle text-main text-xs font-bold flex items-center justify-center hover:bg-surface transition-colors"
+                      >
+                        {t('register')}
+                      </Link>
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-1.5">
+                  {isAuthenticated && (
+                    <>
+                      <Link
+                        href="/account"
+                        role="menuitem"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-main hover:bg-surface transition-colors"
+                      >
+                        <User className="w-4 h-4 text-brand shrink-0" />
+                        <span>{t('account')}</span>
+                      </Link>
+                      <Link
+                        href="/orders"
+                        role="menuitem"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-main hover:bg-surface transition-colors"
+                      >
+                        <ReceiptText className="w-4 h-4 text-brand shrink-0" />
+                        <span>{t('orders')}</span>
+                      </Link>
+                      <Link
+                        href="/addresses"
+                        role="menuitem"
+                        onClick={() => setMenuOpen(false)}
+                        className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-main hover:bg-surface transition-colors"
+                      >
+                        <MapPin className="w-4 h-4 text-brand shrink-0" />
+                        <span>{t('addresses')}</span>
+                      </Link>
+                    </>
+                  )}
+                  <Link
+                    href="/vouchers"
+                    role="menuitem"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-main hover:bg-surface transition-colors"
+                  >
+                    <TicketPercent className="w-4 h-4 text-brand shrink-0" />
+                    <span>{t('vouchers')}</span>
+                  </Link>
+                  <Link
+                    href="/favorites"
+                    role="menuitem"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-main hover:bg-surface transition-colors"
+                  >
+                    <Heart className="w-4 h-4 text-brand shrink-0" />
+                    <span>{t('favorites')}</span>
+                  </Link>
+                  {isAuthenticated && (
+                    <Link
+                      href="/account/settings"
+                      role="menuitem"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-main hover:bg-surface transition-colors"
+                    >
+                      <Settings className="w-4 h-4 text-brand shrink-0" />
+                      <span>{t('settings')}</span>
+                    </Link>
+                  )}
+                </div>
+
+                <div className="border-t border-subtle p-1.5 space-y-0.5">
+                  <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl hover:bg-surface transition-colors">
+                    <div className="flex items-center gap-3 text-sm font-bold text-main">
+                      {theme === 'dark' ? (
+                        <Sun className="w-4 h-4 text-brand shrink-0" />
+                      ) : (
+                        <Moon className="w-4 h-4 text-brand shrink-0" />
+                      )}
+                      <span>{t('darkMode')}</span>
+                    </div>
+                    <ToggleSwitch
+                      checked={theme === 'dark'}
+                      onChange={toggleTheme}
+                      ariaLabel={t('darkMode')}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={toggleLocale}
+                    className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl hover:bg-surface transition-colors"
+                  >
+                    <div className="flex items-center gap-3 text-sm font-bold text-main">
+                      <Globe className="w-4 h-4 text-brand shrink-0" />
+                      <span>{t('language')}</span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-lg bg-surface-2 text-xs font-extrabold text-sub">
+                      {locale === 'ar' ? 'EN' : 'عربي'}
+                    </span>
+                  </button>
+                </div>
+
+                {isAuthenticated && (
+                  <div className="border-t border-subtle p-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void logout();
+                      }}
+                      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-extrabold text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
+                    >
+                      <LogOut className="w-4 h-4 shrink-0" />
+                      <span>{t('logout')}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
-          </button>
+          </div>
         </div>
       </div>
     </header>

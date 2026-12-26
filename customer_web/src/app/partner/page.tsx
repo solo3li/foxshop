@@ -92,7 +92,7 @@ function PartnerContent() {
         <h1 className="text-3xl font-extrabold text-main">{t('partner')}</h1>
         <p className="text-sm text-sub">
           {locale === 'ar'
-            ? 'سجّل متجرك، مشروعك المنزلي، أو انضم ككابتن توصيل مع هاتلي'
+            ? 'سجّل متجرك، مشروعك المنزلي، أو انضم ككابتن توصيل مع ناولني'
             : 'Register your commercial store, home business, or apply as a delivery captain'}
         </p>
       </div>

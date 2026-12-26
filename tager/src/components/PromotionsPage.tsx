@@ -458,7 +458,7 @@ export const PromotionsPage: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="مثال: HATLY20 أو SUMMER15"
+                  placeholder="مثال: NAWLNY20 أو SUMMER15"
                   value={formData.code}
                   onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase().replace(/\s+/g, '') })}
                   className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary font-mono text-base font-bold uppercase tracking-wider text-slate-800"

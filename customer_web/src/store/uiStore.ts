@@ -22,9 +22,9 @@ interface UiState {
   hydrate: () => void;
 }
 
-const LOCALE_KEY = 'hatly_web_locale';
-const THEME_KEY = 'hatly_web_theme';
-const SEARCH_KEY = 'hatly_web_search_history';
+const LOCALE_KEY = 'nawlny_web_locale';
+const THEME_KEY = 'nawlny_web_theme';
+const SEARCH_KEY = 'nawlny_web_search_history';
 
 function syncDom(locale: Locale, theme: ThemeMode) {
   if (typeof document === 'undefined') return;

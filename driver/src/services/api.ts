@@ -151,8 +151,8 @@ class ApiService {
         if (json.refresh) {
           await storage.setItem('foxshop_driver_refresh_token', json.refresh);
         }
-        if (Platform.OS === 'android' && NativeModules.HatlyOfferService?.updateCredentials) {
-          NativeModules.HatlyOfferService.updateCredentials(
+        if (Platform.OS === 'android' && NativeModules.NawlnyOfferService?.updateCredentials) {
+          NativeModules.NawlnyOfferService.updateCredentials(
             this.baseUrl,
             json.access,
             json.refresh || refresh,

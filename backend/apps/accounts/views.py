@@ -2,7 +2,7 @@ import requests
 from django.core.cache import cache
 
 _GEO_SESSION = requests.Session()
-_GEO_SESSION.headers.update({'User-Agent': 'HatlyApp/1.0'})
+_GEO_SESSION.headers.update({'User-Agent': 'NawlnyApp/1.0'})
 from django.utils import timezone
 from rest_framework import generics, viewsets, status, permissions, parsers
 from rest_framework.decorators import action
@@ -851,7 +851,7 @@ def _get_tile_session():
     if _tile_session is None:
         _tile_session = requests.Session()
         _tile_session.headers.update({
-            'User-Agent': 'HatlyApp/1.1 (+https://github.com/solo3li/foxshop)',
+            'User-Agent': 'NawlnyApp/1.1 (+https://github.com/solo3li/foxshop)',
             'Accept': 'image/png,image/*;q=0.8,*/*;q=0.5',
         })
     return _tile_session

@@ -7,8 +7,8 @@ const { withAppBuildGradle, withGradleProperties, withDangerousMod } = require('
  * (or splits into arm64-v8a and armeabi-v7a), reducing APK size from ~110MB to ~18-25MB.
  */
 module.exports = function withApkSplits(config) {
-  const isAab = (process.env.HATLY_ANDROID_BUILD_TYPE || '').toLowerCase() === 'aab';
-  const targetAbi = process.env.HATLY_ANDROID_ABI;
+  const isAab = (process.env.NAWLNY_ANDROID_BUILD_TYPE || '').toLowerCase() === 'aab';
+  const targetAbi = process.env.NAWLNY_ANDROID_ABI;
 
   config = withGradleProperties(config, (modConfig) => {
     const keysToReplace = new Set(['org.gradle.jvmargs', 'org.gradle.daemon', 'org.gradle.workers.max']);

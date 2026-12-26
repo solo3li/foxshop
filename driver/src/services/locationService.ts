@@ -105,7 +105,7 @@ export async function startBackgroundLocationTracking(): Promise<boolean> {
       deferredUpdatesInterval: 5000,
       showsBackgroundLocationIndicator: true,
       foregroundService: {
-        notificationTitle: 'هاتلي كابتن — متصل وبانتظار الطلبات',
+        notificationTitle: 'ناولني كابتن — متصل وبانتظار الطلبات',
         notificationBody: 'التطبيق يعمل في الخلفية لاستقبال الطلبات والمرتجعات وتحديث موقعك',
         notificationColor: '#D70F64',
       },

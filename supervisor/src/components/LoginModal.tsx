@@ -92,10 +92,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
         <div className="flex items-center justify-between p-5 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl overflow-hidden shadow-sm border border-primary-100 shrink-0">
-              <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
+              <img src="/nawlny-logo.png" alt="ناولني" className="w-full h-full object-cover" />
             </div>
             <div>
-              <h3 className="text-base font-extrabold text-slate-900">هاتلي | غرفة العمليات</h3>
+              <h3 className="text-base font-extrabold text-slate-900">ناولني | غرفة العمليات</h3>
               <p className="text-[11px] font-semibold text-slate-500">تسجيل دخول المشرفين ومديري العمليات</p>
             </div>
           </div>

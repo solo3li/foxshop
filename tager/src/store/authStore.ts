@@ -169,7 +169,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           isLoading: false,
           error: null,
         });
-        toast.success(`تم اعتماد وتفعيل «${d.store_name}»! أهلاً بك في لوحة هاتلي`);
+        toast.success(`تم اعتماد وتفعيل «${d.store_name}»! أهلاً بك في لوحة ناولني`);
         return 'APPROVED';
       }
       if (d.approval_status === 'REJECTED') {

@@ -31,9 +31,9 @@ export async function generateMetadata({
   const item = mapMenuItem(raw);
   return {
     title: item.name,
-    description: item.description || `Order ${item.name} from Hatly`,
+    description: item.description || `Order ${item.name} from Nawlny`,
     openGraph: {
-      title: `${item.name} | هاتلي Hatly`,
+      title: `${item.name} | ناولني Nawlny`,
       description: item.description,
       images: [item.image],
     },

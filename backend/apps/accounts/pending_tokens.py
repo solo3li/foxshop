@@ -1,8 +1,8 @@
 from django.core import signing
 from .models import User
 
-_SIGNER = signing.TimestampSigner(salt='hatly-driver-pending-v1')
-_MERCHANT_SIGNER = signing.TimestampSigner(salt='hatly-merchant-pending-v1')
+_SIGNER = signing.TimestampSigner(salt='nawlny-driver-pending-v1')
+_MERCHANT_SIGNER = signing.TimestampSigner(salt='nawlny-merchant-pending-v1')
 _MAX_AGE_SECONDS = 30 * 24 * 3600  # 30 days
 
 

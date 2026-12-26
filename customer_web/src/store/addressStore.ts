@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { orderService } from '@/services/orderService';
 import type { Address } from '@/types/models';
 
-const ACTIVE_KEY = 'hatly_web_active_address';
+const ACTIVE_KEY = 'nawlny_web_active_address';
 
 interface AddressState {
   addresses: Address[];

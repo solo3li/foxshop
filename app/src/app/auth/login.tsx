@@ -115,7 +115,7 @@ export default function LoginScreen() {
   };
 
   const handleContactSupport = () => {
-    const text = encodeURIComponent(`مرحباً هاتلي، أود المساعدة في استعادة كلمة المرور لحسابي: ${recoveryIdentifier || username}`);
+    const text = encodeURIComponent(`مرحباً ناولني، أود المساعدة في استعادة كلمة المرور لحسابي: ${recoveryIdentifier || username}`);
     Linking.openURL(`https://wa.me/201000000000?text=${text}`).catch(() => {
       // Fallback
       Linking.openURL('tel:19000');
@@ -166,7 +166,7 @@ export default function LoginScreen() {
               </View>
               <Text style={[styles.title, { color: theme.text }]}>تسجيل الدخول</Text>
               <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-                أهلاً بك مجدداً في هاتلي — سجل باسم المستخدم أو الموبايل أو البريد
+                أهلاً بك مجدداً في ناولني — سجل باسم المستخدم أو الموبايل أو البريد
               </Text>
             </Animated.View>
 

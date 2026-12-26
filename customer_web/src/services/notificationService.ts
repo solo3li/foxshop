@@ -31,7 +31,7 @@ export const notificationService = {
     api.post('/api/v1/notifications/register-device/', {
       token,
       platform: 'web',
-      device_name: 'Hatly Customer Web',
+      device_name: 'Nawlny Customer Web',
     }),
   unregisterDevice: (token: string) =>
     api.post('/api/v1/notifications/unregister-device/', { token }),

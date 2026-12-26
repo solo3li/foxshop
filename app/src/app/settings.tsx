@@ -250,7 +250,7 @@ export default function SettingsScreen() {
                 setModalContent({
                   title: 'شروط وأحكام الخدمة',
                   body:
-                    'أهلاً بك في تطبيق هاتلي. باستخدامك للتطبيق فإنك توافق على الالتزام بجميع الشروط والسياسات الخاصة بالطلبات والتوصيل والدفع. يتم تجهيز جميع الطلبات بواسطة المتاجر الشريكة وتوصيلها بواسطة شبكة الكباتن المعتمدة.',
+                    'أهلاً بك في تطبيق ناولني. باستخدامك للتطبيق فإنك توافق على الالتزام بجميع الشروط والسياسات الخاصة بالطلبات والتوصيل والدفع. يتم تجهيز جميع الطلبات بواسطة المتاجر الشريكة وتوصيلها بواسطة شبكة الكباتن المعتمدة.',
                 })
               }
               activeOpacity={0.7}
@@ -295,7 +295,7 @@ export default function SettingsScreen() {
               <View style={styles.settingTextContainer}>
                 <Text style={[styles.settingTitle, { color: theme.text }]}>إصدار التطبيق</Text>
                 <Text style={[styles.settingSubtitle, { color: theme.textSecondary }]}>
-                  هاتلي · الإصدار 1.0.0
+                  ناولني · الإصدار 1.0.0
                 </Text>
               </View>
             </View>

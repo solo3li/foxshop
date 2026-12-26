@@ -85,10 +85,10 @@ export default function RegisterPage() {
         className="w-full max-w-lg bg-card rounded-3xl border border-subtle p-6 sm:p-8 shadow-sm space-y-5"
       >
         <div className="text-center space-y-1.5">
-          <img src="/hatly-logo.png" alt="Hatly" className="w-14 h-14 rounded-2xl mx-auto" />
+          <img src="/nawlny-logo.png" alt="Nawlny" className="w-14 h-14 rounded-2xl mx-auto" />
           <h1 className="text-2xl font-extrabold text-main">{t('register')}</h1>
           <p className="text-sm text-sub">
-            {locale === 'ar' ? 'انضم إلى هاتلي واطلب في ثوانٍ' : 'Join Hatly and order in seconds'}
+            {locale === 'ar' ? 'انضم إلى ناولني واطلب في ثوانٍ' : 'Join Nawlny and order in seconds'}
           </p>
         </div>
 

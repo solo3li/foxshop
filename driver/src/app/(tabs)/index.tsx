@@ -196,12 +196,12 @@ export default function DriverHomeScreen() {
   useEffect(() => {
     if (Platform.OS === 'web') return;
     if (hasActiveNav) {
-      activateKeepAwakeAsync('hatly_active_route').catch(() => {});
+      activateKeepAwakeAsync('nawlny_active_route').catch(() => {});
     } else {
-      deactivateKeepAwake('hatly_active_route').catch(() => {});
+      deactivateKeepAwake('nawlny_active_route').catch(() => {});
     }
     return () => {
-      deactivateKeepAwake('hatly_active_route').catch(() => {});
+      deactivateKeepAwake('nawlny_active_route').catch(() => {});
     };
   }, [hasActiveNav]);
 

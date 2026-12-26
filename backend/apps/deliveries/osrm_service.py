@@ -1,5 +1,5 @@
 """
-Unified Routing Service for Hatly Deliveries.
+Unified Routing Service for Nawlny Deliveries.
 Respects PlatformSetting.routing_provider ('OSRM' vs 'GOOGLE'):
 - When 'GOOGLE' and server key is configured, queries Google Directions API (cached / fallback-safe).
 - Automatically falls back to local OSRM (and public OSRM) when key is missing or Google fails.

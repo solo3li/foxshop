@@ -63,7 +63,7 @@ def _deserialize_user(data: dict):
     return user
 
 
-class HatlyJWTAuthentication(JWTAuthentication):
+class NawlnyJWTAuthentication(JWTAuthentication):
     """
     JWT authentication with immediate server-side revocation support:
     - Pipelines per-token JTI blacklist + per-user revocation timestamp in 1 Redis MGET.

@@ -4,8 +4,8 @@
  */
 
 export const APP_CONFIG = {
-  appName: 'Hatly',
-  appNameAr: 'هاتلي',
+  appName: 'Nawlny',
+  appNameAr: 'ناولني',
   currency: 'ج.م',
   currencyCode: 'EGP',
   currencyNameAr: 'جنيه مصري',

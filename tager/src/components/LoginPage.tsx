@@ -75,9 +75,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onOpenRegister }) => {
       >
         <div className="text-center mb-8">
           <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-xl shadow-primary/25 mx-auto mb-4 transition-transform hover:scale-105">
-            <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
+            <img src="/nawlny-logo.png" alt="ناولني" className="w-full h-full object-cover" />
           </div>
-          <h1 className="text-2xl font-black text-slate-800">هاتلي | بوابة التاجر</h1>
+          <h1 className="text-2xl font-black text-slate-800">ناولني | بوابة التاجر</h1>
           <p className="text-xs text-slate-500 mt-1 font-medium">
             لوحة تحكم وإدارة طلبات المتجر الحية
           </p>

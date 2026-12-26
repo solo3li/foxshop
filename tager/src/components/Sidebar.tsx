@@ -152,11 +152,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="h-16 border-b border-slate-100 flex items-center justify-between px-4">
           <div className="flex items-center gap-3 overflow-hidden">
             <div className="w-10 h-10 rounded-xl overflow-hidden shadow-md shadow-primary/20 shrink-0">
-              <img src="/hatly-logo.png" alt="هاتلي" className="w-full h-full object-cover" />
+              <img src="/nawlny-logo.png" alt="ناولني" className="w-full h-full object-cover" />
             </div>
             {(!isCollapsed || isMobileOpen) && (
               <div className="flex flex-col truncate">
-                <span className="font-bold text-slate-800 text-base leading-tight">هاتلي</span>
+                <span className="font-bold text-slate-800 text-base leading-tight">ناولني</span>
                 <span className="text-xs text-primary font-medium truncate">لوحة التاجر</span>
               </div>
             )}

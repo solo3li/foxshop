@@ -2,7 +2,7 @@ import { API_BASE_URL } from './api';
 
 const FIREBASE_APP_SCRIPT = 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js';
 const FIREBASE_MSG_SCRIPT = 'https://www.gstatic.com/firebasejs/11.6.1/firebase-messaging-compat.js';
-const STORAGE_KEY = 'hatly_customer_fcm_web_token';
+const STORAGE_KEY = 'nawlny_customer_fcm_web_token';
 
 interface WebPushConfigResponse {
   enabled: boolean;
@@ -137,14 +137,14 @@ export async function registerCustomerWebPush(options?: {
           options.onForeground(payload);
         } else {
           const notif = payload?.notification || payload?.data || {};
-          const title = notif.title || 'هاتلي';
+          const title = notif.title || 'ناولني';
           const body = notif.body || '';
           navigator.serviceWorker
             .getRegistration('/')
             .then((reg) =>
               reg?.showNotification(title, {
                 body,
-                icon: payload?.data?.image_url || notif.image || notif.icon || '/hatly-logo.png',
+                icon: payload?.data?.image_url || notif.image || notif.icon || '/nawlny-logo.png',
                 badge: '/notification-badge.png',
                 dir: 'rtl',
                 lang: 'ar',

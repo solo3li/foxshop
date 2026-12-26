@@ -26,7 +26,7 @@ function RealtimeAlertsBridge() {
     const unsubSupport = centrifugo.subscribe(`support:user_${user.id}`, (data) => {
       if (!data) return;
       const ticketId = data.ticket_id || data.ticket?.id || data.id;
-      const sender = data.sender_name || (locale === 'en' ? 'Hatly Support' : 'دعم هاتلي');
+      const sender = data.sender_name || (locale === 'en' ? 'Nawlny Support' : 'دعم ناولني');
       const text =
         data.message_text ||
         data.message ||
@@ -113,7 +113,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       window.addEventListener(
         'load',
         () => {
-          navigator.serviceWorker.register('/hatly-cache-sw.js', { scope: '/' }).catch(() => {});
+          navigator.serviceWorker.register('/nawlny-cache-sw.js', { scope: '/' }).catch(() => {});
         },
         { once: true }
       );

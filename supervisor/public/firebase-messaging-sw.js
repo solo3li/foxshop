@@ -16,7 +16,7 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage((payload) => {
   const notif = payload.notification || {};
   const data = payload.data || {};
-  const title = notif.title || data.title || 'هاتلي المشرف';
+  const title = notif.title || data.title || 'ناولني المشرف';
   const body = notif.body || data.body || '';
   if (!title && !body) return;
 

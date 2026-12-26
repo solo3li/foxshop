@@ -16,7 +16,7 @@ export function buildCartKey(itemId: string, modifiers?: SelectedModifier[]): st
   return `${itemId}::${sortedIds}`;
 }
 
-const CART_KEY = 'hatly_web_cart_v1';
+const CART_KEY = 'nawlny_web_cart_v1';
 
 function persistCart(items: CartItem[], restaurantId: string | null, restaurantName: string | null) {
   if (typeof window === 'undefined') return;

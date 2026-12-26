@@ -280,7 +280,7 @@ export default function OrdersScreen() {
                     </View>
                     <View style={styles.restaurantMeta}>
                       <Text style={[styles.restaurantName, { color: theme.text }]} numberOfLines={1}>
-                        {order.restaurant_name || 'مطعم هاتلي'}
+                        {order.restaurant_name || 'مطعم ناولني'}
                       </Text>
                       <Text style={[styles.orderNumber, { color: theme.textSecondary }]}>#{order.order_number}</Text>
                     </View>

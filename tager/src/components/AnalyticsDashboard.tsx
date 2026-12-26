@@ -352,7 +352,7 @@ export const AnalyticsDashboard: React.FC = () => {
                   aria-label="رسم بياني لمبيعات المتجر"
                 >
                   <defs>
-                    <linearGradient id="hatlyAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id="nawlnyAreaGrad" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#D70F64" stopOpacity="0.22" />
                       <stop offset="100%" stopColor="#D70F64" stopOpacity="0.01" />
                     </linearGradient>
@@ -376,7 +376,7 @@ export const AnalyticsDashboard: React.FC = () => {
                   })}
 
                   {/* Area fill */}
-                  {areaPath && <path d={areaPath} fill="url(#hatlyAreaGrad)" />}
+                  {areaPath && <path d={areaPath} fill="url(#nawlnyAreaGrad)" />}
 
                   {/* Bars */}
                   {points.map((p, idx) => {

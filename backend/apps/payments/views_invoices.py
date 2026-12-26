@@ -47,7 +47,7 @@ def _platform_finance_info():
     return {
         'platform_commission_percent': float(s.platform_commission_percent or 15.0),
         'commission_vat_percent': float(getattr(s, 'commission_vat_percent', 0) or 0),
-        'platform_legal_name': getattr(s, 'platform_legal_name', '') or 'هاتلي لخدمات التوصيل',
+        'platform_legal_name': getattr(s, 'platform_legal_name', '') or 'ناولني لخدمات التوصيل',
         'platform_tax_number': getattr(s, 'platform_tax_number', '') or '',
         'platform_bank_name': getattr(s, 'platform_bank_name', '') or '',
         'platform_bank_account': getattr(s, 'platform_bank_account', '') or '',

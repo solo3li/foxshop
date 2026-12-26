@@ -154,7 +154,7 @@ export default function RegisterScreen() {
               </View>
               <Text style={[styles.title, { color: theme.text }]}>إنشاء حساب جديد</Text>
               <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-                انضم إلى هاتلي واطلب كل احتياجاتك اليومية بسهولة
+                انضم إلى ناولني واطلب كل احتياجاتك اليومية بسهولة
               </Text>
             </Animated.View>
 

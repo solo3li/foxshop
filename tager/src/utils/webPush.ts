@@ -2,7 +2,7 @@ import { API_BASE_URL, api } from '../api/client';
 
 const FIREBASE_APP_SCRIPT = 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js';
 const FIREBASE_MSG_SCRIPT = 'https://www.gstatic.com/firebasejs/11.6.1/firebase-messaging-compat.js';
-const STORAGE_KEY = 'hatly_tager_fcm_web_token';
+const STORAGE_KEY = 'nawlny_tager_fcm_web_token';
 
 interface WebPushConfigResponse {
   enabled: boolean;

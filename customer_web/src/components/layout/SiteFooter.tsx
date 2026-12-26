@@ -13,12 +13,12 @@ export function SiteFooter() {
         <div className="md:col-span-2 space-y-3">
           <div className="flex items-center gap-2.5">
             <img
-              src="/hatly-logo.png"
-              alt="Hatly"
+              src="/nawlny-logo.png"
+              alt="Nawlny"
               className="w-10 h-10 rounded-xl object-cover"
             />
             <span className="font-extrabold text-xl text-brand">
-              {t('brand')} · Hatly
+              {t('brand')} · Nawlny
             </span>
           </div>
           <p className="text-sm text-sub max-w-md leading-relaxed">{t('footerDesc')}</p>
@@ -45,7 +45,7 @@ export function SiteFooter() {
         </div>
       </div>
       <div className="border-t border-subtle py-4 text-center text-xs text-muted">
-        © {new Date().getFullYear()} {locale === 'ar' ? 'هاتلي (Hatly) — جميع الحقوق محفوظة' : 'Hatly — All rights reserved'}
+        © {new Date().getFullYear()} {locale === 'ar' ? 'ناولني (Nawlny) — جميع الحقوق محفوظة' : 'Nawlny — All rights reserved'}
       </div>
     </footer>
   );

@@ -929,7 +929,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   javaScriptEnabled
                   domStorageEnabled
                   mixedContentMode="compatibility"
-                  userAgent="HatlyApp/1.1 (Mobile; Android/iOS)"
+                  userAgent="NawlnyApp/1.1 (Mobile; Android/iOS)"
                   onLoadEnd={() => {
                     setLoadingMap(false);
                     if (webViewRef.current && zones.length > 0) {
@@ -955,7 +955,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   }}
                   source={{
                     html: nativeHtml,
-                    baseUrl: 'https://hatly.app',
+                    baseUrl: 'https://nawlny.app',
                   }}
                 />
               ) : null}

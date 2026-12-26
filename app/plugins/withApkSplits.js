@@ -8,8 +8,8 @@ const { withAppBuildGradle, withGradleProperties, withDangerousMod } = require('
  * Also raises Gradle JVM heap for R8 minification and disables the daemon for CI stability.
  */
 module.exports = function withApkSplits(config) {
-  const isAab = (process.env.HATLY_ANDROID_BUILD_TYPE || '').toLowerCase() === 'aab';
-  const targetAbi = process.env.HATLY_ANDROID_ABI;
+  const isAab = (process.env.NAWLNY_ANDROID_BUILD_TYPE || '').toLowerCase() === 'aab';
+  const targetAbi = process.env.NAWLNY_ANDROID_ABI;
 
   config = withGradleProperties(config, (modConfig) => {
     const keysToReplace = new Set(['org.gradle.jvmargs', 'org.gradle.daemon', 'org.gradle.workers.max']);

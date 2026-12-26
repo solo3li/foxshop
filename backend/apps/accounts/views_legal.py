@@ -23,7 +23,7 @@ def privacy_policy_view(request):
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>سياسة الخصوصية وحماية البيانات — هاتلي (Hatly)</title>
+  <title>سياسة الخصوصية وحماية البيانات — ناولني (Nawlny)</title>
   <style>
     body { font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px 16px; line-height: 1.75; }
     .card { max-width: 780px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 28px; box-shadow: 0 8px 30px rgba(15,23,42,.04); }
@@ -36,9 +36,9 @@ def privacy_policy_view(request):
 </head>
 <body>
   <div class="card">
-    <span class="badge">تطبيق هاتلي وهاتلي كابتن — Hatly &amp; Hatly Captain</span>
+    <span class="badge">تطبيق ناولني وناولني كابتن — Nawlny &amp; Nawlny Captain</span>
     <h1>سياسة الخصوصية وحماية البيانات</h1>
-    <p>نحترم خصوصيتك ونلتزم بحماية بياناتك الشخصية في كلٍ من تطبيق العملاء (<strong>Hatly</strong>) وتطبيق الكباتن (<strong>Hatly Captain</strong>).</p>
+    <p>نحترم خصوصيتك ونلتزم بحماية بياناتك الشخصية في كلٍ من تطبيق العملاء (<strong>Nawlny</strong>) وتطبيق الكباتن (<strong>Nawlny Captain</strong>).</p>
 
     <h2>1. البيانات التي نجمعها</h2>
     <ul>
@@ -173,7 +173,7 @@ def account_deletion_view(request):
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>حذف الحساب والبيانات — هاتلي (Hatly)</title>
+  <title>حذف الحساب والبيانات — ناولني (Nawlny)</title>
   <style>
     body {{ font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px 16px; line-height: 1.7; }}
     .card {{ max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 28px; box-shadow: 0 8px 30px rgba(15,23,42,.04); }}
@@ -189,7 +189,7 @@ def account_deletion_view(request):
 </head>
 <body>
   <div class="card">
-    <h1>طلب حذف حساب هاتلي / هاتلي كابتن</h1>
+    <h1>طلب حذف حساب ناولني / ناولني كابتن</h1>
     <p>أدخل بيانات حسابك لتأكيد الهوية وتنفيذ الحذف النهائي للعملاء أو إرسال طلب التصفية والحذف لحسابات الكباتن.</p>
     {alert_html}
     <form method="post">

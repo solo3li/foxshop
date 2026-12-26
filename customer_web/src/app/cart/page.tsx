@@ -307,7 +307,7 @@ export default function CartPage() {
             <input
               value={couponInput}
               onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-              placeholder="HATLY10"
+              placeholder="NAWLNY10"
               className="flex-1 h-10 px-3.5 rounded-xl bg-surface text-sm font-bold uppercase outline-none"
             />
             <button
