@@ -1320,13 +1320,13 @@ class TestOrderNumberDispatchConcurrencyAndCoupons:
         ]
         numbers = [o.order_number for o in orders]
         assert len(set(numbers)) == 100
-        assert all(n.startswith('FOX-') and len(n) <= 20 for n in numbers)
+        assert all(n.startswith('NWL-') and len(n) <= 20 for n in numbers)
 
     def test_order_number_high_entropy_not_6_digit_bounded(self, order_factory):
         numbers = [order_factory().order_number for _ in range(10)]
         # Collision-free scheme must NOT be bounded 6-digit random (FOX-100000..999999)
         for num in numbers:
-            suffix = num.replace('FOX-', '')
+            suffix = num.replace('NWL-', '')
             assert not (len(suffix) == 6 and suffix.isdigit()), (
                 f"order_number '{num}' uses legacy bounded 6-digit random scheme!"
             )

@@ -101,7 +101,7 @@ def test_coupon_validation_api(api_client, customer_user, restaurant):
         'restaurant_id': str(other_restaurant.id)
     }, format='json')
     assert res_other.status_code == status.HTTP_400_BAD_REQUEST
-    assert "خاص بـ" in res_other.data['error']
+    assert "صالح فقط للطلب من" in res_other.data['error']
 
 
 @pytest.mark.django_db

@@ -25,7 +25,7 @@ def test_order_creation_success(api_client, customer_user, restaurant, menu_item
     # Base price: 45 + 10 (modifier) = 55 * 2 = 110. Delivery fee: 12 -> Total: 122.00
     response = api_client.post('/api/v1/customer/orders/checkout/', payload, format='json')
     assert response.status_code == status.HTTP_201_CREATED
-    assert response.data['order_number'].startswith('FOX-')
+    assert response.data['order_number'].startswith('NWL-')
     assert float(response.data['subtotal']) == 110.0
     assert float(response.data['delivery_fee']) == 12.0
     assert float(response.data['total_amount']) == 122.0

@@ -38,6 +38,7 @@ from apps.notifications.services import (
     publish_centrifugo_event,
     notify_driver_approved,
     notify_driver_rejected,
+    send_fcm_push_notification_async,
 )
 from apps.restaurants.models import haversine_distance_km
 from apps.deliveries.views_ops import log_supervisor_action, IsOpsManagerOrAdmin, IsSupervisorOrAbove
@@ -1777,7 +1778,6 @@ class SupervisorDriverActionView(APIView):
         elif action_type == 'lock_shift_today':
             from datetime import datetime, time, timedelta
             from zoneinfo import ZoneInfo
-            from apps.notifications.services import publish_centrifugo_event, send_fcm_push_notification_async
             lock_reason = str(request.data.get('reason') or '').strip()
             if not lock_reason:
                 return Response({'error': 'يجب إدخال سبب قفل الشفت لباقي اليوم.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -1863,7 +1863,6 @@ class SupervisorDriverActionView(APIView):
             })
 
         elif action_type == 'unlock_shift':
-            from apps.notifications.services import publish_centrifugo_event, send_fcm_push_notification_async
             profile.shift_locked_until = None
             profile.shift_lock_reason = ''
             profile.shift_locked_by = None

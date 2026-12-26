@@ -7,8 +7,8 @@ from django.core.cache import cache
 class TestMartinMapStylesAndVendorAssets:
     def test_light_and_dark_map_styles(self, api_client):
         for theme, expected_name, expected_bg, min_layers in [
-            ('light', 'Hatly Egypt OSM Carto', '#f2efe9', 100),
-            ('dark', 'Hatly Egypt Dark', 'rgb(12,12,12)', 45),
+            ('light', 'Nawlny Egypt OSM Carto', '#f2efe9', 100),
+            ('dark', 'Nawlny Egypt Dark', 'rgb(12,12,12)', 45),
         ]:
             resp = api_client.get(f'/api/v1/auth/map-style/{theme}.json')
             assert resp.status_code == 200

@@ -213,7 +213,7 @@ class TestOrderCheckoutGeofencing:
 
         response = api_client.post('/api/v1/customer/orders/checkout/', payload, format='json')
         assert response.status_code == status.HTTP_201_CREATED
-        assert response.data['order_number'].startswith('FOX-')
+        assert response.data['order_number'].startswith('NWL-')
 
 
 # ============================================================================
@@ -399,4 +399,4 @@ class TestCustomerGeofencingWorkflow:
         }
         success_res = api_client.post('/api/v1/customer/orders/checkout/', good_checkout_payload, format='json')
         assert success_res.status_code == status.HTTP_201_CREATED
-        assert success_res.data['order_number'].startswith('FOX-')
+        assert success_res.data['order_number'].startswith('NWL-')

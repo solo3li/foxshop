@@ -138,7 +138,7 @@ class Order(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.order_number:
-            self.order_number = f"HAT-{uuid.uuid4().hex[:14].upper()}"
+            self.order_number = f"NWL-{uuid.uuid4().hex[:14].upper()}"
         super().save(*args, **kwargs)
 
     def evaluate_large_order(self, weight_threshold_kg=Decimal('15.0'), items_threshold=10):

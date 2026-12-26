@@ -110,9 +110,9 @@ def test_jazzmin_configuration_and_apps_order():
     assert apps.index('jazzmin') < apps.index('django.contrib.admin')
 
     jazz_settings = settings.JAZZMIN_SETTINGS
-    assert "FoxShop" in jazz_settings["site_title"]
-    assert "فوكس شوب" in jazz_settings["site_header"]
-    assert "FoxShop" in jazz_settings["site_brand"]
+    assert "Nawlny" in jazz_settings["site_title"]
+    assert "ناولني" in jazz_settings["site_header"]
+    assert "Nawlny" in jazz_settings["site_brand"]
 
     icons = jazz_settings["icons"]
     # Check icons for all 10 apps

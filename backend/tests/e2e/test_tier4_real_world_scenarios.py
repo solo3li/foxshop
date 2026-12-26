@@ -236,7 +236,7 @@ def test_s01_standard_supermarket_order_full_lifecycle(
     )
     assert checkout_res.status_code == status.HTTP_201_CREATED
     order = Order.objects.get(id=checkout_res.data["id"])
-    assert order.order_number.startswith("FOX-")
+    assert order.order_number.startswith("NWL-")
     assert len(order.order_number.split("-", 1)[1]) >= 8
 
     wallet = Wallet.objects.get(user=customer)

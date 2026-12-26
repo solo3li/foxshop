@@ -1270,7 +1270,7 @@ def test_t3_29_sequential_collision_free_order_numbers_under_bulk_creation(order
     assert len(set(numbers)) == 25
     # High-entropy or sequential scheme must not rely on short 6-digit random (length > 10 or strict monotonic sequence)
     for num in numbers:
-        assert num.startswith("FOX-")
+        assert num.startswith("NWL-")
         suffix = num.split("-", 1)[1]
         assert len(suffix) >= 8 or suffix.isdigit()
 

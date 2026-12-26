@@ -1262,7 +1262,7 @@ class TestF12CollisionFreeOrderNumber:
 
     def test_f12_01_order_number_follows_fox_convention(self, order_factory):
         order = order_factory()
-        assert order.order_number.startswith('FOX-')
+        assert order.order_number.startswith('NWL-')
         assert len(order.order_number) >= 10
 
     def test_f12_02_order_number_uniqueness_across_large_batch(self, order_factory):
@@ -1275,7 +1275,7 @@ class TestF12CollisionFreeOrderNumber:
             "Order.save() must replace bounded 6-digit random.randint with collision-free scheme"
         )
         order = order_factory()
-        suffix = order.order_number.replace('FOX-', '')
+        suffix = order.order_number.replace('NWL-', '')
         assert len(suffix) >= 8 or suffix.isdigit()
 
     def test_f12_04_no_integrity_error_on_rapid_order_creation(
