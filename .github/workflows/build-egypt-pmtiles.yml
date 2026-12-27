@@ -59,8 +59,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential libsqlite3-dev zlib1g-dev libcurl4-openssl-dev curl unzip jq
-          curl -fsSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-amd64.zip -o /tmp/duckdb.zip
-          sudo unzip -oq /tmp/duckdb.zip -d /usr/local/bin && rm /tmp/duckdb.zip
+          curl -fsSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb-cli-linux-amd64.tar.gz -o /tmp/duckdb.tar.gz
+          sudo tar -xzf /tmp/duckdb.tar.gz -C /usr/local/bin duckdb && rm /tmp/duckdb.tar.gz
+          sudo chmod +x /usr/local/bin/duckdb
+          command -v aws >/dev/null || (curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscliv2.zip && unzip -oq /tmp/awscliv2.zip -d /tmp && sudo /tmp/aws/install && rm -rf /tmp/aws /tmp/awscliv2.zip)
           git clone --depth 1 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
           make -C /tmp/tippecanoe -j$(nproc)
           sudo make -C /tmp/tippecanoe install
@@ -127,7 +129,7 @@ jobs:
           SET s3_region='us-west-2';
           COPY (
             SELECT
-              COALESCE(names.common['ar'], names.primary, '') AS name_ar,
+              COALESCE(list_extract(map_extract(names.common, 'ar'), 1), names.primary, '') AS name_ar,
               COALESCE(names.primary, '') AS name,
               COALESCE(categories.primary, '') AS category,
               ROUND(COALESCE(confidence, 0.5), 2) AS confidence,
