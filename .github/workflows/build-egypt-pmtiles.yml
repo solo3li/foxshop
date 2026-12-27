@@ -115,7 +115,6 @@ jobs:
             --no-feature-limit \
             --no-tile-size-limit \
             --coalesce-densest-as-needed \
-            --drop-tiny-polygons \
             /tmp/egypt_buildings.fgb
           rm -f /tmp/egypt_buildings.fgb
           ls -lh out/overture_buildings.pmtiles
