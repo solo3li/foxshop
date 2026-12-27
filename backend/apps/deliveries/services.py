@@ -29,26 +29,60 @@ def get_redis_client():
     except Exception:
         return None
 
-def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
-    """Updates driver GPS in Redis Geospatial, throttles DB write-behind, and broadcasts via Centrifugo"""
+def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0, accuracy=None):
+    """Updates driver GPS in Redis Geospatial, filters jitter/spoof jumps, throttles DB write-behind, and broadcasts safely per SMART_BATCH stop."""
     import json
     import time
     lat = float(latitude)
     lon = float(longitude)
     hdg = float(heading or 0.0)
-    spd = float(speed or 0.0)
+    spd = max(0.0, float(speed or 0.0))
     now_ts = time.time()
+
+    # Reject wildly inaccurate GPS fixes (e.g. coarse cell-tower jumps > 120m)
+    if accuracy is not None:
+        try:
+            acc_val = float(accuracy)
+            if acc_val > 120.0:
+                return {'status': 'ignored_low_accuracy', 'accuracy': acc_val}
+        except (TypeError, ValueError):
+            pass
+
+    # Clamp abnormal heading values into [0, 360)
+    if hdg < 0.0 or hdg >= 360.0:
+        hdg = hdg % 360.0
 
     # 1. Update Redis Geospatial & Fast In-Memory Location Cache in one pipeline
     r = get_redis_client()
-    cached_trip_meta = None
-    trip_meta_key = f"driver:{driver_user.id}:active_trip_meta"
+    cached_trips_meta = None
+    trips_meta_key = f"driver:{driver_user.id}:active_trips_meta"
+    pos_key = f"driver:{driver_user.id}:pos"
     if r:
         try:
+            prev_raw = r.get(pos_key)
+            if prev_raw:
+                prev_pos = json.loads(prev_raw)
+                prev_ts = float(prev_pos.get('timestamp') or 0)
+                dt = now_ts - prev_ts
+                if 0 < dt < 10.0:
+                    jump_km = haversine_distance_km(
+                        float(prev_pos['latitude']),
+                        float(prev_pos['longitude']),
+                        lat,
+                        lon,
+                    )
+                    # > 2.0 km in < 10s (> 720 km/h) indicates fake/spoofed GPS or glitch
+                    if jump_km > 2.0:
+                        logger.warning(
+                            "Rejected improbable GPS jump for driver %s: %.2f km in %.1fs",
+                            driver_user.id, jump_km, dt
+                        )
+                        return {'status': 'ignored_jump'}
+
             pipe = r.pipeline()
             pipe.geoadd("drivers:active", (lon, lat, str(driver_user.id)))
             pipe.set(
-                f"driver:{driver_user.id}:pos",
+                pos_key,
                 json.dumps({
                     'latitude': lat,
                     'longitude': lon,
@@ -58,10 +92,10 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
                 }),
                 ex=300
             )
-            pipe.get(trip_meta_key)
+            pipe.get(trips_meta_key)
             _, _, raw_meta = pipe.execute()
             if raw_meta:
-                cached_trip_meta = json.loads(raw_meta)
+                cached_trips_meta = json.loads(raw_meta)
         except Exception as e:
             logger.warning(f"Redis GPS update warning: {e}")
 
@@ -86,29 +120,33 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
         profile.save(update_fields=['current_latitude', 'current_longitude'])
         cache.set(throttle_key, (lat, lon, now_ts), timeout=30)
 
-    # 3. Resolve active trip from Redis cache first (15s TTL) to avoid DB hit on every GPS ping
-    if cached_trip_meta is None:
-        active_trip = DeliveryTrip.objects.filter(
-            driver=driver_user,
-            status__in=[
-                DeliveryTrip.Status.ACCEPTED,
-                DeliveryTrip.Status.ARRIVED_AT_STORE,
-                DeliveryTrip.Status.PICKED_UP,
-                DeliveryTrip.Status.ARRIVED_AT_CUSTOMER
-            ]
-        ).select_related('order').first()
-        cached_trip_meta = (
-            {
-                'trip_id': str(active_trip.id),
-                'order_id': str(active_trip.order.id),
-                'status': active_trip.status,
-            }
-            if active_trip
-            else {}
+    # 3. Resolve ALL active trips from Redis cache first (15s TTL), ordered by delivery_sequence
+    if cached_trips_meta is None:
+        active_trips = list(
+            DeliveryTrip.objects.filter(
+                driver=driver_user,
+                status__in=[
+                    DeliveryTrip.Status.ACCEPTED,
+                    DeliveryTrip.Status.ARRIVED_AT_STORE,
+                    DeliveryTrip.Status.PICKED_UP,
+                    DeliveryTrip.Status.ARRIVED_AT_CUSTOMER
+                ]
+            )
+            .select_related('order')
+            .order_by('delivery_sequence', 'accepted_at', 'offered_at')
         )
+        cached_trips_meta = [
+            {
+                'trip_id': str(t.id),
+                'order_id': str(t.order_id),
+                'status': t.status,
+                'delivery_sequence': t.delivery_sequence or 1,
+            }
+            for t in active_trips
+        ]
         if r:
             try:
-                r.set(trip_meta_key, json.dumps(cached_trip_meta), ex=15)
+                r.set(trips_meta_key, json.dumps(cached_trips_meta), ex=15)
             except Exception:
                 pass
 
@@ -121,7 +159,7 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
         'timestamp': now_ts,
     }
 
-    has_trip = bool(cached_trip_meta and cached_trip_meta.get('trip_id'))
+    primary_trip = cached_trips_meta[0] if cached_trips_meta else None
 
     # Always publish to Supervisor Live Radar channel
     publish_centrifugo_event(
@@ -129,31 +167,58 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0):
         event_type="DRIVER_LOCATION",
         data={
             **base_loc_data,
-            'trip_id': cached_trip_meta.get('trip_id') if has_trip else None,
-            'order_id': cached_trip_meta.get('order_id') if has_trip else None,
-            'trip_status': cached_trip_meta.get('status') if has_trip else None,
+            'trip_id': primary_trip['trip_id'] if primary_trip else None,
+            'order_id': primary_trip['order_id'] if primary_trip else None,
+            'trip_status': primary_trip['status'] if primary_trip else None,
+            'active_trips_count': len(cached_trips_meta),
         }
     )
 
-    if has_trip:
-        loc_data = {
-            **base_loc_data,
-            'order_id': cached_trip_meta['order_id'],
-            'trip_id': cached_trip_meta['trip_id'],
-            'trip_status': cached_trip_meta['status'],
-        }
-        # Publish to customer order tracking channel
+    # Privacy-safe SMART_BATCH broadcast:
+    # - Stop 0 (current active delivery stop) receives live GPS coordinates.
+    # - Later stops in the same batch receive a privacy-masked heartbeat (stops_ahead, NO coordinates)
+    #   so Stop 2 never sees Stop 1's house location and immediately switches to live GPS once Stop 1 completes.
+    for idx, t_meta in enumerate(cached_trips_meta):
+        if idx == 0:
+            loc_data = {
+                **base_loc_data,
+                'order_id': t_meta['order_id'],
+                'trip_id': t_meta['trip_id'],
+                'trip_status': t_meta['status'],
+                'stops_ahead': 0,
+                'location_hidden': False,
+            }
+            publish_centrifugo_event(
+                channel=f"orders:order_{t_meta['order_id']}",
+                event_type="DRIVER_LOCATION",
+                data=loc_data
+            )
+        else:
+            masked_data = {
+                'driver_id': str(driver_user.id),
+                'order_id': t_meta['order_id'],
+                'trip_id': t_meta['trip_id'],
+                'trip_status': t_meta['status'],
+                'stops_ahead': idx,
+                'location_hidden': True,
+                'timestamp': now_ts,
+            }
+            publish_centrifugo_event(
+                channel=f"orders:order_{t_meta['order_id']}",
+                event_type="DRIVER_LOCATION",
+                data=masked_data
+            )
         publish_centrifugo_event(
-            channel=f"orders:order_{cached_trip_meta['order_id']}",
+            channel=f"trip:{t_meta['trip_id']}",
             event_type="DRIVER_LOCATION",
-            data=loc_data
+            data={
+                **base_loc_data,
+                'order_id': t_meta['order_id'],
+                'trip_id': t_meta['trip_id'],
+                'trip_status': t_meta['status'],
+            }
         )
-        # Publish to driver trip channel
-        publish_centrifugo_event(
-            channel=f"trip:{cached_trip_meta['trip_id']}",
-            event_type="DRIVER_LOCATION",
-            data=loc_data
-        )
+    return {'status': 'ok'}
 
 def find_nearest_driver(restaurant_lat, restaurant_lon, max_radius_km=10.0):
     """Finds the nearest online, idle, and non-shift-locked driver"""

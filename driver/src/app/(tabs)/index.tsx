@@ -72,6 +72,7 @@ export default function DriverHomeScreen() {
   const lastSpeed = useShiftStore((s) => s.lastSpeed);
 
   const activeTrip = useTripStore((s) => s.activeTrip);
+  const activeTrips = useTripStore((s) => s.activeTrips);
   const incomingOffer = useTripStore((s) => s.incomingOffer);
   const currentRoute = useTripStore((s) => s.currentRoute);
   const analytics = useTripStore((s) => s.analytics);
@@ -996,6 +997,37 @@ export default function DriverHomeScreen() {
               { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
             ]}
           >
+            {activeTrips.length > 1 && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                {activeTrips.map((stop, idx) => {
+                  const isCurrent = stop.id === activeTrip.id;
+                  return (
+                    <View
+                      key={stop.id}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        borderColor: isCurrent ? colors.primary : colors.border,
+                        backgroundColor: isCurrent ? colors.primary : colors.surface,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontFamily: Fonts.bold,
+                          color: isCurrent ? colors.white : colors.text,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {`${idx + 1}/${activeTrips.length} • #${stop.order_number.slice(-5)} · ${stop.restaurant_name}`}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
             {routeProgress.totalKm > 0 && (
               <View style={[styles.headerProgressTrack, { backgroundColor: colors.surface }]}>
                 <View

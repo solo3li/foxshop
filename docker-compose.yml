@@ -149,7 +149,9 @@ services:
   inngest:
     image: inngest/inngest:latest
     container_name: foxshop_inngest
-    command: ["inngest", "dev", "--host", "0.0.0.0", "-u", "http://web:8000/api/inngest"]
+    command: ["inngest", "dev", "--persist", "--tick", "500", "--queue-workers", "25", "--host", "0.0.0.0", "-u", "http://web:8000/api/inngest"]
+    volumes:
+      - inngest_data:/app/.inngest
     ports:
       - "8289:8288" # Inngest Dev Dashboard
     labels:
@@ -380,3 +382,4 @@ volumes:
   meili_data:
   glitchtip_uploads:
   imgproxy_cache_data:
+  inngest_data:

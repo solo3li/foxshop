@@ -93,8 +93,8 @@ export default function OrderLiveTrackingScreen() {
     centrifugo.connect();
     const channel = `orders:order_${id}`;
     const unsubscribe = centrifugo.subscribe(channel, (data) => {
-      // Driver GPS move event
-      if (data?.latitude && data?.longitude) {
+      // Driver GPS move event (only apply coords when not privacy-masked for a queued batch stop)
+      if (data?.latitude != null && data?.longitude != null && !data?.location_hidden) {
         setLiveDriverLoc({
           latitude: Number(data.latitude),
           longitude: Number(data.longitude),
@@ -103,8 +103,8 @@ export default function OrderLiveTrackingScreen() {
         });
       }
 
-      // Order or trip status change event
-      if (data?.status || data?.trip_status || data?.event) {
+      // Only refetch full order on actual status/trip/return events — never on every GPS ping
+      if (data?.event !== 'DRIVER_LOCATION' && (data?.status || data?.trip_status || data?.event)) {
         fetchOrder();
       }
     });

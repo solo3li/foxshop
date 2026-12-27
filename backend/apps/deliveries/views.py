@@ -83,16 +83,26 @@ class DriverUpdateGPSView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        if getattr(request.user, 'role', '') != 'DRIVER' and not request.user.is_superuser:
+            return Response({'error': 'غير مصرح — تحديث الموقع متاح للكباتن فقط'}, status=status.HTTP_403_FORBIDDEN)
+
+        # Lightweight anti-spam rate guard (ignore bursts faster than 1.5s)
+        from django.core.cache import cache as _gps_cache
+        rl_key = f"driver_gps_rl:{request.user.id}"
+        if not _gps_cache.add(rl_key, 1, timeout=2):
+            return Response({'status': 'throttled'}, status=status.HTTP_200_OK)
+
         serializer = UpdateGPSInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        update_driver_gps(
+        res = update_driver_gps(
             driver_user=request.user,
             latitude=serializer.validated_data['latitude'],
             longitude=serializer.validated_data['longitude'],
             heading=serializer.validated_data.get('heading', 0.0),
-            speed=serializer.validated_data.get('speed', 0.0)
+            speed=serializer.validated_data.get('speed', 0.0),
+            accuracy=serializer.validated_data.get('accuracy'),
         )
-        return Response({'status': 'ok'})
+        return Response(res if isinstance(res, dict) else {'status': 'ok'})
 
 
 class DriverCurrentTripView(generics.RetrieveAPIView):

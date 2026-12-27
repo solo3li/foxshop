@@ -289,53 +289,63 @@ class DeliveryTrip(models.Model):
 
     def verify_otp_and_complete(self, entered_otp):
         if str(entered_otp).strip() == str(self.delivery_otp).strip():
-            self.status = self.Status.COMPLETED
+            from django.db import transaction
             from django.utils import timezone
-            self.completed_at = timezone.now()
-            self.save(update_fields=['status', 'completed_at'])
-            
-            # Update order status
-            self.order.transition_to(Order.Status.DELIVERED, note=f"تم التسليم بنجاح بواسطة الكابتن {self.driver.username}")
-            
-            # Update driver profile (batch-aware busy flag sync)
-            if hasattr(self.driver, 'driver_profile'):
-                profile = self.driver.driver_profile
-                from apps.deliveries.batching import count_driver_active_trips, get_effective_dispatch_settings, update_batch_status_if_complete
-                eff = get_effective_dispatch_settings()
-                remaining = count_driver_active_trips(self.driver, exclude_trip_id=self.id)
-                max_allowed = int(eff.get('effective_max_orders', 1))
-                profile.is_busy = remaining >= max_allowed if remaining > 0 else False
-                profile.total_delivered_orders += 1
-                if self.order.payment_method == Order.PaymentMethod.COD:
-                    profile.cash_in_hand += self.order.total_amount
-                profile.save()
-                if self.batch_id:
-                    update_batch_status_if_complete(self.batch_id)
+            with transaction.atomic():
+                self.status = self.Status.COMPLETED
+                self.completed_at = timezone.now()
+                self.save(update_fields=['status', 'completed_at'])
+                
+                # Update order status
+                self.order.transition_to(Order.Status.DELIVERED, note=f"تم التسليم بنجاح بواسطة الكابتن {self.driver.username}")
+                
+                # Update driver profile (batch-aware busy flag sync)
+                if hasattr(self.driver, 'driver_profile'):
+                    profile = self.driver.driver_profile
+                    from apps.deliveries.batching import count_driver_active_trips, get_effective_dispatch_settings, update_batch_status_if_complete
+                    eff = get_effective_dispatch_settings()
+                    remaining = count_driver_active_trips(self.driver, exclude_trip_id=self.id)
+                    max_allowed = int(eff.get('effective_max_orders', 1))
+                    profile.is_busy = remaining >= max_allowed if remaining > 0 else False
+                    profile.total_delivered_orders += 1
+                    if self.order.payment_method == Order.PaymentMethod.COD:
+                        profile.cash_in_hand += self.order.total_amount
+                    profile.save()
+                    if self.batch_id:
+                        update_batch_status_if_complete(self.batch_id)
 
-            # Credit driver_earnings to Driver Wallet (idempotent)
-            if self.driver and Decimal(str(self.driver_earnings or '0.00')) > Decimal('0.00'):
-                from apps.payments.models import Wallet, Transaction
-                ref_id = f"EARN-{str(self.id)[:8].upper()}"
-                if not Transaction.objects.filter(reference_id=ref_id).exists():
-                    wallet, _ = Wallet.objects.select_for_update().get_or_create(
-                        user=self.driver,
-                        defaults={'currency': getattr(self.order, 'currency', 'EGP') or 'EGP', 'balance': Decimal('0.00')},
-                    )
-                    earn_amt = Decimal(str(self.driver_earnings))
-                    wallet.balance = Decimal(str(wallet.balance)) + earn_amt
-                    wallet.save(update_fields=['balance', 'updated_at'])
-                    Transaction.objects.create(
-                        wallet=wallet,
-                        amount=earn_amt,
-                        transaction_type=Transaction.Types.TOPUP,
-                        reference_id=ref_id,
-                        description=f"أرباح توصيل الطلب #{self.order.order_number}",
-                    )
-            # Complete any remaining active assistants so none stay stuck busy
-            for assistant in self.assistants.exclude(
-                status__in=[DeliveryTripAssistant.Status.DELIVERED, DeliveryTripAssistant.Status.CANCELLED]
-            ).select_related('driver__driver_profile'):
-                assistant.mark_delivered()
+                # Credit driver_earnings to Driver Wallet (idempotent)
+                if self.driver and Decimal(str(self.driver_earnings or '0.00')) > Decimal('0.00'):
+                    from apps.payments.models import Wallet, Transaction
+                    ref_id = f"EARN-{str(self.id)[:8].upper()}"
+                    if not Transaction.objects.filter(reference_id=ref_id).exists():
+                        wallet, _ = Wallet.objects.select_for_update().get_or_create(
+                            user=self.driver,
+                            defaults={'currency': getattr(self.order, 'currency', 'EGP') or 'EGP', 'balance': Decimal('0.00')},
+                        )
+                        earn_amt = Decimal(str(self.driver_earnings))
+                        wallet.balance = Decimal(str(wallet.balance)) + earn_amt
+                        wallet.save(update_fields=['balance', 'updated_at'])
+                        Transaction.objects.create(
+                            wallet=wallet,
+                            amount=earn_amt,
+                            transaction_type=Transaction.Types.TOPUP,
+                            reference_id=ref_id,
+                            description=f"أرباح توصيل الطلب #{self.order.order_number}",
+                        )
+                # Complete any remaining active assistants so none stay stuck busy
+                for assistant in self.assistants.exclude(
+                    status__in=[DeliveryTripAssistant.Status.DELIVERED, DeliveryTripAssistant.Status.CANCELLED]
+                ).select_related('driver__driver_profile'):
+                    assistant.mark_delivered()
+            # Invalidate driver's active trips GPS cache so the next batch stop receives live coordinates immediately
+            try:
+                from apps.deliveries.services import get_redis_client
+                rc = get_redis_client()
+                if rc and self.driver_id:
+                    rc.delete(f"driver:{self.driver_id}:active_trips_meta")
+            except Exception:
+                pass
             return True
         return False
 

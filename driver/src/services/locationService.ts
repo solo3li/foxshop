@@ -1,4 +1,4 @@
-import { AppState, Platform } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { api } from './api';
@@ -9,9 +9,40 @@ export const LOCATION_TASK_NAME = 'BACKGROUND_DRIVER_LOCATION_TASK';
 const MIN_BG_GPS_INTERVAL_MS = 5000;
 const IDLE_BG_GPS_INTERVAL_MS = 15000;
 const MIN_BG_MOVEMENT_METERS = 15;
+const MAX_ACCEPTABLE_ACCURACY_M = 100;
+const MAX_OFFLINE_QUEUE_SIZE = 15;
+
+interface QueuedGpsFix {
+  latitude: number;
+  longitude: number;
+  heading: number;
+  speed: number;
+  accuracy?: number;
+}
 
 let lastBgSentAt = 0;
 let lastBgCoords: LatLng | null = null;
+const offlineGpsQueue: QueuedGpsFix[] = [];
+
+async function flushOfflineGpsQueue(): Promise<void> {
+  if (offlineGpsQueue.length === 0) return;
+  const latest = offlineGpsQueue[offlineGpsQueue.length - 1];
+  try {
+    await api.post('/api/v1/driver/gps/', latest);
+    offlineGpsQueue.length = 0;
+  } catch {
+    // Still offline — keep latest points capped
+  }
+}
+
+export async function openBatteryOptimizationSettings(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await Linking.openSettings();
+  } catch {
+    // Ignore on unsupported devices
+  }
+}
 
 // Register background location task
 if (Platform.OS !== 'web' && typeof TaskManager.defineTask === 'function') {
@@ -30,10 +61,17 @@ if (Platform.OS !== 'web' && typeof TaskManager.defineTask === 'function') {
       const { locations } = data;
       if (locations && locations.length > 0) {
         const loc = locations[locations.length - 1];
+        const rawAccuracy = loc.coords.accuracy;
+        const accuracy = typeof rawAccuracy === 'number' && Number.isFinite(rawAccuracy) ? Number(rawAccuracy.toFixed(1)) : undefined;
+        // Skip coarse cell-tower fixes (>100m accuracy) to avoid map jitter and battery drain
+        if (accuracy !== undefined && accuracy > MAX_ACCEPTABLE_ACCURACY_M) {
+          return;
+        }
+
         const lat = Number(loc.coords.latitude.toFixed(6));
         const lng = Number(loc.coords.longitude.toFixed(6));
-        const heading = loc.coords.heading != null ? Number(loc.coords.heading.toFixed(1)) : 0;
-        const speed = loc.coords.speed != null ? Number(loc.coords.speed.toFixed(1)) : 0;
+        const heading = loc.coords.heading != null && loc.coords.heading >= 0 ? Number(loc.coords.heading.toFixed(1)) : 0;
+        const speed = loc.coords.speed != null && loc.coords.speed >= 0 ? Number(loc.coords.speed.toFixed(1)) : 0;
 
         const now = Date.now();
         const elapsedMs = now - lastBgSentAt;
@@ -51,15 +89,18 @@ if (Platform.OS !== 'web' && typeof TaskManager.defineTask === 'function') {
         lastBgSentAt = now;
         lastBgCoords = { latitude: lat, longitude: lng };
 
+        const fix: QueuedGpsFix = { latitude: lat, longitude: lng, heading, speed, accuracy };
         try {
-          await api.post('/api/v1/driver/gps/', {
-            latitude: lat,
-            longitude: lng,
-            heading,
-            speed,
-          });
+          if (offlineGpsQueue.length > 0) {
+            await flushOfflineGpsQueue();
+          }
+          await api.post('/api/v1/driver/gps/', fix);
         } catch {
-          // Ignore transient background network errors
+          // Retain recent points while offline (bounded queue)
+          offlineGpsQueue.push(fix);
+          if (offlineGpsQueue.length > MAX_OFFLINE_QUEUE_SIZE) {
+            offlineGpsQueue.shift();
+          }
         }
       }
     }

@@ -134,6 +134,32 @@ def _get_google_multi_stop_route(waypoints, api_key):
         return None
 
 
+def get_cairo_traffic_multiplier(now_dt=None) -> float:
+    """
+    Zero-cost heuristic rush-hour multiplier for Greater Cairo / Egypt when using static OSRM.
+    Never applied to Google Directions responses (which already include live traffic).
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    try:
+        dt = now_dt or datetime.now(ZoneInfo('Africa/Cairo'))
+        weekday = dt.weekday()  # Mon=0 .. Sun=6
+        hm = dt.hour + dt.minute / 60.0
+        # Sun-Thu morning rush (08:00 - 10:30)
+        if weekday in (6, 0, 1, 2, 3) and 8.0 <= hm <= 10.5:
+            return 1.35
+        # Sun-Thu afternoon/return rush (14:00 - 17:30)
+        if weekday in (6, 0, 1, 2, 3) and 14.0 <= hm <= 17.5:
+            return 1.45
+        # Thu-Fri evening peak (19:00 - 23:30)
+        if weekday in (3, 4) and 19.0 <= hm <= 23.5:
+            return 1.30
+        return 1.10
+    except Exception:
+        return 1.10
+
+
 def get_driving_route(origin_lat, origin_lng, dest_lat, dest_lng, overview=False):
     """
     Calculate driving route distance, duration, and optional encoded polyline.
@@ -166,9 +192,13 @@ def get_driving_route(origin_lat, origin_lng, dest_lat, dest_lng, overview=False
                 if routes:
                     route = routes[0]
                     distance_km = round(route['distance'] / 1000.0, 2)
-                    duration_mins = max(1, round(route['duration'] / 60.0))
+                    raw_duration_mins = max(1, round(route['duration'] / 60.0))
+                    traffic_mult = get_cairo_traffic_multiplier()
+                    duration_mins = max(1, round(raw_duration_mins * traffic_mult))
                     result = {
                         'distance_km': distance_km,
+                        'raw_duration_mins': raw_duration_mins,
+                        'traffic_multiplier': traffic_mult,
                         'duration_mins': duration_mins,
                         'duration_minutes': duration_mins,
                         'polyline': route.get('geometry', '') if overview else '',
@@ -226,9 +256,13 @@ def get_multi_stop_route(waypoints):
                 routes = data.get('routes', [])
                 if routes:
                     route = routes[0]
+                    raw_duration_mins = max(1, round(route['duration'] / 60.0))
+                    traffic_mult = get_cairo_traffic_multiplier()
                     return {
                         'distance_km': round(route['distance'] / 1000.0, 2),
-                        'duration_mins': max(1, round(route['duration'] / 60.0)),
+                        'raw_duration_mins': raw_duration_mins,
+                        'traffic_multiplier': traffic_mult,
+                        'duration_mins': max(1, round(raw_duration_mins * traffic_mult)),
                         'polyline': route.get('geometry', ''),
                         'provider': 'OSRM',
                         'success': True,

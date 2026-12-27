@@ -645,20 +645,42 @@ class MerchantUpdateOrderStatusView(APIView):
                 if update_fields:
                     order.save(update_fields=update_fields)
 
-        # Trigger auto-dispatch when order starts preparing (ONLY if platform managed)
+        # Trigger auto-dispatch ONCE when order enters CONFIRMED/PREPARING (ONLY if platform managed)
         if new_status in [Order.Status.CONFIRMED, Order.Status.PREPARING]:
             if order.restaurant.delivery_mode == Restaurant.DeliveryMode.PLATFORM_MANAGED:
-                try:
-                    import inngest
-                    from core.inngest_client import inngest_client
-                    inngest_client.send_sync(
-                        inngest.Event(
-                            name="order/prep.scheduled",
-                            data={"order_id": str(order.id), "prep_minutes": order.prep_time_minutes or 25}
+                from django.core.cache import cache as _dj_cache
+                dispatch_key = f"dispatch_scheduled:{order.id}"
+                if _dj_cache.add(dispatch_key, 1, timeout=3600):
+                    try:
+                        import inngest
+                        from core.inngest_client import inngest_client
+                        inngest_client.send_sync(
+                            inngest.Event(
+                                id=f"order-prep-{order.id}",
+                                name="order/prep.scheduled",
+                                data={"order_id": str(order.id), "prep_minutes": order.prep_time_minutes or 25}
+                            )
                         )
-                    )
-                except Exception:
-                    pass
+                    except Exception as exc:
+                        _dj_cache.delete(dispatch_key)
+                        import logging as _logging
+                        _logging.getLogger(__name__).error(
+                            "Failed to schedule auto-dispatch for order %s: %s", order.order_number, exc
+                        )
+                        try:
+                            publish_centrifugo_event(
+                                "supervisor:operations",
+                                "DISPATCH_FAILED_ALERT",
+                                {
+                                    'type': 'DISPATCH_SCHEDULE_FAILED',
+                                    'order_id': str(order.id),
+                                    'order_number': order.order_number,
+                                    'restaurant_name': order.restaurant.name if order.restaurant else '',
+                                    'message': f"تعذرت الجدولة الآلية للطلب #{order.order_number} — يرجى التعيين اليدوي من لوحة المشرف.",
+                                },
+                            )
+                        except Exception:
+                            pass
 
         # Real-time event to customer and order tracking
         publish_centrifugo_event(

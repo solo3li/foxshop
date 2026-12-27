@@ -196,6 +196,7 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
     }
   }, [initialSearch, initialRoleFilter]);
   const [messageText, setMessageText] = useState('');
+  const [wsConnected, setWsConnected] = useState<boolean>(centrifugo.isConnected());
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   // Voice recording + pre-send preview
@@ -261,10 +262,10 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
     };
   }, []);
 
-  const fetchTickets = async () => {
-    setIsLoading(true);
+  const fetchTickets = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     const res = await api.getSupportTickets();
-    setIsLoading(false);
+    if (!silent) setIsLoading(false);
     if (res.data) {
       setTickets(res.data);
       const openCount = res.data.filter((t) => t.status !== 'CLOSED' && t.status !== 'RESOLVED').length;
@@ -294,16 +295,54 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
     fetchTickets();
   }, []);
 
-  // Subscribe to global support inbox via Centrifugo (Redis engine)
+  // Live connection status & ensure Centrifugo is connected
+  useEffect(() => {
+    void centrifugo.connect();
+    return centrifugo.onConnectionChange(setWsConnected);
+  }, []);
+
+  // Subscribe to global support inbox + internal notes via Centrifugo (Redis engine)
   useEffect(() => {
     const unsubInbox = centrifugo.subscribe('support:inbox', (data) => {
       if (data?.sender_id && data.sender_id !== currentUser?.id) {
         playChime();
+        if (data?.ticket_id && data.ticket_id !== activeIdRef.current) {
+          const preview = (data.message_text || 'مرفق جديد').slice(0, 60);
+          toast.info(`رسالة دعم جديدة #${data.ticket_number || ''}`, {
+            description: `${data.sender_name || 'مستخدم'}: ${preview}`,
+          });
+        }
+      } else if (data?.event === 'ticket_created') {
+        playChime();
+        toast.info(`تذكرة دعم جديدة #${data.ticket_number || ''}`);
       }
-      fetchTickets();
+      fetchTickets(true);
+    });
+    const unsubInternal = centrifugo.subscribe('support:internal_notes', (data) => {
+      if (data?.message_id && data?.ticket_id && data.ticket_id === activeIdRef.current) {
+        const incoming: TicketMessage = {
+          id: data.message_id,
+          ticket: data.ticket_id,
+          sender: data.sender_id,
+          sender_name: data.sender_name || 'مشرف',
+          sender_role: data.sender_role || 'SUPERVISOR',
+          message_text: data.message_text || '',
+          attachment: data.attachment || null,
+          attachment_type: data.attachment_type || null,
+          is_internal_note: true,
+          created_at: data.created_at || new Date().toISOString(),
+        };
+        setActiveTicket((prev) => {
+          if (!prev || prev.id !== data.ticket_id) return prev;
+          const msgs = prev.messages || [];
+          if (msgs.some((m) => m.id === incoming.id)) return prev;
+          return { ...prev, messages: [...msgs, incoming] };
+        });
+      }
     });
     return () => {
       unsubInbox();
+      unsubInternal();
     };
   }, [currentUser?.id]);
 
@@ -540,13 +579,24 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
       <div className={`lg:col-span-4 min-w-0 min-h-0 h-full border-b lg:border-b-0 lg:border-l border-slate-200 flex-col bg-slate-50/50 ${activeTicket ? 'hidden lg:flex' : 'flex'}`}>
         <div className="p-3.5 sm:p-4 border-b border-slate-200 bg-white space-y-3 shrink-0">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Headphones className="w-5 h-5 text-primary" />
-              <h3 className="font-black text-slate-900 text-sm">صندوق تذاكر الدعم المباشر</h3>
+            <div className="flex items-center gap-2 min-w-0">
+              <Headphones className="w-5 h-5 text-primary shrink-0" />
+              <h3 className="font-black text-slate-900 text-sm truncate">صندوق تذاكر الدعم المباشر</h3>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                  wsConnected
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-700 border border-amber-200'
+                }`}
+                title={wsConnected ? 'متصل لحظياً عبر Centrifugo' : 'جاري إعادة الاتصال...'}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                {wsConnected ? 'مباشر' : 'إعادة اتصال'}
+              </span>
             </div>
             <button
-              onClick={fetchTickets}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors"
+              onClick={() => void fetchTickets(false)}
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors shrink-0"
               title="تحديث"
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />

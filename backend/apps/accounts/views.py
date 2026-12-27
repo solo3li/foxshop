@@ -767,8 +767,44 @@ class GeocodeSearchView(APIView):
                 'zone_name': matched_z.name if matched_z else None,
             })
 
-        # Priority: 1. Customer's current polygon, 2. Other active polygons, 3. Out-of-zone
-        enriched.sort(key=lambda x: (not x['is_current_zone'], not x['is_in_zone']))
+        def _normalize_ar(text: str) -> str:
+            t = (text or '').strip().lower()
+            for a, b in (('أ', 'ا'), ('إ', 'ا'), ('آ', 'ا'), ('ى', 'ي'), ('ة', 'ه')):
+                t = t.replace(a, b)
+            return t
+
+        q_norm = _normalize_ar(q)
+        commercial_prefixes = (
+            'مطعم ', 'كافيه ', 'صيدليه ', 'عياده ', 'مستشفي ', 'نادي ', 'مخبز ', 'سوبر ماركت ',
+            'محل ', 'مكتب ', 'شركه ', 'مدرسه ', 'حضانه ', 'بنك ', 'جيم ', 'صالون ',
+        )
+
+        def _rank_place(item: dict):
+            label = _normalize_ar(item.get('display_name', ''))
+            first_part = label.split('،')[0].split(',')[0].strip()
+            src = str(item.get('source') or '').lower()
+            is_verified = src == 'verified_delivery'
+            is_exact_area = (first_part == q_norm) or (first_part == f"ال{q_norm}") or (q_norm == f"ال{first_part}")
+            is_prefix_area = first_part.startswith(q_norm)
+            is_commercial_poi = any(first_part.startswith(p) for p in commercial_prefixes)
+            is_admin_or_osm = src in ('egypt_osm', 'osm', 'zone', 'google')
+            # 1) Verified delivery or exact/prefix district/city name beats unrelated commercial POIs in other cities
+            # 2) Within the same relevance tier, prefer customer's current zone -> other active zones -> out-of-zone
+            if is_verified:
+                tier = 0
+            elif is_exact_area:
+                tier = 1
+            elif is_prefix_area and not is_commercial_poi:
+                tier = 2
+            elif is_admin_or_osm and not is_commercial_poi:
+                tier = 3
+            elif not is_commercial_poi:
+                tier = 4
+            else:
+                tier = 5
+            return (tier, not item['is_current_zone'], not item['is_in_zone'])
+
+        enriched.sort(key=_rank_place)
 
         return Response({'results': enriched, 'cached': is_cached, 'provider': used_provider})
 

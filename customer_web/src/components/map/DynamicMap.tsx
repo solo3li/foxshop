@@ -3,7 +3,13 @@
 import React, { useEffect, useRef } from 'react';
 import type LType from 'leaflet';
 import polyline from '@mapbox/polyline';
+import { getPublicApiBaseUrl } from '@/lib/config';
 import { useMapConfigStore } from '@/store/mapConfigStore';
+
+function buildProxyTileUrl(provider: 'OSM' | 'GOOGLE', version: number): string {
+  const base = getPublicApiBaseUrl().replace(/\/$/, '');
+  return `${base}/api/v1/auth/tiles/{z}/{x}/{y}.png?provider=${provider}&v=${version}`;
+}
 
 export interface MapMarkerPoint {
   lat: number;
@@ -67,11 +73,17 @@ export function DynamicMap({
       mapRef.current = map;
       layerGroupRef.current = group;
 
-      const tileUrl =
-        mapConfig.effective_map_tiles_provider === 'GOOGLE'
-          ? 'https://mt1.google.com/vt/lyrs=m&hl=ar&x={x}&y={y}&z={z}'
-          : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-      tileLayerRef.current = L.tileLayer(tileUrl, { maxZoom: 19 }).addTo(map);
+      const tileUrl = buildProxyTileUrl(
+        mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM',
+        mapConfig.map_config_version || 1
+      );
+      tileLayerRef.current = L.tileLayer(tileUrl, {
+        maxZoom: 19,
+        attribution:
+          mapConfig.effective_map_tiles_provider === 'GOOGLE'
+            ? '&copy; Google'
+            : '&copy; OpenStreetMap contributors',
+      }).addTo(map);
 
       if (pickable) {
         map.on('click', (e: LType.LeafletMouseEvent) => {
@@ -101,13 +113,19 @@ export function DynamicMap({
       if (tileLayerRef.current) {
         mapRef.current.removeLayer(tileLayerRef.current);
       }
-      const url =
-        mapConfig.effective_map_tiles_provider === 'GOOGLE'
-          ? 'https://mt1.google.com/vt/lyrs=m&hl=ar&x={x}&y={y}&z={z}'
-          : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-      tileLayerRef.current = L.tileLayer(url, { maxZoom: 19 }).addTo(mapRef.current);
+      const url = buildProxyTileUrl(
+        mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM',
+        mapConfig.map_config_version || 1
+      );
+      tileLayerRef.current = L.tileLayer(url, {
+        maxZoom: 19,
+        attribution:
+          mapConfig.effective_map_tiles_provider === 'GOOGLE'
+            ? '&copy; Google'
+            : '&copy; OpenStreetMap contributors',
+      }).addTo(mapRef.current);
     });
-  }, [mapConfig.effective_map_tiles_provider]);
+  }, [mapConfig.effective_map_tiles_provider, mapConfig.map_config_version]);
 
   // Update markers & polyline
   useEffect(() => {
@@ -167,7 +185,7 @@ export function DynamicMap({
     <div className={`relative bg-surface ${className}`}>
       <div ref={containerRef} className="w-full h-full" />
       <span className="pointer-events-none absolute bottom-2 start-2 z-[500] px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-bold">
-        {mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'Google Maps' : 'OSM Live'}
+        {mapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google Maps' : '© OpenStreetMap contributors'}
       </span>
     </div>
   );

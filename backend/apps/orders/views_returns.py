@@ -17,7 +17,7 @@ from apps.notifications.services import (
     send_fcm_push_notification,
     send_fcm_push_notification_async,
 )
-from apps.orders.models import OrderReturn, OrderReturnAssistant
+from apps.orders.models import Order, OrderReturn, OrderReturnAssistant
 from apps.orders.serializers import OrderReturnSerializer
 from apps.support.models import SupportTicket
 
@@ -55,6 +55,24 @@ def _is_support_or_supervisor(user):
             or getattr(user, 'role', '') in ['ADMIN', 'SUPERVISOR', 'OPS_MANAGER']
         )
     )
+
+
+def _validate_cumulative_refund(order, refund_amount: Decimal):
+    """Ensure sum of all non-rejected refunds for `order` never exceeds order.total_amount."""
+    from django.db.models import Sum
+    already_refunded = (
+        OrderReturn.objects.filter(order=order)
+        .exclude(status=OrderReturn.Status.REJECTED)
+        .aggregate(total=Sum('refund_amount'))['total']
+        or Decimal('0.00')
+    )
+    remaining = max(Decimal('0.00'), Decimal(str(order.total_amount)) - Decimal(str(already_refunded)))
+    if refund_amount > remaining:
+        return False, (
+            f"إجمالي المرتجعات سيتجاوز قيمة الطلب ({order.total_amount} ج.م). "
+            f"المُسترد/المفتوح مسبقاً: {already_refunded} ج.م — المتبقي المسموح: {remaining} ج.م."
+        )
+    return True, ''
 
 
 class SupportCreateReturnView(APIView):
@@ -107,11 +125,15 @@ class SupportCreateReturnView(APIView):
                 return Response({'error': 'الكابتن المحدد غير موجود'}, status=status.HTTP_404_NOT_FOUND)
 
         with transaction.atomic():
+            locked_order = Order.objects.select_for_update().get(id=order.id)
+            ok_cap, cap_err = _validate_cumulative_refund(locked_order, refund_amount)
+            if not ok_cap:
+                return Response({'error': cap_err}, status=status.HTTP_400_BAD_REQUEST)
             ret = OrderReturn.objects.create(
-                order=order,
+                order=locked_order,
                 ticket=ticket,
-                customer=order.customer,
-                restaurant=order.restaurant,
+                customer=locked_order.customer,
+                restaurant=locked_order.restaurant,
                 driver=driver_user if return_type == OrderReturn.ReturnType.PHYSICAL_RETURN else None,
                 return_type=return_type,
                 liability=liability,
@@ -792,10 +814,14 @@ class SupervisorOrderCreateReturnView(APIView):
                 return Response({'error': 'الكابتن المحدد غير موجود'}, status=status.HTTP_404_NOT_FOUND)
 
         with transaction.atomic():
+            locked_order = Order.objects.select_for_update().get(id=order.id)
+            ok_cap, cap_err = _validate_cumulative_refund(locked_order, refund_amount)
+            if not ok_cap:
+                return Response({'error': cap_err}, status=status.HTTP_400_BAD_REQUEST)
             ret = OrderReturn.objects.create(
-                order=order,
-                customer=order.customer,
-                restaurant=order.restaurant,
+                order=locked_order,
+                customer=locked_order.customer,
+                restaurant=locked_order.restaurant,
                 driver=driver_user if return_type == OrderReturn.ReturnType.PHYSICAL_RETURN else None,
                 return_type=return_type,
                 liability=liability,

@@ -163,8 +163,24 @@ export interface DriverAnalytics {
   is_online: boolean;
 }
 
+export interface BatchTripStop {
+  id: string;
+  order_id: string;
+  order_number: string;
+  status: string;
+  pickup_sequence: number;
+  delivery_sequence: number;
+  restaurant_name: string;
+  restaurant_address?: string;
+  customer_address?: string;
+  driver_earnings: string;
+  is_addon_offer?: boolean;
+  extra_drop_bonus?: string;
+}
+
 interface TripState {
   activeTrip: DeliveryTrip | null;
+  activeTrips: BatchTripStop[];
   incomingOffer: DeliveryOffer | null;
   currentRoute: RouteInfo | null;
   tripsHistory: DeliveryTrip[];
@@ -206,6 +222,7 @@ let routeInFlightPromise: Promise<RouteInfo | null> | null = null;
 
 export const useTripStore = create<TripState>((set, get) => ({
   activeTrip: null,
+  activeTrips: [],
   incomingOffer: null,
   currentRoute: null,
   tripsHistory: [],
@@ -268,12 +285,15 @@ export const useTripStore = create<TripState>((set, get) => ({
         set((s) => ({
           incomingOffer: trip,
           activeTrip: null,
+          activeTrips: [],
           isLoadingTrip: false,
           isLoading: s.isLoadingHistory,
         }));
       } else {
+        const batchList: BatchTripStop[] = Array.isArray(res.data?.active_trips) ? res.data.active_trips : [];
         set((s) => ({
           activeTrip: trip,
+          activeTrips: batchList,
           incomingOffer: null,
           isLoadingTrip: false,
           isLoading: s.isLoadingHistory,

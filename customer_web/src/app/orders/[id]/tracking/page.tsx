@@ -61,12 +61,12 @@ export default function OrderTrackingPage({
   useEffect(() => {
     if (!id) return;
     centrifugo.connect();
-    const unsub = centrifugo.subscribe(`order:${id}`, (data) => {
+    const unsub = centrifugo.subscribe(`orders:order_${id}`, (data) => {
       if (!data) return;
-      if (data.latitude != null && data.longitude != null) {
+      if (data.latitude != null && data.longitude != null && !data.location_hidden) {
         setLiveDriverCoords({ lat: Number(data.latitude), lng: Number(data.longitude) });
       }
-      if (data.status) {
+      if (data.event !== 'DRIVER_LOCATION' && (data.status || data.trip_status || data.event === 'RETURN_UPDATED')) {
         queryClient.invalidateQueries({ queryKey: ['order-tracking', id] });
       }
     });

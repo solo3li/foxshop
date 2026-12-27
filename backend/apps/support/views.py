@@ -170,20 +170,28 @@ class SupportMediaProxyView(APIView):
 
     def get(self, request, key):
         clean_key = (key or '').lstrip('/')
-        allowed_prefixes = (
-            'support/',
-            'deliveries/',
-            'orders/',
-            'settlement_receipts/',
-            'avatars/',
+        public_prefixes = (
             'restaurants/',
             'menu_items/',
             'sectors/',
             'banners/',
             'categories/',
         )
+        private_prefixes = (
+            'support/',
+            'deliveries/',
+            'orders/',
+            'settlement_receipts/',
+            'avatars/',
+        )
+        allowed_prefixes = public_prefixes + private_prefixes
         if not clean_key.startswith(allowed_prefixes) or '..' in clean_key:
             raise Http404()
+        if clean_key.startswith(private_prefixes):
+            from apps.support.services import verify_support_media_signature
+            sig = request.query_params.get('sig', '')
+            if not verify_support_media_signature(clean_key, sig) and not (request.user and request.user.is_authenticated):
+                return Response({'detail': 'Authentication or valid signature required'}, status=status.HTTP_403_FORBIDDEN)
         if not default_storage.exists(clean_key):
             raise Http404()
 
@@ -198,6 +206,9 @@ class SupportMediaProxyView(APIView):
             content_type = mimetypes.guess_type(clean_key)[0] or 'application/octet-stream'
 
         resp = FileResponse(file_obj, content_type=content_type)
-        resp['Cache-Control'] = 'public, max-age=86400'
+        if clean_key.startswith(private_prefixes):
+            resp['Cache-Control'] = 'private, max-age=3600'
+        else:
+            resp['Cache-Control'] = 'public, max-age=86400'
         resp['Access-Control-Allow-Origin'] = '*'
         return resp

@@ -1,4 +1,7 @@
+import hashlib
+import hmac
 import logging
+from django.conf import settings
 from apps.notifications.models import Notification
 from apps.notifications.services import (
     get_brand_logo_url,
@@ -11,8 +14,22 @@ from core.image_utils import _is_https_request
 logger = logging.getLogger(__name__)
 
 
+def sign_support_media_key(clean_key: str) -> str:
+    """Deterministic HMAC-SHA256 signature for private support/delivery/receipt media proxy URLs."""
+    key = (clean_key or '').lstrip('/')
+    secret = str(getattr(settings, 'SECRET_KEY', '') or 'nawlny-media-fallback').encode('utf-8')
+    return hmac.new(secret, key.encode('utf-8'), hashlib.sha256).hexdigest()[:32]
+
+
+def verify_support_media_signature(clean_key: str, sig: str) -> bool:
+    if not clean_key or not sig:
+        return False
+    expected = sign_support_media_key(clean_key)
+    return hmac.compare_digest(expected, str(sig).strip())
+
+
 def build_support_attachment_url(attachment, request=None):
-    """Return an HTTPS-safe attachment URL routed through the Django support media proxy."""
+    """Return an HTTPS-safe signed attachment URL routed through the Django support media proxy."""
     if not attachment:
         return None
     name = getattr(attachment, 'name', '') or ''
@@ -20,16 +37,17 @@ def build_support_attachment_url(attachment, request=None):
         return getattr(attachment, 'url', None)
 
     clean_key = name.lstrip('/')
+    sig = sign_support_media_key(clean_key)
     if request is not None:
         try:
             host = request.get_host()
             if host.endswith(':8100'):
                 host = host[:-5] + ':8180'
             scheme = 'https' if _is_https_request(request) else 'http'
-            return f"{scheme}://{host}/api/v1/support/media/{clean_key}"
+            return f"{scheme}://{host}/api/v1/support/media/{clean_key}?sig={sig}"
         except Exception:
             pass
-    return f"/api/v1/support/media/{clean_key}"
+    return f"/api/v1/support/media/{clean_key}?sig={sig}"
 
 
 def broadcast_ticket_message(ticket_message, request=None):
