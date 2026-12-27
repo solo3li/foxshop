@@ -189,10 +189,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="egypt-tiles-latest"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" assets/*.pmtiles --clobber
+          REPO="${{ github.repository }}"
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/*.pmtiles --repo "$REPO" --clobber
           else
             gh release create "$TAG" assets/*.pmtiles \
+              --repo "$REPO" \
+              --target master \
               --title "Egypt High-Detail PMTiles (Martin)" \
               --notes "Auto-built OpenMapTiles (Planetiler) + Overture Maps Buildings & Places PMTiles for Nawlny self-hosted Martin tile server." \
               --latest=false
