@@ -78,7 +78,7 @@ function playDispatchRingtone(playSound: boolean) {
     if (playSound) {
       try {
         setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
-        player = createAudioPlayer(require('../../assets/sounds/hatly_offer_alert.wav'));
+        player = createAudioPlayer(require('../../assets/sounds/nawlny_offer_alert.wav'));
         player.loop = true;
         player.volume = 1.0;
         player.play();
@@ -322,8 +322,17 @@ const TripOfferModalContent: React.FC<TripOfferModalProps> = React.memo(
 
             {/* Seamless Earnings Section */}
             <View style={styles.earningsSection}>
+              {!isReturn && ((offer as any)?.is_addon_offer || Number((offer as any)?.batch_orders_count || 1) > 1) && (
+                <View style={{ backgroundColor: '#FDF2F6', borderColor: '#F9A8D4', borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, marginBottom: 8 }}>
+                  <Text style={{ color: '#BE185D', fontFamily: Fonts.bold, fontSize: 12, textAlign: 'center' }}>
+                    {(offer as any)?.is_addon_offer
+                      ? `إضافة طلب على مسارك الحالي (+${Number((offer as any)?.detour_km || 0)} كم / ~${Math.round(Number((offer as any)?.detour_minutes || 0))} د)`
+                      : `دفعة مجمعة (${(offer as any)?.batch_orders_count} طلبات على نفس المسار)`}
+                  </Text>
+                </View>
+              )}
               <Text style={[styles.earningsLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                أرباحك المتوقعة
+                {(offer as any)?.is_addon_offer ? 'حافز الطلب الإضافي' : 'أرباحك المتوقعة'}
               </Text>
               <View style={styles.earningsAmountRow}>
                 <Text style={[styles.earningsAmount, { color: accentColor, fontFamily: Fonts.extraBold }]}>

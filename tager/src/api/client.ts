@@ -19,7 +19,9 @@ const resolveApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && window.location) {
     const { protocol, hostname } = window.location;
     if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-      const apiHost = hostname.replace(/^(tager-foxshop|tager|merchant-foxshop)\./, 'api-foxshop.');
+      const apiHost = hostname
+        .replace(/^(tager-nawlny|merchant-nawlny|nawlny)\./, 'api-nawlny.')
+        .replace(/^(tager-foxshop|tager|merchant-foxshop)\./, 'api-foxshop.');
       return `https://${apiHost}`;
     }
   }
@@ -49,7 +51,7 @@ export const normalizeMediaUrl = (url: string | null | undefined): string => {
     if (API_BASE_URL.startsWith('https://') && trimmed.startsWith('http://')) {
       try {
         const parsed = new URL(trimmed);
-        if (parsed.port === '8180' || parsed.hostname.startsWith('api-foxshop.')) {
+        if (parsed.port === '8180' || parsed.hostname.startsWith('api-foxshop.') || parsed.hostname.startsWith('api-nawlny.')) {
           return `${API_BASE_URL}${parsed.pathname}${parsed.search}${parsed.hash}`;
         }
       } catch {

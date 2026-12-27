@@ -579,10 +579,10 @@ class MerchantUpdateOrderStatusView(APIView):
                         trip.status = DeliveryTrip.Status.CANCELLED
                         trip.save(update_fields=['status'])
                         if assigned_driver:
-                            if hasattr(assigned_driver, 'driver_profile'):
-                                dp = assigned_driver.driver_profile
-                                dp.is_busy = False
-                                dp.save(update_fields=['is_busy'])
+                            from apps.deliveries.batching import sync_driver_busy_flag, update_batch_status_if_complete
+                            sync_driver_busy_flag(assigned_driver, exclude_trip_id=trip.id)
+                            if trip.batch_id:
+                                update_batch_status_if_complete(trip.batch_id)
                             publish_centrifugo_event(
                                 f"orders:driver_{assigned_driver.id}",
                                 "TRIP_CANCELLED",

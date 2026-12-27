@@ -435,6 +435,14 @@ export default function OrderLiveTrackingScreen() {
 
       {/* Driver Info & Actions */}
       <View style={styles.drawerSection}>
+        {Number((order.delivery_info as any)?.stops_ahead || 0) > 0 && (
+          <View style={{ backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 10 }}>
+            <Text style={{ color: '#92400E', fontSize: 12, fontWeight: '700', textAlign: 'right' }}>
+              {(order.delivery_info as any)?.batch_delivery_message ||
+                'الكابتن في طريقه لتسليم طلب قريب أولاً ثم سيتجه إليك مباشرة.'}
+            </Text>
+          </View>
+        )}
         {order.delivery_info?.driver_name ? (
           <View style={{ gap: 12 }}>
             <View style={styles.driverInfoRow}>

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.core.cache import cache
@@ -109,6 +110,15 @@ class PlatformSetting(models.Model):
         WAZE = 'waze', 'Waze'
         APPLE = 'apple', 'Apple Maps (iOS)'
 
+    class DispatchMode(models.TextChoices):
+        SINGLE = 'SINGLE', 'أوردر واحد فقط لكل كابتن'
+        SMART_BATCH = 'SMART_BATCH', 'تجميع ذكي على نفس المسار'
+        MANUAL_ONLY = 'MANUAL_ONLY', 'تعيين يدوي فقط من لوحة المشرف'
+
+    class BatchScope(models.TextChoices):
+        SAME_STORE = 'SAME_STORE', 'نفس المتجر فقط'
+        NEARBY_STORES = 'NEARBY_STORES', 'نفس المتجر + متاجر قريبة على نفس المسار'
+
     google_maps_server_key = models.CharField(max_length=255, blank=True, help_text="مفتاح Google Maps السري للباك إند (Map Tiles / Routes / Geocoding)")
     google_maps_client_key = models.CharField(max_length=255, blank=True, help_text="مفتاح Google Maps العام لتطبيقات الهاتف والويب")
     map_tiles_provider = models.CharField(
@@ -173,6 +183,58 @@ class PlatformSetting(models.Model):
     platform_instapay_name = models.CharField(max_length=120, blank=True, default='', verbose_name="اسم صاحب حساب InstaPay")
     platform_instapay_phone = models.CharField(max_length=40, blank=True, default='', verbose_name="رقم هاتف التحويل / InstaPay")
     platform_instapay_address = models.CharField(max_length=120, blank=True, default='', verbose_name="عنوان InstaPay (IPA)", help_text="مثال: nawlny.settlement@instapay")
+
+    # Delivery Dispatch & Smart Route Batching Settings (Editable by Admin & Supervisor)
+    dispatch_mode = models.CharField(
+        max_length=20,
+        choices=DispatchMode.choices,
+        default=DispatchMode.SINGLE,
+        verbose_name="نظام توزيع الطلبات",
+    )
+    batch_scope = models.CharField(
+        max_length=20,
+        choices=BatchScope.choices,
+        default=BatchScope.NEARBY_STORES,
+        verbose_name="نطاق تجميع الطلبات",
+    )
+    max_orders_per_driver = models.PositiveSmallIntegerField(
+        default=2,
+        verbose_name="الحد الأقصى للطلبات النشطة لكل كابتن (1 إلى 5)",
+    )
+    max_pickup_distance_km = models.FloatField(
+        default=0.8,
+        verbose_name="أقصى مسافة بين متجرين للدمج (كم)",
+    )
+    max_detour_km = models.FloatField(
+        default=2.5,
+        verbose_name="أقصى زيادة في المسافة عند الدمج (كم)",
+    )
+    max_detour_minutes = models.PositiveSmallIntegerField(
+        default=7,
+        verbose_name="أقصى زيادة في وقت التوصيل عند الدمج (دقائق)",
+    )
+    max_prep_gap_minutes = models.PositiveSmallIntegerField(
+        default=10,
+        verbose_name="أقصى فارق وقت تحضير بين طلبين مدمجين (دقائق)",
+    )
+    extra_drop_bonus = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        default=Decimal('10.00'),
+        verbose_name="حافز الكابتن لكل طلب إضافي في الدفعة (ج.م)",
+    )
+    allow_supervisor_multi_assign = models.BooleanField(
+        default=True,
+        verbose_name="السماح للمشرف بالإسناد المتعدد يدوياً حتى في وضع الأوردر الواحد",
+    )
+    auto_batch_on_surge = models.BooleanField(
+        default=False,
+        verbose_name="تفعيل التجميع الذكي تلقائياً وقت الذروة فقط",
+    )
+    dispatch_config_version = models.PositiveIntegerField(
+        default=1,
+        verbose_name="إصدار إعدادات التوزيع",
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     CACHE_KEY = "foxshop_platform_settings"

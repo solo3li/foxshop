@@ -27,14 +27,16 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { SECTOR_OPTIONS, type SectorIconKey, type LiveOrderItem, type DriverRadarItem } from '../types';
-import { api, normalizeMediaUrl } from '../api/client';
+import { api, normalizeMediaUrl, type DispatchSettingsData } from '../api/client';
 import { formatEGP, formatVehicleType } from '../utils/format';
+import { DispatchSettingsBar } from './DispatchSettingsBar';
 
 interface DispatchBoardProps {
   orders: LiveOrderItem[];
   drivers: DriverRadarItem[];
   onAssignOrder: (data: {
-    order_id: string;
+    order_id?: string;
+    order_ids?: string[];
     driver_id?: string;
     driver_ids?: string[];
     mode: 'offer' | 'direct';
@@ -63,6 +65,16 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [unassignedOnly, setUnassignedOnly] = useState<boolean>(false);
   const [selectedOrder, setSelectedOrder] = useState<LiveOrderItem | null>(null);
+  const [batchOrderIds, setBatchOrderIds] = useState<string[]>([]);
+  const [isBatchModalOpen, setIsBatchModalOpen] = useState<boolean>(false);
+  const [dispatchCfg, setDispatchCfg] = useState<DispatchSettingsData | null>(null);
+  const [batchPreview, setBatchPreview] = useState<{
+    detour_km?: number;
+    detour_minutes?: number;
+    estimated_driver_earnings?: string;
+    cod_warning?: string | null;
+    stops?: Array<{ order_number: string; restaurant_name: string; pickup_sequence: number; delivery_sequence: number }>;
+  } | null>(null);
   const [selectedDriverId, setSelectedDriverId] = useState<string>('');
   const [dispatchMode, setDispatchMode] = useState<'direct' | 'offer'>('direct');
   const [timeoutSeconds, setTimeoutSeconds] = useState<number>(60);
@@ -125,34 +137,65 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
 
   const openAssignModal = (order: LiveOrderItem) => {
     setSelectedOrder(order);
+    setIsBatchModalOpen(false);
+    setBatchPreview(null);
     const firstFree = availableDrivers.find((d) => d.is_online && !d.is_busy && !d.is_over_limit);
     setSelectedDriverId(firstFree ? firstFree.id : availableDrivers[0]?.id || '');
     setActionError(null);
   };
 
+  const toggleBatchOrder = (orderId: string) => {
+    setBatchOrderIds((prev) =>
+      prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId].slice(0, 5)
+    );
+  };
+
+  const openBatchModal = async () => {
+    if (batchOrderIds.length === 0) return;
+    const firstOrder = orders.find((o) => o.id === batchOrderIds[0]) || null;
+    setSelectedOrder(firstOrder);
+    setIsBatchModalOpen(true);
+    const firstFree = availableDrivers.find((d) => d.is_online && !d.is_busy && !d.is_over_limit);
+    const targetDriverId = firstFree ? firstFree.id : availableDrivers[0]?.id || '';
+    setSelectedDriverId(targetDriverId);
+    setActionError(null);
+    setBatchPreview(null);
+    const res = await api.assignOrder({
+      order_ids: batchOrderIds,
+      driver_id: targetDriverId || undefined,
+      mode: dispatchMode,
+      preview: true,
+    });
+    if (res.data) setBatchPreview(res.data);
+  };
+
   const closeAssignModal = () => {
     setSelectedOrder(null);
+    setIsBatchModalOpen(false);
+    setBatchPreview(null);
     setSelectedDriverId('');
     setActionError(null);
   };
 
   const handleExecuteDispatch = async () => {
-    if (!selectedOrder || !selectedDriverId) return;
+    if (!selectedDriverId) return;
+    if (!isBatchModalOpen && !selectedOrder) return;
 
     setIsSubmitting(true);
     setActionError(null);
 
-    const res = await onAssignOrder({
-      order_id: selectedOrder.id,
-      driver_id: selectedDriverId,
-      mode: dispatchMode,
-      timeout_seconds: timeoutSeconds,
-    });
+    const payload =
+      isBatchModalOpen && batchOrderIds.length > 0
+        ? { order_ids: batchOrderIds, driver_id: selectedDriverId, mode: dispatchMode, timeout_seconds: timeoutSeconds }
+        : { order_id: selectedOrder!.id, driver_id: selectedDriverId, mode: dispatchMode, timeout_seconds: timeoutSeconds };
+
+    const res = await onAssignOrder(payload);
 
     setIsSubmitting(false);
 
     if (res.success) {
       toast.success(res.message || 'تم توجيه الطلب بنجاح');
+      if (isBatchModalOpen) setBatchOrderIds([]);
       closeAssignModal();
     } else {
       setActionError(res.message);
@@ -192,6 +235,39 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Global Dispatch Mode & Smart Route Batching Controls (Admin & Supervisor) */}
+      <DispatchSettingsBar onSettingsChange={setDispatchCfg} />
+
+      {/* Multi-Order Manual Batch Action Bar */}
+      {batchOrderIds.length > 0 && (
+        <div className="bg-primary text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md">
+          <div className="text-xs sm:text-sm font-extrabold">
+            تم تحديد {batchOrderIds.length} طلبات للتجميع والإسناد لكابتن واحد
+            {dispatchCfg && (
+              <span className="text-white/80 font-medium ms-2 text-xs">
+                (الحد: {dispatchCfg.effective_max_orders ?? dispatchCfg.max_orders_per_driver})
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void openBatchModal()}
+              className="px-4 py-1.5 rounded-xl bg-white text-primary text-xs font-black hover:bg-slate-100 cursor-pointer"
+            >
+              تجميع وإسناد الآن
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatchOrderIds([])}
+              className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 6-Sector Filtering Toolbar */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
         <div className="flex items-center justify-between">
@@ -360,6 +436,15 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
                   {/* Card Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3 border-b border-slate-100 pb-3">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      {isUnassigned && (
+                        <input
+                          type="checkbox"
+                          checked={batchOrderIds.includes(order.id)}
+                          onChange={() => toggleBatchOrder(order.id)}
+                          title="تحديد للتجميع في دفعة واحدة"
+                          className="w-4 h-4 accent-primary rounded cursor-pointer shrink-0"
+                        />
+                      )}
                       <span className="font-mono text-sm font-extrabold text-slate-900">#{order.order_number}</span>
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
@@ -629,10 +714,16 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
               <div className="min-w-0">
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
                   <Zap className="w-5 h-5 text-primary shrink-0" />
-                  <span className="truncate">توجيه وتعيين كابتن للطلب #{selectedOrder.order_number}</span>
+                  <span className="truncate">
+                    {isBatchModalOpen && batchOrderIds.length > 1
+                      ? `تجميع وإسناد ${batchOrderIds.length} طلبات لكابتن واحد`
+                      : `توجيه وتعيين كابتن للطلب #${selectedOrder.order_number}`}
+                  </span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5 truncate">
-                  {selectedOrder.restaurant.name} ← {selectedOrder.customer.name}
+                  {isBatchModalOpen && batchOrderIds.length > 1
+                    ? 'ترتيب المحطات تلقائياً حسب أقرب مسار'
+                    : `${selectedOrder.restaurant.name} ← ${selectedOrder.customer.name}`}
                 </p>
               </div>
               <button
@@ -645,6 +736,29 @@ export const DispatchBoard: React.FC<DispatchBoardProps> = ({
             </div>
 
             <div className="p-4 sm:p-5 space-y-4 flex-1 min-h-0 overflow-y-auto">
+              {isBatchModalOpen && batchPreview && (
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-800">
+                    <span>زيادة المسار: +{batchPreview.detour_km ?? 0} كم (~{Math.round(batchPreview.detour_minutes ?? 0)} د)</span>
+                    <span className="text-primary">إجمالي أرباح الكابتن: {batchPreview.estimated_driver_earnings} ج.م</span>
+                  </div>
+                  {batchPreview.cod_warning && (
+                    <div className="p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-bold">
+                      {batchPreview.cod_warning}
+                    </div>
+                  )}
+                  {batchPreview.stops && batchPreview.stops.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      {batchPreview.stops.map((s) => (
+                        <div key={s.order_number} className="flex items-center justify-between text-[11px] text-slate-600">
+                          <span>#{s.order_number} — {s.restaurant_name}</span>
+                          <span className="font-mono font-bold text-slate-800">استلام {s.pickup_sequence} • تسليم {s.delivery_sequence}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-2">طريقة التعيين:</label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

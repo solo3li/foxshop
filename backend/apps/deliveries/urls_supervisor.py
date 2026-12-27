@@ -4,6 +4,7 @@ from .views_supervisor import (
     SupervisorDriverRadarView,
     SupervisorLiveOrdersDispatchView,
     SupervisorManualDispatchView,
+    SupervisorDispatchSettingsView,
     SupervisorCashReconciliationView,
     SupervisorPayoutActionView,
     SupervisorRecordSettlementView,
@@ -40,6 +41,7 @@ urlpatterns = [
     path('dispatch/orders/', SupervisorLiveOrdersDispatchView.as_view(), name='supervisor-dispatch-orders'),
     path('live-orders/', SupervisorLiveOrdersDispatchView.as_view(), name='supervisor-live-orders'),
     path('dispatch/assign/', SupervisorManualDispatchView.as_view(), name='supervisor-manual-dispatch'),
+    path('dispatch/settings/', SupervisorDispatchSettingsView.as_view(), name='supervisor-dispatch-settings'),
 
     # Cash Reconciliation & Settlements
     path('cash/reconciliation/', SupervisorCashReconciliationView.as_view(), name='supervisor-cash-reconciliation'),

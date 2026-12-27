@@ -236,6 +236,19 @@ export default function OrderTrackingPage({
             </div>
           </div>
 
+          {/* Privacy-safe batch delivery notice */}
+          {Boolean(order.delivery_info?.stops_ahead && order.delivery_info.stops_ahead > 0) && (
+            <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-start gap-2.5">
+              <Bike className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {order.delivery_info?.batch_delivery_message ||
+                  (locale === 'ar'
+                    ? 'الكابتن في طريقه لتسليم طلب قريب أولاً ثم سيتجه إليك مباشرة.'
+                    : 'Your captain is delivering a nearby order on the way to you.')}
+              </span>
+            </div>
+          )}
+
           {/* Driver Card */}
           {order.delivery_info?.driver_name && (
             <div className="p-5 rounded-3xl bg-card border border-subtle flex items-center gap-3.5">

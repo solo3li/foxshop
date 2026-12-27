@@ -53,6 +53,8 @@ export interface DeliveryInfo {
   driver_heading?: number;
   driver_speed?: number;
   route_polyline?: string;
+  stops_ahead?: number;
+  batch_delivery_message?: string;
   delivery_otp?: string;
   picked_up_at?: string | null;
   completed_at?: string | null;

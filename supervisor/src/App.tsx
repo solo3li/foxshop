@@ -322,9 +322,9 @@ export function App() {
     loadFleetData(activeTab);
   }, [userId, activeTab, loadFleetData]);
 
-  const handleAssignOrder = async (data: { order_id: string; driver_id?: string; driver_ids?: string[]; mode: 'offer' | 'direct'; timeout_seconds?: number }) => {
+  const handleAssignOrder = async (data: { order_id?: string; order_ids?: string[]; driver_id?: string; driver_ids?: string[]; mode: 'offer' | 'direct'; timeout_seconds?: number }) => {
     const res = await api.assignOrder(data);
-    if (res.data) { await loadFleetData(); return { success: true, message: res.data.message }; }
+    if (res.data) { await loadFleetData(); return { success: true, message: res.data.message || 'تم التعيين بنجاح' }; }
     return { success: false, message: res.error || 'فشل التعيين' };
   };
 

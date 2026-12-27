@@ -29,11 +29,31 @@ import type {
   SupervisorPushUserOption,
 } from '../types';
 
+export interface DispatchSettingsData {
+  dispatch_mode: 'SINGLE' | 'SMART_BATCH' | 'MANUAL_ONLY';
+  batch_scope: 'SAME_STORE' | 'NEARBY_STORES';
+  max_orders_per_driver: number;
+  max_pickup_distance_km: number;
+  max_detour_km: number;
+  max_detour_minutes: number;
+  max_prep_gap_minutes: number;
+  extra_drop_bonus: string;
+  allow_supervisor_multi_assign: boolean;
+  auto_batch_on_surge: boolean;
+  cod_max_ceiling?: string;
+  dispatch_config_version?: number;
+  effective_mode?: 'SINGLE' | 'SMART_BATCH' | 'MANUAL_ONLY';
+  effective_max_orders?: number;
+  surge_batch_active?: boolean;
+}
+
 function resolveApiBaseUrl(): string {
   if (typeof window !== 'undefined' && window.location) {
     const { protocol, hostname } = window.location;
     if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-      const apiHost = hostname.replace(/^(supervisor-foxshop|supervisor)\./, 'api-foxshop.');
+      const apiHost = hostname
+        .replace(/^(supervisor-nawlny|merchant-nawlny|tager-nawlny|nawlny)\./, 'api-nawlny.')
+        .replace(/^(supervisor-foxshop|supervisor)\./, 'api-foxshop.');
       return `https://${apiHost}`;
     }
   }
@@ -72,7 +92,7 @@ export function normalizeMediaUrl(url?: string | null): string {
     if (API_BASE_URL.startsWith('https://') && trimmed.startsWith('http://')) {
       try {
         const parsed = new URL(trimmed);
-        if (parsed.port === '8180' || parsed.hostname.startsWith('api-foxshop.')) {
+        if (parsed.port === '8180' || parsed.hostname.startsWith('api-foxshop.') || parsed.hostname.startsWith('api-nawlny.')) {
           return `${API_BASE_URL}${parsed.pathname}${parsed.search}${parsed.hash}`;
         }
       } catch {
@@ -371,25 +391,56 @@ class SupervisorApiClient {
     return this.request<{ count: number; orders: LiveOrderItem[] }>(`/api/v1/supervisor/dispatch/orders/${qs}`);
   }
 
-  // Manual Dispatch Action
+  // Manual Dispatch Action (supports single OR multi-order batched assignment & preview)
   async assignOrder(data: {
-    order_id: string;
+    order_id?: string;
+    order_ids?: string[];
     driver_id?: string;
     driver_ids?: string[];
     mode: 'offer' | 'direct';
     timeout_seconds?: number;
+    preview?: boolean;
   }) {
     return this.request<{
-      message: string;
-      mode: string;
-      order_number: string;
+      message?: string;
+      mode?: string;
+      order_number?: string;
+      orders_count?: number;
+      batch_id?: string | null;
       driver_name?: string;
       trip_id?: string;
       status?: string;
       offers_sent?: number;
+      preview?: boolean;
+      detour_km?: number;
+      detour_minutes?: number;
+      estimated_driver_earnings?: string;
+      extra_drop_bonus?: string;
+      projected_cod?: string | null;
+      cod_max_ceiling?: string;
+      cod_warning?: string | null;
+      stops?: Array<{
+        order_id: string;
+        order_number: string;
+        restaurant_name: string;
+        pickup_sequence: number;
+        delivery_sequence: number;
+      }>;
     }>('/api/v1/supervisor/dispatch/assign/', {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  }
+
+  // Global Delivery Dispatch & Smart Batching Settings (Admin & Supervisor)
+  async getDispatchSettings() {
+    return this.request<DispatchSettingsData>('/api/v1/supervisor/dispatch/settings/');
+  }
+
+  async updateDispatchSettings(patch: Partial<DispatchSettingsData>) {
+    return this.request<DispatchSettingsData & { message: string }>('/api/v1/supervisor/dispatch/settings/', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     });
   }
 

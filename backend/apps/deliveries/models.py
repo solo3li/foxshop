@@ -182,6 +182,47 @@ class PendingDriver(DriverProfile):
         verbose_name_plural = "طلبات انضمام الكباتن الجدد"
 
 
+class DeliveryBatch(models.Model):
+    class Status(models.TextChoices):
+        ACTIVE = 'ACTIVE', 'دفعة نشطة'
+        COMPLETED = 'COMPLETED', 'مكتملة'
+        CANCELLED = 'CANCELLED', 'ملغاة'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    driver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='delivery_batches',
+        verbose_name="الكابتن",
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE, verbose_name="حالة الدفعة")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_delivery_batches',
+        verbose_name="أُنشئت بواسطة",
+    )
+    is_manual = models.BooleanField(default=False, verbose_name="تجميع يدوي من المشرف")
+    total_detour_km = models.FloatField(default=0.0, verbose_name="المسافة الإضافية الكلية (كم)")
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "دفعة توصيل مجمعة"
+        verbose_name_plural = "دفعات التوصيل المجمعة"
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['driver', 'status'], name='batch_driver_status_idx'),
+        ]
+
+    def __str__(self):
+        return f"دفعة #{str(self.id)[:8]} ({self.get_status_display()})"
+
+
 class DeliveryTrip(models.Model):
     class Status(models.TextChoices):
         DISPATCHING = 'DISPATCHING', 'جاري البحث عن كابتن آلياً'
@@ -203,6 +244,20 @@ class DeliveryTrip(models.Model):
     
     distance_km = models.FloatField(default=0.0)
     driver_earnings = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+
+    # Smart Route Batching fields
+    batch = models.ForeignKey(
+        DeliveryBatch,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='trips',
+        verbose_name="دفعة التوصيل",
+    )
+    pickup_sequence = models.PositiveSmallIntegerField(default=1, verbose_name="ترتيب الاستلام")
+    delivery_sequence = models.PositiveSmallIntegerField(default=1, verbose_name="ترتيب التسليم")
+    is_addon_offer = models.BooleanField(default=False, verbose_name="طلب مضاف على نفس المسار")
+    extra_drop_bonus = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('0.00'), verbose_name="حافز الطلب الإضافي")
     
     dispatch_attempts = models.PositiveIntegerField(default=0, verbose_name="عدد محاولات التعيين")
     last_offered_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='offered_trips', verbose_name="آخر كابتن عُرض عليه الطلب")
@@ -242,14 +297,20 @@ class DeliveryTrip(models.Model):
             # Update order status
             self.order.transition_to(Order.Status.DELIVERED, note=f"تم التسليم بنجاح بواسطة الكابتن {self.driver.username}")
             
-            # Update driver profile
+            # Update driver profile (batch-aware busy flag sync)
             if hasattr(self.driver, 'driver_profile'):
                 profile = self.driver.driver_profile
-                profile.is_busy = False
+                from apps.deliveries.batching import count_driver_active_trips, get_effective_dispatch_settings, update_batch_status_if_complete
+                eff = get_effective_dispatch_settings()
+                remaining = count_driver_active_trips(self.driver, exclude_trip_id=self.id)
+                max_allowed = int(eff.get('effective_max_orders', 1))
+                profile.is_busy = remaining >= max_allowed if remaining > 0 else False
                 profile.total_delivered_orders += 1
                 if self.order.payment_method == Order.PaymentMethod.COD:
                     profile.cash_in_hand += self.order.total_amount
                 profile.save()
+                if self.batch_id:
+                    update_batch_status_if_complete(self.batch_id)
 
             # Credit driver_earnings to Driver Wallet (idempotent)
             if self.driver and Decimal(str(self.driver_earnings or '0.00')) > Decimal('0.00'):
@@ -307,6 +368,14 @@ class DeliveryOffer(models.Model):
     driver_earnings = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="أرباح الكابتن المقدرة")
     estimated_distance_km = models.FloatField(default=0.0, verbose_name="المسافة للمتجر (كم)")
     is_manual = models.BooleanField(default=False, verbose_name="مرسل يدوياً من الإدارة")
+
+    # Smart Route Batching / Add-on Offer metadata
+    is_addon_offer = models.BooleanField(default=False, verbose_name="عرض إضافة طلب على نفس المسار")
+    batch = models.ForeignKey(DeliveryBatch, on_delete=models.SET_NULL, null=True, blank=True, related_name='offers', verbose_name="الدفعة المرتبطة")
+    detour_km = models.FloatField(default=0.0, verbose_name="المسافة الإضافية عن المسار (كم)")
+    detour_minutes = models.FloatField(default=0.0, verbose_name="الوقت الإضافي عن المسار (دقائق)")
+    extra_drop_bonus = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('0.00'), verbose_name="حافز الطلب الإضافي")
+    batch_order_ids = models.JSONField(default=list, blank=True, verbose_name="معرّفات الطلبات ضمن العرض المجمع")
     
     offered_at = models.DateTimeField(auto_now_add=True, verbose_name="وقت إرسال العرض")
     expires_at = models.DateTimeField(verbose_name="وقت انتهاء الصلاحية")
@@ -473,6 +542,7 @@ class SupervisorActionLog(models.Model):
         STORE_SETTINGS_UPDATED = 'STORE_SETTINGS_UPDATED', 'تعديل الإعدادات التجارية لمتجر'
         FINANCE_SETTINGS_UPDATED = 'FINANCE_SETTINGS_UPDATED', 'تعديل بيانات التحصيل و InstaPay'
         MAP_SETTINGS_UPDATED = 'MAP_SETTINGS_UPDATED', 'تعديل إعدادات ومزودي الخرائط والتوجيه'
+        DISPATCH_SETTINGS_UPDATED = 'DISPATCH_SETTINGS_UPDATED', 'تعديل إعدادات ونظام التوزيع والتجميع'
         COUPON_CREATED = 'COUPON_CREATED', 'إنشاء كوبون خصم'
         COUPON_UPDATED = 'COUPON_UPDATED', 'تعديل كوبون خصم'
         COUPON_TOGGLED = 'COUPON_TOGGLED', 'تفعيل/تعطيل كوبون خصم'

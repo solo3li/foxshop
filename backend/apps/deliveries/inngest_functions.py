@@ -46,17 +46,39 @@ def fn_order_auto_dispatch_flow(ctx: inngest.ContextSync) -> dict:
         if hasattr(order, 'delivery_trip') and order.delivery_trip is not None:
             return {"status": "already_claimed"}
 
+        from apps.deliveries.batching import get_effective_dispatch_settings
+        from apps.accounts.models import PlatformSetting
+        eff_dispatch = get_effective_dispatch_settings()
+        if eff_dispatch['effective_mode'] == PlatformSetting.DispatchMode.MANUAL_ONLY:
+            from apps.notifications.services import publish_centrifugo_event, send_fcm_to_supervisors
+            alert_payload = {
+                'type': 'DISPATCH_MANUAL_MODE',
+                'order_id': str(order.id),
+                'order_number': order.order_number,
+                'message': "نظام التوزيع مضبوط على الوضع اليدوي — يرجى إسناد الطلب من لوحة المشرف.",
+                'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()
+            }
+            publish_centrifugo_event("supervisor:operations", "DISPATCH_FAILED_ALERT", alert_payload)
+            send_fcm_to_supervisors(
+                title=f"طلب بانتظار التعيين اليدوي #{order.order_number}",
+                body=alert_payload['message'],
+                data={'event': 'DISPATCH_FAILED_ALERT', 'order_id': str(order.id), 'order_number': order.order_number, 'url': '/'},
+                priority='high',
+            )
+            return {"status": "manual_mode"}
+
         from apps.deliveries.dispatch import find_candidate_drivers, broadcast_delivery_offers, DISPATCH_TIMEOUT_SECONDS
-        candidates = find_candidate_drivers(order, radius_km=5.0, limit=3)
+        candidates, addon_meta = find_candidate_drivers(order, radius_km=5.0, limit=3, return_addon_meta=True)
         if not candidates:
-            candidates = find_candidate_drivers(order, radius_km=10.0, limit=5)
+            candidates, addon_meta = find_candidate_drivers(order, radius_km=10.0, limit=5, return_addon_meta=True)
 
         if candidates:
             offers = broadcast_delivery_offers(
                 order=order,
                 candidate_drivers_with_dist=candidates,
                 batch_number=1,
-                timeout_seconds=DISPATCH_TIMEOUT_SECONDS
+                timeout_seconds=DISPATCH_TIMEOUT_SECONDS,
+                addon_meta_by_driver=addon_meta,
             )
             # Emit inngest event to monitor acceptance timeout
             try:

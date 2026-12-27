@@ -21,14 +21,36 @@ def get_rejected_drivers_cache_key(order_id):
     return f"order:{order_id}:rejected_drivers"
 
 
-def find_candidate_drivers(order, radius_km=5.0, limit=3, exclude_user_ids=None):
-    """Finds up to `limit` active, online, non-busy drivers near the order's restaurant."""
+def find_candidate_drivers(order, radius_km=5.0, limit=3, exclude_user_ids=None, return_addon_meta=False):
+    """
+    Finds up to `limit` active, online drivers near the order's restaurant.
+    Respects PlatformSetting.dispatch_mode:
+      - MANUAL_ONLY: returns [] (all orders go to Supervisor queue)
+      - SINGLE: only completely free drivers (active_trips == 0)
+      - SMART_BATCH: free drivers first, plus eligible on-route Add-on drivers
+        within max_orders_per_driver, detour caps, and COD ceiling.
+    """
+    from django.db.models import Q
+    from apps.deliveries.batching import (
+        ADDON_ELIGIBLE_TRIP_STATUSES,
+        check_cod_ceiling,
+        evaluate_batch_compatibility,
+        get_driver_active_trips,
+        get_effective_dispatch_settings,
+    )
+
+    eff = get_effective_dispatch_settings()
+    if eff['effective_mode'] == PlatformSetting.DispatchMode.MANUAL_ONLY and not return_addon_meta:
+        return []
+
     restaurant = order.restaurant
     rest_lat = float(restaurant.latitude)
     rest_lng = float(restaurant.longitude)
 
     settings = PlatformSetting.get_settings()
-    max_cod = float(settings.cod_max_ceiling)
+    max_cod = Decimal(str(settings.cod_max_ceiling))
+    max_orders = max(1, int(eff['effective_max_orders']))
+    allow_batch = eff['effective_mode'] == PlatformSetting.DispatchMode.SMART_BATCH and max_orders > 1
 
     raw_rejected = cache.get(get_rejected_drivers_cache_key(order.id)) or []
     rejected_ids = [uid for uid in raw_rejected if uid and str(uid) != 'None']
@@ -55,48 +77,115 @@ def find_candidate_drivers(order, radius_km=5.0, limit=3, exclude_user_ids=None)
         except Exception as e:
             logger.warning(f"Redis geosearch query warning: {e}")
 
-    # Query active, online, non-busy, non-shift-locked drivers
-    from django.db.models import Q
-    from django.utils import timezone
     now = timezone.now()
     candidates = DriverProfile.objects.filter(
         is_online=True,
-        is_busy=False,
         cash_in_hand__lte=max_cod
     ).filter(
         Q(shift_locked_until__isnull=True) | Q(shift_locked_until__lte=now)
     )
+    if not allow_batch:
+        candidates = candidates.filter(is_busy=False)
     if rejected_ids:
         candidates = candidates.exclude(user_id__in=rejected_ids)
     candidates = candidates.select_related('user')
 
-    driver_distances = []
+    free_candidates = []
+    addon_candidates = []
+    addon_meta = {}
+
     for profile in candidates:
-        if profile.current_latitude and profile.current_longitude:
-            dist = haversine_distance_km(
-                rest_lat, rest_lng,
-                float(profile.current_latitude), float(profile.current_longitude)
-            )
-            if dist <= radius_km:
-                driver_distances.append((profile.user, round(dist, 2)))
+        if not (profile.current_latitude and profile.current_longitude):
+            continue
+        dist = haversine_distance_km(
+            rest_lat, rest_lng,
+            float(profile.current_latitude), float(profile.current_longitude)
+        )
+        if dist > radius_km:
+            continue
+        dist_r = round(dist, 2)
 
-    # Sort by closest distance first
-    driver_distances.sort(key=lambda x: x[1])
-    return driver_distances[:limit]
+        active_trips = list(get_driver_active_trips(profile.user))
+        if not active_trips:
+            if not profile.is_busy:
+                ok_cod, _, _ = check_cod_ceiling(profile, [order], max_cod=max_cod)
+                if ok_cod:
+                    free_candidates.append((profile.user, dist_r))
+            continue
+
+        if not allow_batch or len(active_trips) >= max_orders:
+            continue
+
+        # Only offer add-on while driver hasn't left the store(s) yet
+        if not all(t.status in ADDON_ELIGIBLE_TRIP_STATUSES for t in active_trips):
+            continue
+
+        ok_cod, _, _ = check_cod_ceiling(profile, [order], max_cod=max_cod)
+        if not ok_cod:
+            continue
+
+        existing_orders = [t.order for t in active_trips]
+        compatible, _reason, metrics = evaluate_batch_compatibility(existing_orders, order, eff)
+        if compatible:
+            addon_candidates.append((profile.user, dist_r))
+            addon_meta[str(profile.user_id)] = {
+                'is_addon_offer': True,
+                'detour_km': metrics.get('detour_km', 0.0),
+                'detour_minutes': metrics.get('detour_minutes', 0.0),
+                'extra_drop_bonus': Decimal(str(eff.get('extra_drop_bonus', '10.00'))),
+                'existing_batch_id': str(active_trips[0].batch_id) if active_trips[0].batch_id else None,
+                'existing_trips_count': len(active_trips),
+            }
+
+    free_candidates.sort(key=lambda x: x[1])
+    addon_candidates.sort(key=lambda x: (addon_meta[str(x[0].id)]['detour_km'], x[1]))
+
+    # Prefer free drivers first; fill remaining slots with compatible on-route add-on drivers
+    combined = (free_candidates + addon_candidates)[:limit]
+    if return_addon_meta:
+        return combined, addon_meta
+    return combined
 
 
-def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1, timeout_seconds=DISPATCH_TIMEOUT_SECONDS, is_manual=False):
+def broadcast_delivery_offers(
+    order,
+    candidate_drivers_with_dist,
+    batch_number=1,
+    timeout_seconds=DISPATCH_TIMEOUT_SECONDS,
+    is_manual=False,
+    addon_meta_by_driver=None,
+    batch_order_ids=None,
+):
     """
     Broadcasts DeliveryOffer records to a batch of candidate drivers in parallel.
+    Supports normal offers, on-route Add-on offers, and multi-order manual batch offers.
     Returns list of created DeliveryOffer objects.
     """
     now = timezone.now()
     expires_at = now + datetime.timedelta(seconds=timeout_seconds)
     from .models import resolve_order_driver_earnings
-    driver_earnings = resolve_order_driver_earnings(order)
+    from .batching import serialize_dispatch_settings
+    base_driver_earnings = resolve_order_driver_earnings(order)
+    dispatch_cfg = serialize_dispatch_settings()
+    addon_map = addon_meta_by_driver or {}
+    multi_ids = [str(oid) for oid in (batch_order_ids or [])]
+    extra_count = max(0, len(multi_ids) - 1) if multi_ids else 0
     created_offers = []
 
     for driver, dist in candidate_drivers_with_dist:
+        meta = addon_map.get(str(driver.id)) or {}
+        is_addon = bool(meta.get('is_addon_offer', False))
+        detour_km = float(meta.get('detour_km', 0.0) or 0.0)
+        detour_min = float(meta.get('detour_minutes', 0.0) or 0.0)
+        extra_bonus = Decimal(str(meta.get('extra_drop_bonus') or dispatch_cfg['extra_drop_bonus'] or '0.00'))
+
+        if is_addon:
+            driver_earnings = extra_bonus
+        elif extra_count > 0:
+            driver_earnings = base_driver_earnings + (extra_bonus * extra_count)
+        else:
+            driver_earnings = base_driver_earnings
+
         offer = DeliveryOffer.objects.create(
             order=order,
             driver=driver,
@@ -105,6 +194,11 @@ def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1
             driver_earnings=driver_earnings,
             estimated_distance_km=dist,
             is_manual=is_manual,
+            is_addon_offer=is_addon,
+            detour_km=detour_km,
+            detour_minutes=detour_min,
+            extra_drop_bonus=extra_bonus if (is_addon or extra_count > 0) else Decimal('0.00'),
+            batch_order_ids=multi_ids if len(multi_ids) > 1 else [],
             expires_at=expires_at
         )
         created_offers.append(offer)
@@ -129,23 +223,39 @@ def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1
             'timeout_seconds': timeout_seconds,
             'expires_at': expires_at.isoformat(),
             'is_manual': is_manual,
+            'is_addon_offer': is_addon,
+            'detour_km': detour_km,
+            'detour_minutes': detour_min,
+            'extra_drop_bonus': str(extra_bonus if (is_addon or extra_count > 0) else Decimal('0.00')),
+            'batch_order_ids': multi_ids if len(multi_ids) > 1 else [],
+            'batch_orders_count': len(multi_ids) if len(multi_ids) > 1 else 1,
             'status': 'OFFERED',
         }
-        # Publish to standard driver channel listened to by the mobile app
         publish_centrifugo_event(f"orders:driver_{driver.id}", "NEW_DELIVERY_OFFER", {'trip': trip_data, **trip_data})
-        # Publish to direct driver channel
         publish_centrifugo_event(f"driver_{driver.id}", "dispatch_offer", trip_data)
         from apps.notifications.services import send_fcm_push_notification_async
+        if is_addon:
+            push_title = f"إضافة طلب على مسارك #{order.order_number} (+{driver_earnings} ج.م)"
+            push_body = f"{order.restaurant.name if order.restaurant else 'المتجر'} • زيادة {detour_km} كم (~{int(round(detour_min))} د)"
+        elif len(multi_ids) > 1:
+            push_title = f"دفعة {len(multi_ids)} طلبات جديدة 📦"
+            push_body = f"{order.restaurant.name if order.restaurant else 'المتجر'} • إجمالي أرباحك {driver_earnings} ج.م"
+        else:
+            push_title = f"طلب توصيل جديد #{order.order_number} 🚀"
+            push_body = f"{order.restaurant.name if order.restaurant else 'المتجر'} • أرباحك {driver_earnings} ج.م ({dist} كم)"
         send_fcm_push_notification_async(
             user_id=driver.id,
-            title=f"طلب توصيل جديد #{order.order_number} 🚀",
-            body=f"{order.restaurant.name if order.restaurant else 'المتجر'} • أرباحك {driver_earnings} ج.م ({dist} كم)",
+            title=push_title,
+            body=push_body,
             data={
                 'event': 'NEW_DELIVERY_OFFER',
-                'offer_kind': 'delivery',
+                'offer_kind': 'addon' if is_addon else ('batch' if len(multi_ids) > 1 else 'delivery'),
                 'offer_id': str(offer.id),
                 'trip_id': str(offer.id),
                 'order_number': order.order_number,
+                'is_addon_offer': '1' if is_addon else '0',
+                'detour_km': str(detour_km),
+                'detour_minutes': str(detour_min),
             },
             category_id='OFFER_ACTIONS',
             channel_id='offers_urgent_v2',
@@ -153,7 +263,7 @@ def broadcast_delivery_offers(order, candidate_drivers_with_dist, batch_number=1
             data_only=True,
             ttl_seconds=timeout_seconds,
         )
-        logger.info(f"Broadcasted offer {offer.id} to driver {driver.username} (Batch {batch_number}, Dist: {dist}km, Manual: {is_manual})")
+        logger.info(f"Broadcasted offer {offer.id} to driver {driver.username} (Batch {batch_number}, Dist: {dist}km, Manual: {is_manual}, Addon: {is_addon})")
 
     return created_offers
 
@@ -419,7 +529,14 @@ def accept_delivery_offer(offer_id, driver_user):
             broadcast_team_updated(trip)
             return True, assistant
 
-        # Branch B: PRIMARY (Leader) offer acceptance
+        # Branch B: PRIMARY (Leader) offer acceptance — supports normal, Add-on, and multi-order batch offers
+        from apps.deliveries.models import DeliveryBatch, resolve_order_driver_earnings
+        from apps.deliveries.batching import (
+            build_optimized_stop_sequence,
+            get_driver_active_trips,
+            sync_driver_busy_flag,
+        )
+
         if (hasattr(order, 'delivery_trip') and order.delivery_trip is not None) or DeliveryTrip.objects.filter(order=order).exists():
             offer.status = DeliveryOffer.Status.EXPIRED
             offer.save(update_fields=['status'])
@@ -431,19 +548,91 @@ def accept_delivery_offer(offer_id, driver_user):
         offer.response_time_seconds = round((now - offer.offered_at).total_seconds(), 1)
         offer.save(update_fields=['status', 'responded_at', 'response_time_seconds'])
 
-        # Create DeliveryTrip now!
+        existing_active = list(get_driver_active_trips(driver_user))
+        batch_order_ids = [str(oid) for oid in (offer.batch_order_ids or []) if str(oid) != str(order.id)]
+
+        # Create/reuse DeliveryBatch when joining existing active trip(s) or multi-order offer
+        batch_obj = None
+        if offer.is_addon_offer and existing_active:
+            batch_obj = existing_active[0].batch
+            if not batch_obj:
+                batch_obj = DeliveryBatch.objects.create(
+                    driver=driver_user,
+                    is_manual=offer.is_manual,
+                    total_detour_km=float(offer.detour_km or 0.0),
+                )
+                for et in existing_active:
+                    et.batch = batch_obj
+                    et.save(update_fields=['batch'])
+            else:
+                batch_obj.total_detour_km = round(float(batch_obj.total_detour_km or 0.0) + float(offer.detour_km or 0.0), 2)
+                batch_obj.save(update_fields=['total_detour_km'])
+        elif batch_order_ids:
+            batch_obj = DeliveryBatch.objects.create(
+                driver=driver_user,
+                is_manual=offer.is_manual,
+                total_detour_km=float(offer.detour_km or 0.0),
+            )
+
+        # Create primary DeliveryTrip
+        primary_earnings = (
+            resolve_order_driver_earnings(order)
+            if (batch_order_ids and not offer.is_addon_offer)
+            else offer.driver_earnings
+        )
         trip = DeliveryTrip.objects.create(
             order=order,
             driver=driver_user,
             status=DeliveryTrip.Status.ACCEPTED,
             distance_km=offer.estimated_distance_km,
-            driver_earnings=offer.driver_earnings,
-            accepted_at=now
+            driver_earnings=primary_earnings,
+            accepted_at=now,
+            batch=batch_obj,
+            is_addon_offer=offer.is_addon_offer,
+            extra_drop_bonus=offer.extra_drop_bonus if offer.is_addon_offer else Decimal('0.00'),
         )
 
-        # Mark other competing pending offers for this order as EXPIRED
+        created_trips = [trip]
+        extra_orders = []
+        if batch_order_ids:
+            for extra_o in Order.objects.select_for_update(of=('self',)).select_related('restaurant', 'delivery_address').filter(id__in=batch_order_ids):
+                if DeliveryTrip.objects.filter(order=extra_o).exists():
+                    continue
+                extra_bonus = Decimal(str(offer.extra_drop_bonus or '0.00'))
+                etrip = DeliveryTrip.objects.create(
+                    order=extra_o,
+                    driver=driver_user,
+                    status=DeliveryTrip.Status.ACCEPTED,
+                    distance_km=float(extra_o.delivery_distance_km or 0.0),
+                    driver_earnings=extra_bonus,
+                    accepted_at=now,
+                    batch=batch_obj,
+                    is_addon_offer=True,
+                    extra_drop_bonus=extra_bonus,
+                )
+                created_trips.append(etrip)
+                extra_orders.append(extra_o)
+
+        # Recompute optimized pickup & delivery stop sequence across the batch
+        if batch_obj is not None:
+            all_batch_trips = list(
+                DeliveryTrip.objects.filter(batch=batch_obj)
+                .exclude(status__in=[DeliveryTrip.Status.COMPLETED, DeliveryTrip.Status.CANCELLED])
+                .select_related('order', 'order__restaurant', 'order__delivery_address')
+            )
+            seq = build_optimized_stop_sequence([t.order for t in all_batch_trips])
+            seq_map = {str(item['order'].id): item for item in seq}
+            for bt in all_batch_trips:
+                info = seq_map.get(str(bt.order_id))
+                if info:
+                    bt.pickup_sequence = info['pickup_sequence']
+                    bt.delivery_sequence = info['delivery_sequence']
+                    bt.save(update_fields=['pickup_sequence', 'delivery_sequence'])
+
+        # Mark other competing pending offers for all claimed orders as EXPIRED
+        all_claimed_orders = [order] + extra_orders
         competing_offers = DeliveryOffer.objects.filter(
-            order=order,
+            order__in=all_claimed_orders,
             status=DeliveryOffer.Status.PENDING
         ).exclude(id=offer.id)
 
@@ -451,32 +640,30 @@ def accept_delivery_offer(offer_id, driver_user):
         competing_offers.update(status=DeliveryOffer.Status.EXPIRED)
 
         # Notify other drivers that the offer expired / was claimed
-        for other_driver_id in competing_driver_ids:
+        for other_driver_id in set(competing_driver_ids):
             publish_centrifugo_event(
                 f"driver_{other_driver_id}",
                 "offer_expired",
                 {'order_number': order.order_number, 'message': 'تم حجز الطلب بواسطة كابتن آخر'}
             )
 
-        # Set driver profile to busy
-        if hasattr(driver_user, 'driver_profile'):
-            profile = driver_user.driver_profile
-            profile.is_busy = True
-            profile.save(update_fields=['is_busy'])
+        # Sync driver profile busy flag respecting max_orders_per_driver
+        sync_driver_busy_flag(driver_user)
 
-        # Notify customer and restaurant
-        publish_centrifugo_event(
-            channel=f"orders:order_{order.id}",
-            event_type="DRIVER_ASSIGNED",
-            data={
-                'driver_name': driver_user.get_full_name() or driver_user.username,
-                'driver_phone': driver_user.phone_number,
-                'trip_id': str(trip.id)
-            }
-        )
+        # Notify customer(s) and restaurant(s)
+        for ct in created_trips:
+            publish_centrifugo_event(
+                channel=f"orders:order_{ct.order_id}",
+                event_type="DRIVER_ASSIGNED",
+                data={
+                    'driver_name': driver_user.get_full_name() or driver_user.username,
+                    'driver_phone': driver_user.phone_number,
+                    'trip_id': str(ct.id),
+                    'stops_ahead': max(0, int(ct.delivery_sequence or 1) - 1),
+                }
+            )
 
-        logger.info(f"Offer {offer.id} accepted by {driver_user.username}. Trip {trip.id} created!")
-        # Auto-dispatch assistants if order is marked as large
+        logger.info(f"Offer {offer.id} accepted by {driver_user.username}. Created {len(created_trips)} trip(s)!")
         if order.is_large_order and (order.required_assistants or 0) > 0:
             transaction.on_commit(lambda: request_trip_assistance(trip, count=order.required_assistants))
         return True, trip

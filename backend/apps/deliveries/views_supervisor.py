@@ -1,4 +1,5 @@
 import logging
+import math
 from decimal import Decimal
 from django.core.cache import cache
 from django.utils import timezone
@@ -777,35 +778,240 @@ class SupervisorLiveOrdersDispatchView(APIView):
         })
 
 
+class SupervisorDispatchSettingsView(APIView):
+    """Read & update global Delivery Dispatch Mode & Smart Batching rules (Admin & Supervisor)."""
+    permission_classes = [IsSupervisorOrAdmin]
+
+    def get(self, request):
+        from apps.deliveries.batching import get_effective_dispatch_settings
+        data = get_effective_dispatch_settings()
+        return Response(data)
+
+    def patch(self, request):
+        from apps.deliveries.batching import get_effective_dispatch_settings
+        setting = PlatformSetting.get_settings()
+        changes = {}
+
+        if 'dispatch_mode' in request.data:
+            val = str(request.data.get('dispatch_mode') or '').strip().upper()
+            valid_modes = [c[0] for c in PlatformSetting.DispatchMode.choices]
+            if val not in valid_modes:
+                return Response({'error': f'نظام التوزيع غير صالح. الخيارات: {valid_modes}'}, status=status.HTTP_400_BAD_REQUEST)
+            if setting.dispatch_mode != val:
+                changes['dispatch_mode'] = {'from': setting.dispatch_mode, 'to': val}
+                setting.dispatch_mode = val
+
+        if 'batch_scope' in request.data:
+            val = str(request.data.get('batch_scope') or '').strip().upper()
+            valid_scopes = [c[0] for c in PlatformSetting.BatchScope.choices]
+            if val not in valid_scopes:
+                return Response({'error': f'نطاق الدمج غير صالح. الخيارات: {valid_scopes}'}, status=status.HTTP_400_BAD_REQUEST)
+            if setting.batch_scope != val:
+                changes['batch_scope'] = {'from': setting.batch_scope, 'to': val}
+                setting.batch_scope = val
+
+        int_fields = [
+            ('max_orders_per_driver', 1, 5),
+            ('max_detour_minutes', 1, 45),
+            ('max_prep_gap_minutes', 0, 60),
+        ]
+        for fname, lo, hi in int_fields:
+            if fname in request.data:
+                try:
+                    val = int(request.data.get(fname))
+                except (TypeError, ValueError):
+                    return Response({'error': f'قيمة غير صالحة لـ {fname}'}, status=status.HTTP_400_BAD_REQUEST)
+                val = max(lo, min(hi, val))
+                if getattr(setting, fname) != val:
+                    changes[fname] = {'from': getattr(setting, fname), 'to': val}
+                    setattr(setting, fname, val)
+
+        float_fields = [
+            ('max_pickup_distance_km', 0.1, 10.0),
+            ('max_detour_km', 0.2, 15.0),
+        ]
+        for fname, lo, hi in float_fields:
+            if fname in request.data:
+                try:
+                    val = float(request.data.get(fname))
+                except (TypeError, ValueError):
+                    return Response({'error': f'قيمة غير صالحة لـ {fname}'}, status=status.HTTP_400_BAD_REQUEST)
+                if not math.isfinite(val):
+                    return Response({'error': f'قيمة غير صالحة لـ {fname}'}, status=status.HTTP_400_BAD_REQUEST)
+                val = round(max(lo, min(hi, val)), 2)
+                if getattr(setting, fname) != val:
+                    changes[fname] = {'from': getattr(setting, fname), 'to': val}
+                    setattr(setting, fname, val)
+
+        if 'extra_drop_bonus' in request.data:
+            try:
+                val = Decimal(str(request.data.get('extra_drop_bonus')))
+                if not val.is_finite() or val < Decimal('0.00') or val > Decimal('500.00'):
+                    raise ValueError('out of range')
+            except Exception:
+                return Response({'error': 'قيمة حافز الطلب الإضافي غير صالحة (0 إلى 500 ج.م)'}, status=status.HTTP_400_BAD_REQUEST)
+            if setting.extra_drop_bonus != val:
+                changes['extra_drop_bonus'] = {'from': str(setting.extra_drop_bonus), 'to': str(val)}
+                setting.extra_drop_bonus = val
+
+        for bfield in ('allow_supervisor_multi_assign', 'auto_batch_on_surge'):
+            if bfield in request.data:
+                raw = request.data.get(bfield)
+                val = raw if isinstance(raw, bool) else str(raw).strip().lower() in ('1', 'true', 'yes', 'on')
+                if getattr(setting, bfield) != val:
+                    changes[bfield] = {'from': getattr(setting, bfield), 'to': val}
+                    setattr(setting, bfield, val)
+
+        setting.dispatch_config_version = int(setting.dispatch_config_version or 1) + 1
+        setting.save()
+        cache.delete('supervisor_stats:v1')
+
+        payload = get_effective_dispatch_settings(setting)
+        publish_centrifugo_event('supervisor:operations', 'DISPATCH_SETTINGS_UPDATED', payload)
+        if changes:
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.DISPATCH_SETTINGS_UPDATED,
+                target_type='PlatformSetting',
+                target_id='1',
+                target_name='نظام توزيع وتجميع الطلبات',
+                details=changes,
+            )
+        return Response({'message': 'تم حفظ إعدادات نظام التوزيع بنجاح', **payload})
+
+
 class SupervisorManualDispatchView(APIView):
-    """Manual Dispatch: Assign order directly to a driver, or send an offer with timeout."""
+    """Manual Dispatch: Assign single OR multiple batched orders directly or via offer."""
     permission_classes = [IsSupervisorOrAdmin]
 
     def post(self, request):
+        from apps.deliveries.models import DeliveryBatch, resolve_order_driver_earnings
+        from apps.deliveries.batching import (
+            build_optimized_stop_sequence,
+            calculate_detour_metrics,
+            check_cod_ceiling,
+            get_driver_active_trips,
+            get_effective_dispatch_settings,
+            sync_driver_busy_flag,
+        )
+
+        raw_order_ids = request.data.get('order_ids')
         order_id = request.data.get('order_id')
+        if raw_order_ids and isinstance(raw_order_ids, list):
+            order_ids = [str(oid) for oid in raw_order_ids if oid]
+        elif order_id:
+            order_ids = [str(order_id)]
+        else:
+            order_ids = []
+        # Dedupe preserving order
+        order_ids = list(dict.fromkeys(order_ids))
+
         driver_id = request.data.get('driver_id')
         driver_ids = request.data.get('driver_ids') or ([] if not driver_id else [driver_id])
-        mode = request.data.get('mode', 'offer') # 'offer' or 'direct'
+        mode = request.data.get('mode', 'offer')  # 'offer' or 'direct'
+        preview = bool(request.data.get('preview', False))
         timeout_seconds = int(request.data.get('timeout_seconds', 60))
 
-        if not order_id:
-            return Response({'error': 'يرجى تحديد رقم الطلب (order_id)'}, status=status.HTTP_400_BAD_REQUEST)
+        if not order_ids:
+            return Response({'error': 'يرجى تحديد طلب واحد على الأقل (order_id / order_ids)'}, status=status.HTTP_400_BAD_REQUEST)
+
+        orders = list(
+            Order.objects.select_related('restaurant', 'delivery_address', 'customer')
+            .filter(id__in=order_ids)
+        )
+        if not orders:
+            return Response({'error': 'الطلب غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+        # Keep caller order
+        order_map = {str(o.id): o for o in orders}
+        orders = [order_map[oid] for oid in order_ids if oid in order_map]
+
+        eff = get_effective_dispatch_settings()
+        is_multi = len(orders) > 1
+
+        if preview:
+            seq = build_optimized_stop_sequence(orders)
+            detour_km = 0.0
+            detour_min = 0.0
+            if len(orders) > 1:
+                _, detour_km, detour_min = calculate_detour_metrics(orders[:1], orders[1])
+            cod_warning = None
+            projected_cod = None
+            ceiling = eff['cod_max_ceiling']
+            if driver_ids:
+                drv = User.objects.filter(id=driver_ids[0], role=User.Roles.DRIVER).select_related('driver_profile').first()
+                if drv and hasattr(drv, 'driver_profile'):
+                    ok_cod, proj, ceil = check_cod_ceiling(drv.driver_profile, orders)
+                    projected_cod = str(proj)
+                    ceiling = str(ceil)
+                    if not ok_cod:
+                        cod_warning = f'تنبيه: إجمالي الكاش المتوقع ({proj} ج.م) يتجاوز سقف الكابتن ({ceil} ج.م)'
+            extra_bonus = Decimal(str(eff['extra_drop_bonus']))
+            total_earnings = resolve_order_driver_earnings(orders[0]) + (extra_bonus * max(0, len(orders) - 1))
+            return Response({
+                'preview': True,
+                'orders_count': len(orders),
+                'detour_km': detour_km,
+                'detour_minutes': detour_min,
+                'estimated_driver_earnings': str(total_earnings),
+                'extra_drop_bonus': str(extra_bonus),
+                'projected_cod': projected_cod,
+                'cod_max_ceiling': ceiling,
+                'cod_warning': cod_warning,
+                'stops': [
+                    {
+                        'order_id': str(s['order'].id),
+                        'order_number': s['order'].order_number,
+                        'restaurant_name': s['order'].restaurant.name if s['order'].restaurant else '',
+                        'pickup_sequence': s['pickup_sequence'],
+                        'delivery_sequence': s['delivery_sequence'],
+                    }
+                    for s in seq
+                ],
+            })
 
         if not driver_ids:
             return Response({'error': 'يرجى تحديد كابتن واحد على الأقل'}, status=status.HTTP_400_BAD_REQUEST)
 
-        try:
-            order = Order.objects.select_related('restaurant').get(id=order_id)
-        except Order.DoesNotExist:
-            return Response({'error': 'الطلب غير موجود'}, status=status.HTTP_404_NOT_FOUND)
+        if is_multi and eff['effective_mode'] == PlatformSetting.DispatchMode.SINGLE and not eff['allow_supervisor_multi_assign']:
+            return Response(
+                {'error': 'الإسناد المتعدد معطّل حالياً في وضع الأوردر الواحد. فعّله من إعدادات التوزيع أولاً.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         drivers = User.objects.filter(id__in=driver_ids, role=User.Roles.DRIVER)
         if not drivers.exists():
             return Response({'error': 'لم يتم العثور على الكباتن المحددين'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Mode 1: Send Offer (Driver can accept or reject)
+        order = orders[0]
+
+        # Mode 1: Send Offer (single OR multi-order batch offer)
         if mode == 'offer':
-            offers = send_manual_offer_to_drivers(order=order, drivers=drivers, timeout_seconds=timeout_seconds)
+            if is_multi:
+                from apps.deliveries.dispatch import broadcast_delivery_offers
+                restaurant = order.restaurant
+                rest_lat = float(restaurant.latitude)
+                rest_lng = float(restaurant.longitude)
+                cands = []
+                for d in drivers:
+                    dist = 0.0
+                    if hasattr(d, 'driver_profile') and d.driver_profile.current_latitude:
+                        dist = round(haversine_distance_km(
+                            rest_lat, rest_lng,
+                            float(d.driver_profile.current_latitude), float(d.driver_profile.current_longitude)
+                        ), 2)
+                    cands.append((d, dist))
+                next_batch = (order.delivery_offers.count() or 0) + 1
+                offers = broadcast_delivery_offers(
+                    order=order,
+                    candidate_drivers_with_dist=cands,
+                    batch_number=next_batch,
+                    timeout_seconds=timeout_seconds,
+                    is_manual=True,
+                    batch_order_ids=[str(o.id) for o in orders],
+                )
+            else:
+                offers = send_manual_offer_to_drivers(order=order, drivers=drivers, timeout_seconds=timeout_seconds)
+
             driver_names = ", ".join([d.get_full_name() or d.username for d in drivers])
             publish_centrifugo_event(
                 channel="supervisor:operations",
@@ -813,6 +1019,8 @@ class SupervisorManualDispatchView(APIView):
                 data={
                     'order_id': str(order.id),
                     'order_number': order.order_number,
+                    'order_ids': [str(o.id) for o in orders],
+                    'orders_count': len(orders),
                     'mode': 'offer',
                     'offers_sent': len(offers),
                     'timestamp': timezone.now().isoformat()
@@ -823,104 +1031,160 @@ class SupervisorManualDispatchView(APIView):
                 SupervisorActionLog.ActionType.MANUAL_DISPATCH,
                 target_type='Order',
                 target_id=order.id,
-                target_name=f"عرض طلب #{order.order_number}",
-                details={'mode': 'offer', 'drivers': driver_names, 'offers_sent': len(offers)}
+                target_name=f"عرض {'دفعة ' + str(len(orders)) + ' طلبات' if is_multi else 'طلب #' + order.order_number}",
+                details={'mode': 'offer', 'order_ids': [str(o.id) for o in orders], 'drivers': driver_names, 'offers_sent': len(offers)}
             )
             return Response({
-                'message': f"تم إرسال عرض التوصيل للطلب #{order.order_number} إلى ({driver_names}) بنجاح",
+                'message': (
+                    f"تم إرسال عرض دفعة ({len(orders)} طلبات) إلى ({driver_names}) بنجاح"
+                    if is_multi
+                    else f"تم إرسال عرض التوصيل للطلب #{order.order_number} إلى ({driver_names}) بنجاح"
+                ),
                 'mode': 'offer',
                 'offers_sent': len(offers),
                 'order_number': order.order_number,
+                'orders_count': len(orders),
                 'timeout_seconds': timeout_seconds
             })
 
-        # Mode 2: Direct Assignment (Supervisor directly assigns driver)
+        # Mode 2: Direct Assignment (single OR multi-order batch assigned straight to driver)
         driver = drivers.first()
         with transaction.atomic():
             now = timezone.now()
-            from .models import resolve_order_driver_earnings
-            driver_earnings = resolve_order_driver_earnings(order)
+            extra_bonus = Decimal(str(eff['extra_drop_bonus']))
+            existing_active = list(get_driver_active_trips(driver))
 
-            trip, created = DeliveryTrip.objects.get_or_create(
-                order=order,
-                defaults={
-                    'driver': driver,
-                    'status': DeliveryTrip.Status.ACCEPTED,
-                    'distance_km': float(order.delivery_distance_km or 3.5),
-                    'driver_earnings': driver_earnings,
-                    'accepted_at': now,
-                }
-            )
+            batch_obj = None
+            detour_km = 0.0
+            if len(orders) > 1 or existing_active:
+                if existing_active and existing_active[0].batch_id:
+                    batch_obj = existing_active[0].batch
+                else:
+                    if len(orders) > 1:
+                        _, detour_km, _ = calculate_detour_metrics(orders[:1], orders[1])
+                    batch_obj = DeliveryBatch.objects.create(
+                        driver=driver,
+                        created_by=request.user,
+                        is_manual=True,
+                        total_detour_km=detour_km,
+                    )
+                    for et in existing_active:
+                        et.batch = batch_obj
+                        et.save(update_fields=['batch'])
 
-            if not created:
-                trip.driver = driver
-                trip.status = DeliveryTrip.Status.ACCEPTED
-                trip.accepted_at = now
-                if not trip.driver_earnings:
-                    trip.driver_earnings = driver_earnings
-                trip.save(update_fields=['driver', 'status', 'accepted_at', 'driver_earnings'])
+            assigned_trips = []
+            for idx, o in enumerate(orders):
+                is_extra = bool(existing_active or idx > 0)
+                earn = extra_bonus if is_extra else resolve_order_driver_earnings(o)
+                trip, created = DeliveryTrip.objects.get_or_create(
+                    order=o,
+                    defaults={
+                        'driver': driver,
+                        'status': DeliveryTrip.Status.ACCEPTED,
+                        'distance_km': float(o.delivery_distance_km or 3.5),
+                        'driver_earnings': earn,
+                        'accepted_at': now,
+                        'batch': batch_obj,
+                        'is_addon_offer': is_extra,
+                        'extra_drop_bonus': extra_bonus if is_extra else Decimal('0.00'),
+                    }
+                )
+                if not created:
+                    trip.driver = driver
+                    trip.status = DeliveryTrip.Status.ACCEPTED
+                    trip.accepted_at = now
+                    trip.batch = batch_obj
+                    trip.is_addon_offer = is_extra
+                    trip.extra_drop_bonus = extra_bonus if is_extra else Decimal('0.00')
+                    trip.driver_earnings = earn
+                    trip.save(update_fields=['driver', 'status', 'accepted_at', 'batch', 'is_addon_offer', 'extra_drop_bonus', 'driver_earnings'])
+                assigned_trips.append(trip)
 
-            # Set driver busy
-            if hasattr(driver, 'driver_profile'):
-                profile = driver.driver_profile
-                profile.is_busy = True
-                profile.save(update_fields=['is_busy'])
+                DeliveryOffer.objects.filter(
+                    order=o,
+                    status=DeliveryOffer.Status.PENDING
+                ).update(status=DeliveryOffer.Status.EXPIRED)
 
-            # Expire any other pending offers for this order
-            DeliveryOffer.objects.filter(
-                order=order,
-                status=DeliveryOffer.Status.PENDING
-            ).update(status=DeliveryOffer.Status.EXPIRED)
+            # Optimize pickup & delivery sequences across entire batch
+            if batch_obj is not None:
+                all_batch_trips = list(
+                    DeliveryTrip.objects.filter(batch=batch_obj)
+                    .exclude(status__in=[DeliveryTrip.Status.COMPLETED, DeliveryTrip.Status.CANCELLED])
+                    .select_related('order', 'order__restaurant', 'order__delivery_address')
+                )
+                seq = build_optimized_stop_sequence([t.order for t in all_batch_trips])
+                seq_map = {str(item['order'].id): item for item in seq}
+                for bt in all_batch_trips:
+                    info = seq_map.get(str(bt.order_id))
+                    if info:
+                        bt.pickup_sequence = info['pickup_sequence']
+                        bt.delivery_sequence = info['delivery_sequence']
+                        bt.save(update_fields=['pickup_sequence', 'delivery_sequence'])
 
-            # Centrifugo notifications
-            publish_centrifugo_event(
-                channel=f"orders:order_{order.id}",
-                event_type="DRIVER_ASSIGNED",
-                data={
-                    'driver_name': driver.get_full_name() or driver.username,
-                    'driver_phone': driver.phone_number or '',
-                    'trip_id': str(trip.id),
-                    'is_manual_assignment': True
-                }
-            )
-
-            # Direct driver notification
-            trip_data = {
-                'id': str(trip.id),
-                'order_id': str(order.id),
-                'order_number': order.order_number,
-                'restaurant_name': order.restaurant.name if order.restaurant else '',
-                'restaurant_address': order.restaurant.address_text if order.restaurant else '',
-                'status': 'ACCEPTED',
-                'driver_earnings': str(driver_earnings),
-            }
-            publish_centrifugo_event(f"orders:driver_{driver.id}", "NEW_ASSIGNED_TRIP", {'trip': trip_data, **trip_data})
-            publish_centrifugo_event(f"driver_{driver.id}", "assigned_trip", trip_data)
-            from apps.notifications.services import send_fcm_push_notification_async
-            send_fcm_push_notification_async(
-                user_id=driver.id,
-                title=f"تم إسناد طلب #{order.order_number} لك 🛵",
-                body=f"{trip_data['restaurant_name'] or 'المتجر'} • أرباحك {driver_earnings} ج.م",
-                data={
-                    'event': 'NEW_ASSIGNED_TRIP',
-                    'trip_id': str(trip.id),
-                    'order_id': str(order.id),
-                    'order_number': order.order_number,
-                },
-                channel_id='offers_urgent_v2',
-                priority='high',
-            )
+            sync_driver_busy_flag(driver)
 
             driver_name = driver.get_full_name() or driver.username
+            for trip in assigned_trips:
+                trip.refresh_from_db(fields=['delivery_sequence', 'pickup_sequence'])
+                publish_centrifugo_event(
+                    channel=f"orders:order_{trip.order_id}",
+                    event_type="DRIVER_ASSIGNED",
+                    data={
+                        'driver_name': driver_name,
+                        'driver_phone': driver.phone_number or '',
+                        'trip_id': str(trip.id),
+                        'is_manual_assignment': True,
+                        'stops_ahead': max(0, int(trip.delivery_sequence or 1) - 1),
+                    }
+                )
+                trip_data = {
+                    'id': str(trip.id),
+                    'order_id': str(trip.order_id),
+                    'order_number': trip.order.order_number,
+                    'restaurant_name': trip.order.restaurant.name if trip.order.restaurant else '',
+                    'restaurant_address': trip.order.restaurant.address_text if trip.order.restaurant else '',
+                    'status': 'ACCEPTED',
+                    'driver_earnings': str(trip.driver_earnings),
+                    'batch_id': str(batch_obj.id) if batch_obj else None,
+                    'delivery_sequence': trip.delivery_sequence,
+                }
+                publish_centrifugo_event(f"orders:driver_{driver.id}", "NEW_ASSIGNED_TRIP", {'trip': trip_data, **trip_data})
+                publish_centrifugo_event(f"driver_{driver.id}", "assigned_trip", trip_data)
+
+            from apps.notifications.services import send_fcm_push_notification_async
+            if len(assigned_trips) > 1:
+                total_earn = sum((Decimal(str(t.driver_earnings)) for t in assigned_trips), Decimal('0.00'))
+                send_fcm_push_notification_async(
+                    user_id=driver.id,
+                    title=f"تم إسناد دفعة ({len(assigned_trips)} طلبات) لك 🛵",
+                    body=f"إجمالي أرباحك {total_earn} ج.م — افتح التطبيق لرؤية ترتيب المحطات",
+                    data={'event': 'NEW_ASSIGNED_TRIP', 'batch_id': str(batch_obj.id) if batch_obj else '', 'trip_id': str(assigned_trips[0].id)},
+                    channel_id='offers_urgent_v2',
+                    priority='high',
+                )
+            else:
+                t0 = assigned_trips[0]
+                send_fcm_push_notification_async(
+                    user_id=driver.id,
+                    title=f"تم إسناد طلب #{t0.order.order_number} لك 🛵",
+                    body=f"{t0.order.restaurant.name if t0.order.restaurant else 'المتجر'} • أرباحك {t0.driver_earnings} ج.م",
+                    data={'event': 'NEW_ASSIGNED_TRIP', 'trip_id': str(t0.id), 'order_id': str(t0.order_id), 'order_number': t0.order.order_number},
+                    channel_id='offers_urgent_v2',
+                    priority='high',
+                )
+
             publish_centrifugo_event(
                 channel="supervisor:operations",
                 event_type="MANUAL_DISPATCH",
                 data={
                     'order_id': str(order.id),
                     'order_number': order.order_number,
+                    'order_ids': [str(o.id) for o in orders],
+                    'orders_count': len(orders),
+                    'batch_id': str(batch_obj.id) if batch_obj else None,
                     'driver_id': str(driver.id),
                     'driver_name': driver_name,
-                    'trip_id': str(trip.id),
+                    'trip_id': str(assigned_trips[0].id),
                     'mode': 'direct',
                     'timestamp': now.isoformat()
                 }
@@ -930,17 +1194,23 @@ class SupervisorManualDispatchView(APIView):
                 SupervisorActionLog.ActionType.MANUAL_DISPATCH,
                 target_type='Order',
                 target_id=order.id,
-                target_name=f"إسناد مباشر للطلب #{order.order_number}",
-                details={'mode': 'direct', 'driver_id': str(driver.id), 'driver_name': driver_name, 'trip_id': str(trip.id)}
+                target_name=f"إسناد مباشر {'لدفعة ' + str(len(orders)) + ' طلبات' if is_multi else 'للطلب #' + order.order_number}",
+                details={'mode': 'direct', 'order_ids': [str(o.id) for o in orders], 'batch_id': str(batch_obj.id) if batch_obj else None, 'driver_id': str(driver.id), 'driver_name': driver_name}
             )
             cache.delete('supervisor_stats:v1')
             return Response({
-                'message': f"تم تعيين الطلب #{order.order_number} مباشرة للكابتن ({driver_name}) بنجاح",
+                'message': (
+                    f"تم تعيين ({len(assigned_trips)} طلبات) مباشرة للكابتن ({driver_name}) كدفعة مرتّبة"
+                    if len(assigned_trips) > 1
+                    else f"تم تعيين الطلب #{assigned_trips[0].order.order_number} مباشرة للكابتن ({driver_name}) بنجاح"
+                ),
                 'mode': 'direct',
-                'order_number': order.order_number,
+                'order_number': assigned_trips[0].order.order_number,
+                'orders_count': len(assigned_trips),
+                'batch_id': str(batch_obj.id) if batch_obj else None,
                 'driver_name': driver_name,
-                'trip_id': str(trip.id),
-                'status': trip.status
+                'trip_id': str(assigned_trips[0].id),
+                'status': assigned_trips[0].status,
             })
 
 

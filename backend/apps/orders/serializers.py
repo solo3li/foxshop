@@ -457,6 +457,21 @@ class OrderDetailSerializer(serializers.ModelSerializer):
                     'driver_speed': a_speed,
                 })
 
+            # Privacy-safe batch delivery transparency (never exposes other customer's location or details)
+            stops_ahead = 0
+            batch_delivery_message = ''
+            if trip.batch_id and trip.status in ('ACCEPTED', 'ARRIVED_AT_STORE', 'PICKED_UP', 'ARRIVED_AT_CUSTOMER'):
+                from apps.deliveries.models import DeliveryTrip as _DT
+                ahead_count = _DT.objects.filter(
+                    batch_id=trip.batch_id,
+                    delivery_sequence__lt=trip.delivery_sequence,
+                ).exclude(status__in=[_DT.Status.COMPLETED, _DT.Status.CANCELLED]).count()
+                stops_ahead = int(ahead_count)
+                if stops_ahead == 1:
+                    batch_delivery_message = 'الكابتن في طريقه لتسليم طلب قريب أولاً ثم سيتجه إليك مباشرة.'
+                elif stops_ahead > 1:
+                    batch_delivery_message = f'الكابتن لديه {stops_ahead} طلبات قريبة قبل طلبك في نفس المسار.'
+
             return {
                 'id': str(trip.id),
                 'status': trip.status,
@@ -472,6 +487,8 @@ class OrderDetailSerializer(serializers.ModelSerializer):
                 'assistants': assistants_data,
                 'route_polyline': route_polyline,
                 'delivery_otp': trip.delivery_otp,
+                'stops_ahead': stops_ahead,
+                'batch_delivery_message': batch_delivery_message,
                 'picked_up_at': trip.picked_up_at.isoformat() if trip.picked_up_at else None,
                 'completed_at': trip.completed_at.isoformat() if trip.completed_at else None,
             }

@@ -129,7 +129,32 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
         trip = self.get_object()
         if trip:
             serializer = self.get_serializer(trip)
-            return Response(serializer.data)
+            data = dict(serializer.data)
+            from apps.deliveries.batching import get_driver_active_trips
+            all_active = list(get_driver_active_trips(request.user))
+            data['active_trips_count'] = len(all_active)
+            data['batch_id'] = str(trip.batch_id) if trip.batch_id else None
+            data['pickup_sequence'] = trip.pickup_sequence
+            data['delivery_sequence'] = trip.delivery_sequence
+            data['is_addon_offer'] = bool(trip.is_addon_offer)
+            data['active_trips'] = [
+                {
+                    'id': str(t.id),
+                    'order_id': str(t.order_id),
+                    'order_number': t.order.order_number,
+                    'status': t.status,
+                    'pickup_sequence': t.pickup_sequence,
+                    'delivery_sequence': t.delivery_sequence,
+                    'restaurant_name': t.order.restaurant.name if t.order.restaurant else '',
+                    'restaurant_address': t.order.restaurant.address_text if t.order.restaurant else '',
+                    'customer_address': (t.order.delivery_address_snapshot or {}).get('street', ''),
+                    'driver_earnings': str(t.driver_earnings),
+                    'is_addon_offer': bool(t.is_addon_offer),
+                    'extra_drop_bonus': str(t.extra_drop_bonus or '0.00'),
+                }
+                for t in all_active
+            ]
+            return Response(data)
 
         # Check if user is an active ASSISTANT on a large-order trip
         asst = (
@@ -216,6 +241,12 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
                 'distance_km': float(offer.estimated_distance_km or 0),
                 'expires_at': offer.expires_at.isoformat(),
                 'is_offer': True,
+                'is_addon_offer': bool(offer.is_addon_offer),
+                'detour_km': float(offer.detour_km or 0.0),
+                'detour_minutes': float(offer.detour_minutes or 0.0),
+                'extra_drop_bonus': str(offer.extra_drop_bonus or '0.00'),
+                'batch_order_ids': offer.batch_order_ids or [],
+                'batch_orders_count': len(offer.batch_order_ids) if offer.batch_order_ids else 1,
             }
             return Response(offer_data)
 
@@ -441,11 +472,16 @@ class DriverVerifyOTPAndCompleteView(APIView):
             trip.order.transition_to(Order.Status.DELIVERED, note=f"تم التسليم بدون تواصل بواسطة الكابتن {request.user.username}: {note_text}")
             if hasattr(request.user, 'driver_profile'):
                 profile = request.user.driver_profile
-                profile.is_busy = False
+                from apps.deliveries.batching import count_driver_active_trips, get_effective_dispatch_settings, update_batch_status_if_complete
+                eff = get_effective_dispatch_settings()
+                remaining = count_driver_active_trips(request.user, exclude_trip_id=trip.id)
+                profile.is_busy = remaining >= max(1, int(eff['effective_max_orders'])) if remaining > 0 else False
                 profile.total_delivered_orders += 1
                 if trip.order.payment_method == Order.PaymentMethod.COD:
                     profile.cash_in_hand += trip.order.total_amount
                 profile.save()
+                if trip.batch_id:
+                    update_batch_status_if_complete(trip.batch_id)
 
             if Decimal(str(trip.driver_earnings or '0.00')) > Decimal('0.00'):
                 from apps.payments.models import Wallet, Transaction
