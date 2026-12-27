@@ -237,6 +237,28 @@ services:
       - foxshop-network
     restart: unless-stopped
 
+  # 9c. Local High-Detail Egypt Vector Tiles Server (Martin + PMTiles + Fonts)
+  martin:
+    image: ghcr.io/maplibre/martin:latest
+    container_name: foxshop_martin
+    command: ["--cache-size", "64", "--font", "/data/fonts", "/data"]
+    volumes:
+      - ./tiles-data:/data:ro
+    mem_limit: 256m
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.martin.rule=PathPrefix(`/tiles`)"
+      - "traefik.http.routers.martin.entrypoints=web"
+      - "traefik.http.routers.martin.priority=30"
+      - "traefik.http.middlewares.martin-strip.stripprefix.prefixes=/tiles"
+      - "traefik.http.middlewares.martin-headers.headers.accesscontrolalloworiginlist=*"
+      - "traefik.http.middlewares.martin-headers.headers.customresponseheaders.Cache-Control=public, max-age=604800"
+      - "traefik.http.routers.martin.middlewares=martin-strip,martin-headers"
+      - "traefik.http.services.martin.loadbalancer.server.port=3000"
+    networks:
+      - foxshop-network
+    restart: unless-stopped
+
   # 10. Tager Merchant Dashboard (Web App)
   tager:
     build:

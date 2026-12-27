@@ -266,21 +266,28 @@ def _build_housenumber_layer(is_dark: bool) -> dict:
     }
 
 
-def _martin_has_overture() -> bool:
-    cached = cache.get('martin_has_overture:v1')
-    if cached is not None:
-        return bool(cached)
+def _get_martin_catalog_flags() -> dict:
+    cached = cache.get('martin_catalog_flags:v2')
+    if isinstance(cached, dict):
+        return cached
     martin_url = (os.getenv('MARTIN_INTERNAL_URL') or 'http://martin:3000').rstrip('/')
-    has_source = False
-    try:
-        resp = _local_http.get(f"{martin_url}/tiles/catalog", timeout=1.0)
-        if resp.status_code == 200:
-            tiles = (resp.json() or {}).get('tiles') or {}
-            has_source = 'overture_buildings' in tiles
-    except Exception:
-        has_source = False
-    cache.set('martin_has_overture:v1', has_source, timeout=120)
-    return has_source
+    flags = {'overture_buildings': False, 'overture_places': False}
+    for cat_path in ('/catalog', '/tiles/catalog'):
+        try:
+            resp = _local_http.get(f"{martin_url}{cat_path}", timeout=1.0)
+            if resp.status_code == 200:
+                tiles = (resp.json() or {}).get('tiles') or {}
+                flags['overture_buildings'] = 'overture_buildings' in tiles
+                flags['overture_places'] = 'overture_places' in tiles
+                break
+        except Exception:
+            continue
+    cache.set('martin_catalog_flags:v2', flags, timeout=120)
+    return flags
+
+
+def _martin_has_overture() -> bool:
+    return bool(_get_martin_catalog_flags().get('overture_buildings'))
 
 
 def _build_overture_building_layer(is_dark: bool) -> dict:
@@ -292,8 +299,32 @@ def _build_overture_building_layer(is_dark: bool) -> dict:
         'minzoom': 12,
         'paint': {
             'fill-color': '#1e293b' if is_dark else '#e2dad3',
-            'fill-outline-color': '#334155' if is_dark else '#cab7ab',
-            'fill-opacity': 0.78 if is_dark else 0.85,
+            'fill-outline-color': '#334155' if is_dark else '#c2ae9f',
+            'fill-opacity': 0.80 if is_dark else 0.88,
+        },
+    }
+
+
+def _build_overture_places_layer(is_dark: bool) -> dict:
+    return {
+        'id': 'overture-places-label',
+        'type': 'symbol',
+        'source': 'overture_places',
+        'source-layer': 'place',
+        'minzoom': 13.5,
+        'filter': ['>=', ['coalesce', ['get', 'confidence'], 0], 0.55],
+        'layout': {
+            'text-field': ['coalesce', ['get', 'name_ar'], ['get', 'name']],
+            'text-font': ['Noto Sans Arabic Regular', 'Noto Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 13.5, 10, 16, 12, 18, 13.5],
+            'text-max-width': 8,
+            'text-padding': 4,
+            'text-optional': True,
+        },
+        'paint': {
+            'text-color': '#CBD5E1' if is_dark else '#5B4636',
+            'text-halo-color': '#0F172A' if is_dark else '#FFFFFF',
+            'text-halo-width': 1.4,
         },
     }
 
@@ -301,14 +332,16 @@ def _build_overture_building_layer(is_dark: bool) -> dict:
 def build_maplibre_style(theme: str, base_origin: str) -> dict:
     """
     Build an OSM-Carto Clone Light / Rich Dark MapLibre Style v8 JSON
-    backed 100% by self-hosted Martin Egypt PMTiles + Overture building footprints.
+    backed 100% by self-hosted Martin Egypt PMTiles + Overture buildings & places.
     """
     is_dark = str(theme).lower() == 'dark'
     origin = (base_origin or '').rstrip('/')
     tiles_url = f"{origin}/tiles/egypt/{{z}}/{{x}}/{{y}}"
     glyphs_url = f"{origin}/tiles/font/{{fontstack}}/{{range}}"
     sprite_url = f"{origin}/api/v1/auth/map-vendor/ofm"
-    has_overture = _martin_has_overture()
+    flags = _get_martin_catalog_flags()
+    has_overture = bool(flags.get('overture_buildings'))
+    has_overture_places = bool(flags.get('overture_places'))
 
     style = _load_style_template('dark.json' if is_dark else 'bright.json')
     style['name'] = f"Nawlny Egypt {'Dark' if is_dark else 'OSM Carto'}"
@@ -319,7 +352,7 @@ def build_maplibre_style(theme: str, base_origin: str) -> dict:
             'type': 'vector',
             'tiles': [tiles_url],
             'minzoom': 0,
-            'maxzoom': 14,
+            'maxzoom': 16,
             'bounds': [24.6, 21.7, 36.9, 31.8],
             'attribution': '© OpenStreetMap contributors',
         }
@@ -329,7 +362,15 @@ def build_maplibre_style(theme: str, base_origin: str) -> dict:
             'type': 'vector',
             'tiles': [f"{origin}/tiles/overture_buildings/{{z}}/{{x}}/{{y}}"],
             'minzoom': 12,
-            'maxzoom': 14,
+            'maxzoom': 16,
+            'bounds': [24.6, 21.7, 36.9, 31.8],
+        }
+    if has_overture_places:
+        sources['overture_places'] = {
+            'type': 'vector',
+            'tiles': [f"{origin}/tiles/overture_places/{{z}}/{{x}}/{{y}}"],
+            'minzoom': 12,
+            'maxzoom': 16,
             'bounds': [24.6, 21.7, 36.9, 31.8],
         }
     style['sources'] = sources
@@ -361,6 +402,8 @@ def build_maplibre_style(theme: str, base_origin: str) -> dict:
         cleaned_layers.append(_build_overture_building_layer(is_dark))
     if not inserted_hn:
         cleaned_layers.append(_build_housenumber_layer(is_dark))
+    if has_overture_places:
+        cleaned_layers.append(_build_overture_places_layer(is_dark))
 
     style['layers'] = cleaned_layers
     return style

@@ -1,0 +1,189 @@
+name: Build High-Detail Egypt PMTiles (Martin)
+
+on:
+  workflow_dispatch:
+    inputs:
+      egypt_maxzoom:
+        description: 'Max zoom for Egypt OSM PMTiles (15 or 16)'
+        required: false
+        default: '16'
+      include_overture_places:
+        description: 'Build overture_places.pmtiles (shops, restaurants, clinics)'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-egypt-osm:
+    name: Build egypt.pmtiles (Planetiler z0-z16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Prepare workspace
+        run: mkdir -p out
+
+      - name: Generate egypt.pmtiles via Planetiler
+        run: |
+          docker run --rm \
+            -e JAVA_TOOL_OPTIONS="-Xmx10g" \
+            -v "${{ github.workspace }}/out:/data" \
+            ghcr.io/onthegomap/planetiler:latest \
+            --area=egypt \
+            --bounds=24.6,21.7,36.9,31.8 \
+            --download \
+            --maxzoom=${{ inputs.egypt_maxzoom || '16' }} \
+            --minzoom=0 \
+            --building_merge_z13=false \
+            --nodemap-type=array \
+            --storage=mmap \
+            --output=/data/egypt.pmtiles \
+            --force
+          ls -lh out/egypt.pmtiles
+
+      - name: Upload egypt.pmtiles artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: egypt-osm-pmtiles
+          path: out/egypt.pmtiles
+          retention-days: 3
+
+  build-overture-egypt:
+    name: Build Overture Buildings & Places PMTiles (Egypt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Install DuckDB, Tippecanoe, and AWS CLI
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential libsqlite3-dev zlib1g-dev libcurl4-openssl-dev curl unzip jq
+          curl -fsSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-amd64.zip -o /tmp/duckdb.zip
+          sudo unzip -oq /tmp/duckdb.zip -d /usr/local/bin && rm /tmp/duckdb.zip
+          git clone --depth 1 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
+          make -C /tmp/tippecanoe -j$(nproc)
+          sudo make -C /tmp/tippecanoe install
+          rm -rf /tmp/tippecanoe
+          duckdb --version
+          tippecanoe --version
+
+      - name: Detect latest Overture Maps release
+        id: rel
+        run: |
+          RELEASE=$(aws s3 ls --no-sign-request s3://overturemaps-us-west-2/release/ | awk '{print $2}' | tr -d '/' | grep -E '^20[0-9]{2}-' | sort | tail -n1)
+          echo "Detected Overture release: $RELEASE"
+          if [ -z "$RELEASE" ]; then
+            echo "ERROR: Could not detect Overture release"
+            exit 1
+          fi
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Extract Egypt Overture Buildings (GeoJSONSeq)
+        run: |
+          mkdir -p out
+          RELEASE="${{ steps.rel.outputs.release }}"
+          cat > /tmp/extract_buildings.sql <<EOF
+          INSTALL httpfs; LOAD httpfs;
+          INSTALL spatial; LOAD spatial;
+          SET s3_region='us-west-2';
+          COPY (
+            SELECT
+              COALESCE(names.primary, '') AS name,
+              COALESCE(height, 0) AS height,
+              COALESCE(num_floors, 0) AS num_floors,
+              geometry
+            FROM read_parquet('s3://overturemaps-us-west-2/release/${RELEASE}/theme=buildings/type=building/*', filename=true, hive_partitioning=1)
+            WHERE bbox.xmin <= 36.9 AND bbox.xmax >= 24.6
+              AND bbox.ymin <= 31.8 AND bbox.ymax >= 21.7
+          ) TO '/tmp/egypt_buildings.fgb' WITH (FORMAT GDAL, DRIVER 'FlatGeobuf');
+          EOF
+          duckdb -c ".read /tmp/extract_buildings.sql"
+          ls -lh /tmp/egypt_buildings.fgb
+
+      - name: Build overture_buildings.pmtiles via Tippecanoe
+        run: |
+          tippecanoe \
+            -o out/overture_buildings.pmtiles \
+            -l building \
+            -Z 12 -z 16 \
+            --force \
+            --read-parallel \
+            --no-feature-limit \
+            --no-tile-size-limit \
+            --coalesce-densest-as-needed \
+            --drop-tiny-polygons \
+            /tmp/egypt_buildings.fgb
+          rm -f /tmp/egypt_buildings.fgb
+          ls -lh out/overture_buildings.pmtiles
+
+      - name: Extract & build overture_places.pmtiles
+        if: ${{ inputs.include_overture_places }}
+        run: |
+          RELEASE="${{ steps.rel.outputs.release }}"
+          cat > /tmp/extract_places.sql <<EOF
+          INSTALL httpfs; LOAD httpfs;
+          INSTALL spatial; LOAD spatial;
+          SET s3_region='us-west-2';
+          COPY (
+            SELECT
+              COALESCE(names.common['ar'], names.primary, '') AS name_ar,
+              COALESCE(names.primary, '') AS name,
+              COALESCE(categories.primary, '') AS category,
+              ROUND(COALESCE(confidence, 0.5), 2) AS confidence,
+              geometry
+            FROM read_parquet('s3://overturemaps-us-west-2/release/${RELEASE}/theme=places/type=place/*', filename=true, hive_partitioning=1)
+            WHERE bbox.xmin <= 36.9 AND bbox.xmax >= 24.6
+              AND bbox.ymin <= 31.8 AND bbox.ymax >= 21.7
+              AND COALESCE(names.primary, '') != ''
+              AND COALESCE(confidence, 0) >= 0.45
+          ) TO '/tmp/egypt_places.fgb' WITH (FORMAT GDAL, DRIVER 'FlatGeobuf');
+          EOF
+          duckdb -c ".read /tmp/extract_places.sql"
+          ls -lh /tmp/egypt_places.fgb
+          tippecanoe \
+            -o out/overture_places.pmtiles \
+            -l place \
+            -Z 12 -z 16 \
+            --force \
+            --read-parallel \
+            --drop-densest-as-needed \
+            --extend-zooms-if-still-dropping \
+            /tmp/egypt_places.fgb
+          rm -f /tmp/egypt_places.fgb
+          ls -lh out/overture_places.pmtiles
+
+      - name: Upload Overture artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: overture-egypt-pmtiles
+          path: out/overture_*.pmtiles
+          retention-days: 3
+
+  publish-release:
+    name: Publish egypt-tiles-latest release
+    needs: [build-egypt-osm, build-overture-egypt]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built PMTiles
+        uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: List assets
+        run: ls -lh assets/
+
+      - name: Create/update egypt-tiles-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="egypt-tiles-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/*.pmtiles --clobber
+          else
+            gh release create "$TAG" assets/*.pmtiles \
+              --title "Egypt High-Detail PMTiles (Martin)" \
+              --notes "Auto-built OpenMapTiles (Planetiler) + Overture Maps Buildings & Places PMTiles for Nawlny self-hosted Martin tile server." \
+              --latest=false
+          fi
