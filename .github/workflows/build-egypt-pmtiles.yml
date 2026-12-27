@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: true
+      skip_osm:
+        description: 'Skip rebuilding egypt.pmtiles if already installed'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,6 +24,7 @@ permissions:
 jobs:
   build-egypt-osm:
     name: Build egypt.pmtiles (Planetiler z0-z16)
+    if: ${{ !inputs.skip_osm }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -132,7 +138,7 @@ jobs:
             SELECT
               COALESCE(list_extract(map_extract(names.common, 'ar'), 1), names.primary, '') AS name_ar,
               COALESCE(names.primary, '') AS name,
-              COALESCE(categories.primary, '') AS category,
+              COALESCE(basic_category, taxonomy.primary, '') AS category,
               ROUND(COALESCE(confidence, 0.5), 2) AS confidence,
               geometry
             FROM read_parquet('s3://overturemaps-us-west-2/release/${RELEASE}/theme=places/type=place/*', filename=true, hive_partitioning=1)
@@ -166,6 +172,7 @@ jobs:
   publish-release:
     name: Publish egypt-tiles-latest release
     needs: [build-egypt-osm, build-overture-egypt]
+    if: ${{ !cancelled() && (needs.build-egypt-osm.result == 'success' || needs.build-egypt-osm.result == 'skipped') && needs.build-overture-egypt.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download built PMTiles
