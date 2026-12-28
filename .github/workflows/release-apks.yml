@@ -445,7 +445,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [build-android, build-ios]
-    if: ${{ !cancelled() && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') && (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') && (needs.build-android.result == 'success' || needs.build-ios.result == 'success') }}
+    if: ${{ !cancelled() && (needs.build-android.result == 'success' || needs.build-ios.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all built artifacts
@@ -455,9 +455,13 @@ jobs:
           merge-multiple: true
 
       - name: List release assets
-        run: ls -lh release-assets/
+        run: |
+          ls -lh release-assets/
+          if [ "${{ needs.build-ios.result }}" != "success" ] && [ "${{ needs.build-ios.result }}" != "skipped" ]; then
+            echo "::warning::iOS build finished with status '${{ needs.build-ios.result }}' — publishing available Android/iOS artifacts without blocking release."
+          fi
 
-      - name: Resolve Release Tag
+      - name: Resolve Release Tag & notes
         id: tag
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -465,13 +469,21 @@ jobs:
           else
             echo "name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           fi
+          IOS_RES="${{ needs.build-ios.result }}"
+          if [ "$IOS_RES" != "success" ] && [ "$IOS_RES" != "skipped" ]; then
+            echo "body=⚠️ **ملاحظة:** انتهى بناء iOS بحالة \`${IOS_RES}\` (غالباً بسبب ضغط طوابير macOS في GitHub). تم نشر الملفات الجاهزة الآن ويمكن إعادة تشغيل مهمة iOS وإرفاقها لاحقاً." >> "$GITHUB_OUTPUT"
+          else
+            echo "body=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           name: Nawlny Apps ${{ steps.tag.outputs.name }}
+          body: ${{ steps.tag.outputs.body }}
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
             release-assets/*.apk
             release-assets/*.aab
