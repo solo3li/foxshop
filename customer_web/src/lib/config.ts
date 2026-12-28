@@ -18,9 +18,7 @@ export function getPublicApiBaseUrl(): string {
   if (typeof window !== 'undefined' && window.location?.hostname) {
     const { protocol, hostname } = window.location;
     if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-      const apiHost = hostname
-        .replace(/^(customer-nawlny|app-nawlny|web-nawlny|nawlny)\./, 'api-nawlny.')
-        .replace(/^(web-foxshop|hatly-foxshop|app-foxshop|customer-foxshop|foxshop)\./, 'api-foxshop.');
+      const apiHost = hostname.replace(/^(customer-nawlny|app-nawlny)\./, 'api-nawlny.');
       return `https://${apiHost}`;
     }
     if (process.env.NEXT_PUBLIC_API_URL) {
@@ -41,9 +39,7 @@ export function getCentrifugoWsUrl(): string {
   if (typeof window !== 'undefined' && window.location?.hostname) {
     const { protocol, hostname } = window.location;
     if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-      const apiHost = hostname
-        .replace(/^(customer-nawlny|app-nawlny|web-nawlny|nawlny)\./, 'api-nawlny.')
-        .replace(/^(web-foxshop|hatly-foxshop|app-foxshop|customer-foxshop|foxshop)\./, 'api-foxshop.');
+      const apiHost = hostname.replace(/^(customer-nawlny|app-nawlny)\./, 'api-nawlny.');
       return `wss://${apiHost}/connection/websocket`;
     }
   }

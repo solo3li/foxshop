@@ -34,13 +34,13 @@ class TestMartinMapStylesAndVendorAssets:
     def test_style_origin_upgrades_to_https_for_forwarded_or_nip_io(self, api_client):
         resp = api_client.get(
             '/api/v1/auth/map-style/light.json',
-            HTTP_HOST='api-foxshop.169.58.32.179.nip.io',
+            HTTP_HOST='api-nawlny.169.58.32.179.nip.io',
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data['sources']['openmaptiles']['tiles'][0] == 'https://api-foxshop.169.58.32.179.nip.io/tiles/egypt/{z}/{x}/{y}'
-        assert data['glyphs'] == 'https://api-foxshop.169.58.32.179.nip.io/tiles/font/{fontstack}/{range}'
-        assert data['sprite'] == 'https://api-foxshop.169.58.32.179.nip.io/api/v1/auth/map-vendor/ofm'
+        assert data['sources']['openmaptiles']['tiles'][0] == 'https://api-nawlny.169.58.32.179.nip.io/tiles/egypt/{z}/{x}/{y}'
+        assert data['glyphs'] == 'https://api-nawlny.169.58.32.179.nip.io/tiles/font/{fontstack}/{range}'
+        assert data['sprite'] == 'https://api-nawlny.169.58.32.179.nip.io/api/v1/auth/map-vendor/ofm'
 
     def test_vendor_assets_served_and_traversal_blocked(self, api_client):
         for name, expected_mime in [

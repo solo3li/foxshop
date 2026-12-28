@@ -158,8 +158,8 @@ def test_build_imgproxy_url_formats_minio_and_external_urls(settings):
 
     https_origin_req = rf.get(
         '/api/v1/customer/restaurants/',
-        HTTP_HOST='api-foxshop.169.58.32.179.nip.io',
-        HTTP_ORIGIN='https://app-foxshop.169.58.32.179.nip.io',
+        HTTP_HOST='api-nawlny.169.58.32.179.nip.io',
+        HTTP_ORIGIN='https://app-nawlny.169.58.32.179.nip.io',
     )
     proxied_nip = build_imgproxy_url(
         'https://images.unsplash.com/photo-123?w=800',
@@ -167,4 +167,4 @@ def test_build_imgproxy_url_formats_minio_and_external_urls(settings):
         width=400,
         height=400,
     )
-    assert proxied_nip.startswith('https://api-foxshop.169.58.32.179.nip.io/imgproxy/')
+    assert proxied_nip.startswith('https://api-nawlny.169.58.32.179.nip.io/imgproxy/')

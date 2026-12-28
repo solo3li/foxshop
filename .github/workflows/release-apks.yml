@@ -38,7 +38,7 @@ jobs:
             name: nawlny-customer
             label: Nawlny Customer
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_APP
-            default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-foxshop.169.58.32.179.nip.io/1
+            default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-nawlny.169.58.32.179.nip.io/1
             keystore_secret: ANDROID_KEYSTORE_BASE64_CUSTOMER
             keystore_pass_secret: ANDROID_KEYSTORE_PASSWORD_CUSTOMER
             key_alias_secret: ANDROID_KEY_ALIAS_CUSTOMER
@@ -47,7 +47,7 @@ jobs:
             name: nawlny-captain
             label: Nawlny Captain
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_DRIVER
-            default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-foxshop.169.58.32.179.nip.io/2
+            default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-nawlny.169.58.32.179.nip.io/2
             keystore_secret: ANDROID_KEYSTORE_BASE64_DRIVER
             keystore_pass_secret: ANDROID_KEYSTORE_PASSWORD_DRIVER
             key_alias_secret: ANDROID_KEY_ALIAS_DRIVER
@@ -227,7 +227,7 @@ jobs:
       - name: Build ${{ matrix.target.label }} locally with EAS
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
           EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
           NAWLNY_ANDROID_BUILD_TYPE: ${{ matrix.target.build_type }}
           NAWLNY_ANDROID_ABI: ${{ matrix.target.abi }}
@@ -267,13 +267,13 @@ jobs:
             name: nawlny-customer
             label: Nawlny Customer
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_APP
-            default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-foxshop.169.58.32.179.nip.io/1
+            default_sentry_dsn: https://753081f560a3426896b9d8f67b2041fe@errors-nawlny.169.58.32.179.nip.io/1
             profile_secret: APPLE_PROVISIONING_PROFILE_BASE64_CUSTOMER
           - dir: driver
             name: nawlny-captain
             label: Nawlny Captain
             sentry_dsn_var: EXPO_PUBLIC_SENTRY_DSN_DRIVER
-            default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-foxshop.169.58.32.179.nip.io/2
+            default_sentry_dsn: https://c6d58ca084fe4639a1086db616d03e94@errors-nawlny.169.58.32.179.nip.io/2
             profile_secret: APPLE_PROVISIONING_PROFILE_BASE64_DRIVER
     defaults:
       run:
@@ -293,7 +293,7 @@ jobs:
       - name: Prebuild iOS native project
         env:
           CI: '1'
-          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
           EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
         run: |
           npx expo prebuild --platform ios --clean --no-install
@@ -307,7 +307,7 @@ jobs:
       - name: Archive & package iOS IPA (auto-signed if secrets exist, else unsigned)
         env:
           APP_NAME: ${{ matrix.app.name }}
-          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-foxshop.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
           EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
           APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}

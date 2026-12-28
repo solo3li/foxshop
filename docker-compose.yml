@@ -274,7 +274,7 @@ services:
     mem_limit: 64m
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.tager.rule=Host(`tager-nawlny.169.58.32.179.nip.io`) || Host(`merchant-nawlny.169.58.32.179.nip.io`) || Host(`tager-foxshop.169.58.32.179.nip.io`) || Host(`tager.169.58.32.179.nip.io`) || Host(`merchant-foxshop.169.58.32.179.nip.io`)"
+      - "traefik.http.routers.tager.rule=Host(`tager-nawlny.169.58.32.179.nip.io`)"
       - "traefik.http.routers.tager.entrypoints=web"
       - "traefik.http.routers.tager.priority=40"
       - "traefik.http.services.tager.loadbalancer.server.port=80"
@@ -337,7 +337,7 @@ services:
     mem_limit: 64m
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.supervisor.rule=Host(`supervisor-nawlny.169.58.32.179.nip.io`) || Host(`supervisor-foxshop.169.58.32.179.nip.io`) || Host(`supervisor.169.58.32.179.nip.io`)"
+      - "traefik.http.routers.supervisor.rule=Host(`supervisor-nawlny.169.58.32.179.nip.io`)"
       - "traefik.http.routers.supervisor.entrypoints=web"
       - "traefik.http.routers.supervisor.priority=40"
       - "traefik.http.services.supervisor.loadbalancer.server.port=80"

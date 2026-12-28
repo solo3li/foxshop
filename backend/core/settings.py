@@ -10,11 +10,15 @@ DEBUG = os.getenv('DEBUG', '1') == '1'
 ALLOWED_HOSTS = ['*']
 
 CSRF_TRUSTED_ORIGINS = [
-    'https://nawlny.169.58.32.179.nip.io',
-    'https://foxshop.169.58.32.179.nip.io',
-    'http://foxshop.169.58.32.179.nip.io',
-    'http://*.nip.io',
-    'https://*.nip.io',
+    'https://api-nawlny.169.58.32.179.nip.io',
+    'https://customer-nawlny.169.58.32.179.nip.io',
+    'https://app-nawlny.169.58.32.179.nip.io',
+    'https://driver-nawlny.169.58.32.179.nip.io',
+    'https://tager-nawlny.169.58.32.179.nip.io',
+    'https://supervisor-nawlny.169.58.32.179.nip.io',
+    'https://errors-nawlny.169.58.32.179.nip.io',
+    'https://inngest-nawlny.169.58.32.179.nip.io',
+    'https://minio-nawlny.169.58.32.179.nip.io',
     'http://localhost',
     'http://localhost:8000',
     'http://localhost:8100',
