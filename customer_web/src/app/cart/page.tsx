@@ -150,8 +150,17 @@ export default function CartPage() {
           </button>
         </div>
 
+        {/* Zone Hard Minimum Basket Banner */}
+        {quote?.below_min_order && Number(quote.min_order_amount || 0) > 0 && (
+          <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-bold">
+            {locale === 'ar'
+              ? `الحد الأدنى للطلب${quote.zone_name ? ` في منطقة ${quote.zone_name}` : ''} هو ${formatCurrency(quote.min_order_amount!, locale)} — أضف منتجات بقيمة ${formatCurrency(quote.min_order_remaining || 0, locale)} لإتمام الطلب.`
+              : `Minimum order${quote.zone_name ? ` in ${quote.zone_name}` : ''} is ${formatCurrency(quote.min_order_amount!, locale)} — add ${formatCurrency(quote.min_order_remaining || 0, locale)} to checkout.`}
+          </div>
+        )}
+
         {/* Subsidy Progress Hint */}
-        {quote?.subsidy_hint && (
+        {!quote?.below_min_order && quote?.subsidy_hint && (
           <div className="p-4 rounded-2xl bg-brand-soft space-y-2">
             <div className="flex items-center gap-2 text-xs font-bold text-brand">
               <Sparkles className="w-4 h-4 shrink-0" />
@@ -369,11 +378,17 @@ export default function CartPage() {
           </div>
 
           <button
-            disabled={submitting}
+            disabled={submitting || Boolean(quote?.below_min_order)}
             onClick={handleCheckout}
             className="w-full h-12 rounded-2xl bg-brand hover:opacity-95 disabled:opacity-60 text-white font-extrabold text-sm shadow-sm"
           >
-            {submitting ? t('loading') : t('placeOrder')}
+            {submitting
+              ? t('loading')
+              : quote?.below_min_order
+              ? locale === 'ar'
+                ? `الحد الأدنى للطلب ${formatCurrency(quote.min_order_amount || 0, locale)}`
+                : `Min order ${formatCurrency(quote.min_order_amount || 0, locale)}`
+              : t('placeOrder')}
           </button>
         </div>
       </div>

@@ -38,6 +38,7 @@ class DeliveryZone(models.Model):
     base_distance_km = models.DecimalField(max_digits=5, decimal_places=2, default=3.00, verbose_name="المسافة الأساسية المشمولة (كم)", help_text="المسافة المشمولة ضمن الرسوم الأساسية (مثلاً أول 3 كم)")
     per_km_fee = models.DecimalField(max_digits=5, decimal_places=2, default=1.50, verbose_name="سعر الكيلومتر الإضافي", help_text="الرسوم المضافة لكل كيلومتر بعد المسافة الأساسية")
     max_delivery_fee = models.DecimalField(max_digits=10, decimal_places=2, default=35.00, verbose_name="الحد الأقصى لرسوم التوصيل", help_text="سقف أقصى لرسوم التوصيل لمنع المبالغة في الأسعار")
+    min_order_amount = models.DecimalField(max_digits=10, decimal_places=2, default=150.00, verbose_name="الحد الأدنى لقيمة السلة للطلب", help_text="يمنع إتمام الطلب إذا كان مجموع المنتجات أقل من هذه القيمة (0 = بدون حد أدنى)")
 
     # Independent Driver Payout Settings (Decoupled from Customer Delivery Fee)
     driver_base_fee = models.DecimalField(max_digits=10, decimal_places=2, default=20.00, verbose_name="أجر الكابتن الأساسي")
@@ -51,6 +52,13 @@ class DeliveryZone(models.Model):
     subsidy_min_order_subtotal = models.DecimalField(max_digits=10, decimal_places=2, default=100.00, verbose_name="الحد الأدنى لقيمة السلة لبدء دعم التوصيل")
     subsidy_max_commission_share_percent = models.DecimalField(max_digits=5, decimal_places=2, default=40.00, verbose_name="أقصى نسبة دعم للتوصيل من صافي عمولة المنصة %")
     customer_min_delivery_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0.00, verbose_name="أدنى رسوم توصيل للعميل (0 = توصيل مجاني)")
+    max_subsidy_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=20.00,
+        verbose_name="أقصى دعم توصيل بالجنيه للأوردر (0 = بلا سقف)",
+        help_text="صمام أمان يحد أقصى مبلغ تدعمه المنصة في رسوم التوصيل لكل أوردر مهما كبرت الفاتورة"
+    )
     protect_platform_coupon_margin = models.BooleanField(default=True, verbose_name="خصم كوبونات المنصة من وعاء دعم التوصيل لحماية الهامش")
 
     # Configurable Service Fee (defaults to 0.00 — hidden in Customer UI when 0)
@@ -447,6 +455,11 @@ def calculate_order_pricing(
     service_fee = service_fee.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
     # Store-managed fleet: no platform driver payout, assistant payout, or delivery subsidy
+    zone_min_order = Decimal(str(matched_zone.min_order_amount)) if matched_zone else Decimal('0.00')
+    zone_min_order = max(Decimal('0.00'), zone_min_order).quantize(Decimal('0.01'))
+    min_order_remaining = max(Decimal('0.00'), zone_min_order - subtotal).quantize(Decimal('0.01'))
+    below_min_order = bool(zone_min_order > Decimal('0.00') and subtotal < zone_min_order)
+
     if getattr(restaurant, 'delivery_mode', None) == Restaurant.DeliveryMode.STORE_OWN_FLEET:
         return {
             **fee_info,
@@ -462,6 +475,10 @@ def calculate_order_pricing(
             'estimated_commission': estimated_commission,
             'commission_rate': comm_rate,
             'platform_coupon_discount': platform_coupon_discount,
+            'min_order_amount': zone_min_order,
+            'min_order_remaining': min_order_remaining,
+            'below_min_order': below_min_order,
+            'zone_name': matched_zone.name if matched_zone else '',
             'subsidy_hint': None,
         }
 
@@ -492,21 +509,33 @@ def calculate_order_pricing(
     subsidy_min_subtotal = Decimal(str(matched_zone.subsidy_min_order_subtotal)) if matched_zone else Decimal('100.00')
     subsidy_share_pct = Decimal(str(matched_zone.subsidy_max_commission_share_percent)) if matched_zone else Decimal('40.00')
     min_cust_fee = Decimal(str(matched_zone.customer_min_delivery_fee)) if matched_zone else Decimal('0.00')
+    max_subsidy_cap = Decimal(str(getattr(matched_zone, 'max_subsidy_amount', Decimal('0.00')) or Decimal('0.00'))) if matched_zone else Decimal('0.00')
     protect_coupon = bool(matched_zone.protect_platform_coupon_margin) if matched_zone else True
+
+    # Lowest delivery fee reachable after respecting both customer floor & optional EGP subsidy cap
+    effective_min_fee = max(min_cust_fee, net_fleet_gap - max_subsidy_cap) if max_subsidy_cap > Decimal('0.00') else min_cust_fee
 
     if subsidy_enabled and subtotal >= subsidy_min_subtotal and subtotal > Decimal('0.00'):
         coupon_deduction = platform_coupon_discount if protect_coupon else Decimal('0.00')
         comm_pool = max(Decimal('0.00'), estimated_commission - coupon_deduction)
-        max_subsidy = (comm_pool * subsidy_share_pct / Decimal('100.00')).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-        final_customer_fee = max(min_cust_fee, net_fleet_gap - max_subsidy)
+        raw_max_subsidy = (comm_pool * subsidy_share_pct / Decimal('100.00')).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+        max_subsidy = min(raw_max_subsidy, max_subsidy_cap) if max_subsidy_cap > Decimal('0.00') else raw_max_subsidy
+        # Subsidy applies strictly on the gap above customer_min_delivery_fee
+        subsidized_fee = max(min_cust_fee, net_fleet_gap - max_subsidy)
+        # Never jump above raw_customer_fee on normal orders, unless raw_customer_fee would create a net loss
+        raw_covers_fleet = (estimated_commission + raw_customer_fee + service_fee - coupon_deduction) >= net_fleet_gap
+        if raw_covers_fleet:
+            final_customer_fee = max(effective_min_fee, min(raw_customer_fee, subsidized_fee))
+        else:
+            final_customer_fee = max(effective_min_fee, subsidized_fee)
     else:
-        final_customer_fee = raw_customer_fee
+        final_customer_fee = max(min_cust_fee, raw_customer_fee)
         if subtotal > Decimal('0.00') or platform_coupon_discount > Decimal('0.00'):
-            net_before_guard = estimated_commission + raw_customer_fee + service_fee + heavy_order_fee - platform_coupon_discount
+            net_before_guard = estimated_commission + final_customer_fee + service_fee + heavy_order_fee - platform_coupon_discount
             if net_before_guard < total_fleet_payout:
                 net_non_delivery = max(Decimal('0.00'), estimated_commission + service_fee - platform_coupon_discount)
                 needed_fee = (net_fleet_gap - net_non_delivery).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-                final_customer_fee = min(net_fleet_gap, max(raw_customer_fee, needed_fee))
+                final_customer_fee = max(min_cust_fee, min(net_fleet_gap, max(final_customer_fee, needed_fee)))
 
     final_customer_fee = final_customer_fee.quantize(Decimal('0.01'))
     delivery_subsidy = max(Decimal('0.00'), total_fleet_payout - final_customer_fee - heavy_order_fee).quantize(Decimal('0.01'))
@@ -515,47 +544,56 @@ def calculate_order_pricing(
     original_delivery_fee = max(raw_customer_fee, final_customer_fee).quantize(Decimal('0.01'))
     delivery_savings = max(Decimal('0.00'), original_delivery_fee - final_customer_fee).quantize(Decimal('0.01'))
 
-    # Customer-safe AOV booster hint (never exposes payout, subsidy, or commission rates)
+    # Customer-safe AOV booster hint with truthful monotonic thresholds (respects max_subsidy_amount cap)
     subsidy_hint = None
     if subsidy_enabled and subsidy_share_pct > Decimal('0.00') and comm_rate > Decimal('0.00'):
         share_ratio = subsidy_share_pct / Decimal('100.00')
         rate_ratio = comm_rate / Decimal('100.00')
         coupon_drag = platform_coupon_discount if protect_coupon else Decimal('0.00')
-        needed_subsidy_for_min = max(Decimal('0.00'), net_fleet_gap - min_cust_fee)
+        target_floor_fee = effective_min_fee
+        needed_subsidy_for_min = max(Decimal('0.00'), net_fleet_gap - target_floor_fee)
         needed_comm_for_min = (needed_subsidy_for_min / share_ratio) + coupon_drag
         free_threshold = max(
             subsidy_min_subtotal,
             Decimal(str(math.ceil(float(needed_comm_for_min / rate_ratio)))),
         ).quantize(Decimal('0.01'))
 
-        if final_customer_fee <= min_cust_fee:
-            label = "مبروك! حصلت على توصيل مجاني لطلبك 🎉" if min_cust_fee == Decimal('0.00') else f"مبروك! وصلت لأقل رسوم توصيل ({min_cust_fee:.0f} ج.م) 🎉"
+        # Truthful threshold where subsidized fee actually drops strictly below raw_customer_fee
+        needed_subsidy_for_drop = max(Decimal('0.00'), net_fleet_gap - max(target_floor_fee, raw_customer_fee - Decimal('1.00')))
+        needed_comm_for_drop = (needed_subsidy_for_drop / share_ratio) + coupon_drag
+        discount_start_threshold = max(
+            subsidy_min_subtotal,
+            Decimal(str(math.ceil(float(needed_comm_for_drop / rate_ratio)))),
+        ).quantize(Decimal('0.01'))
+
+        if final_customer_fee <= target_floor_fee:
+            label = "مبروك! حصلت على توصيل مجاني لطلبك 🎉" if target_floor_fee == Decimal('0.00') else f"مبروك! وصلت لأقل رسوم توصيل ({target_floor_fee:.0f} ج.م) 🎉"
             subsidy_hint = {
                 'unlocked_min_fee': True,
-                'is_free_delivery': min_cust_fee == Decimal('0.00'),
+                'is_free_delivery': target_floor_fee == Decimal('0.00'),
                 'stage': 'MAX_DISCOUNT',
                 'target_subtotal': free_threshold,
                 'remaining_amount': Decimal('0.00'),
                 'progress_percent': 100,
                 'message': label,
             }
-        elif subtotal < subsidy_min_subtotal:
-            remaining = (subsidy_min_subtotal - subtotal).quantize(Decimal('0.01'))
-            progress = int(min(99, max(0, round(float((subtotal / subsidy_min_subtotal) * Decimal('100')))))) if subsidy_min_subtotal > 0 else 0
+        elif final_customer_fee >= raw_customer_fee and subtotal < discount_start_threshold:
+            remaining = max(Decimal('0.00'), (discount_start_threshold - subtotal).quantize(Decimal('0.01')))
+            progress = int(min(99, max(0, round(float((subtotal / max(Decimal('1.00'), discount_start_threshold)) * Decimal('100'))))))
             subsidy_hint = {
                 'unlocked_min_fee': False,
                 'is_free_delivery': False,
                 'stage': 'UNLOCK_SUBSIDY',
-                'target_subtotal': subsidy_min_subtotal.quantize(Decimal('0.01')),
+                'target_subtotal': discount_start_threshold,
                 'remaining_amount': remaining,
                 'progress_percent': progress,
-                'message': f"أضف {remaining:.0f} ج.م لتخفيض رسوم التوصيل",
+                'message': f"أضف {remaining:.0f} ج.م لبدء تخفيض رسوم التوصيل",
             }
         else:
             remaining = max(Decimal('0.00'), (free_threshold - subtotal).quantize(Decimal('0.01')))
-            span = max(Decimal('1.00'), free_threshold - subsidy_min_subtotal)
-            progress = int(min(99, max(5, round(float(((subtotal - subsidy_min_subtotal) / span) * Decimal('100'))))))
-            target_label = "توصيل مجاني" if min_cust_fee == Decimal('0.00') else f"توصيل بـ {min_cust_fee:.0f} ج.م"
+            span = max(Decimal('1.00'), free_threshold - discount_start_threshold)
+            progress = int(min(99, max(5, round(float(((subtotal - discount_start_threshold) / span) * Decimal('100'))))))
+            target_label = "توصيل مجاني" if target_floor_fee == Decimal('0.00') else f"توصيل بـ {target_floor_fee:.0f} ج.م"
             subsidy_hint = {
                 'unlocked_min_fee': False,
                 'is_free_delivery': False,
@@ -580,6 +618,10 @@ def calculate_order_pricing(
         'estimated_commission': estimated_commission,
         'commission_rate': comm_rate,
         'platform_coupon_discount': platform_coupon_discount,
+        'min_order_amount': zone_min_order,
+        'min_order_remaining': min_order_remaining,
+        'below_min_order': below_min_order,
+        'zone_name': matched_zone.name if matched_zone else '',
         'subsidy_hint': subsidy_hint,
     }
 

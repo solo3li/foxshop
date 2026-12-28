@@ -644,10 +644,7 @@ class OrderCreateSerializer(serializers.Serializer):
                 'modifiers': modifiers_list
             })
 
-        if subtotal < restaurant.min_order_amount:
-            raise serializers.ValidationError(f"الحد الأدنى للطلب من هذا المطعم هو {restaurant.min_order_amount} {restaurant.currency}")
-
-        # Calculate decoupled dynamic pricing (including multi-driver heavy order estimation)
+        # Calculate decoupled dynamic pricing (including zone hard minimum & multi-driver estimation)
         from apps.restaurants.models import calculate_order_pricing
         total_weight_kg = Decimal('0.000')
         total_items_count = 0
@@ -669,6 +666,13 @@ class OrderCreateSerializer(serializers.Serializer):
             total_weight_kg=total_weight_kg,
             total_items_count=total_items_count,
         )
+        zone_min_order = Decimal(str(fee_info.get('min_order_amount') or '0.00'))
+        if zone_min_order > Decimal('0.00') and subtotal < zone_min_order:
+            remaining = (zone_min_order - subtotal).quantize(Decimal('0.01'))
+            z_name = fee_info.get('zone_name') or 'منطقتك'
+            raise serializers.ValidationError(
+                f"الحد الأدنى للطلب في منطقة {z_name} هو {zone_min_order:.0f} ج.م — أضف منتجات بقيمة {remaining:.0f} ج.م لإتمام الطلب."
+            )
         delivery_fee = fee_info['delivery_fee']
         service_fee = fee_info['service_fee']
         heavy_order_fee = fee_info['heavy_order_fee']

@@ -886,6 +886,7 @@ export interface ZonePricingItem {
   base_distance_km: number;
   per_km_fee: number;
   max_delivery_fee: number;
+  min_order_amount: number;
   driver_base_fee: number;
   driver_base_distance_km: number;
   driver_per_km_fee: number;
@@ -895,6 +896,7 @@ export interface ZonePricingItem {
   subsidy_min_order_subtotal: number;
   subsidy_max_commission_share_percent: number;
   customer_min_delivery_fee: number;
+  max_subsidy_amount: number;
   protect_platform_coupon_margin: boolean;
   service_fee_fixed: number;
   service_fee_percent: number;

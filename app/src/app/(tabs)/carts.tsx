@@ -277,11 +277,14 @@ export default function CartScreen() {
       : 0;
   const subsidyHint = quote?.subsidy_hint ?? null;
   const minOrderAmount =
-    storeDetail?.min_order_amount !== undefined && storeDetail?.min_order_amount !== null
-      ? Number(storeDetail.min_order_amount)
+    quote?.min_order_amount !== undefined && quote?.min_order_amount !== null
+      ? Number(quote.min_order_amount)
       : 0;
   const isOutOfZone = storeDetail?.is_deliverable === false;
-  const isBelowMinOrder = minOrderAmount > 0 && subtotal < minOrderAmount;
+  const isBelowMinOrder =
+    quote?.below_min_order !== undefined
+      ? Boolean(quote.below_min_order)
+      : minOrderAmount > 0 && subtotal < minOrderAmount;
 
   const discountAmount = appliedCoupon ? Number(appliedCoupon.discount_amount) || 0 : 0;
   const total = Math.max(0, subtotal + deliveryFee + serviceFee + heavyOrderFee - discountAmount);
@@ -855,8 +858,8 @@ export default function CartScreen() {
               <View style={[styles.inlineAlertBanner, { backgroundColor: theme.warningLight }]}>
                 <AlertCircle size={15} color={theme.warning} strokeWidth={1.85} />
                 <Text style={[styles.inlineAlertText, { color: theme.warning }]}>
-                  الحد الأدنى للطلب {formatCurrency(minOrderAmount)} (متبقي{' '}
-                  {formatCurrency(minOrderAmount - subtotal)})
+                  الحد الأدنى للطلب{quote?.zone_name ? ` في منطقة ${quote.zone_name}` : ''} هو {formatCurrency(minOrderAmount)} (متبقي{' '}
+                  {formatCurrency(quote?.min_order_remaining !== undefined ? Number(quote.min_order_remaining) : Math.max(0, minOrderAmount - subtotal))})
                 </Text>
               </View>
             ) : null}

@@ -143,8 +143,8 @@ class DeliveryZoneAdmin(admin.ModelAdmin):
             'fields': ('name', 'city', 'currency', 'is_active')
         }),
         ('تسعير العميل الديناميكي للمسافة (Customer Fee)', {
-            'fields': ('base_delivery_fee', 'base_distance_km', 'per_km_fee', 'max_delivery_fee'),
-            'description': 'المعادلة: الرسوم الأساسية + (المسافة الفعلية - المسافة الأساسية) × سعر الكم الإضافي، بما لا يتجاوز الحد الأقصى.'
+            'fields': ('min_order_amount', 'base_delivery_fee', 'base_distance_km', 'per_km_fee', 'max_delivery_fee'),
+            'description': 'المعادلة: الرسوم الأساسية + (المسافة الفعلية - المسافة الأساسية) × سعر الكم الإضافي، بما لا يتجاوز الحد الأقصى. الحد الأدنى للسلة يمنع إتمام الطلب عند السلات الأصغر.'
         }),
         ('أجر الكابتن المستقل (Driver Payout)', {
             'fields': (
@@ -159,6 +159,7 @@ class DeliveryZoneAdmin(admin.ModelAdmin):
             'fields': (
                 'subsidy_enabled', 'subsidy_min_order_subtotal',
                 'subsidy_max_commission_share_percent', 'customer_min_delivery_fee',
+                'max_subsidy_amount',
                 'protect_platform_coupon_margin',
                 'service_fee_fixed', 'service_fee_percent', 'service_fee_max',
             ),

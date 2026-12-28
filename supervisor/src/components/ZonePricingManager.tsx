@@ -52,6 +52,7 @@ function makeEmptyZoneDraft(defaultCurrency = 'EGP'): ZonePricingItem {
     base_distance_km: 3,
     per_km_fee: 1.5,
     max_delivery_fee: 35,
+    min_order_amount: 150,
     driver_base_fee: 20,
     driver_base_distance_km: 3,
     driver_per_km_fee: 2.5,
@@ -61,6 +62,7 @@ function makeEmptyZoneDraft(defaultCurrency = 'EGP'): ZonePricingItem {
     subsidy_min_order_subtotal: 100,
     subsidy_max_commission_share_percent: 40,
     customer_min_delivery_fee: 0,
+    max_subsidy_amount: 20,
     protect_platform_coupon_margin: true,
     service_fee_fixed: 0,
     service_fee_percent: 0,
@@ -221,6 +223,7 @@ export function ZonePricingManager({ onNotify, canEdit = true }: ZonePricingMana
       base_distance_km: draft.base_distance_km,
       per_km_fee: draft.per_km_fee,
       max_delivery_fee: draft.max_delivery_fee,
+      min_order_amount: draft.min_order_amount,
       driver_base_fee: draft.driver_base_fee,
       driver_base_distance_km: draft.driver_base_distance_km,
       driver_per_km_fee: draft.driver_per_km_fee,
@@ -230,6 +233,7 @@ export function ZonePricingManager({ onNotify, canEdit = true }: ZonePricingMana
       subsidy_min_order_subtotal: draft.subsidy_min_order_subtotal,
       subsidy_max_commission_share_percent: draft.subsidy_max_commission_share_percent,
       customer_min_delivery_fee: draft.customer_min_delivery_fee,
+      max_subsidy_amount: draft.max_subsidy_amount,
       protect_platform_coupon_margin: draft.protect_platform_coupon_margin,
       service_fee_fixed: draft.service_fee_fixed,
       service_fee_percent: draft.service_fee_percent,
@@ -400,17 +404,26 @@ export function ZonePricingManager({ onNotify, canEdit = true }: ZonePricingMana
       Math.round(driverPayout * (draft.return_trip_payout_percent / 100)),
     );
 
-    let finalCustomerFee = rawCustomerFee;
+    let finalCustomerFee = Math.max(draft.customer_min_delivery_fee, rawCustomerFee);
     if (draft.subsidy_enabled && subtotal >= draft.subsidy_min_order_subtotal && subtotal > 0) {
       const couponDed = draft.protect_platform_coupon_margin ? coupon : 0;
       const commPool = Math.max(0, estComm - couponDed);
-      const maxSubsidy = Math.round(commPool * (draft.subsidy_max_commission_share_percent / 100));
-      finalCustomerFee = Math.max(draft.customer_min_delivery_fee, netFleetGap - maxSubsidy);
+      const rawMaxSub = Math.round(commPool * (draft.subsidy_max_commission_share_percent / 100));
+      const maxSubsidy = draft.max_subsidy_amount > 0 ? Math.min(rawMaxSub, draft.max_subsidy_amount) : rawMaxSub;
+      const effectiveMinFee =
+        draft.max_subsidy_amount > 0
+          ? Math.max(draft.customer_min_delivery_fee, netFleetGap - draft.max_subsidy_amount)
+          : draft.customer_min_delivery_fee;
+      const subsidizedFee = Math.max(effectiveMinFee, netFleetGap - maxSubsidy);
+      const rawCoversFleet = (estComm + rawCustomerFee + serviceFee - couponDed) >= netFleetGap;
+      finalCustomerFee = rawCoversFleet
+        ? Math.max(effectiveMinFee, Math.min(rawCustomerFee, subsidizedFee))
+        : Math.max(effectiveMinFee, subsidizedFee);
     } else if (subtotal > 0 || coupon > 0) {
-      const netBefore = estComm + rawCustomerFee + serviceFee + heavyOrderFee - coupon;
+      const netBefore = estComm + finalCustomerFee + serviceFee + heavyOrderFee - coupon;
       if (netBefore < totalFleetPayout) {
         const netNonDel = Math.max(0, estComm + serviceFee - coupon);
-        finalCustomerFee = Math.min(netFleetGap, Math.max(rawCustomerFee, Math.round(netFleetGap - netNonDel)));
+        finalCustomerFee = Math.max(draft.customer_min_delivery_fee, Math.min(netFleetGap, Math.max(finalCustomerFee, Math.round(netFleetGap - netNonDel))));
       }
     }
 
@@ -859,10 +872,12 @@ export function ZonePricingManager({ onNotify, canEdit = true }: ZonePricingMana
                       </label>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {numInput('الحد الأدنى للسلة (0 = بدون حد)', 'min_order_amount', '10', 'ج.م')}
                       {numInput('حد السلة لبدء الدعم', 'subsidy_min_order_subtotal', '10', 'ج.م')}
                       {numInput('أقصى نسبة من العمولة', 'subsidy_max_commission_share_percent', '1', '%')}
+                      {numInput('أدنى رسوم للعميل (0 = مجاني)', 'customer_min_delivery_fee', '1', 'ج.م')}
                       <div className="sm:col-span-2">
-                        {numInput('أدنى رسوم للعميل (0 = مجاني)', 'customer_min_delivery_fee', '1', 'ج.م')}
+                        {numInput('أقصى دعم توصيل للأوردر (0 = بلا سقف)', 'max_subsidy_amount', '1', 'ج.م')}
                       </div>
                     </div>
                   </div>

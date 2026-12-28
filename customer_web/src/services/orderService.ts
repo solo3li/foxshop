@@ -139,6 +139,10 @@ export interface OrderQuoteResponse {
   surge_percent: number;
   driving_distance_km: number;
   currency: string;
+  min_order_amount?: string;
+  min_order_remaining?: string;
+  below_min_order?: boolean;
+  zone_name?: string;
   subsidy_hint: {
     unlocked_min_fee: boolean;
     is_free_delivery: boolean;
