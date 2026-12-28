@@ -21,6 +21,7 @@ import {
   Receipt,
   Tag,
   FileText,
+  MessageSquare,
   MoreHorizontal,
   X,
   RefreshCw,
@@ -60,6 +61,9 @@ const MerchantInvoicesView = lazy(() =>
 const PromotionsPage = lazy(() =>
   import('./components/PromotionsPage').then((m) => ({ default: m.PromotionsPage }))
 );
+const MerchantReviewsPage = lazy(() =>
+  import('./components/MerchantReviewsPage').then((m) => ({ default: m.MerchantReviewsPage }))
+);
 
 const PageSkeleton: React.FC = () => (
   <div className="flex-1 p-6 space-y-5 max-w-7xl mx-auto w-full">
@@ -82,6 +86,7 @@ const MORE_TABS: Array<{
   icon: React.ComponentType<{ size?: number; className?: string }>;
 }> = [
   { id: 'promotions', label: 'العروض والكوبونات', icon: Tag },
+  { id: 'reviews', label: 'التقييمات والتعليقات', icon: MessageSquare },
   { id: 'hours', label: 'ساعات العمل', icon: Clock },
   { id: 'settlements', label: 'تسوية الكباتن', icon: Receipt },
   { id: 'invoices', label: 'الفواتير والمحاسبة', icon: FileText },
@@ -324,6 +329,7 @@ export function App() {
             {activeTab === 'menu' && <MenuManager />}
             {activeTab === 'hours' && <OperatingHoursManager />}
             {activeTab === 'promotions' && <PromotionsPage />}
+            {activeTab === 'reviews' && <MerchantReviewsPage />}
             {activeTab === 'settlements' && <DriverSettlementsView />}
             {activeTab === 'invoices' && <MerchantInvoicesView />}
             {activeTab === 'support' && <SupportCenter />}

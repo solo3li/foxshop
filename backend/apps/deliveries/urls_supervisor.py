@@ -19,6 +19,10 @@ from .views_driver_detail import (
     SupervisorDriverDetailView,
     SupervisorDriverProfileUpdateView,
 )
+from .views_users import (
+    SupervisorUsersDirectoryView,
+    SupervisorUserDetailView,
+)
 from .views_ops import (
     SupervisorTeamView,
     SupervisorTeamMemberDetailView,
@@ -57,6 +61,8 @@ urlpatterns = [
     #  Ops Manager / Director Exclusive Endpoints (Talabat Architecture)
     path('ops/team/', SupervisorTeamView.as_view(), name='ops-team-list-create'),
     path('ops/team/<uuid:user_id>/', SupervisorTeamMemberDetailView.as_view(), name='ops-team-member-detail'),
+    path('ops/users/', SupervisorUsersDirectoryView.as_view(), name='ops-users-directory'),
+    path('ops/users/<uuid:user_id>/', SupervisorUserDetailView.as_view(), name='ops-user-detail'),
     path('ops/audit-log/', SupervisorAuditLogView.as_view(), name='ops-audit-log'),
     path('ops/approvals/', SupervisorPendingApprovalsView.as_view(), name='ops-pending-approvals'),
     path('ops/approvals/<uuid:settlement_id>/', SupervisorPendingApprovalsView.as_view(), name='ops-approval-decision'),

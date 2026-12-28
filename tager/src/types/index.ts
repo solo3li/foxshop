@@ -4,6 +4,7 @@ export type TagerTab =
   | 'menu'
   | 'hours'
   | 'promotions'
+  | 'reviews'
   | 'settlements'
   | 'invoices'
   | 'support'

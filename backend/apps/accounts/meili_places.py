@@ -196,6 +196,7 @@ def search_places_meilisearch(
         'q': q,
         'limit': limit,
         'matchingStrategy': matching_strategy,
+        'filter': 'source != "overture_poi"',
         'attributesToRetrieve': ['display_name', 'lat', 'lng', 'source'],
     }
     if lat is not None and lng is not None:

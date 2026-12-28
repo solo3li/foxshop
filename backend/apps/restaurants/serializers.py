@@ -337,6 +337,7 @@ class SearchProductSerializer(serializers.ModelSerializer):
             'image', 'image_blurhash', 'pricing_unit', 'weight_step', 'min_order_quantity',
             'barcode', 'sku',
             'stock_quantity', 'is_stock_tracked', 'is_available', 'is_popular',
+            'rating', 'rating_count',
             'restaurant_id', 'restaurant_name', 'restaurant_logo', 'store_type',
             'category_id', 'category_name', 'has_required_modifiers'
         ]

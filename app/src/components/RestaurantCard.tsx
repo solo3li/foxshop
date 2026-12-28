@@ -145,17 +145,30 @@ export const RestaurantCard: React.FC<RestaurantCardProps & { index?: number }> 
             <Text style={[styles.name, { color: theme.text }]} numberOfLines={1}>
               {restaurant.name}
             </Text>
-            <View
-              style={[
-                styles.ratingBadge,
-                { backgroundColor: theme.isDark ? 'rgba(245, 158, 11, 0.14)' : '#FEF3C7' },
-              ]}
-            >
-              <Star size={12} color="#D97706" fill="#D97706" />
-              <Text style={[styles.rating, { color: theme.isDark ? '#FBBF24' : '#92400E' }]}>
-                {restaurant.rating.toFixed(1)}
-              </Text>
-            </View>
+            {(restaurant.ratingCount || 0) > 0 ? (
+              <View
+                style={[
+                  styles.ratingBadge,
+                  { backgroundColor: theme.isDark ? 'rgba(245, 158, 11, 0.14)' : '#FEF3C7' },
+                ]}
+              >
+                <Star size={12} color="#D97706" fill="#D97706" />
+                <Text style={[styles.rating, { color: theme.isDark ? '#FBBF24' : '#92400E' }]}>
+                  {restaurant.rating.toFixed(1)}
+                </Text>
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.ratingBadge,
+                  { backgroundColor: theme.isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5' },
+                ]}
+              >
+                <Text style={[styles.rating, { color: theme.isDark ? '#34D399' : '#059669' }]}>
+                  جديد
+                </Text>
+              </View>
+            )}
           </View>
 
           {/* Row 2: Category / Store type + subtle Home-based tag */}

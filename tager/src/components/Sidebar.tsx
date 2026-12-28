@@ -14,6 +14,7 @@ import {
   Receipt,
   Tag,
   FileText,
+  MessageSquare,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useOrderStore } from '../store/orderStore';
@@ -95,6 +96,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'promotions',
       label: 'العروض والكوبونات',
       icon: Tag,
+      badge: null,
+    },
+    {
+      id: 'reviews',
+      label: 'التقييمات والتعليقات',
+      icon: MessageSquare,
       badge: null,
     },
     {

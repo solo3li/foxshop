@@ -596,7 +596,7 @@ def build_maplibre_style(theme: str, base_origin: str, app_ctx: str = 'customer'
     sprite_url = f"{origin}/api/v1/auth/map-vendor/ofm"
     flags = _get_martin_catalog_flags()
     has_overture = bool(flags.get('overture_buildings'))
-    has_overture_places = bool(flags.get('overture_places'))
+    has_overture_places = False  # Excluded: Overture Egypt POIs contain centroid dumps & misplaced Facebook pins
     has_nawlny_pois = bool(flags.get('nawlny_pois'))
 
     # Read per-app Nawlny partner stores highlight settings dynamically from PlatformSetting
@@ -794,10 +794,13 @@ def _postgis_reverse_geocode(lat: float, lng: float) -> dict | None:
                          ELSE ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography)
                        END AS dist_m
                 FROM accounts_osm_address
-                WHERE (poly_geom IS NOT NULL AND ST_Contains(poly_geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)))
-                   OR ST_DWithin(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326), 0.0003)
+                WHERE kind IN ('poi', 'building')
+                  AND (
+                    (poly_geom IS NOT NULL AND ST_Contains(poly_geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)))
+                    OR ST_DWithin(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326), 0.0003)
+                  )
                 ORDER BY dist_m ASC,
-                         (CASE WHEN kind IN ('poi', 'building') THEN 0 ELSE 1 END) ASC,
+                         (CASE WHEN kind = 'poi' THEN 0 ELSE 1 END) ASC,
                          geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 4326)
                 LIMIT 8;
                 """,

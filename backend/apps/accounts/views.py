@@ -1161,7 +1161,7 @@ class ReverseGeocodeView(APIView):
                 return Response({'display_name': '', 'source': 'google', 'provider': 'GOOGLE', 'cached': False})
 
         # ~1.1m precision (5 decimal places) resolves individual buildings cleanly
-        cache_key = f"revgeo:v4:{round(lat, 5)}:{round(lng, 5)}"
+        cache_key = f"revgeo:v5:{round(lat, 5)}:{round(lng, 5)}"
         cached = cache.get(cache_key)
         if isinstance(cached, dict):
             return Response({**cached, 'cached': True, 'provider': 'NOMINATIM'})

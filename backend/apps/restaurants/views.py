@@ -209,7 +209,7 @@ class CustomerSearchView(APIView):
                             'delivery_mode': r.get('delivery_mode', 'PLATFORM_MANAGED'),
                             'business_kind': r.get('business_kind', 'COMMERCIAL_STORE'),
                             'business_kind_display': r.get('business_kind_display', ''),
-                            'rating': float(r.get('rating') or 5.0),
+                            'rating': float(r.get('rating') or 0.0),
                             'rating_count': int(r.get('rating_count') or 0),
                             'delivery_fee': float(r.get('delivery_fee') or 0.0),
                             'estimated_prep_time_minutes': int(r.get('estimated_prep_time_minutes') or 25),

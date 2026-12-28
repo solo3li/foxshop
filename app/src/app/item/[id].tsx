@@ -27,6 +27,7 @@ import {
 import { useTheme } from '../../hooks/use-theme';
 import { restaurantService, mapBackendMenuItemToFoodItem } from '../../services/restaurantService';
 import { FoodItem, Modifier, ModifierGroup } from '../../types/models';
+import { ReviewsSection } from '../../components/ReviewsSection';
 import { useCartStore, SelectedModifier } from '../../store/cartStore';
 import { useFavoriteStore } from '../../store/favoriteStore';
 import { formatCurrency } from '../../constants/config';
@@ -576,6 +577,7 @@ export default function ItemDetailScreen() {
               })}
             </View>
           ) : null}
+          <ReviewsSection targetType="item" targetId={item.id} />
         </View>
       </ScrollView>
 

@@ -24,6 +24,7 @@ import {
   HomeFeedResponse,
 } from '../../services/restaurantService';
 import { FoodItemCard } from '../../components/FoodItemCard';
+import { ReviewsSection } from '../../components/ReviewsSection';
 import { ArrowRight, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store, Home } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCartStore, getCartDisplayCount } from '../../store/cartStore';
@@ -407,6 +408,9 @@ export default function RestaurantScreen() {
               </View>
             ))
           )}
+          {restaurant?.id ? (
+            <ReviewsSection targetType="restaurant" targetId={restaurant.id} />
+          ) : null}
         </View>
       </ScrollView>
 

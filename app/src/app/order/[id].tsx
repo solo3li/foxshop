@@ -15,6 +15,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { OrderDetailsSkeleton } from '../../components/Skeleton';
+import { OrderReviewCard } from '../../components/OrderReviewCard';
 import { orderService, OrderResponse } from '../../services/orderService';
 import { centrifugo } from '../../services/centrifugo';
 import { useTheme } from '../../hooks/use-theme';
@@ -266,6 +267,7 @@ export default function OrderTrackingScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {isDelivered ? <OrderReviewCard orderId={order.id} /> : null}
         {/* ── 1. Progress Stepper (Return Stepper if active_return exists, else normal Order Stepper) ── */}
         {activeRet ? (
           <>

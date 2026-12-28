@@ -118,6 +118,8 @@ class MenuItem(models.Model):
     image_blurhash = models.CharField(max_length=64, blank=True, default='', verbose_name="BlurHash للصورة")
     is_available = models.BooleanField(default=True, verbose_name="متوفر للطلب (Item 86'ing)")
     is_popular = models.BooleanField(default=False, verbose_name="مميز / الأكثر طلباً")
+    rating = models.FloatField(default=0.0, verbose_name="متوسط التقييم")
+    rating_count = models.PositiveIntegerField(default=0, verbose_name="عدد التقييمات الموثقة")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -806,7 +806,7 @@ class Restaurant(models.Model):
         verbose_name="مناطق التوصيل المغطاة"
     )
 
-    rating = models.FloatField(default=5.0)
+    rating = models.FloatField(default=0.0)
     rating_count = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True, verbose_name="متاح ومفعل")
     is_busy = models.BooleanField(default=False, verbose_name="وضع الذروة / المشغول")
