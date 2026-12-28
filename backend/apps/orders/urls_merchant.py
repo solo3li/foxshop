@@ -6,13 +6,19 @@ from .views import (
     MerchantConfirmWeightsView,
     MerchantAnalyticsView,
 )
+from apps.deliveries.views_agencies import (
+    MerchantRequestPlatformDriverView,
+    MerchantStoreCaptainsView,
+)
 
 urlpatterns = [
     path('', MerchantOrderListView.as_view(), name='merchant-order-list'),
     path('live/', MerchantOrderListView.as_view(live_only=True), name='merchant-order-live-list'),
     path('analytics/', MerchantAnalyticsView.as_view(), name='merchant-analytics'),
+    path('store-captains/', MerchantStoreCaptainsView.as_view(), name='merchant-store-captains'),
     path('<uuid:id>/', MerchantOrderDetailView.as_view(), name='merchant-order-detail'),
     path('<uuid:id>/status/', MerchantUpdateOrderStatusView.as_view(), name='merchant-order-update-status'),
     path('<uuid:id>/confirm-weights/', MerchantConfirmWeightsView.as_view(), name='merchant-order-confirm-weights'),
     path('<uuid:id>/update-weights/', MerchantConfirmWeightsView.as_view(), name='merchant-order-update-weights'),
+    path('<uuid:id>/request-platform-driver/', MerchantRequestPlatformDriverView.as_view(), name='merchant-order-request-platform-driver'),
 ]

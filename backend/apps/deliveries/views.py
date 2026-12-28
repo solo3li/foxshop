@@ -147,6 +147,8 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
             data['pickup_sequence'] = trip.pickup_sequence
             data['delivery_sequence'] = trip.delivery_sequence
             data['is_addon_offer'] = bool(trip.is_addon_offer)
+            dp_req = getattr(request.user, 'driver_profile', None)
+            hide_payout = bool(dp_req and dp_req.agency_id and dp_req.agency and dp_req.agency.hide_payout_from_driver)
             data['active_trips'] = [
                 {
                     'id': str(t.id),
@@ -158,9 +160,10 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
                     'restaurant_name': t.order.restaurant.name if t.order.restaurant else '',
                     'restaurant_address': t.order.restaurant.address_text if t.order.restaurant else '',
                     'customer_address': (t.order.delivery_address_snapshot or {}).get('street', ''),
-                    'driver_earnings': str(t.driver_earnings),
+                    'driver_earnings': '0.00' if hide_payout else str(t.driver_earnings),
+                    'hide_payout': hide_payout,
                     'is_addon_offer': bool(t.is_addon_offer),
-                    'extra_drop_bonus': str(t.extra_drop_bonus or '0.00'),
+                    'extra_drop_bonus': '0.00' if hide_payout else str(t.extra_drop_bonus or '0.00'),
                 }
                 for t in all_active
             ]
@@ -247,7 +250,8 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
                     'logo': restaurant_logo,
                 },
                 'status': 'OFFERED',
-                'driver_earnings': str(offer.driver_earnings),
+                'driver_earnings': '0.00' if bool(getattr(request.user, 'driver_profile', None) and request.user.driver_profile.agency_id and request.user.driver_profile.agency and request.user.driver_profile.agency.hide_payout_from_driver) else str(offer.driver_earnings),
+                'hide_payout': bool(getattr(request.user, 'driver_profile', None) and request.user.driver_profile.agency_id and request.user.driver_profile.agency and request.user.driver_profile.agency.hide_payout_from_driver),
                 'distance_km': float(offer.estimated_distance_km or 0),
                 'expires_at': offer.expires_at.isoformat(),
                 'is_offer': True,
@@ -480,20 +484,30 @@ class DriverVerifyOTPAndCompleteView(APIView):
             trip.save(update_fields=['status', 'completed_at', 'pod_photo'])
 
             trip.order.transition_to(Order.Status.DELIVERED, note=f"تم التسليم بدون تواصل بواسطة الكابتن {request.user.username}: {note_text}")
-            if hasattr(request.user, 'driver_profile'):
-                profile = request.user.driver_profile
+            dp = getattr(request.user, 'driver_profile', None)
+            is_store_captain = bool(dp and dp.own_fleet_restaurant_id)
+            assigned_agency = dp.agency if (dp and dp.agency_id and not is_store_captain) else None
+            if assigned_agency:
+                trip.agency = assigned_agency
+                trip.driver_earnings = assigned_agency.compute_payout(trip.distance_km, trip.driver_earnings)
+                trip.save(update_fields=['agency', 'driver_earnings'])
+            elif is_store_captain:
+                trip.driver_earnings = Decimal('0.00')
+                trip.save(update_fields=['driver_earnings'])
+
+            if dp:
                 from apps.deliveries.batching import count_driver_active_trips, get_effective_dispatch_settings, update_batch_status_if_complete
                 eff = get_effective_dispatch_settings()
                 remaining = count_driver_active_trips(request.user, exclude_trip_id=trip.id)
-                profile.is_busy = remaining >= max(1, int(eff['effective_max_orders'])) if remaining > 0 else False
-                profile.total_delivered_orders += 1
-                if trip.order.payment_method == Order.PaymentMethod.COD:
-                    profile.cash_in_hand += trip.order.total_amount
-                profile.save()
+                dp.is_busy = remaining >= max(1, int(eff['effective_max_orders'])) if remaining > 0 else False
+                dp.total_delivered_orders += 1
+                if not is_store_captain and not assigned_agency and trip.order.payment_method == Order.PaymentMethod.COD:
+                    dp.cash_in_hand += trip.order.total_amount
+                dp.save()
                 if trip.batch_id:
                     update_batch_status_if_complete(trip.batch_id)
 
-            if Decimal(str(trip.driver_earnings or '0.00')) > Decimal('0.00'):
+            if not is_store_captain and not assigned_agency and Decimal(str(trip.driver_earnings or '0.00')) > Decimal('0.00'):
                 from apps.payments.models import Wallet, Transaction
                 ref_id = f"EARN-{str(trip.id)[:8].upper()}"
                 if not Transaction.objects.filter(reference_id=ref_id).exists():

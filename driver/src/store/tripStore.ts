@@ -88,6 +88,7 @@ export interface DeliveryTrip {
   total_amount: string;
   cash_to_collect: string;
   driver_earnings: string;
+  hide_payout?: boolean;
   distance_km: number;
   customer_notes?: string;
   offered_at: string;

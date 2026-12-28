@@ -434,12 +434,16 @@ def calculate_order_pricing(
     surge_multiplier = Decimal('1.00') + (surge_percent / Decimal('100.00'))
     matched_zone = fee_info['zone']
 
-    # Resolve effective commission rate (store override > platform default)
+    # Resolve effective commission rate (store override > own-fleet default > platform default)
     if getattr(restaurant, 'commission_rate', None) is not None:
         comm_rate = Decimal(str(restaurant.commission_rate))
     else:
         from apps.accounts.models import PlatformSetting
-        comm_rate = Decimal(str(PlatformSetting.get_settings().platform_commission_percent or Decimal('15.00')))
+        ps = PlatformSetting.get_settings()
+        if getattr(restaurant, 'delivery_mode', None) == Restaurant.DeliveryMode.STORE_OWN_FLEET:
+            comm_rate = Decimal(str(getattr(ps, 'own_fleet_commission_percent', None) or Decimal('10.00')))
+        else:
+            comm_rate = Decimal(str(ps.platform_commission_percent or Decimal('15.00')))
     comm_rate = max(Decimal('0.00'), comm_rate)
     estimated_commission = (subtotal * comm_rate / Decimal('100.00')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 

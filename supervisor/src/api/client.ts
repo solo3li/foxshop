@@ -1372,6 +1372,48 @@ class SupervisorApiClient {
       }
     );
   }
+
+  // ── Fleet Agencies (3PL) ──
+  async getFleetAgencies() {
+    return this.request<{ agencies: any[] }>('/api/v1/supervisor/agencies/');
+  }
+
+  async createFleetAgency(payload: Record<string, any>) {
+    return this.request<{ message: string; agency: any }>('/api/v1/supervisor/agencies/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getFleetAgencyDetail(agencyId: string) {
+    return this.request<{
+      agency: any;
+      drivers: any[];
+      available_drivers: any[];
+      settlements: any[];
+    }>(`/api/v1/supervisor/agencies/${agencyId}/`);
+  }
+
+  async updateFleetAgency(agencyId: string, payload: Record<string, any>) {
+    return this.request<{ message: string; agency: any }>(`/api/v1/supervisor/agencies/${agencyId}/`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async assignDriverToAgency(agencyId: string, driverProfileId: string, action: 'assign' | 'remove') {
+    return this.request<{ message: string; driver?: any }>(`/api/v1/supervisor/agencies/${agencyId}/assign-driver/`, {
+      method: 'POST',
+      body: JSON.stringify({ driver_profile_id: driverProfileId, action }),
+    });
+  }
+
+  async settleFleetAgency(agencyId: string, payload: { period_label: string; adjustments: number; notes: string }) {
+    return this.request<{ message: string; settlement: any }>(`/api/v1/supervisor/agencies/${agencyId}/settle/`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
 }
 
 export const api = new SupervisorApiClient();

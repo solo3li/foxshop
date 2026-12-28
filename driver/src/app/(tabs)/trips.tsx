@@ -162,10 +162,10 @@ const TripCardItem = React.memo<TripCardItemProps>(({ item, colors, onPress }) =
       <View style={styles.cardFooter}>
         <View style={styles.earningsContainer}>
           <Text style={[styles.earningsLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-            أرباح الرحلة:
+            {item.hide_payout ? 'نظام التسوية:' : 'أرباح الرحلة:'}
           </Text>
           <Text style={[styles.earningsValue, { color: colors.primary, fontFamily: Fonts.bold }]}>
-            {formatEGP(item.driver_earnings)}
+            {item.hide_payout ? 'حساب المكتب' : formatEGP(item.driver_earnings)}
           </Text>
         </View>
 

@@ -1,0 +1,711 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import {
+  Building2,
+  Plus,
+  Users,
+  Wallet,
+  CheckCircle2,
+  RefreshCw,
+  Edit3,
+  EyeOff,
+  Eye,
+  X,
+  UserPlus,
+  UserMinus,
+  Banknote,
+  History,
+  Loader2,
+} from 'lucide-react';
+import { api } from '../api/client';
+
+interface TierRate {
+  max_km: number;
+  payout: number;
+}
+
+interface FleetAgency {
+  id: string;
+  name: string;
+  contact_person: string;
+  phone: string;
+  payout_model: 'FLAT' | 'TIERED' | 'ZONE';
+  payout_model_label: string;
+  fixed_payout_per_order: number;
+  tiered_rates: TierRate[];
+  cod_ceiling: number;
+  hide_payout_from_driver: boolean;
+  is_active: boolean;
+  drivers_count: number;
+  unsettled_trips_count: number;
+  unsettled_cod: number;
+  unsettled_payout: number;
+  unsettled_net: number;
+  created_at: string;
+}
+
+interface AgencyDriver {
+  id: string;
+  user_id: string;
+  name: string;
+  phone_number: string;
+  vehicle_type: string;
+  is_online: boolean;
+  is_busy: boolean;
+  total_delivered_orders: number;
+}
+
+interface AgencySettlement {
+  id: string;
+  period_label: string;
+  trips_count: number;
+  cod_collected: number;
+  payout_due: number;
+  adjustments: number;
+  net_amount: number;
+  status: string;
+  notes: string;
+  settled_at: string;
+  created_at: string;
+}
+
+interface Props {
+  canEdit: boolean;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+const formatEGP = (val: number) => `${Number(val || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ج.م`;
+
+export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
+  const [agencies, setAgencies] = useState<FleetAgency[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detail, setDetail] = useState<{
+    agency: FleetAgency;
+    drivers: AgencyDriver[];
+    available_drivers: AgencyDriver[];
+    settlements: AgencySettlement[];
+  } | null>(null);
+
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<FleetAgency | null>(null);
+  const [formState, setFormState] = useState({
+    name: '',
+    contact_person: '',
+    phone: '',
+    payout_model: 'FLAT' as 'FLAT' | 'TIERED' | 'ZONE',
+    fixed_payout_per_order: '22',
+    cod_ceiling: '15000',
+    hide_payout_from_driver: true,
+    is_active: true,
+    tiered_rates_text: '4:20, 8:28, 999:35',
+  });
+  const [saving, setSaving] = useState(false);
+
+  const [showSettleModal, setShowSettleModal] = useState(false);
+  const [settleForm, setSettleForm] = useState({
+    period_label: new Date().toISOString().slice(0, 10),
+    adjustments: '0',
+    notes: '',
+  });
+  const [settling, setSettling] = useState(false);
+
+  const loadAgencies = useCallback(async () => {
+    setLoading(true);
+    const res = await api.getFleetAgencies();
+    if (res.data?.agencies) {
+      setAgencies(res.data.agencies);
+    } else if (res.error) {
+      onNotify(res.error, 'error');
+    }
+    setLoading(false);
+  }, [onNotify]);
+
+  const loadDetail = useCallback(async (id: string) => {
+    setDetailLoading(true);
+    const res = await api.getFleetAgencyDetail(id);
+    if (res.data) {
+      setDetail(res.data);
+    } else if (res.error) {
+      onNotify(res.error, 'error');
+    }
+    setDetailLoading(false);
+  }, [onNotify]);
+
+  useEffect(() => {
+    loadAgencies();
+  }, [loadAgencies]);
+
+  useEffect(() => {
+    if (selectedAgencyId) loadDetail(selectedAgencyId);
+  }, [selectedAgencyId, loadDetail]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setFormState({
+      name: '',
+      contact_person: '',
+      phone: '',
+      payout_model: 'FLAT',
+      fixed_payout_per_order: '22',
+      cod_ceiling: '15000',
+      hide_payout_from_driver: true,
+      is_active: true,
+      tiered_rates_text: '4:20, 8:28, 999:35',
+    });
+    setShowForm(true);
+  };
+
+  const openEdit = (ag: FleetAgency) => {
+    setEditing(ag);
+    setFormState({
+      name: ag.name,
+      contact_person: ag.contact_person || '',
+      phone: ag.phone || '',
+      payout_model: ag.payout_model,
+      fixed_payout_per_order: String(ag.fixed_payout_per_order),
+      cod_ceiling: String(ag.cod_ceiling),
+      hide_payout_from_driver: ag.hide_payout_from_driver,
+      is_active: ag.is_active,
+      tiered_rates_text: (ag.tiered_rates || []).map((t) => `${t.max_km}:${t.payout}`).join(', '),
+    });
+    setShowForm(true);
+  };
+
+  const parseTiers = (text: string): TierRate[] =>
+    text
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((pair) => {
+        const [km, pay] = pair.split(':').map((x) => Number(x.trim()));
+        return { max_km: Number.isFinite(km) ? km : 999, payout: Number.isFinite(pay) ? pay : 20 };
+      });
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formState.name.trim()) return onNotify('يرجى إدخال اسم المكتب.', 'error');
+    setSaving(true);
+    const payload = {
+      name: formState.name.trim(),
+      contact_person: formState.contact_person.trim(),
+      phone: formState.phone.trim(),
+      payout_model: formState.payout_model,
+      fixed_payout_per_order: Number(formState.fixed_payout_per_order) || 0,
+      cod_ceiling: Number(formState.cod_ceiling) || 0,
+      hide_payout_from_driver: formState.hide_payout_from_driver,
+      is_active: formState.is_active,
+      tiered_rates: parseTiers(formState.tiered_rates_text),
+    };
+    const res = editing
+      ? await api.updateFleetAgency(editing.id, payload)
+      : await api.createFleetAgency(payload);
+    setSaving(false);
+    if (res.error) return onNotify(res.error, 'error');
+    onNotify(editing ? 'تم تحديث بيانات المكتب.' : 'تم إنشاء مكتب التوصيل بنجاح.', 'success');
+    setShowForm(false);
+    await loadAgencies();
+    if (editing && selectedAgencyId === editing.id) loadDetail(editing.id);
+  };
+
+  const handleAssignDriver = async (driverProfileId: string, action: 'assign' | 'remove') => {
+    if (!selectedAgencyId) return;
+    const res = await api.assignDriverToAgency(selectedAgencyId, driverProfileId, action);
+    if (res.error) return onNotify(res.error, 'error');
+    onNotify(action === 'assign' ? 'تم ربط الكابتن بالمكتب.' : 'تم فصل الكابتن عن المكتب.', 'success');
+    await Promise.all([loadAgencies(), loadDetail(selectedAgencyId)]);
+  };
+
+  const handleSettle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAgencyId) return;
+    setSettling(true);
+    const res = await api.settleFleetAgency(selectedAgencyId, {
+      period_label: settleForm.period_label,
+      adjustments: Number(settleForm.adjustments) || 0,
+      notes: settleForm.notes,
+    });
+    setSettling(false);
+    if (res.error) return onNotify(res.error, 'error');
+    onNotify(res.data?.message || 'تمت التسوية المجمعة بنجاح.', 'success');
+    setShowSettleModal(false);
+    await Promise.all([loadAgencies(), loadDetail(selectedAgencyId)]);
+  };
+
+  const totals = agencies.reduce(
+    (acc, a) => ({
+      drivers: acc.drivers + a.drivers_count,
+      unsettledTrips: acc.unsettledTrips + a.unsettled_trips_count,
+      unsettledCod: acc.unsettledCod + a.unsettled_cod,
+      unsettledPayout: acc.unsettledPayout + a.unsettled_payout,
+    }),
+    { drivers: 0, unsettledTrips: 0, unsettledCod: 0, unsettledPayout: 0 }
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div>
+          <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+            <Building2 className="w-5 h-5 text-primary" />
+            <span>مكاتب وشركات التوصيل الخارجية (3PL)</span>
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            تسعير مرن لكل مكتب (ثابت / شرائح / منطقة)، إخفاء السعر عن السائق، وتسوية مالية مجمّعة على حساب المكتب فقط لمنع الازدواج المالي.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadAgencies}
+            className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
+            title="تحديث"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="px-4 py-2 rounded-xl bg-primary hover:bg-pink-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة مكتب توصيل</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <span className="text-[11px] font-bold text-slate-500">المكاتب المسجّلة</span>
+          <p className="text-2xl font-black text-slate-900 mt-1">{agencies.length}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <span className="text-[11px] font-bold text-slate-500">إجمالي السائقين</span>
+          <p className="text-2xl font-black text-indigo-600 mt-1">{totals.drivers}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <span className="text-[11px] font-bold text-slate-500">عهدة COD غير مسوّاة</span>
+          <p className="text-xl font-black text-amber-600 mt-1">{formatEGP(totals.unsettledCod)}</p>
+        </div>
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <span className="text-[11px] font-bold text-slate-500">مستحقات المكاتب ({totals.unsettledTrips} رحلة)</span>
+          <p className="text-xl font-black text-emerald-600 mt-1">{formatEGP(totals.unsettledPayout)}</p>
+        </div>
+      </div>
+
+      {/* Main Split View */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* List */}
+        <div className="lg:col-span-5 space-y-3">
+          {loading ? (
+            <div className="bg-white p-10 rounded-2xl border border-slate-200 flex justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+            </div>
+          ) : agencies.length === 0 ? (
+            <div className="bg-white p-10 rounded-2xl border border-slate-200 text-center space-y-2">
+              <Building2 className="w-10 h-10 text-slate-300 mx-auto" />
+              <p className="text-sm font-black text-slate-700">لا توجد مكاتب توصيل بعد</p>
+              <p className="text-xs text-slate-400">أضف أول مكتب توصيل خارجي لربط سائقيه وإدارة تسوياته المجمّعة.</p>
+            </div>
+          ) : (
+            agencies.map((ag) => {
+              const active = selectedAgencyId === ag.id;
+              return (
+                <button
+                  key={ag.id}
+                  type="button"
+                  onClick={() => setSelectedAgencyId(ag.id)}
+                  className={`w-full text-right p-4 rounded-2xl border transition-all cursor-pointer ${
+                    active ? 'bg-primary/5 border-primary ring-2 ring-primary/20' : 'bg-white border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-black text-sm text-slate-900">{ag.name}</span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${ag.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                          {ag.is_active ? 'نشط' : 'موقوف'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {ag.contact_person || '—'} • {ag.phone || 'بدون هاتف'}
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                      {ag.payout_model === 'FLAT'
+                        ? `ثابت ${ag.fixed_payout_per_order} ج.م`
+                        : ag.payout_model === 'TIERED'
+                        ? 'شرائح مسافة'
+                        : 'تسعير المنطقة'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-100 text-[11px]">
+                    <div>
+                      <span className="text-slate-400 block">السائقون</span>
+                      <span className="font-black text-slate-800">{ag.drivers_count}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">COD معلّق</span>
+                      <span className="font-black text-amber-600">{formatEGP(ag.unsettled_cod)}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">مستحق المكتب</span>
+                      <span className="font-black text-emerald-600">{formatEGP(ag.unsettled_payout)}</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Detail */}
+        <div className="lg:col-span-7">
+          {!selectedAgencyId ? (
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center text-slate-400 text-xs font-bold">
+              اختر مكتباً من القائمة لعرض سائقيه وتنفيذ التسوية المجمّعة.
+            </div>
+          ) : detailLoading || !detail ? (
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 flex justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Agency Header & Bulk Settle */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">{detail.agency.name}</h3>
+                    <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-500">
+                      <span className="flex items-center gap-1 font-bold">
+                        {detail.agency.hide_payout_from_driver ? (
+                          <><EyeOff className="w-3.5 h-3.5 text-amber-600" /> السعر مخفي عن السائق</>
+                        ) : (
+                          <><Eye className="w-3.5 h-3.5 text-emerald-600" /> السعر ظاهر للسائق</>
+                        )}
+                      </span>
+                      <span>•</span>
+                      <span>سقف الكاش: {formatEGP(detail.agency.cod_ceiling)}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => openEdit(detail.agency)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>تعديل</span>
+                      </button>
+                    )}
+                    {canEdit && detail.agency.unsettled_trips_count > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSettleModal(true)}
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
+                      >
+                        <Banknote className="w-4 h-4" />
+                        <span>تسوية مجمّعة ({detail.agency.unsettled_trips_count} رحلة)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-100 text-xs">
+                  <div>
+                    <span className="text-slate-400 block">إجمالي COD المحصّل</span>
+                    <span className="font-black text-amber-600 text-sm">{formatEGP(detail.agency.unsettled_cod)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">مستحق المكتب</span>
+                    <span className="font-black text-emerald-600 text-sm">{formatEGP(detail.agency.unsettled_payout)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">صافي التسوية (COD - مستحق)</span>
+                    <span className={`font-black text-sm ${detail.agency.unsettled_net >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
+                      {formatEGP(detail.agency.unsettled_net)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Drivers */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-primary" />
+                  <span>سائقو المكتب ({detail.drivers.length})</span>
+                </h4>
+                {detail.drivers.length === 0 ? (
+                  <p className="text-xs text-slate-400">لا يوجد سائقون مربوطون بهذا المكتب حالياً.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {detail.drivers.map((d) => (
+                      <div key={d.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <div>
+                          <span className="font-black text-slate-800">{d.name}</span>
+                          <span className="text-slate-400 mr-2">{d.phone_number}</span>
+                          <span className={`mr-2 text-[10px] font-bold px-1.5 py-0.5 rounded ${d.is_online ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                            {d.is_online ? 'متصل' : 'غير متصل'}
+                          </span>
+                        </div>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => handleAssignDriver(d.id, 'remove')}
+                            className="text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg flex items-center gap-1 font-bold cursor-pointer"
+                          >
+                            <UserMinus className="w-3.5 h-3.5" />
+                            <span>فصل</span>
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {canEdit && detail.available_drivers.length > 0 && (
+                  <div className="pt-3 border-t border-slate-100">
+                    <label className="text-[11px] font-bold text-slate-500 block mb-1.5">ربط كابتن حر بهذا المكتب:</label>
+                    <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
+                      {detail.available_drivers.slice(0, 15).map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => handleAssignDriver(d.id, 'assign')}
+                          className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-primary/10 hover:text-primary border border-slate-200 flex items-center gap-1 cursor-pointer"
+                        >
+                          <UserPlus className="w-3 h-3" />
+                          <span>{d.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Settlement History */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                  <History className="w-4 h-4 text-emerald-600" />
+                  <span>سجل التسويات المجمّعة ({detail.settlements.length})</span>
+                </h4>
+                {detail.settlements.length === 0 ? (
+                  <p className="text-xs text-slate-400">لم تُنفَّذ أي تسويات لهذا المكتب بعد.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-right">
+                      <thead className="text-slate-400 border-b border-slate-100">
+                        <tr>
+                          <th className="py-2 font-bold">الفترة</th>
+                          <th className="py-2 font-bold">الرحلات</th>
+                          <th className="py-2 font-bold">COD</th>
+                          <th className="py-2 font-bold">المستحق</th>
+                          <th className="py-2 font-bold">الصافي</th>
+                          <th className="py-2 font-bold">الحالة</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {detail.settlements.map((s) => (
+                          <tr key={s.id}>
+                            <td className="py-2 font-bold text-slate-800">{s.period_label}</td>
+                            <td className="py-2">{s.trips_count}</td>
+                            <td className="py-2 text-amber-600 font-bold">{formatEGP(s.cod_collected)}</td>
+                            <td className="py-2 text-emerald-600 font-bold">{formatEGP(s.payout_due)}</td>
+                            <td className="py-2 font-black text-slate-900">{formatEGP(s.net_amount)}</td>
+                            <td className="py-2">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                                <CheckCircle2 className="w-3 h-3" /> مدفوعة
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Create/Edit Modal */}
+      {showForm && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSave} className="bg-white rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-xl" dir="rtl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-black text-slate-900">{editing ? 'تعديل مكتب التوصيل' : 'إضافة مكتب توصيل جديد'}</h3>
+              <button type="button" onClick={() => setShowForm(false)} className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="font-bold text-slate-600 block mb-1">اسم المكتب / الشركة *</label>
+                <input
+                  required
+                  value={formState.name}
+                  onChange={(e) => setFormState((s) => ({ ...s, name: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">المسؤول</label>
+                <input
+                  value={formState.contact_person}
+                  onChange={(e) => setFormState((s) => ({ ...s, contact_person: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">الهاتف</label>
+                <input
+                  value={formState.phone}
+                  onChange={(e) => setFormState((s) => ({ ...s, phone: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">نموذج التسعير</label>
+                <select
+                  value={formState.payout_model}
+                  onChange={(e) => setFormState((s) => ({ ...s, payout_model: e.target.value as 'FLAT' | 'TIERED' | 'ZONE' }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="FLAT">مبلغ ثابت لكل طلب (FLAT)</option>
+                  <option value="TIERED">شرائح حسب المسافة (TIERED)</option>
+                  <option value="ZONE">معادلة المنطقة (ZONE)</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">سقف عهدة COD (ج.م)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={formState.cod_ceiling}
+                  onChange={(e) => setFormState((s) => ({ ...s, cod_ceiling: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              {formState.payout_model === 'FLAT' && (
+                <div className="sm:col-span-2">
+                  <label className="font-bold text-slate-600 block mb-1">المبلغ الثابت للمكتب عن كل طلب (ج.م)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={formState.fixed_payout_per_order}
+                    onChange={(e) => setFormState((s) => ({ ...s, fixed_payout_per_order: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+              )}
+              {formState.payout_model === 'TIERED' && (
+                <div className="sm:col-span-2">
+                  <label className="font-bold text-slate-600 block mb-1">الشرائح (بصيغة كم:مبلغ مفصولة بفاصلة)</label>
+                  <input
+                    value={formState.tiered_rates_text}
+                    onChange={(e) => setFormState((s) => ({ ...s, tiered_rates_text: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                    placeholder="4:20, 8:28, 999:35"
+                  />
+                </div>
+              )}
+              <label className="sm:col-span-2 flex items-center gap-2 font-bold text-slate-700 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={formState.hide_payout_from_driver}
+                  onChange={(e) => setFormState((s) => ({ ...s, hide_payout_from_driver: e.target.checked }))}
+                  className="rounded border-slate-300"
+                />
+                <span>إخفاء سعر عقد المكتب عن السائق في تطبيق الكابتن (يظهر «حساب المكتب»)</span>
+              </label>
+              <label className="sm:col-span-2 flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formState.is_active}
+                  onChange={(e) => setFormState((s) => ({ ...s, is_active: e.target.checked }))}
+                  className="rounded border-slate-300"
+                />
+                <span>المكتب نشط</span>
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer">
+                إلغاء
+              </button>
+              <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-primary text-white text-xs font-black cursor-pointer disabled:opacity-50">
+                {saving ? 'جاري الحفظ...' : 'حفظ'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Bulk Settlement Modal */}
+      {showSettleModal && detail && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSettle} className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-xl" dir="rtl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-black text-slate-900 flex items-center gap-2">
+                <Wallet className="w-5 h-5 text-emerald-600" />
+                <span>تسوية مجمّعة — {detail.agency.name}</span>
+              </h3>
+              <button type="button" onClick={() => setShowSettleModal(false)} className="p-1 text-slate-400 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="bg-slate-50 p-3 rounded-xl text-xs space-y-1">
+              <div className="flex justify-between"><span>عدد الرحلات:</span><strong>{detail.agency.unsettled_trips_count}</strong></div>
+              <div className="flex justify-between"><span>إجمالي COD المحصّل:</span><strong className="text-amber-600">{formatEGP(detail.agency.unsettled_cod)}</strong></div>
+              <div className="flex justify-between"><span>مستحق المكتب:</span><strong className="text-emerald-600">{formatEGP(detail.agency.unsettled_payout)}</strong></div>
+              <div className="flex justify-between border-t border-slate-200 pt-1"><span>الصافي المبدئي:</span><strong>{formatEGP(detail.agency.unsettled_net)}</strong></div>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">اسم/تاريخ الفترة</label>
+                <input
+                  value={settleForm.period_label}
+                  onChange={(e) => setSettleForm((s) => ({ ...s, period_label: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">تسويات / خصومات (+/- ج.م)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={settleForm.adjustments}
+                  onChange={(e) => setSettleForm((s) => ({ ...s, adjustments: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-1">ملاحظات</label>
+                <textarea
+                  rows={2}
+                  value={settleForm.notes}
+                  onChange={(e) => setSettleForm((s) => ({ ...s, notes: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button type="button" onClick={() => setShowSettleModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer">
+                إلغاء
+              </button>
+              <button type="submit" disabled={settling} className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer disabled:opacity-50">
+                {settling ? 'جاري التنفيذ...' : 'تأكيد التسوية المجمّعة'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

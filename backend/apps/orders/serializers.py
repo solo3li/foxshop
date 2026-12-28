@@ -271,13 +271,14 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     customer_phone = serializers.CharField(source='customer.phone_number', read_only=True, default='')
     delivery_info = serializers.SerializerMethodField()
     active_return = serializers.SerializerMethodField()
+    store_delivery_otp = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
         fields = [
             'id', 'order_number', 'restaurant', 'restaurant_name', 'restaurant_logo',
             'restaurant_phone', 'restaurant_latitude', 'restaurant_longitude', 'restaurant_address',
-            'restaurant_delivery_mode', 'restaurant_store_type',
+            'restaurant_delivery_mode', 'restaurant_store_type', 'is_platform_overflow', 'store_delivery_otp',
             'status', 'status_display', 'payment_method', 'payment_status', 'currency',
             'subtotal', 'delivery_fee', 'original_delivery_fee', 'service_fee',
             'heavy_order_fee', 'is_large_order', 'required_assistants',
@@ -288,6 +289,18 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'customer_name', 'customer_phone', 'delivery_info', 'active_return',
             'items', 'status_history', 'created_at'
         ]
+
+    def get_store_delivery_otp(self, obj):
+        if obj.restaurant.delivery_mode != 'STORE_OWN_FLEET' or obj.is_platform_overflow:
+            return None
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return None
+        # Only expose the OTP to the customer (to read out to the rider) or ops/admin, NOT the merchant
+        if user.id == obj.customer_id or getattr(user, 'is_staff', False) or getattr(user, 'role', '') in ('ADMIN', 'SUPERVISOR', 'OPS_MANAGER'):
+            return obj.store_delivery_otp or None
+        return None
 
     def _get_returns_list(self, obj):
         prefetched = getattr(obj, '_prefetched_objects_cache', None)

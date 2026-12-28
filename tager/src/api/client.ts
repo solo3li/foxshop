@@ -380,11 +380,41 @@ class ApiClient {
 
   async updateOrderStatus(
     orderId: string,
-    status: 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED'
+    status: 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED',
+    extra?: { delivery_otp?: string }
   ) {
     return this.request<{ message?: string; order?: Order } | Order>(`/api/v1/merchant/orders/${orderId}/status/`, {
       method: 'POST',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, ...(extra || {}) }),
+    });
+  }
+
+  async requestPlatformDriver(orderId: string) {
+    return this.request<{ message: string; is_platform_overflow: boolean }>(
+      `/api/v1/merchant/orders/${orderId}/request-platform-driver/`,
+      { method: 'POST' }
+    );
+  }
+
+  async getStoreCaptains() {
+    return this.request<{
+      delivery_mode: string;
+      captains: Array<{
+        id: string;
+        user_id: string;
+        name: string;
+        phone_number: string;
+        is_online: boolean;
+        is_busy: boolean;
+        total_delivered_orders: number;
+      }>;
+    }>('/api/v1/merchant/orders/store-captains/');
+  }
+
+  async addStoreCaptain(payload: { name: string; phone_number: string; password?: string }) {
+    return this.request<{ message: string; captain: any }>('/api/v1/merchant/orders/store-captains/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 

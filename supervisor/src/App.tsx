@@ -22,6 +22,7 @@ import {
   Sliders,
   Map as MapIcon,
   MessageSquare,
+  Building2,
 } from 'lucide-react';
 import { api } from './api/client';
 import type {
@@ -60,8 +61,9 @@ const ZonePricingManager = lazy(() => import('./components/ZonePricingManager').
 const MapSettingsPage = lazy(() => import('./components/MapSettingsPage').then((m) => ({ default: m.MapSettingsPage })));
 const UsersDirectoryPage = lazy(() => import('./components/UsersDirectoryPage').then((m) => ({ default: m.UsersDirectoryPage })));
 const ReviewsModerationPage = lazy(() => import('./components/ReviewsModerationPage').then((m) => ({ default: m.ReviewsModerationPage })));
+const FleetAgenciesPage = lazy(() => import('./components/FleetAgenciesPage').then((m) => ({ default: m.FleetAgenciesPage })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'users' | 'reviews' | 'pricing' | 'map_settings' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'store_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
+type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'users' | 'reviews' | 'agencies' | 'pricing' | 'map_settings' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'store_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
 
 const TAB_SUBTITLES: Record<TabId, string> = {
   radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
@@ -72,6 +74,7 @@ const TAB_SUBTITLES: Record<TabId, string> = {
   stores: 'دليل ومراقبة المتاجر وإحصائيات المبيعات والعمولات والجودة',
   users: 'دليل كافة مستخدمي المنصة (عملاء، كباتن، تجار، مشرفون) بأسلوب Django Admin مع حماية الصلاحيات',
   reviews: 'مراجعة والرد الرسمي وإخفاء/حذف تقييمات وتعليقات المتاجر والمنتجات والبلاغات',
+  agencies: 'إدارة مكاتب التوصيل الخارجية (3PL)، التسعير المرن، والتسويات المالية المجمّعة',
   pricing: 'إدارة مناطق التوصيل والمضلعات الجغرافية والمشرفين وتسعير التوصيل والذروة',
   map_settings: 'التبديل اللحظي بين OpenStreetMap و Google Maps للبلاطات والتوجيه والبحث',
   invoices: 'توليد واعتماد الفواتير الدورية ومراجعة إيصالات السداد للمتاجر',
@@ -105,7 +108,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>(() => {
     if (typeof window !== 'undefined') {
       const param = new URLSearchParams(window.location.search).get('tab');
-      const allowed: TabId[] = ['radar', 'orders', 'dispatch', 'cash', 'settlements', 'stores', 'pricing', 'map_settings', 'invoices', 'coupons', 'notifications', 'driver_applications', 'store_applications', 'drivers', 'support', 'team', 'audit', 'approvals', 'analytics'];
+      const allowed: TabId[] = ['radar', 'orders', 'dispatch', 'cash', 'settlements', 'stores', 'users', 'reviews', 'agencies', 'pricing', 'map_settings', 'invoices', 'coupons', 'notifications', 'driver_applications', 'store_applications', 'drivers', 'support', 'team', 'audit', 'approvals', 'analytics'];
       if (param === 'drivers') return 'driver_applications';
       if (param && allowed.includes(param as TabId)) return param as TabId;
     }
@@ -407,6 +410,7 @@ export function App() {
     { id: 'stores', label: 'المتاجر والإحصائيات', icon: Store },
     { id: 'users', label: 'مستخدمو المنصة', icon: Users },
     { id: 'reviews', label: 'التقييمات والتعليقات', icon: MessageSquare },
+    { id: 'agencies', label: 'مكاتب التوصيل (3PL)', icon: Building2 },
     { id: 'pricing', label: 'المناطق والتسعير', icon: Sliders },
     { id: 'map_settings', label: 'إعدادات الخرائط', icon: MapIcon },
     { id: 'coupons', label: 'الكوبونات والعروض', icon: Ticket },
@@ -601,6 +605,7 @@ export function App() {
             {activeTab === 'pricing' && <ZonePricingManager onNotify={notify} canEdit={isOpsManager} />}
             {activeTab === 'users' && <UsersDirectoryPage onNotify={notify} />}
             {activeTab === 'reviews' && <ReviewsModerationPage onNotify={notify} />}
+            {activeTab === 'agencies' && <FleetAgenciesPage canEdit={isOpsManager} onNotify={notify} />}
             {activeTab === 'map_settings' && <MapSettingsPage onNotify={notify} />}
             {activeTab === 'coupons' && <CouponsManagement onNotify={notify} />}
             {activeTab === 'notifications' && <PushNotificationsPanel onNotify={notify} />}

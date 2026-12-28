@@ -362,11 +362,11 @@ export const ActiveTripCard: React.FC<ActiveTripCardProps> = React.memo(
                 <View style={styles.metricLabelRow}>
                   <Wallet size={13} color={colors.success} />
                   <Text style={[styles.metricLabel, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
-                    أرباحك عن الرحلة (لمحفظتك)
+                    {trip.hide_payout ? 'نظام التسوية' : 'أرباحك عن الرحلة (لمحفظتك)'}
                   </Text>
                 </View>
                 <Text style={[styles.metricValue, { color: colors.success, fontFamily: Fonts.bold }]}>
-                  {formatEGP(trip.driver_earnings)}
+                  {trip.hide_payout ? 'حساب المكتب' : formatEGP(trip.driver_earnings)}
                 </Text>
               </View>
 

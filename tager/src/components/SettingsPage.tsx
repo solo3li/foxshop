@@ -27,6 +27,40 @@ export const SettingsPage: React.FC = () => {
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [logoError, setLogoError] = useState(false);
   const [dynamicSectors, setDynamicSectors] = useState<Array<{ code: string; name: string; short_title?: string }>>([]);
+  const [storeCaptains, setStoreCaptains] = useState<Array<{ id: string; name: string; phone_number: string; is_online: boolean; total_delivered_orders: number }>>([]);
+  const [captainName, setCaptainName] = useState('');
+  const [captainPhone, setCaptainPhone] = useState('');
+  const [captainPassword, setCaptainPassword] = useState('');
+  const [addingCaptain, setAddingCaptain] = useState(false);
+
+  const loadCaptains = async () => {
+    const res = await api.getStoreCaptains();
+    if (res.data?.captains) setStoreCaptains(res.data.captains);
+  };
+
+  useEffect(() => {
+    if (deliveryMode === 'STORE_OWN_FLEET') {
+      loadCaptains();
+    }
+  }, [deliveryMode]);
+
+  const handleAddCaptain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!captainPhone.trim()) return toast.error('يرجى إدخال رقم هاتف الكابتن');
+    setAddingCaptain(true);
+    const res = await api.addStoreCaptain({
+      name: captainName.trim(),
+      phone_number: captainPhone.trim(),
+      password: captainPassword.trim() || undefined,
+    });
+    setAddingCaptain(false);
+    if (res.error) return toast.error(res.error);
+    toast.success(res.data?.message || 'تم ربط كابتن المتجر بنجاح');
+    setCaptainName('');
+    setCaptainPhone('');
+    setCaptainPassword('');
+    loadCaptains();
+  };
 
   useEffect(() => {
     if (restaurant?.store_type) setStoreType(restaurant.store_type);
@@ -343,6 +377,68 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {deliveryMode === 'STORE_OWN_FLEET' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div>
+            <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <Truck size={18} className="text-indigo-600" />
+              <span>كباتن المتجر الخاص (Store Captains)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              يمكن لسائقيك تسجيل الدخول بتطبيق كابتن ناولني للتتبع الحي وتأكيد التسليم بـ OTP بدون عهدة أو محفظة منصة.
+            </p>
+          </div>
+          <form onSubmit={handleAddCaptain} className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+            <input
+              value={captainName}
+              onChange={(e) => setCaptainName(e.target.value)}
+              placeholder="اسم الكابتن"
+              className="px-3 py-2 rounded-xl border border-slate-200"
+            />
+            <input
+              required
+              value={captainPhone}
+              onChange={(e) => setCaptainPhone(e.target.value)}
+              placeholder="رقم الهاتف *"
+              className="px-3 py-2 rounded-xl border border-slate-200"
+            />
+            <input
+              value={captainPassword}
+              onChange={(e) => setCaptainPassword(e.target.value)}
+              placeholder="كلمة مرور (اختياري)"
+              className="px-3 py-2 rounded-xl border border-slate-200"
+            />
+            <button
+              type="submit"
+              disabled={addingCaptain}
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black cursor-pointer disabled:opacity-50"
+            >
+              {addingCaptain ? 'جاري الإضافة...' : '+ إضافة / ربط كابتن'}
+            </button>
+          </form>
+          {storeCaptains.length === 0 ? (
+            <p className="text-xs text-slate-400">لا يوجد كباتن مربوطون بمتجرك حالياً.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs">
+              {storeCaptains.map((c) => (
+                <div key={c.id} className="py-2 flex items-center justify-between">
+                  <div>
+                    <span className="font-black text-slate-800">{c.name}</span>
+                    <span className="text-slate-400 mr-2">{c.phone_number}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-slate-500">{c.total_delivered_orders} توصيلة</span>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${c.is_online ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                      {c.is_online ? 'متصل' : 'غير متصل'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

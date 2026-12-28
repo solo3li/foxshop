@@ -107,6 +107,7 @@ export interface Order {
   preauth_hold_amount?: number;
   total_amount: number;
   restaurant_delivery_mode?: string;
+  is_platform_overflow?: boolean;
   restaurant_store_type?: string;
   is_weight_confirmed?: boolean;
   is_settled_with_merchant?: boolean;

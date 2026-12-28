@@ -12,6 +12,8 @@ from .models import (
     DriverCashSettlement,
     DeliveryZone,
     SupervisorActionLog,
+    FleetAgency,
+    AgencySettlement,
 )
 from apps.notifications.services import notify_driver_approved
 
@@ -478,6 +480,21 @@ class SupervisorActionLogAdmin(admin.ModelAdmin):
     list_filter = ('action_type', 'actor_role', 'created_at')
     search_fields = ('actor__username', 'target_name', 'target_id', 'details')
     readonly_fields = ('id', 'actor', 'actor_role', 'action_type', 'target_type', 'target_id', 'target_name', 'details', 'ip_address', 'created_at')
+
+
+@admin.register(FleetAgency)
+class FleetAgencyAdmin(admin.ModelAdmin):
+    list_display = ('name', 'contact_person', 'phone', 'payout_model', 'fixed_payout_per_order', 'cod_ceiling', 'hide_payout_from_driver', 'is_active', 'created_at')
+    list_filter = ('payout_model', 'hide_payout_from_driver', 'is_active')
+    search_fields = ('name', 'contact_person', 'phone')
+
+
+@admin.register(AgencySettlement)
+class AgencySettlementAdmin(admin.ModelAdmin):
+    list_display = ('agency', 'period_label', 'trips_count', 'cod_collected', 'payout_due', 'adjustments', 'net_amount', 'status', 'settled_at', 'created_at')
+    list_filter = ('status', 'agency', 'created_at')
+    search_fields = ('agency__name', 'period_label', 'notes')
+    readonly_fields = ('id', 'created_at')
 
 
 

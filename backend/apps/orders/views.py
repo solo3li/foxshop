@@ -566,6 +566,19 @@ class MerchantUpdateOrderStatusView(APIView):
                 order.cancellation_reason = reason
                 order.save(update_fields=['cancellation_reason'])
 
+            # Require customer OTP BEFORE transitioning STORE_OWN_FLEET order to DELIVERED
+            if (
+                new_status == Order.Status.DELIVERED
+                and order.restaurant.delivery_mode == Restaurant.DeliveryMode.STORE_OWN_FLEET
+                and not order.is_platform_overflow
+                and order.store_delivery_otp
+            ):
+                entered_otp = str(request.data.get('delivery_otp') or request.data.get('otp') or '').strip()
+                if not entered_otp:
+                    return Response({'error': 'يرجى إدخال كود التحقق (OTP) من العميل لتأكيد التسليم.'}, status=status.HTTP_400_BAD_REQUEST)
+                if entered_otp != str(order.store_delivery_otp).strip():
+                    return Response({'error': 'كود التحقق (OTP) غير صحيح.'}, status=status.HTTP_400_BAD_REQUEST)
+
             if old_status != new_status:
                 order.transition_to(new_status, note=reason or f"تحديث الحالة بواسطة المطعم إلى {new_status}")
 
@@ -614,8 +627,8 @@ class MerchantUpdateOrderStatusView(APIView):
                 except Exception:
                     pass
 
-            # F9: Idempotent commission deduction on STORE_OWN_FLEET COD orders
-            if new_status == Order.Status.DELIVERED and order.restaurant.delivery_mode == Restaurant.DeliveryMode.STORE_OWN_FLEET:
+            # F9: Idempotent commission deduction on STORE_OWN_FLEET COD orders (lower own-fleet default %)
+            if new_status == Order.Status.DELIVERED and order.restaurant.delivery_mode == Restaurant.DeliveryMode.STORE_OWN_FLEET and not order.is_platform_overflow:
                 update_fields = []
                 if not order.is_settled_with_merchant:
                     order.is_settled_with_merchant = True
@@ -624,7 +637,10 @@ class MerchantUpdateOrderStatusView(APIView):
                 if order.payment_method == Order.PaymentMethod.COD and not order.is_commission_deducted:
                     from apps.accounts.models import PlatformSetting
                     platform_setting = PlatformSetting.get_settings()
-                    comm_rate = Decimal(str(platform_setting.platform_commission_percent))
+                    if order.restaurant.commission_rate is not None:
+                        comm_rate = Decimal(str(order.restaurant.commission_rate))
+                    else:
+                        comm_rate = Decimal(str(getattr(platform_setting, 'own_fleet_commission_percent', None) or Decimal('10.00')))
                     comm_amount = round(order.subtotal * (comm_rate / Decimal('100.0')), 2)
 
                     merchant_user = order.restaurant.owner

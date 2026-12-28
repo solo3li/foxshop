@@ -65,6 +65,9 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [actualWeights, setActualWeights] = useState<Record<string, string>>({});
   const [isSavingWeights, setIsSavingWeights] = useState(false);
+  const [showOtpModal, setShowOtpModal] = useState(false);
+  const [deliveryOtp, setDeliveryOtp] = useState('');
+  const [isRequestingPlatform, setIsRequestingPlatform] = useState(false);
 
   const fetchDetail = async () => {
     setIsLoading(true);
@@ -124,22 +127,38 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
   };
 
   const handleUpdateStatus = async (
-    newStatus: 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED'
+    newStatus: 'CONFIRMED' | 'PREPARING' | 'READY_FOR_PICKUP' | 'ON_THE_WAY' | 'DELIVERED' | 'CANCELLED',
+    otpCode?: string
   ) => {
     if (!order || isUpdatingStatus) return;
     setIsUpdatingStatus(true);
-    const res = await api.updateOrderStatus(order.id, newStatus);
+    const res = await api.updateOrderStatus(order.id, newStatus, otpCode ? { delivery_otp: otpCode } : undefined);
     if (res.data) {
       const updatedOrder: Order = (res.data as { order?: Order })?.order || (res.data as Order);
       setOrder(updatedOrder);
       if (onOrderStatusUpdated) {
         onOrderStatusUpdated(updatedOrder);
       }
+      setShowOtpModal(false);
+      setDeliveryOtp('');
       toast.success('تم تحديث حالة الطلب بنجاح');
     } else {
       toast.error(res.error || 'تعذر تحديث حالة الطلب');
     }
     setIsUpdatingStatus(false);
+  };
+
+  const handleRequestPlatformDriver = async () => {
+    if (!order || isRequestingPlatform) return;
+    setIsRequestingPlatform(true);
+    const res = await api.requestPlatformDriver(order.id);
+    if (res.data?.is_platform_overflow) {
+      toast.success(res.data.message || 'تم تحويل الطلب لأسطول ناولني بنجاح');
+      await fetchDetail();
+    } else {
+      toast.error(res.error || 'تعذر طلب كابتن من ناولني');
+    }
+    setIsRequestingPlatform(false);
   };
 
   const handlePrint = () => {
@@ -356,7 +375,18 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                 <span>جاهز للاستلام</span>
               </button>
             )}
-            {order.status === 'READY_FOR_PICKUP' && order.restaurant_delivery_mode === 'STORE_OWN_FLEET' && (
+            {order.restaurant_delivery_mode === 'STORE_OWN_FLEET' && !order.is_platform_overflow && (
+              <button
+                type="button"
+                disabled={isRequestingPlatform}
+                onClick={handleRequestPlatformDriver}
+                className="px-3.5 py-1.5 rounded-xl bg-primary hover:bg-pink-700 text-white font-black text-xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <Bike size={14} />
+                <span>{isRequestingPlatform ? 'جاري التحويل...' : 'اطلب كابتن من ناولني'}</span>
+              </button>
+            )}
+            {order.status === 'READY_FOR_PICKUP' && order.restaurant_delivery_mode === 'STORE_OWN_FLEET' && !order.is_platform_overflow && (
               <button
                 type="button"
                 disabled={isUpdatingStatus}
@@ -367,15 +397,15 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                 <span>خروج للتوصيل (سائق المتجر)</span>
               </button>
             )}
-            {order.status === 'ON_THE_WAY' && order.restaurant_delivery_mode === 'STORE_OWN_FLEET' && (
+            {order.status === 'ON_THE_WAY' && order.restaurant_delivery_mode === 'STORE_OWN_FLEET' && !order.is_platform_overflow && (
               <button
                 type="button"
                 disabled={isUpdatingStatus}
-                onClick={() => handleUpdateStatus('DELIVERED')}
+                onClick={() => setShowOtpModal(true)}
                 className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
               >
                 <CheckCircle2 size={14} />
-                <span>تأكيد التسليم للعميل</span>
+                <span>تأكيد التسليم (OTP)</span>
               </button>
             )}
             <button
@@ -441,7 +471,7 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
         {/* Column 1: Customer & Delivery Driver Cards */}
         <div className="space-y-5">
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-            {order.restaurant_delivery_mode === 'STORE_OWN_FLEET' ? (
+            {order.restaurant_delivery_mode === 'STORE_OWN_FLEET' && !order.is_platform_overflow ? (
               <>
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                   <h4 className="text-xs font-black text-slate-800 flex items-center gap-2">
@@ -452,12 +482,42 @@ export const OrderDetailPage: React.FC<OrderDetailPageProps> = ({
                     سائق المتجر
                   </span>
                 </div>
-                <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 text-xs text-indigo-900 space-y-1">
+                <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 text-xs text-indigo-900 space-y-2">
                   <p className="font-extrabold">توصيل داخلي بواسطة أسطول المتجر</p>
                   <p className="text-[11px] text-indigo-700 leading-relaxed">
-                    يتم توصيل هذا الطلب مباشرة عبر سائقي المتجر الخاصين. تقوم المنصة بتسجيل واحتساب العمولة النظامية فقط بدون إسناده لكباتن المنصة.
+                    يتطلب تأكيد التسليم إدخال كود التحقق (OTP) من العميل. في حالة الضغط يمكنك تحويل الطلب فوراً لأسطول ناولني.
                   </p>
                 </div>
+                {showOtpModal && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                    <label className="text-[11px] font-black text-emerald-900 block">أدخل كود التسليم (4 أرقام) من العميل:</label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={deliveryOtp}
+                      onChange={(e) => setDeliveryOtp(e.target.value.replace(/\D/g, ''))}
+                      placeholder="1234"
+                      className="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white text-center font-black tracking-widest text-sm"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={isUpdatingStatus || deliveryOtp.length < 4}
+                        onClick={() => handleUpdateStatus('DELIVERED', deliveryOtp)}
+                        className="flex-1 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-black disabled:opacity-50 cursor-pointer"
+                      >
+                        تأكيد التسليم
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setShowOtpModal(false); setDeliveryOtp(''); }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                )}
               </>
             ) : (
               <>

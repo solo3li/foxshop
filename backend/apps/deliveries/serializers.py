@@ -3,6 +3,15 @@ from core.image_utils import build_imgproxy_url
 from .models import DriverProfile, DeliveryTrip, DeliveryOffer, ShiftSettlement, DeliveryTripAssistant
 
 
+def _user_hides_payout(user) -> bool:
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    dp = getattr(user, 'driver_profile', None)
+    if not dp:
+        return False
+    return bool(dp.agency_id and dp.agency and dp.agency.hide_payout_from_driver)
+
+
 def build_restaurant_logo(restaurant, request=None):
     if not restaurant:
         return None
@@ -41,16 +50,30 @@ class DeliveryTripListSerializer(serializers.ModelSerializer):
     payment_method = serializers.CharField(source='order.payment_method', read_only=True)
     total_amount = serializers.DecimalField(source='order.total_amount', max_digits=10, decimal_places=2, read_only=True)
     role = serializers.SerializerMethodField()
+    hide_payout = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryTrip
         fields = [
             'id', 'order_id', 'order_number', 'status', 'status_display',
-            'driver_earnings', 'distance_km',
+            'driver_earnings', 'hide_payout', 'distance_km',
             'offered_at', 'accepted_at', 'picked_up_at', 'completed_at',
             'restaurant', 'customer', 'delivery_address',
             'payment_method', 'total_amount', 'role',
         ]
+
+    def get_hide_payout(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) or obj.driver
+        if obj.agency_id and obj.agency and obj.agency.hide_payout_from_driver:
+            return True
+        return _user_hides_payout(user)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get('hide_payout'):
+            data['driver_earnings'] = '0.00'
+        return data
 
     def get_restaurant(self, obj):
         if not obj.order or not obj.order.restaurant:
@@ -133,11 +156,12 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
     assistants = serializers.SerializerMethodField()
     assistant_assignment = serializers.SerializerMethodField()
     latest_assistance_request = serializers.SerializerMethodField()
+    hide_payout = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryTrip
         fields = [
-            'id', 'order_id', 'order_number', 'status', 'status_display', 'distance_km', 'driver_earnings',
+            'id', 'order_id', 'order_number', 'status', 'status_display', 'distance_km', 'driver_earnings', 'hide_payout',
             'restaurant', 'customer', 'delivery_address',
             'customer_notes', 'total_amount', 'cash_to_collect', 'payment_method',
             'delivery_otp', 'pickup_photo_url', 'pod_photo_url', 'pending_store_custody', 'items',
@@ -145,6 +169,19 @@ class DeliveryTripDetailSerializer(serializers.ModelSerializer):
             'team_role', 'leader', 'assistants', 'assistant_assignment', 'latest_assistance_request',
             'offered_at', 'accepted_at', 'picked_up_at', 'completed_at'
         ]
+
+    def get_hide_payout(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) or obj.driver
+        if obj.agency_id and obj.agency and obj.agency.hide_payout_from_driver:
+            return True
+        return _user_hides_payout(user)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get('hide_payout'):
+            data['driver_earnings'] = '0.00'
+        return data
 
     def get_pending_store_custody(self, obj):
         if obj.status not in self.ACTIVE_CUSTODY_STATUSES:
@@ -363,17 +400,29 @@ class DeliveryOfferDetailSerializer(serializers.ModelSerializer):
     items_count = serializers.SerializerMethodField()
     is_large_order = serializers.BooleanField(source='order.is_large_order', read_only=True)
     leader_name = serializers.SerializerMethodField()
+    hide_payout = serializers.SerializerMethodField()
 
     class Meta:
         model = DeliveryOffer
         fields = [
             'id', 'order_id', 'order_number', 'trip_id', 'offer_role', 'is_large_order', 'leader_name',
             'batch_number', 'status', 'status_display',
-            'driver_earnings', 'estimated_distance_km', 'is_manual',
+            'driver_earnings', 'hide_payout', 'estimated_distance_km', 'is_manual',
             'restaurant', 'customer', 'delivery_address', 'customer_notes',
             'total_amount', 'payment_method', 'items_count',
             'offered_at', 'expires_at', 'responded_at'
         ]
+
+    def get_hide_payout(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) or obj.driver
+        return _user_hides_payout(user)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get('hide_payout'):
+            data['driver_earnings'] = '0.00'
+        return data
 
     def get_restaurant(self, obj):
         r = obj.order.restaurant if obj.order else None

@@ -117,6 +117,8 @@ class Order(models.Model):
     is_stock_deducted = models.BooleanField(default=False, verbose_name="تم خصم المخزون")
     is_large_order = models.BooleanField(default=False, verbose_name="أوردر كبير (يحتاج فريق توصيل)")
     required_assistants = models.PositiveSmallIntegerField(default=0, verbose_name="عدد المساعدين المطلوب")
+    is_platform_overflow = models.BooleanField(default=False, verbose_name="تم تحويله لأسطول ناولني (Hybrid Overflow)")
+    store_delivery_otp = models.CharField(max_length=6, blank=True, default='', verbose_name="كود OTP لتسليم أسطول المتجر الخاص")
     customer_notes = models.TextField(blank=True, verbose_name="ملاحظات العميل للمتجر")
     cancellation_reason = models.CharField(max_length=255, blank=True)
     
@@ -139,6 +141,9 @@ class Order(models.Model):
     def save(self, *args, **kwargs):
         if not self.order_number:
             self.order_number = f"NWL-{uuid.uuid4().hex[:14].upper()}"
+        if not self.store_delivery_otp:
+            import secrets as _sec
+            self.store_delivery_otp = f"{_sec.randbelow(9000) + 1000}"
         super().save(*args, **kwargs)
 
     def evaluate_large_order(self, weight_threshold_kg=Decimal('15.0'), items_threshold=10):

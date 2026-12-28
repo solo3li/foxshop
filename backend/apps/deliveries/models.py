@@ -76,6 +76,125 @@ def resolve_return_driver_earnings(order):
     return max(min_earn, computed).quantize(Decimal('0.01'))
 
 
+class FleetAgency(models.Model):
+    """3PL Delivery Agency / Fleet Office (مكتب توصيل خارجي) managed on Nawlny Driver app."""
+    class PayoutModel(models.TextChoices):
+        FLAT = 'FLAT', 'مبلغ ثابت للأوردر'
+        TIERED = 'TIERED', 'شرائح مسافة ثابتة'
+        ZONE = 'ZONE', 'معادلة المنطقة'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120, verbose_name="اسم مكتب التوصيل")
+    contact_person = models.CharField(max_length=120, blank=True, default='', verbose_name="الشخص المسؤول")
+    phone = models.CharField(max_length=30, blank=True, default='', verbose_name="رقم التواصل")
+    manager_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='managed_agencies',
+        verbose_name="حساب مدير المكتب",
+    )
+    payout_model = models.CharField(
+        max_length=16,
+        choices=PayoutModel.choices,
+        default=PayoutModel.FLAT,
+        verbose_name="نظام محاسبة المكتب",
+    )
+    fixed_payout_per_order = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal('22.00'),
+        verbose_name="المبلغ الثابت للأوردر (FLAT)",
+    )
+    tiered_rates = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="شرائح المسافة الثابتة (TIERED)",
+        help_text='مثال: [{"max_km": 4, "payout": 20}, {"max_km": 8, "payout": 28}, {"max_km": 999, "payout": 35}]',
+    )
+    cod_ceiling = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('15000.00'),
+        verbose_name="سقف العهدة النقدية المجمّعة للمكتب",
+    )
+    hide_payout_from_driver = models.BooleanField(
+        default=True,
+        verbose_name="إخفاء سعر فاتورة المكتب عن الطيار داخل التطبيق",
+    )
+    is_active = models.BooleanField(default=True, verbose_name="نشط")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "مكتب توصيل (3PL)"
+        verbose_name_plural = "مكاتب التوصيل الخارجية (3PL)"
+        ordering = ['name']
+
+    def compute_payout(self, distance_km=0.0, fallback_zone_payout=Decimal('20.00')):
+        if self.payout_model == self.PayoutModel.FLAT:
+            return Decimal(str(self.fixed_payout_per_order or '0.00')).quantize(Decimal('0.01'))
+        if self.payout_model == self.PayoutModel.TIERED:
+            tiers = self.tiered_rates or []
+            try:
+                dist = float(distance_km or 0.0)
+                for t in sorted(tiers, key=lambda x: float(x.get('max_km', 9999))):
+                    if dist <= float(t.get('max_km', 9999)):
+                        return Decimal(str(t.get('payout', self.fixed_payout_per_order))).quantize(Decimal('0.01'))
+            except Exception:
+                pass
+            return Decimal(str(self.fixed_payout_per_order or '0.00')).quantize(Decimal('0.01'))
+        return Decimal(str(fallback_zone_payout or '0.00')).quantize(Decimal('0.01'))
+
+    def __str__(self):
+        return f"مكتب: {self.name} ({self.get_payout_model_display()})"
+
+
+class AgencySettlement(models.Model):
+    """Bulk settlement record for a 3PL FleetAgency (replaces per-driver settlement)."""
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'معلّقة'
+        PAID = 'PAID', 'تمت التسوية'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    agency = models.ForeignKey(
+        FleetAgency,
+        on_delete=models.PROTECT,
+        related_name='settlements',
+        verbose_name="مكتب التوصيل",
+    )
+    period_label = models.CharField(max_length=120, blank=True, default='', verbose_name="وصف الفترة")
+    trips_count = models.PositiveIntegerField(default=0, verbose_name="عدد الطلبات")
+    cod_collected = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي الكاش المحصّل")
+    payout_due = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي مستحق المكتب")
+    adjustments = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="تسويات / غرامات (+/-)")
+    net_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        verbose_name="الصافي (موجب = على المكتب للمنصة، سالب = للمكتب)",
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PAID, verbose_name="الحالة")
+    notes = models.TextField(blank=True, default='', verbose_name="ملاحظات")
+    settled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='settled_agency_batches',
+    )
+    settled_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "تسوية مكتب توصيل"
+        verbose_name_plural = "تسويات مكاتب التوصيل (3PL)"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"تسوية {self.agency.name} ({self.trips_count} طلب — صافي {self.net_amount})"
+
+
 class DriverProfile(models.Model):
     class VehicleTypes(models.TextChoices):
         MOTORCYCLE = 'MOTORCYCLE', 'دراجة نارية / سكوتر'
@@ -144,6 +263,22 @@ class DriverProfile(models.Model):
     rating = models.FloatField(default=5.0)
     cash_in_hand = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), help_text="المديونية الكاش المتراكمة")
     zone = models.ForeignKey('DeliveryZone', on_delete=models.SET_NULL, null=True, blank=True, related_name='drivers', verbose_name="المنطقة التشغيلية")
+    agency = models.ForeignKey(
+        FleetAgency,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='drivers',
+        verbose_name="مكتب التوصيل الخارجي (3PL)",
+    )
+    own_fleet_restaurant = models.ForeignKey(
+        'restaurants.Restaurant',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='store_captains',
+        verbose_name="كابتن خاص بمتجر (Store Captain)",
+    )
     deletion_requested_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ طلب حذف الحساب")
     deletion_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب طلب حذف الحساب")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -244,6 +379,23 @@ class DeliveryTrip(models.Model):
     
     distance_km = models.FloatField(default=0.0)
     driver_earnings = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+    agency = models.ForeignKey(
+        FleetAgency,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='trips',
+        verbose_name="مكتب التوصيل (لقطة عند التسليم)",
+    )
+    is_agency_settled = models.BooleanField(default=False, db_index=True, verbose_name="تمت تسويتها مع المكتب")
+    agency_settlement = models.ForeignKey(
+        AgencySettlement,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='trips',
+        verbose_name="دفعة تسوية المكتب",
+    )
 
     # Smart Route Batching fields
     batch = models.ForeignKey(
@@ -299,23 +451,42 @@ class DeliveryTrip(models.Model):
                 # Update order status
                 self.order.transition_to(Order.Status.DELIVERED, note=f"تم التسليم بنجاح بواسطة الكابتن {self.driver.username}")
                 
+                # Determine fleet ownership: Store Captain vs 3PL Agency Driver vs Platform Independent Driver
+                driver_profile = getattr(self.driver, 'driver_profile', None)
+                is_store_captain = bool(driver_profile and driver_profile.own_fleet_restaurant_id)
+                assigned_agency = driver_profile.agency if (driver_profile and driver_profile.agency_id and not is_store_captain) else None
+
+                if assigned_agency:
+                    self.agency = assigned_agency
+                    self.driver_earnings = assigned_agency.compute_payout(self.distance_km, self.driver_earnings)
+                    self.save(update_fields=['agency', 'driver_earnings'])
+                elif is_store_captain:
+                    self.driver_earnings = Decimal('0.00')
+                    self.save(update_fields=['driver_earnings'])
+
                 # Update driver profile (batch-aware busy flag sync)
-                if hasattr(self.driver, 'driver_profile'):
-                    profile = self.driver.driver_profile
+                if driver_profile:
                     from apps.deliveries.batching import count_driver_active_trips, get_effective_dispatch_settings, update_batch_status_if_complete
                     eff = get_effective_dispatch_settings()
                     remaining = count_driver_active_trips(self.driver, exclude_trip_id=self.id)
                     max_allowed = int(eff.get('effective_max_orders', 1))
-                    profile.is_busy = remaining >= max_allowed if remaining > 0 else False
-                    profile.total_delivered_orders += 1
-                    if self.order.payment_method == Order.PaymentMethod.COD:
-                        profile.cash_in_hand += self.order.total_amount
-                    profile.save()
+                    driver_profile.is_busy = remaining >= max_allowed if remaining > 0 else False
+                    driver_profile.total_delivered_orders += 1
+                    # Store Captains collect for their store; 3PL Agencies settle COD in bulk on FleetAgency
+                    if self.order.payment_method == Order.PaymentMethod.COD and not is_store_captain and not assigned_agency:
+                        driver_profile.cash_in_hand += self.order.total_amount
+                    driver_profile.save()
                     if self.batch_id:
                         update_batch_status_if_complete(self.batch_id)
 
-                # Credit driver_earnings to Driver Wallet (idempotent)
-                if self.driver and Decimal(str(self.driver_earnings or '0.00')) > Decimal('0.00'):
+                # Credit individual wallet ONLY for independent platform drivers
+                # (3PL agencies settle in bulk via AgencySettlement; Store Captains settle inside their store)
+                if (
+                    self.driver
+                    and not is_store_captain
+                    and not assigned_agency
+                    and Decimal(str(self.driver_earnings or '0.00')) > Decimal('0.00')
+                ):
                     from apps.payments.models import Wallet, Transaction
                     ref_id = f"EARN-{str(self.id)[:8].upper()}"
                     if not Transaction.objects.filter(reference_id=ref_id).exists():

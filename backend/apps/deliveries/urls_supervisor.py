@@ -23,6 +23,12 @@ from .views_users import (
     SupervisorUsersDirectoryView,
     SupervisorUserDetailView,
 )
+from .views_agencies import (
+    SupervisorFleetAgenciesView,
+    SupervisorFleetAgencyDetailView,
+    SupervisorAgencyAssignDriverView,
+    SupervisorAgencySettleView,
+)
 from .views_ops import (
     SupervisorTeamView,
     SupervisorTeamMemberDetailView,
@@ -63,6 +69,10 @@ urlpatterns = [
     path('ops/team/<uuid:user_id>/', SupervisorTeamMemberDetailView.as_view(), name='ops-team-member-detail'),
     path('ops/users/', SupervisorUsersDirectoryView.as_view(), name='ops-users-directory'),
     path('ops/users/<uuid:user_id>/', SupervisorUserDetailView.as_view(), name='ops-user-detail'),
+    path('agencies/', SupervisorFleetAgenciesView.as_view(), name='supervisor-agencies-list'),
+    path('agencies/<uuid:agency_id>/', SupervisorFleetAgencyDetailView.as_view(), name='supervisor-agency-detail'),
+    path('agencies/<uuid:agency_id>/assign-driver/', SupervisorAgencyAssignDriverView.as_view(), name='supervisor-agency-assign-driver'),
+    path('agencies/<uuid:agency_id>/settle/', SupervisorAgencySettleView.as_view(), name='supervisor-agency-settle'),
     path('ops/audit-log/', SupervisorAuditLogView.as_view(), name='ops-audit-log'),
     path('ops/approvals/', SupervisorPendingApprovalsView.as_view(), name='ops-pending-approvals'),
     path('ops/approvals/<uuid:settlement_id>/', SupervisorPendingApprovalsView.as_view(), name='ops-approval-decision'),

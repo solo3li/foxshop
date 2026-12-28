@@ -332,13 +332,25 @@ const TripOfferModalContent: React.FC<TripOfferModalProps> = React.memo(
                 </View>
               )}
               <Text style={[styles.earningsLabel, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
-                {(offer as any)?.is_addon_offer ? 'حافز الطلب الإضافي' : 'أرباحك المتوقعة'}
+                {!isReturn && offer?.hide_payout
+                  ? 'نظام التسوية'
+                  : (offer as any)?.is_addon_offer
+                    ? 'حافز الطلب الإضافي'
+                    : 'أرباحك المتوقعة'}
               </Text>
               <View style={styles.earningsAmountRow}>
-                <Text style={[styles.earningsAmount, { color: accentColor, fontFamily: Fonts.extraBold }]}>
-                  {earningsValue}
-                </Text>
-                <Text style={[styles.currency, { color: accentColor, fontFamily: Fonts.bold }]}>ج.م</Text>
+                {!isReturn && offer?.hide_payout ? (
+                  <Text style={[styles.earningsAmount, { color: accentColor, fontFamily: Fonts.extraBold, fontSize: 24 }]}>
+                    حساب المكتب
+                  </Text>
+                ) : (
+                  <>
+                    <Text style={[styles.earningsAmount, { color: accentColor, fontFamily: Fonts.extraBold }]}>
+                      {earningsValue}
+                    </Text>
+                    <Text style={[styles.currency, { color: accentColor, fontFamily: Fonts.bold }]}>ج.م</Text>
+                  </>
+                )}
               </View>
               <Text style={[styles.distanceText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
                 {isReturn

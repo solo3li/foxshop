@@ -79,6 +79,7 @@ class PlatformSettingAdmin(admin.ModelAdmin):
                 'cod_max_ceiling',
                 'supervisor_max_settlement_limit',
                 'platform_commission_percent',
+                'own_fleet_commission_percent',
                 'commission_vat_percent',
             )
         }),
