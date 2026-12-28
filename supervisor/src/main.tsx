@@ -6,6 +6,17 @@ import App from './App';
 import ErrorBoundary from './components/ErrorBoundary';
 import './index.css';
 
+// Auto-reload once when a new deploy invalidates lazy-loaded chunk hashes
+const CHUNK_RELOAD_KEY = 'sup_chunk_reload_ts';
+window.addEventListener('vite:preloadError', (event) => {
+  const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+  if (Date.now() - last > 15_000) {
+    event.preventDefault();
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+    window.location.reload();
+  }
+});
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

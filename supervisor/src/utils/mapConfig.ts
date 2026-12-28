@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import L from 'leaflet';
 import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 if (typeof window !== 'undefined') {
   (window as any).L = L;
   (window as any).maplibregl = maplibregl;
+  if (typeof (maplibregl as any).setWorkerUrl === 'function') {
+    (maplibregl as any).setWorkerUrl(maplibreWorkerUrl);
+  }
 }
 import '@maplibre/maplibre-gl-leaflet';
 import { API_BASE_URL } from '../api/client';
@@ -107,6 +111,9 @@ let rtlInitDone = false;
 function ensureSupervisorRtlPlugin() {
   if (rtlInitDone || typeof window === 'undefined') return;
   try {
+    if (typeof (maplibregl as any).setWorkerUrl === 'function') {
+      (maplibregl as any).setWorkerUrl(maplibreWorkerUrl);
+    }
     const apiBase = API_BASE_URL.replace(/\/$/, '');
     if (typeof (maplibregl as any).setRTLTextPlugin === 'function') {
       (maplibregl as any).setRTLTextPlugin(`${apiBase}/api/v1/auth/map-vendor/mapbox-gl-rtl-text.js`, true);
