@@ -326,7 +326,7 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
     >
       <View style={styles.flatContent}>
         {showPopularBadge && item.is_popular ? (
-          <Text style={styles.popularTextLabel}>الأكثر طلباً</Text>
+          <Text style={[styles.popularTextLabel, { color: theme.primary }]}>الأكثر طلباً</Text>
         ) : null}
 
         <Text style={[styles.flatName, { color: theme.text }]} numberOfLines={2}>
@@ -541,7 +541,6 @@ const styles = StyleSheet.create({
   popularTextLabel: {
     fontSize: 11,
     fontFamily: 'Tajawal_700Bold',
-    color: '#D97706',
     marginBottom: 2,
   },
   flatName: {

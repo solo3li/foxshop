@@ -18,7 +18,6 @@ import {
   Heart,
   Store,
   ChevronLeft,
-  Flame,
   Plus,
   Minus,
   Check,
@@ -173,10 +172,8 @@ export default function ItemDetailScreen() {
   );
 
   const unitLabel =
-    item?.pricing_unit && PRICING_UNIT_LABELS[item.pricing_unit]
-      ? PRICING_UNIT_LABELS[item.pricing_unit]
-      : item?.pricing_unit
-      ? ` / ${item.pricing_unit}`
+    item?.pricing_unit && item.pricing_unit !== 'PIECE'
+      ? PRICING_UNIT_LABELS[item.pricing_unit] || ` / ${item.pricing_unit}`
       : '';
 
   const performAddToCart = () => {
@@ -383,26 +380,17 @@ export default function ItemDetailScreen() {
             </TouchableOpacity>
           ) : null}
 
-          {/* Status Badges */}
-          {(item.is_popular ||
-            isOutOfStock ||
+          {/* Plain typographic label & stock status */}
+          {item.is_popular ? (
+            <Text style={[styles.popularLabel, { color: theme.primary }]}>الأكثر طلباً</Text>
+          ) : null}
+
+          {(isOutOfStock ||
             (item.is_stock_tracked &&
               item.stock_quantity !== undefined &&
               item.stock_quantity > 0 &&
               item.stock_quantity <= 5)) && (
             <View style={styles.badgesRow}>
-              {item.is_popular ? (
-                <View
-                  style={[
-                    styles.statusBadge,
-                    { backgroundColor: theme.isDark ? 'rgba(245, 158, 11, 0.18)' : '#FEF3C7' },
-                  ]}
-                >
-                  <Flame size={13} color="#D97706" fill="#D97706" />
-                  <Text style={[styles.statusBadgeText, { color: '#B45309' }]}>الأكثر طلباً</Text>
-                </View>
-              ) : null}
-
               {isOutOfStock ? (
                 <View
                   style={[
@@ -412,10 +400,7 @@ export default function ItemDetailScreen() {
                 >
                   <Text style={[styles.statusBadgeText, { color: theme.textSecondary }]}>نفدت الكمية</Text>
                 </View>
-              ) : item.is_stock_tracked &&
-                item.stock_quantity !== undefined &&
-                item.stock_quantity > 0 &&
-                item.stock_quantity <= 5 ? (
+              ) : (
                 <View
                   style={[
                     styles.statusBadge,
@@ -426,7 +411,7 @@ export default function ItemDetailScreen() {
                     متبقي {item.stock_quantity} فقط
                   </Text>
                 </View>
-              ) : null}
+              )}
             </View>
           )}
 
@@ -436,6 +421,9 @@ export default function ItemDetailScreen() {
           <View style={styles.priceRow}>
             <Text style={[styles.basePrice, { color: theme.text }]}>
               {formatCurrency(item.price)}
+              {unitLabel ? (
+                <Text style={[styles.unitLabel, { color: theme.textSecondary }]}>{unitLabel}</Text>
+              ) : null}
             </Text>
             {item.hasDiscount && item.originalPrice && item.originalPrice > item.price ? (
               <>
@@ -449,13 +437,12 @@ export default function ItemDetailScreen() {
                       { backgroundColor: theme.isDark ? 'rgba(215, 15, 100, 0.2)' : '#FDF2F8' },
                     ]}
                   >
-                    <Text style={styles.discountChipDetailText}>وفر {item.discountPercent}%</Text>
+                    <Text style={styles.discountChipDetailText}>
+                      {`\u2066-${Math.round(item.discountPercent!)}%\u2069`}
+                    </Text>
                   </View>
                 ) : null}
               </>
-            ) : null}
-            {unitLabel ? (
-              <Text style={[styles.unitLabel, { color: theme.textSecondary }]}>{unitLabel}</Text>
             ) : null}
           </View>
 
@@ -802,13 +789,19 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 10,
   },
+  popularLabel: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_700Bold',
+    textAlign: 'left',
+    marginBottom: 4,
+  },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
   },
   statusBadgeText: {
     fontSize: 11.5,
@@ -823,30 +816,33 @@ const styles = StyleSheet.create({
   },
   priceRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 4,
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
     marginBottom: 12,
   },
   basePrice: {
     fontSize: 19,
     fontFamily: 'Tajawal_700Bold',
+    fontVariant: ['tabular-nums'],
   },
   originalPriceDetail: {
     fontSize: 14,
-    fontFamily: 'Tajawal_500Medium',
+    fontFamily: 'Tajawal_400Regular',
     textDecorationLine: 'line-through',
-    marginLeft: 6,
+    fontVariant: ['tabular-nums'],
   },
   discountChipDetail: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
-    marginLeft: 4,
   },
   discountChipDetailText: {
     fontSize: 11.5,
     fontFamily: 'Tajawal_700Bold',
     color: '#D70F64',
+    writingDirection: 'ltr',
+    includeFontPadding: false,
   },
   unitLabel: {
     fontSize: 13,
