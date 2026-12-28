@@ -1192,10 +1192,15 @@ class MapStyleView(APIView):
         from .map_styles import build_maplibre_style
 
         clean_theme = 'dark' if str(theme).lower() == 'dark' else 'light'
+        app_ctx = str(request.query_params.get('app') or 'customer').lower()
+        if app_ctx not in ('customer', 'driver', 'supervisor'):
+            app_ctx = 'customer'
+        on_trip_raw = str(request.query_params.get('on_trip') or '').lower()
+        on_trip = on_trip_raw in ('1', 'true', 'yes')
         origin = _resolve_public_origin(request)
-        style_doc = build_maplibre_style(clean_theme, origin)
+        style_doc = build_maplibre_style(clean_theme, origin, app_ctx=app_ctx, on_trip=on_trip)
         resp = JsonResponse(style_doc)
-        resp['Cache-Control'] = 'public, max-age=300'
+        resp['Cache-Control'] = 'public, max-age=60'
         resp['Access-Control-Allow-Origin'] = '*'
         return resp
 

@@ -11,6 +11,69 @@ function buildProxyTileUrl(provider: 'OSM' | 'GOOGLE', version: number): string 
   return `${base}/api/v1/auth/tiles/{z}/{x}/{y}.png?provider=${provider}&v=${version}`;
 }
 
+function buildMartinStyleUrl(theme: 'light' | 'dark', version: number): string {
+  const base = getPublicApiBaseUrl().replace(/\/$/, '');
+  return `${base}/api/v1/auth/map-style/${theme}.json?v=${version}`;
+}
+
+function loadVendorScript(src: string, ready: () => boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (ready()) return resolve();
+    const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
+    if (existing) {
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () => reject(new Error(src)));
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(src));
+    document.head.appendChild(s);
+  });
+}
+
+async function createWebBaseLayer(L: any, provider: 'OSM' | 'GOOGLE', version: number): Promise<any> {
+  if (provider !== 'GOOGLE' && typeof window !== 'undefined') {
+    try {
+      const win = window as any;
+      const vendorBase = `${getPublicApiBaseUrl().replace(/\/$/, '')}/api/v1/auth/map-vendor`;
+      if (!document.getElementById('nawlny-maplibre-css')) {
+        const link = document.createElement('link');
+        link.id = 'nawlny-maplibre-css';
+        link.rel = 'stylesheet';
+        link.href = `${vendorBase}/maplibre-gl.css`;
+        document.head.appendChild(link);
+      }
+      // leaflet-maplibre-gl attaches to window.L
+      if (!win.L) win.L = L;
+      await loadVendorScript(`${vendorBase}/maplibre-gl.js`, () => Boolean(win.maplibregl));
+      await loadVendorScript(`${vendorBase}/leaflet-maplibre-gl.js`, () => typeof win.L?.maplibreGL === 'function');
+      if (win.maplibregl && typeof win.maplibregl.setRTLTextPlugin === 'function' && !win.__nawlnyRtlLoaded) {
+        win.__nawlnyRtlLoaded = true;
+        win.maplibregl.setRTLTextPlugin(`${vendorBase}/mapbox-gl-rtl-text.js`, true);
+      }
+      if (typeof win.L?.maplibreGL === 'function') {
+        return win.L.maplibreGL({
+          style: buildMartinStyleUrl('light', version),
+          interactive: false,
+          attribution: '© OpenStreetMap contributors · Overture Maps',
+        });
+      }
+    } catch {
+      // Fallback to raster PNG proxy if WebGL or plugin fails
+    }
+  }
+  return L.tileLayer(buildProxyTileUrl(provider, version), {
+    maxZoom: 19,
+    updateWhenIdle: true,
+    updateWhenZooming: false,
+    keepBuffer: 2,
+    attribution: provider === 'GOOGLE' ? '&copy; Google' : '&copy; OpenStreetMap contributors',
+  });
+}
+
 export interface MapMarkerPoint {
   lat: number;
   lng: number;
@@ -73,17 +136,13 @@ export function DynamicMap({
       mapRef.current = map;
       layerGroupRef.current = group;
 
-      const tileUrl = buildProxyTileUrl(
-        mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM',
-        mapConfig.map_config_version || 1
-      );
-      tileLayerRef.current = L.tileLayer(tileUrl, {
-        maxZoom: 19,
-        attribution:
-          mapConfig.effective_map_tiles_provider === 'GOOGLE'
-            ? '&copy; Google'
-            : '&copy; OpenStreetMap contributors',
-      }).addTo(map);
+      const provider = mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM';
+      const version = mapConfig.map_config_version || 1;
+      void createWebBaseLayer(L, provider, version).then((baseLayer) => {
+        if (!active || !mapRef.current) return;
+        tileLayerRef.current = baseLayer.addTo(mapRef.current);
+        (tileLayerRef.current as any)?.bringToBack?.();
+      });
 
       if (pickable) {
         map.on('click', (e: LType.LeafletMouseEvent) => {
@@ -113,17 +172,13 @@ export function DynamicMap({
       if (tileLayerRef.current) {
         mapRef.current.removeLayer(tileLayerRef.current);
       }
-      const url = buildProxyTileUrl(
-        mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM',
-        mapConfig.map_config_version || 1
-      );
-      tileLayerRef.current = L.tileLayer(url, {
-        maxZoom: 19,
-        attribution:
-          mapConfig.effective_map_tiles_provider === 'GOOGLE'
-            ? '&copy; Google'
-            : '&copy; OpenStreetMap contributors',
-      }).addTo(mapRef.current);
+      const provider = mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM';
+      const version = mapConfig.map_config_version || 1;
+      void createWebBaseLayer(L, provider, version).then((baseLayer) => {
+        if (!mapRef.current) return;
+        tileLayerRef.current = baseLayer.addTo(mapRef.current);
+        (tileLayerRef.current as any)?.bringToBack?.();
+      });
     });
   }, [mapConfig.effective_map_tiles_provider, mapConfig.map_config_version]);
 
@@ -185,7 +240,7 @@ export function DynamicMap({
     <div className={`relative bg-surface ${className}`}>
       <div ref={containerRef} className="w-full h-full" />
       <span className="pointer-events-none absolute bottom-2 start-2 z-[500] px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-bold">
-        {mapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google Maps' : '© OpenStreetMap contributors'}
+        {mapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google Maps' : '© OSM · Overture (Martin)'}
       </span>
     </div>
   );

@@ -58,6 +58,17 @@ class PlatformSettingAdmin(admin.ModelAdmin):
                 'driver_default_nav_app',
             )
         }),
+        ('تمييز متاجر ناولني على الخريطة', {
+            'description': 'تحكم منفصل لكل تطبيق في إظهار ولون وشكل متاجر ناولني الحية على خريطة Martin (يطبق لحظياً).',
+            'fields': (
+                'map_show_stores_customer',
+                'map_show_stores_driver',
+                'map_show_stores_supervisor',
+                'map_hide_stores_driver_on_trip',
+                'map_stores_color',
+                'map_stores_style',
+            )
+        }),
         ('مفاتيح Google Maps (إدخال يدوي)', {
             'description': 'قم بوضع مفتاح Google Maps السري للباك إند (مفعّل فيه Map Tiles API + Directions/Routes API + Geocoding API) والمفتاح العام لتطبيقات الويب.',
             'fields': ('google_maps_server_key', 'google_maps_client_key')

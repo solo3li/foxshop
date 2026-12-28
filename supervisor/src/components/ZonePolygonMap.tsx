@@ -4,7 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import { Pencil, Undo2, Trash2, Store, Search, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { API_BASE_URL } from '../api/client';
 import type { ZoneMapStorePin } from '../types';
-import { buildTileAttribution, buildTileUrl, useLiveMapConfig } from '../utils/mapConfig';
+import { createSupervisorBaseLayer, useLiveMapConfig } from '../utils/mapConfig';
 
 export interface OtherZoneOutline {
   id: string;
@@ -102,10 +102,7 @@ export const ZonePolygonMap: React.FC<ZonePolygonMapProps> = ({
     });
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
 
-    tileLayerRef.current = L.tileLayer(buildTileUrl(liveMapConfig), {
-      attribution: buildTileAttribution(liveMapConfig),
-      maxZoom: 19,
-    }).addTo(map);
+    tileLayerRef.current = createSupervisorBaseLayer(L, liveMapConfig, 'light').addTo(map);
 
     othersLayerRef.current = L.layerGroup().addTo(map);
     storesLayerRef.current = L.layerGroup().addTo(map);
@@ -138,10 +135,7 @@ export const ZonePolygonMap: React.FC<ZonePolygonMapProps> = ({
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
     }
-    tileLayerRef.current = L.tileLayer(buildTileUrl(liveMapConfig), {
-      attribution: buildTileAttribution(liveMapConfig),
-      maxZoom: 19,
-    }).addTo(map);
+    tileLayerRef.current = createSupervisorBaseLayer(L, liveMapConfig, 'light').addTo(map);
     tileLayerRef.current.bringToBack();
   }, [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 

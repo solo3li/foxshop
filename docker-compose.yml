@@ -237,13 +237,18 @@ services:
       - foxshop-network
     restart: unless-stopped
 
-  # 9c. Local High-Detail Egypt Vector Tiles Server (Martin + PMTiles + Fonts)
+  # 9c. Local High-Detail Egypt Vector Tiles Server (Martin + PMTiles + Live PostGIS POIs + Fonts)
   martin:
-    image: ghcr.io/maplibre/martin:latest
+    image: ghcr.io/maplibre/martin:v0.18.1
     container_name: foxshop_martin
-    command: ["--cache-size", "64", "--font", "/data/fonts", "/data"]
+    command: ["--config", "/data/martin.yaml"]
+    environment:
+      - DATABASE_URL=postgres://${POSTGRES_USER:-foxshop_user}:${POSTGRES_PASSWORD:-foxshop_password}@db:5432/${POSTGRES_DB:-foxshop_db}
     volumes:
       - ./tiles-data:/data:ro
+    depends_on:
+      db:
+        condition: service_healthy
     mem_limit: 256m
     labels:
       - "traefik.enable=true"

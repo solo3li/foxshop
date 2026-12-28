@@ -1,4 +1,12 @@
 import { useEffect, useState } from 'react';
+import L from 'leaflet';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+if (typeof window !== 'undefined') {
+  (window as any).L = L;
+  (window as any).maplibregl = maplibregl;
+}
+import '@maplibre/maplibre-gl-leaflet';
 import { API_BASE_URL } from '../api/client';
 import { centrifugo } from '../api/centrifugo';
 
@@ -81,7 +89,63 @@ export function buildTileUrl(cfg: LiveMapConfig): string {
 export function buildTileAttribution(cfg: LiveMapConfig): string {
   return cfg.effective_map_tiles_provider === 'GOOGLE'
     ? '&copy; Google'
-    : '&copy; OpenStreetMap contributors';
+    : '&copy; OpenStreetMap contributors · Overture Maps';
+}
+
+export function buildMapStyleUrl(cfg: LiveMapConfig, theme: 'light' | 'dark' = 'light'): string {
+  const apiBase = API_BASE_URL.replace(/\/$/, '');
+  const v = cfg.map_config_version || 1;
+  return `${apiBase}/api/v1/auth/map-style/${theme}.json?app=supervisor&v=${v}`;
+}
+
+export function buildMapStyleUrlForVersion(version: number, theme: 'light' | 'dark' = 'light'): string {
+  const apiBase = API_BASE_URL.replace(/\/$/, '');
+  return `${apiBase}/api/v1/auth/map-style/${theme}.json?app=supervisor&v=${version || 1}`;
+}
+
+let rtlInitDone = false;
+function ensureSupervisorRtlPlugin() {
+  if (rtlInitDone || typeof window === 'undefined') return;
+  try {
+    const apiBase = API_BASE_URL.replace(/\/$/, '');
+    if (typeof (maplibregl as any).setRTLTextPlugin === 'function') {
+      (maplibregl as any).setRTLTextPlugin(`${apiBase}/api/v1/auth/map-vendor/mapbox-gl-rtl-text.js`, true);
+      rtlInitDone = true;
+    }
+  } catch {
+    rtlInitDone = true;
+  }
+}
+
+export function createSupervisorBaseLayer(
+  L: any,
+  cfg: LiveMapConfig,
+  theme: 'light' | 'dark' = 'light',
+  providerOverride?: 'OSM' | 'GOOGLE',
+  versionOverride?: number
+): any {
+  const provider = providerOverride || cfg.effective_map_tiles_provider || 'OSM';
+  if (provider !== 'GOOGLE' && typeof L?.maplibreGL === 'function') {
+    try {
+      ensureSupervisorRtlPlugin();
+      const styleUrl = versionOverride
+        ? buildMapStyleUrlForVersion(versionOverride, theme)
+        : buildMapStyleUrl(cfg, theme);
+      return L.maplibreGL({
+        style: styleUrl,
+        interactive: false,
+        attribution: '&copy; OpenStreetMap contributors · Overture Maps',
+      });
+    } catch {
+      // Safe fallback to raster proxy if WebGL context is unavailable
+    }
+  }
+  const apiBase = API_BASE_URL.replace(/\/$/, '');
+  const v = versionOverride || cfg.map_config_version || 1;
+  return L.tileLayer(`${apiBase}/api/v1/auth/tiles/{z}/{x}/{y}.png?provider=${provider}&v=${v}`, {
+    attribution: provider === 'GOOGLE' ? '&copy; Google' : '&copy; OpenStreetMap contributors',
+    maxZoom: 19,
+  });
 }
 
 export function useLiveMapConfig(): LiveMapConfig {

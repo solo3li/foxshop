@@ -22,7 +22,7 @@ import 'leaflet/dist/leaflet.css';
 import { toast } from 'sonner';
 import type { DriverRadarItem } from '../types';
 import { escapeHtml, formatEGP, formatVehicleType } from '../utils/format';
-import { buildTileAttribution, buildTileUrl, useLiveMapConfig } from '../utils/mapConfig';
+import { createSupervisorBaseLayer, useLiveMapConfig } from '../utils/mapConfig';
 import { MapSettingsModal } from './MapSettingsModal';
 
 if (typeof window !== 'undefined') {
@@ -328,10 +328,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
 
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
 
-    tileLayerRef.current = L.tileLayer(buildTileUrl(liveMapConfig), {
-      attribution: buildTileAttribution(liveMapConfig),
-      maxZoom: 19,
-    }).addTo(map);
+    tileLayerRef.current = createSupervisorBaseLayer(L, liveMapConfig, 'light').addTo(map);
 
     leafletMarkersLayerRef.current = L.layerGroup().addTo(map);
     leafletRouteLayerRef.current = L.layerGroup().addTo(map);
@@ -356,10 +353,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
     }
-    tileLayerRef.current = L.tileLayer(buildTileUrl(liveMapConfig), {
-      attribution: buildTileAttribution(liveMapConfig),
-      maxZoom: 19,
-    }).addTo(map);
+    tileLayerRef.current = createSupervisorBaseLayer(L, liveMapConfig, 'light').addTo(map);
     tileLayerRef.current.bringToBack();
   }, [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 

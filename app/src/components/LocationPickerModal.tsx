@@ -28,7 +28,7 @@ import {
 } from 'lucide-react-native';
 import { api, API_BASE_URL } from '../services/api';
 import { restaurantService, BackendDeliveryZone } from '../services/restaurantService';
-import { loadLeaflet, attachOsmTileLayer, getMapVendorBaseUrl, getOsmTileUrl } from '../utils/leafletLoader';
+import { loadLeaflet, attachOsmTileLayer, getMapVendorBaseUrl, getMartinStyleUrl, getOsmTileUrl } from '../utils/leafletLoader';
 import { Address } from '../services/orderService';
 import { useAddressStore } from '../store/addressStore';
 import { CreativeLocationPin } from './CreativeLocationPin';
@@ -767,13 +767,24 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     if (Platform.OS === 'web') return '';
     const vendorBase = getMapVendorBaseUrl();
     const tileUrl = getOsmTileUrl();
+    const styleUrl = getMartinStyleUrl('light');
     return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
       <link rel="stylesheet" href="${vendorBase}/leaflet.css"/>
+      <link rel="stylesheet" href="${vendorBase}/maplibre-gl.css"/>
       <script src="${vendorBase}/leaflet.js"></script>
+      <script src="${vendorBase}/maplibre-gl.js"></script>
+      <script src="${vendorBase}/leaflet-maplibre-gl.js"></script>
       <style>html,body,#map{margin:0;padding:0;width:100%;height:100%;}</style></head>
       <body><div id="map"></div><script>
         var map = L.map('map',{zoomControl:false,attributionControl:false}).setView([${selectedCoords.lat},${selectedCoords.lng}],16);
-        L.tileLayer('${tileUrl}',{maxZoom:19}).addTo(map);
+        try {
+          if (window.maplibregl && typeof maplibregl.setRTLTextPlugin === 'function') {
+            maplibregl.setRTLTextPlugin('${vendorBase}/mapbox-gl-rtl-text.js', true);
+          }
+          L.maplibreGL({ style: '${styleUrl}', interactive: false }).addTo(map);
+        } catch(e) {
+          L.tileLayer('${tileUrl}',{maxZoom:19}).addTo(map);
+        }
         var isProgrammatic = false;
         var zoneLayers = [];
         window.__setZones = function(zonesList, activeId) {

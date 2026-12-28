@@ -146,12 +146,45 @@ export function getMapVendorBaseUrl(): string {
   return `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/map-vendor`;
 }
 
+export function getMartinStyleUrl(theme: 'light' | 'dark' = 'light', cfg?: LiveMapConfig, onTrip: boolean = false): string {
+  const active = cfg || cachedMapConfig;
+  const base = API_BASE_URL.replace(/\/$/, '');
+  return `${base}/api/v1/auth/map-style/${theme}.json?app=driver&on_trip=${onTrip ? '1' : '0'}&v=${active.map_config_version}`;
+}
+
+export function createDriverBaseLayer(L: any, cfg: LiveMapConfig, theme: 'light' | 'dark' = 'light', onTrip: boolean = false) {
+  const win = typeof window !== 'undefined' ? (window as any) : null;
+  if (cfg.effective_map_tiles_provider !== 'GOOGLE' && win && typeof L?.maplibreGL === 'function') {
+    try {
+      if (win.maplibregl && typeof win.maplibregl.setRTLTextPlugin === 'function' && !win.__nawlnyRtlLoaded) {
+        win.__nawlnyRtlLoaded = true;
+        win.maplibregl.setRTLTextPlugin(`${getMapVendorBaseUrl()}/mapbox-gl-rtl-text.js`, true);
+      }
+      return L.maplibreGL({
+        style: getMartinStyleUrl(theme, cfg, onTrip),
+        interactive: false,
+        attribution: '© OpenStreetMap contributors · Overture Maps',
+      });
+    } catch {
+      // Fall back to raster proxy if WebGL context unavailable
+    }
+  }
+  return L.tileLayer(getOsmTileUrl(cfg), {
+    maxZoom: 19,
+    crossOrigin: 'anonymous',
+    updateWhenIdle: true,
+    updateWhenZooming: false,
+    keepBuffer: 2,
+    attribution: cfg.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
+  });
+}
+
 export function loadLeafletWithMapLibre(): Promise<any> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.reject(new Error('Leaflet requires browser DOM'));
   }
   const win = window as any;
-  if (win.L && typeof win.L.map === 'function') {
+  if (win.L && typeof win.L.map === 'function' && typeof win.L.maplibreGL === 'function') {
     return Promise.resolve(win.L);
   }
   if (leafletPromise) return leafletPromise;
@@ -161,8 +194,18 @@ export function loadLeafletWithMapLibre(): Promise<any> {
   leafletPromise = (async () => {
     ensureCss(`${vendorBase}/leaflet.css`, 'nawlny-leaflet-css');
     await loadScriptOnce(`${vendorBase}/leaflet.js`, () => Boolean(win.L?.map));
-
     if (!win.L) throw new Error('Leaflet loaded but window.L missing');
+    try {
+      ensureCss(`${vendorBase}/maplibre-gl.css`, 'nawlny-maplibre-css');
+      await loadScriptOnce(`${vendorBase}/maplibre-gl.js`, () => Boolean(win.maplibregl));
+      await loadScriptOnce(`${vendorBase}/leaflet-maplibre-gl.js`, () => typeof win.L?.maplibreGL === 'function');
+      if (win.maplibregl && typeof win.maplibregl.setRTLTextPlugin === 'function' && !win.__nawlnyRtlLoaded) {
+        win.__nawlnyRtlLoaded = true;
+        win.maplibregl.setRTLTextPlugin(`${vendorBase}/mapbox-gl-rtl-text.js`, true);
+      }
+    } catch {
+      // Raster fallback remains available
+    }
     return win.L;
   })().catch((err) => {
     leafletPromise = null;

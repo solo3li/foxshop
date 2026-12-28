@@ -39,6 +39,7 @@ import {
 
 import { DriverMapNative, NativeWebView } from './mapNativeLoader';
 import {
+  createDriverBaseLayer,
   getMapVendorBaseUrl,
   getOsmTileUrl,
   loadLeafletWithMapLibre,
@@ -386,15 +387,12 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     }
 
     if (!webTileLayerRef.current) {
-      webTileLayerRef.current = L.tileLayer(getOsmTileUrl(liveMapConfig), {
-        maxZoom: 19,
-        crossOrigin: 'anonymous',
-        attribution: liveMapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
-      }).addTo(map);
+      webTileLayerRef.current = createDriverBaseLayer(L, liveMapConfig, dark ? 'dark' : 'light', hasActiveTrip).addTo(map);
+      webTileLayerRef.current.bringToBack?.();
     }
-  }, [liveMapConfig]);
+  }, [liveMapConfig, hasActiveTrip]);
 
-  // Swap Web Leaflet tile layer live when map provider or version changes
+  // Swap Web Leaflet tile layer live when map provider, theme, trip state, or version changes
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const map = webMapRef.current;
@@ -403,13 +401,9 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     if (webTileLayerRef.current && map.hasLayer(webTileLayerRef.current)) {
       map.removeLayer(webTileLayerRef.current);
     }
-    webTileLayerRef.current = L.tileLayer(getOsmTileUrl(liveMapConfig), {
-      maxZoom: 19,
-      crossOrigin: 'anonymous',
-      attribution: liveMapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
-    }).addTo(map);
+    webTileLayerRef.current = createDriverBaseLayer(L, liveMapConfig, isDark ? 'dark' : 'light', hasActiveTrip).addTo(map);
     webTileLayerRef.current.bringToBack?.();
-  }, [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
+  }, [isDark, hasActiveTrip, liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 
   // Web Leaflet Map setup
   useEffect(() => {

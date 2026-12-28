@@ -563,6 +563,12 @@ class PlatformSettingPublicSerializer(serializers.ModelSerializer):
             'driver_show_in_app_map',
             'driver_show_external_nav_btn',
             'driver_default_nav_app',
+            'map_show_stores_customer',
+            'map_show_stores_driver',
+            'map_show_stores_supervisor',
+            'map_hide_stores_driver_on_trip',
+            'map_stores_color',
+            'map_stores_style',
             'default_search_radius_km',
             'platform_commission_percent',
         ]

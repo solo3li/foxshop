@@ -47,157 +47,166 @@ def _apply_osm_carto_light_overrides(layer: dict) -> dict | None:
     paint = layer.setdefault('paint', {})
     layout = layer.setdefault('layout', {})
 
-    # Drop fuzzy 3D offset roof so crisp 2D OSM Carto building footprints stay sharp
+    # Drop fuzzy 3D offset roof so sleek modern 2D/3D Overture buildings stay sharp
     if lid == 'building-top':
         return None
 
+    # Modern Delivery Palette (Google / Uber / Talabat calm low-saturation theme
+    # so Nawlny brand pink #D70F64 routes and pins pop immediately)
     if lid == 'background':
-        paint['background-color'] = '#f2efe9'
+        paint['background-color'] = '#f5f4f0'
     elif lid == 'landuse-residential':
         layer.pop('maxzoom', None)
-        paint['fill-color'] = '#e0dfdf'
-        paint['fill-opacity'] = 0.9
-    elif lid == 'landuse-commercial':
-        paint['fill-color'] = '#f2dad9'
-        paint['fill-opacity'] = 0.9
-    elif lid == 'landuse-industrial':
-        paint['fill-color'] = '#ebdbe8'
+        paint['fill-color'] = '#efece6'
         paint['fill-opacity'] = 0.85
+    elif lid == 'landuse-commercial':
+        paint['fill-color'] = '#f2eae7'
+        paint['fill-opacity'] = 0.8
+    elif lid == 'landuse-industrial':
+        paint['fill-color'] = '#ece9ee'
+        paint['fill-opacity'] = 0.8
     elif lid == 'landuse-hospital':
-        paint['fill-color'] = '#ffffdd'
-        paint['fill-opacity'] = 0.95
-    elif lid == 'landuse-school':
-        paint['fill-color'] = '#ffffe5'
-        paint['fill-opacity'] = 0.95
-    elif lid == 'landuse-cemetery':
-        paint['fill-color'] = '#aacbaf'
+        paint['fill-color'] = '#f9e6e8'
         paint['fill-opacity'] = 0.9
+    elif lid == 'landuse-school':
+        paint['fill-color'] = '#f0ede4'
+        paint['fill-opacity'] = 0.9
+    elif lid == 'landuse-cemetery':
+        paint['fill-color'] = '#dce7da'
+        paint['fill-opacity'] = 0.85
     elif lid in ('park', 'landcover-grass', 'landcover-grass-park'):
-        paint['fill-color'] = '#cdebb0'
+        paint['fill-color'] = '#d7eed0'
         paint['fill-opacity'] = 0.85
     elif lid == 'landcover-wood':
-        paint['fill-color'] = '#add19e'
-        paint['fill-opacity'] = 0.85
+        paint['fill-color'] = '#c5e5ba'
+        paint['fill-opacity'] = 0.8
     elif lid in ('water', 'water-intermittent'):
-        paint['fill-color'] = '#aad3df'
+        paint['fill-color'] = '#aadaff'
     elif lid.startswith('waterway-') and lid != 'waterway_line_label':
-        paint['line-color'] = '#aad3df'
+        paint['line-color'] = '#aadaff'
     elif lid == 'building':
-        layer['minzoom'] = 12
+        layer['minzoom'] = 12.5
         layer.pop('maxzoom', None)
-        paint['fill-color'] = '#d9d0c9'
-        paint['fill-outline-color'] = '#bfa99b'
-        paint['fill-opacity'] = 0.95
+        paint['fill-color'] = '#e6e3dc'
+        paint['fill-outline-color'] = '#d6d2c9'
+        paint['fill-opacity'] = 0.9
 
-    # OSM Carto Road Colors + Visible Casing & Widths (accounting for maplibre-gl-leaflet zoom - 1)
+    # Clean Modern Road Hierarchy (crisp white streets + subtle soft casings)
     elif lid in ('highway-minor-casing', 'bridge-minor-casing', 'tunnel-minor-casing'):
-        layer['minzoom'] = 11
-        paint['line-color'] = '#a8a8a8'
-        paint['line-opacity'] = 1
-        paint['line-width'] = ['interpolate', ['exponential', 1.2], ['zoom'], 11, 1.4, 12.5, 2.8, 14, 6.0, 18, 16]
+        layer['minzoom'] = 12
+        paint['line-color'] = '#dfddd7'
+        paint['line-opacity'] = 0.95
+        paint['line-width'] = ['interpolate', ['exponential', 1.35], ['zoom'], 12, 1.4, 14, 4.0, 16, 10.0, 18, 18]
     elif lid in ('highway-minor', 'bridge-minor', 'tunnel-minor', 'highway-area'):
         if lid != 'highway-area':
-            layer['minzoom'] = 11
-            paint['line-color'] = '#f2f2f2' if lid.startswith('tunnel-') else '#ffffff'
+            layer['minzoom'] = 12
+            paint['line-color'] = '#ecebe6' if lid.startswith('tunnel-') else '#ffffff'
             paint['line-opacity'] = 1
-            paint['line-width'] = ['interpolate', ['exponential', 1.2], ['zoom'], 11, 0.8, 12.5, 1.8, 14, 4.4, 18, 13]
+            paint['line-width'] = ['interpolate', ['exponential', 1.35], ['zoom'], 12, 0.9, 14, 3.0, 16, 8.2, 18, 15.5]
         else:
             paint['fill-color'] = '#ffffff'
     elif lid in ('highway-link-casing', 'highway-motorway-link-casing', 'bridge-link-casing', 'bridge-motorway-link-casing'):
-        layer['minzoom'] = 11.5
-        paint['line-color'] = '#b08b55'
-        paint['line-opacity'] = 1
+        layer['minzoom'] = 12
+        paint['line-color'] = '#e0c694'
+        paint['line-opacity'] = 0.95
     elif lid in ('highway-link', 'bridge-link'):
-        layer['minzoom'] = 11.5
-        paint['line-color'] = '#fcd6a4'
+        layer['minzoom'] = 12
+        paint['line-color'] = '#fef3cd'
     elif lid in ('highway-motorway-link', 'bridge-motorway-link'):
-        layer['minzoom'] = 11.5
-        paint['line-color'] = '#e892a2'
+        layer['minzoom'] = 12
+        paint['line-color'] = '#f7cfd6'
     elif lid in ('highway-secondary-tertiary-casing', 'bridge-secondary-tertiary-casing', 'tunnel-secondary-tertiary-casing'):
-        layer['minzoom'] = 8
-        paint['line-color'] = '#9c9258'
+        layer['minzoom'] = 9
+        paint['line-color'] = '#d5d2ca'
         paint['line-opacity'] = 1
-        paint['line-width'] = ['interpolate', ['exponential', 1.2], ['zoom'], 8, 2.0, 12, 4.5, 14, 8.0, 18, 20]
+        paint['line-width'] = ['interpolate', ['exponential', 1.35], ['zoom'], 9, 1.6, 12, 3.4, 14, 6.8, 16, 12.5, 18, 22]
     elif lid in ('highway-secondary-tertiary', 'bridge-secondary-tertiary', 'tunnel-secondary-tertiary'):
-        layer['minzoom'] = 8
-        paint['line-color'] = '#f7fabf'
-        paint['line-width'] = ['interpolate', ['exponential', 1.2], ['zoom'], 8, 1.2, 12, 3.2, 14, 6.2, 18, 16.5]
+        layer['minzoom'] = 9
+        paint['line-color'] = '#ffffff'
+        paint['line-width'] = ['interpolate', ['exponential', 1.35], ['zoom'], 9, 1.0, 12, 2.4, 14, 5.4, 16, 10.5, 18, 19.0]
     elif lid == 'highway-primary-casing':
-        layer['minzoom'] = 6
-        paint['line-color'] = '#b57c3a'
+        layer['minzoom'] = 7
+        paint['line-color'] = '#e2cb88'
         paint['line-opacity'] = 1
-        paint['line-width'] = ['interpolate', ['exponential', 1.2], ['zoom'], 6, 1.8, 12, 5.2, 14, 9.0, 18, 22]
+        paint['line-width'] = ['interpolate', ['exponential', 1.35], ['zoom'], 7, 1.8, 12, 4.4, 14, 8.2, 16, 14.5, 18, 24]
     elif lid == 'highway-primary':
-        layer['minzoom'] = 6
-        paint['line-color'] = '#fcd6a4'
-        paint['line-width'] = ['interpolate', ['exponential', 1.2], ['zoom'], 6, 1.1, 12, 3.8, 14, 7.0, 18, 18.5]
+        layer['minzoom'] = 7
+        paint['line-color'] = '#fef6d8'
+        paint['line-width'] = ['interpolate', ['exponential', 1.35], ['zoom'], 7, 1.1, 12, 3.2, 14, 6.6, 16, 12.2, 18, 21.0]
     elif lid in ('highway-trunk-casing', 'bridge-trunk-primary-casing', 'tunnel-trunk-primary-casing'):
         layer['minzoom'] = 5
-        paint['line-color'] = '#b04c38'
+        paint['line-color'] = '#dfb17a'
         paint['line-opacity'] = 1
     elif lid in ('highway-trunk', 'bridge-trunk-primary', 'tunnel-trunk-primary'):
         layer['minzoom'] = 5
-        paint['line-color'] = '#f9b29c'
+        paint['line-color'] = '#fce6c7'
     elif lid in ('highway-motorway-casing', 'bridge-motorway-casing', 'tunnel-motorway-casing'):
         layer['minzoom'] = 4
-        paint['line-color'] = '#943146'
+        paint['line-color'] = '#d99aa8'
         paint['line-opacity'] = 1
     elif lid in ('highway-motorway', 'bridge-motorway', 'tunnel-motorway'):
         layer['minzoom'] = 4
-        paint['line-color'] = '#e892a2'
+        paint['line-color'] = '#f8d2da'
     elif lid in ('highway-path', 'bridge-path', 'tunnel-path'):
-        layer['minzoom'] = 12.5
-        paint['line-color'] = '#fa8072'
-    elif lid in ('road_oneway', 'road_oneway_opposite'):
         layer['minzoom'] = 13.5
+        paint['line-color'] = '#cbd5e1'
+    elif lid in ('road_oneway', 'road_oneway_opposite'):
+        layer['minzoom'] = 14.5
     elif lid == 'highway-name-minor':
-        layer['minzoom'] = 12
-        paint['text-color'] = '#222222'
-        paint['text-halo-color'] = '#ffffff'
-        paint['text-halo-width'] = 1.5
-        layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 12, 10.5, 15, 13]
-    elif lid == 'highway-name-major':
-        layer['minzoom'] = 10.5
-        paint['text-color'] = '#111111'
+        layer['minzoom'] = 13.5
+        paint['text-color'] = '#475569'
         paint['text-halo-color'] = '#ffffff'
         paint['text-halo-width'] = 1.6
+        layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 13.5, 10, 16, 12.5]
+        layout['text-letter-spacing'] = 0
+    elif lid == 'highway-name-major':
+        layer['minzoom'] = 11.5
+        paint['text-color'] = '#1e293b'
+        paint['text-halo-color'] = '#ffffff'
+        paint['text-halo-width'] = 1.8
+        layout['text-letter-spacing'] = 0
     elif lid == 'highway-name-path':
-        layer['minzoom'] = 13.5
-        paint['text-color'] = '#444444'
+        layer['minzoom'] = 14.5
+        paint['text-color'] = '#64748b'
         paint['text-halo-color'] = '#ffffff'
         paint['text-halo-width'] = 1.4
+        layout['text-letter-spacing'] = 0
     elif lid == 'poi_transit':
-        layer['minzoom'] = 10.5
+        layer['minzoom'] = 11
         layout['icon-size'] = 0.85
         layout['text-padding'] = 2
-        layout['icon-padding'] = 2
+        layout['icon-padding'] = 1.5
+        layout['text-letter-spacing'] = 0
     elif lid == 'poi_r1':
         layer['minzoom'] = 12
         layout['icon-size'] = 0.9
         layout['text-size'] = 11.5
         layout['text-padding'] = 2
-        layout['icon-padding'] = 2
-        paint['text-color'] = '#333333'
+        layout['icon-padding'] = 1.5
+        layout['text-letter-spacing'] = 0
+        paint['text-color'] = '#334155'
         paint['text-halo-color'] = '#ffffff'
-        paint['text-halo-width'] = 1.4
+        paint['text-halo-width'] = 1.6
     elif lid == 'poi_r7':
         layer['minzoom'] = 13
-        layout['icon-size'] = 0.85
-        layout['text-size'] = 11
-        layout['text-padding'] = 2
-        layout['icon-padding'] = 2
-        paint['text-color'] = '#444444'
+        layout['icon-size'] = 0.82
+        layout['text-size'] = 10.8
+        layout['text-padding'] = 3
+        layout['icon-padding'] = 1.5
+        layout['text-letter-spacing'] = 0
+        paint['text-color'] = '#475569'
         paint['text-halo-color'] = '#ffffff'
-        paint['text-halo-width'] = 1.3
+        paint['text-halo-width'] = 1.5
     elif lid == 'poi_r20':
         layer['minzoom'] = 14
         layout['icon-size'] = 0.78
         layout['text-size'] = 10.5
-        layout['text-padding'] = 2
-        layout['icon-padding'] = 2
-        paint['text-color'] = '#555555'
+        layout['text-padding'] = 3
+        layout['icon-padding'] = 1.5
+        layout['text-letter-spacing'] = 0
+        paint['text-color'] = '#64748b'
         paint['text-halo-color'] = '#ffffff'
-        paint['text-halo-width'] = 1.2
+        paint['text-halo-width'] = 1.4
 
     return layer
 
@@ -212,6 +221,9 @@ def _rewrite_layer_for_arabic_and_martin(layer: dict, is_dark: bool) -> dict | N
     if isinstance(layout, dict):
         if 'text-font' in layout:
             layout['text-font'] = _map_font_name(layout['text-font'])
+        if 'text-field' in layout:
+            # Critical for connected Arabic cursive glyphs
+            layout['text-letter-spacing'] = 0
 
         tf = layout.get('text-field')
         # Preserve highway shield ref numbers; upgrade place/road/poi/water labels to Arabic-first
@@ -221,26 +233,47 @@ def _rewrite_layer_for_arabic_and_martin(layer: dict, is_dark: bool) -> dict | N
     if not is_dark:
         return _apply_osm_carto_light_overrides(layer)
 
-    # Dark mode POI & minor road visibility tuning
+    # Modern Slate-Navy Dark Mode (high contrast for pink #D70F64 delivery route)
+    dark_paint = layer.setdefault('paint', {})
+    if lid == 'background':
+        dark_paint['background-color'] = '#0f172a'
+    elif lid == 'building':
+        layer['minzoom'] = 12.5
+        dark_paint['fill-color'] = '#1e293b'
+        dark_paint['fill-outline-color'] = '#283548'
+    elif lid in ('water', 'water-intermittent'):
+        dark_paint['fill-color'] = '#16324f'
+    elif lid in ('park', 'landcover-grass', 'landcover-grass-park', 'landcover-wood'):
+        dark_paint['fill-color'] = '#152e27'
+    elif lid in ('highway-minor', 'bridge-minor', 'tunnel-minor'):
+        layer['minzoom'] = 12
+        dark_paint['line-color'] = '#243247'
+    elif lid in ('highway-secondary-tertiary', 'bridge-secondary-tertiary'):
+        dark_paint['line-color'] = '#2e405a'
+    elif lid in ('highway-primary', 'highway-trunk', 'bridge-trunk-primary'):
+        dark_paint['line-color'] = '#3c4f6e'
+    elif lid in ('highway-motorway', 'bridge-motorway'):
+        dark_paint['line-color'] = '#4c3e68'
+
     dark_zoom_overrides = {
-        'building': 12,
-        'highway_name_other': 12,
-        'poi_transit': 10.5,
-        'poi_r1': 12,
-        'poi_r7': 13,
-        'poi_r20': 14,
+        'building': 12.5,
+        'highway-name-minor': 13.5,
+        'highway-name-major': 11.5,
+        'poi_transit': 11.5,
+        'poi_r1': 12.5,
+        'poi_r7': 13.5,
+        'poi_r20': 15,
     }
     if lid in dark_zoom_overrides:
         layer['minzoom'] = dark_zoom_overrides[lid]
 
     if lid.startswith('poi_'):
-        paint = layer.setdefault('paint', {})
-        paint['text-color'] = '#E2E8F0'
-        paint['text-halo-color'] = '#0F172A'
-        paint['text-halo-width'] = 1.4
+        dark_paint['text-color'] = '#e2e8f0'
+        dark_paint['text-halo-color'] = '#0f172a'
+        dark_paint['text-halo-width'] = 1.5
         l_layout = layer.setdefault('layout', {})
-        l_layout['text-padding'] = 2
-        l_layout['icon-padding'] = 2
+        l_layout['text-padding'] = 5
+        l_layout['icon-padding'] = 3
 
     return layer
 
@@ -251,27 +284,33 @@ def _build_housenumber_layer(is_dark: bool) -> dict:
         'type': 'symbol',
         'source': 'openmaptiles',
         'source-layer': 'housenumber',
-        'minzoom': 15,
+        'minzoom': 16,
         'layout': {
             'text-field': ['to-string', ['get', 'housenumber']],
             'text-font': ['Noto Sans Regular'],
             'text-size': 9.5,
-            'text-padding': 1,
+            'text-padding': 4,
+            'text-optional': True,
         },
         'paint': {
-            'text-color': '#94A3B8' if is_dark else '#6B5B4F',
-            'text-halo-color': '#0F172A' if is_dark else '#FFFFFF',
-            'text-halo-width': 1.0,
+            'text-color': '#94a3b8' if is_dark else '#78716c',
+            'text-halo-color': '#0f172a' if is_dark else '#ffffff',
+            'text-halo-width': 1.2,
         },
     }
 
 
 def _get_martin_catalog_flags() -> dict:
-    cached = cache.get('martin_catalog_flags:v2')
+    cached = cache.get('martin_catalog_flags:v3')
     if isinstance(cached, dict):
         return cached
     martin_url = (os.getenv('MARTIN_INTERNAL_URL') or 'http://martin:3000').rstrip('/')
-    flags = {'overture_buildings': False, 'overture_places': False}
+    flags = {
+        'overture_buildings': False,
+        'overture_places': False,
+        'nawlny_pois': False,
+        'nawlny_stores': False,
+    }
     for cat_path in ('/catalog', '/tiles/catalog'):
         try:
             resp = _local_http.get(f"{martin_url}{cat_path}", timeout=1.0)
@@ -279,10 +318,12 @@ def _get_martin_catalog_flags() -> dict:
                 tiles = (resp.json() or {}).get('tiles') or {}
                 flags['overture_buildings'] = 'overture_buildings' in tiles
                 flags['overture_places'] = 'overture_places' in tiles
+                flags['nawlny_pois'] = 'nawlny_pois' in tiles
+                flags['nawlny_stores'] = 'nawlny_stores' in tiles
                 break
         except Exception:
             continue
-    cache.set('martin_catalog_flags:v2', flags, timeout=120)
+    cache.set('martin_catalog_flags:v3', flags, timeout=120)
     return flags
 
 
@@ -296,43 +337,257 @@ def _build_overture_building_layer(is_dark: bool) -> dict:
         'type': 'fill',
         'source': 'overture',
         'source-layer': 'building',
-        'minzoom': 12,
+        'minzoom': 12.5,
+        'maxzoom': 15.2,
         'paint': {
-            'fill-color': '#1e293b' if is_dark else '#e2dad3',
-            'fill-outline-color': '#334155' if is_dark else '#c2ae9f',
-            'fill-opacity': 0.80 if is_dark else 0.88,
+            'fill-color': '#1e293b' if is_dark else '#e9e6e0',
+            'fill-outline-color': '#273449' if is_dark else '#dbd7ce',
+            'fill-opacity': 0.85 if is_dark else 0.9,
+        },
+    }
+
+
+def _build_overture_building_3d_layer(is_dark: bool) -> dict:
+    """Sleek low-poly 3D extruded buildings at zoom 15+ driven by Overture height / num_floors."""
+    return {
+        'id': 'overture-building-3d',
+        'type': 'fill-extrusion',
+        'source': 'overture',
+        'source-layer': 'building',
+        'minzoom': 14.8,
+        'paint': {
+            'fill-extrusion-color': '#243247' if is_dark else '#e5e2dc',
+            'fill-extrusion-height': [
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                14.8,
+                0,
+                15.4,
+                [
+                    'min',
+                    80,
+                    [
+                        'case',
+                        ['>', ['coalesce', ['get', 'height'], 0], 0],
+                        ['get', 'height'],
+                        ['>', ['coalesce', ['get', 'num_floors'], 0], 0],
+                        ['*', ['get', 'num_floors'], 3.2],
+                        7.5,
+                    ],
+                ],
+            ],
+            'fill-extrusion-base': 0,
+            'fill-extrusion-opacity': 0.82 if is_dark else 0.72,
         },
     }
 
 
 def _build_overture_places_layer(is_dark: bool) -> dict:
+    """Color-coded Overture v2 places with verified ofm sprite icons."""
+    cat = ['downcase', ['coalesce', ['get', 'category'], '']]
+    icon_expr = [
+        'match',
+        cat,
+        ['restaurant', 'casual_dining', 'fine_dining', 'diner', 'bistro', 'steakhouse', 'seafood_restaurant', 'pizza_restaurant', 'italian_restaurant', 'middle_eastern_restaurant'], 'restaurant',
+        ['fast_food_restaurant', 'fast_food', 'burger_restaurant', 'sandwich_shop', 'food_truck'], 'fast_food',
+        ['cafe', 'coffee_shop', 'tea_house', 'juice_bar'], 'cafe',
+        ['bakery', 'pastry_shop', 'dessert_shop', 'donut_shop'], 'bakery',
+        ['ice_cream_shop', 'gelato_shop'], 'ice_cream',
+        ['butcher_shop', 'meat_shop'], 'butcher',
+        ['pharmacy', 'drugstore'], 'pharmacy',
+        ['hospital', 'emergency_room', 'urgent_care'], 'hospital',
+        ['clinic', 'medical_clinic', 'doctor', 'medical_center', 'health_clinic'], 'doctors',
+        ['dentist', 'dental_clinic'], 'dentist',
+        ['veterinarian', 'animal_hospital'], 'veterinary',
+        ['supermarket', 'grocery_store', 'convenience_store', 'hypermarket', 'mini_market', 'market'], 'grocery',
+        ['shopping_mall', 'department_store', 'shopping_center', 'retail'], 'shop',
+        ['clothing_store', 'shoe_store', 'fashion_store', 'boutique'], 'clothing_store',
+        ['furniture_store', 'home_goods_store'], 'furniture',
+        ['florist', 'flower_shop'], 'florist',
+        ['gift_shop', 'toy_store'], 'gift',
+        ['hair_salon', 'barber_shop', 'beauty_salon'], 'hairdresser',
+        ['laundry', 'dry_cleaner'], 'laundry',
+        ['bank', 'atm', 'credit_union'], 'bank',
+        ['gas_station', 'fuel', 'charging_station'], 'fuel',
+        ['parking', 'parking_lot'], 'parking',
+        ['parking_garage'], 'parking_garage',
+        ['car_dealer', 'auto_repair', 'car_wash', 'automotive'], 'car',
+        ['hotel', 'motel', 'resort', 'guest_house'], 'lodging',
+        ['mosque'], 'religious_muslim',
+        ['church'], 'religious_christian',
+        ['school', 'elementary_school', 'high_school', 'preschool'], 'school',
+        ['university', 'college', 'academy'], 'college',
+        ['library'], 'library',
+        ['post_office'], 'post',
+        ['police', 'police_station'], 'police',
+        ['fire_station'], 'fire_station',
+        ['park', 'city_park', 'national_park'], 'park',
+        ['garden', 'botanical_garden'], 'garden',
+        ['playground'], 'playground',
+        ['cinema', 'movie_theater'], 'cinema',
+        ['theater', 'performing_arts'], 'theatre',
+        ['museum', 'art_museum'], 'museum',
+        ['stadium', 'sports_arena'], 'stadium',
+        ['gym', 'fitness_center', 'sports_club', 'soccer_field'], 'soccer',
+        ['swimming_pool'], 'swimming',
+        ['bus_station', 'bus_stop'], 'bus',
+        ['train_station'], 'railway',
+        ['subway_station', 'metro_station'], 'railway_metro',
+        ['airport'], 'airport',
+        'dot_9',
+    ]
+
+    food_cats = [
+        'restaurant', 'casual_dining', 'fine_dining', 'diner', 'bistro', 'steakhouse',
+        'seafood_restaurant', 'pizza_restaurant', 'italian_restaurant', 'middle_eastern_restaurant',
+        'fast_food_restaurant', 'fast_food', 'burger_restaurant', 'sandwich_shop', 'food_truck',
+        'cafe', 'coffee_shop', 'tea_house', 'juice_bar', 'bakery', 'pastry_shop',
+        'dessert_shop', 'donut_shop', 'ice_cream_shop', 'gelato_shop', 'butcher_shop', 'meat_shop',
+    ]
+    medical_cats = [
+        'pharmacy', 'drugstore', 'hospital', 'emergency_room', 'urgent_care',
+        'clinic', 'medical_clinic', 'doctor', 'medical_center', 'health_clinic',
+        'dentist', 'dental_clinic', 'veterinarian', 'animal_hospital',
+    ]
+    shop_cats = [
+        'supermarket', 'grocery_store', 'convenience_store', 'hypermarket', 'mini_market', 'market',
+        'shopping_mall', 'department_store', 'shopping_center', 'retail', 'clothing_store',
+        'shoe_store', 'fashion_store', 'boutique', 'furniture_store', 'home_goods_store',
+        'florist', 'flower_shop', 'gift_shop', 'toy_store', 'hair_salon', 'barber_shop',
+        'beauty_salon', 'laundry', 'dry_cleaner',
+    ]
+    green_cats = [
+        'park', 'city_park', 'national_park', 'garden', 'botanical_garden',
+        'playground', 'stadium', 'sports_arena', 'gym', 'fitness_center', 'sports_club',
+        'soccer_field', 'swimming_pool',
+    ]
+
+    color_expr = [
+        'case',
+        ['in', cat, ['literal', food_cats]], '#fdba74' if is_dark else '#c2651a',
+        ['in', cat, ['literal', medical_cats]], '#fca5a5' if is_dark else '#dc2626',
+        ['in', cat, ['literal', shop_cats]], '#93c5fd' if is_dark else '#1d4ed8',
+        ['in', cat, ['literal', green_cats]], '#86efac' if is_dark else '#15803d',
+        '#cbd5e1' if is_dark else '#334155',
+    ]
+
     return {
         'id': 'overture-places-label',
         'type': 'symbol',
         'source': 'overture_places',
         'source-layer': 'place',
-        'minzoom': 13.5,
-        'filter': ['>=', ['coalesce', ['get', 'confidence'], 0], 0.55],
+        'minzoom': 13,
+        'filter': ['>=', ['coalesce', ['get', 'confidence'], 0], 0.20],
         'layout': {
+            'symbol-sort-key': ['-', 1, ['coalesce', ['get', 'confidence'], 0.5]],
+            'icon-image': icon_expr,
+            'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.68, 15.5, 0.85, 18, 1.0],
+            'icon-padding': 1.5,
+            'icon-allow-overlap': False,
             'text-field': ['coalesce', ['get', 'name_ar'], ['get', 'name']],
             'text-font': ['Noto Sans Arabic Regular', 'Noto Sans Regular'],
-            'text-size': ['interpolate', ['linear'], ['zoom'], 13.5, 10, 16, 12, 18, 13.5],
-            'text-max-width': 8,
-            'text-padding': 4,
+            'text-size': ['interpolate', ['linear'], ['zoom'], 13, 9.5, 15.5, 11.2, 18, 12.8],
+            'text-letter-spacing': 0,
+            'text-anchor': 'top',
+            'text-offset': [0, 0.82],
+            'text-max-width': 7.5,
+            'text-padding': 2,
             'text-optional': True,
         },
         'paint': {
-            'text-color': '#CBD5E1' if is_dark else '#5B4636',
-            'text-halo-color': '#0F172A' if is_dark else '#FFFFFF',
-            'text-halo-width': 1.4,
+            'text-color': color_expr,
+            'text-halo-color': '#0f172a' if is_dark else '#ffffff',
+            'text-halo-width': 1.6,
         },
     }
 
 
-def build_maplibre_style(theme: str, base_origin: str) -> dict:
+def _build_nawlny_pois_layer(is_dark: bool) -> dict:
+    """Live 237k local PostGIS POIs (overture_poi + osm poi) so map matches search index."""
+    return {
+        'id': 'nawlny-pois-label',
+        'type': 'symbol',
+        'source': 'nawlny_pois',
+        'source-layer': 'nawlny_pois',
+        'minzoom': 13.5,
+        'layout': {
+            'symbol-sort-key': ['case', ['==', ['get', 'kind'], 'poi'], 0, 1],
+            'icon-image': 'dot_9',
+            'icon-size': 0.8,
+            'icon-padding': 1.5,
+            'text-field': ['get', 'name'],
+            'text-font': ['Noto Sans Arabic Regular', 'Noto Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 13.5, 9.5, 16, 11.2],
+            'text-letter-spacing': 0,
+            'text-anchor': 'top',
+            'text-offset': [0, 0.6],
+            'text-max-width': 7.5,
+            'text-padding': 2,
+            'text-optional': True,
+        },
+        'paint': {
+            'text-color': '#cbd5e1' if is_dark else '#475569',
+            'text-halo-color': '#0f172a' if is_dark else '#ffffff',
+            'text-halo-width': 1.5,
+        },
+    }
+
+
+def _normalize_store_hex(color: str) -> str:
+    c = (color or '').strip()
+    if re.fullmatch(r'#[0-9A-Fa-f]{6}', c):
+        return c.upper()
+    return '#D70F64'
+
+
+def _build_nawlny_stores_layer(is_dark: bool, store_color: str = '#D70F64') -> dict:
+    """Live active Nawlny partner stores directly from PostGIS."""
+    return {
+        'id': 'nawlny-stores-circle',
+        'type': 'circle',
+        'source': 'nawlny_stores',
+        'source-layer': 'nawlny_stores',
+        'minzoom': 10,
+        'paint': {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 4.5, 14, 7, 17, 9],
+            'circle-color': store_color,
+            'circle-stroke-color': '#0f172a' if is_dark else '#ffffff',
+            'circle-stroke-width': 2,
+        },
+    }
+
+
+def _build_nawlny_stores_label_layer(is_dark: bool, store_color: str = '#D70F64', show_pin: bool = True) -> dict:
+    return {
+        'id': 'nawlny-stores-label',
+        'type': 'symbol',
+        'source': 'nawlny_stores',
+        'source-layer': 'nawlny_stores',
+        'minzoom': 11.5,
+        'layout': {
+            'symbol-sort-key': 0,
+            'text-field': ['get', 'name'],
+            'text-font': ['Noto Sans Arabic Bold', 'Noto Sans Bold'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 11.5, 10.5, 15, 12.5],
+            'text-letter-spacing': 0,
+            'text-anchor': 'top' if show_pin else 'center',
+            'text-offset': [0, 0.9] if show_pin else [0, 0],
+            'text-max-width': 8,
+            'text-padding': 2,
+        },
+        'paint': {
+            'text-color': store_color,
+            'text-halo-color': '#0f172a' if is_dark else '#ffffff',
+            'text-halo-width': 1.8,
+        },
+    }
+
+
+def build_maplibre_style(theme: str, base_origin: str, app_ctx: str = 'customer', on_trip: bool = False) -> dict:
     """
-    Build an OSM-Carto Clone Light / Rich Dark MapLibre Style v8 JSON
-    backed 100% by self-hosted Martin Egypt PMTiles + Overture buildings & places.
+    Build a Modern Delivery Light / Dark MapLibre Style v8 JSON
+    backed 100% by self-hosted Martin Egypt PMTiles + Overture + live PostGIS POIs/stores.
     """
     is_dark = str(theme).lower() == 'dark'
     origin = (base_origin or '').rstrip('/')
@@ -342,6 +597,30 @@ def build_maplibre_style(theme: str, base_origin: str) -> dict:
     flags = _get_martin_catalog_flags()
     has_overture = bool(flags.get('overture_buildings'))
     has_overture_places = bool(flags.get('overture_places'))
+    has_nawlny_pois = bool(flags.get('nawlny_pois'))
+
+    # Read per-app Nawlny partner stores highlight settings dynamically from PlatformSetting
+    store_color = '#D70F64'
+    store_style = 'PIN_AND_LABEL'
+    show_stores_for_ctx = True
+    try:
+        from apps.accounts.models import PlatformSetting
+        ps = PlatformSetting.get_settings()
+        store_color = _normalize_store_hex(getattr(ps, 'map_stores_color', '#D70F64'))
+        store_style = getattr(ps, 'map_stores_style', 'PIN_AND_LABEL') or 'PIN_AND_LABEL'
+        ctx = (app_ctx or 'customer').lower()
+        if ctx == 'driver':
+            show_stores_for_ctx = bool(getattr(ps, 'map_show_stores_driver', True))
+            if on_trip and bool(getattr(ps, 'map_hide_stores_driver_on_trip', True)):
+                show_stores_for_ctx = False
+        elif ctx == 'supervisor':
+            show_stores_for_ctx = bool(getattr(ps, 'map_show_stores_supervisor', True))
+        else:
+            show_stores_for_ctx = bool(getattr(ps, 'map_show_stores_customer', True))
+    except Exception:
+        show_stores_for_ctx = True
+
+    has_nawlny_stores = bool(flags.get('nawlny_stores')) and show_stores_for_ctx
 
     style = _load_style_template('dark.json' if is_dark else 'bright.json')
     style['name'] = f"Nawlny Egypt {'Dark' if is_dark else 'OSM Carto'}"
@@ -373,6 +652,22 @@ def build_maplibre_style(theme: str, base_origin: str) -> dict:
             'maxzoom': 16,
             'bounds': [24.6, 21.7, 36.9, 31.8],
         }
+    if has_nawlny_pois:
+        sources['nawlny_pois'] = {
+            'type': 'vector',
+            'tiles': [f"{origin}/tiles/nawlny_pois/{{z}}/{{x}}/{{y}}"],
+            'minzoom': 12,
+            'maxzoom': 19,
+            'bounds': [24.6, 21.7, 36.9, 31.8],
+        }
+    if has_nawlny_stores:
+        sources['nawlny_stores'] = {
+            'type': 'vector',
+            'tiles': [f"{origin}/tiles/nawlny_stores/{{z}}/{{x}}/{{y}}"],
+            'minzoom': 10,
+            'maxzoom': 19,
+            'bounds': [24.6, 21.7, 36.9, 31.8],
+        }
     style['sources'] = sources
 
     raw_layers = style.get('layers') or []
@@ -400,10 +695,19 @@ def build_maplibre_style(theme: str, base_origin: str) -> dict:
 
     if has_overture and not inserted_overture:
         cleaned_layers.append(_build_overture_building_layer(is_dark))
+    if has_overture:
+        cleaned_layers.append(_build_overture_building_3d_layer(is_dark))
     if not inserted_hn:
         cleaned_layers.append(_build_housenumber_layer(is_dark))
     if has_overture_places:
         cleaned_layers.append(_build_overture_places_layer(is_dark))
+    if has_nawlny_pois:
+        cleaned_layers.append(_build_nawlny_pois_layer(is_dark))
+    if has_nawlny_stores:
+        show_pin = store_style != 'LABEL_ONLY'
+        if show_pin:
+            cleaned_layers.append(_build_nawlny_stores_layer(is_dark, store_color=store_color))
+        cleaned_layers.append(_build_nawlny_stores_label_layer(is_dark, store_color=store_color, show_pin=show_pin))
 
     style['layers'] = cleaned_layers
     return style

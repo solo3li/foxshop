@@ -171,6 +171,38 @@ class PlatformSetting(models.Model):
         default=NavApp.GOOGLE,
         verbose_name="تطبيق الملاحة الخارجي الافتراضي للكابتن",
     )
+    # Nawlny Partner Stores Overlay on Martin Vector Maps
+    map_show_stores_customer = models.BooleanField(
+        default=True,
+        verbose_name="إظهار متاجر ناولني على خريطة العميل",
+    )
+    map_show_stores_driver = models.BooleanField(
+        default=True,
+        verbose_name="إظهار متاجر ناولني على خريطة الكابتن",
+    )
+    map_show_stores_supervisor = models.BooleanField(
+        default=True,
+        verbose_name="إظهار متاجر ناولني على خريطة المشرف والرادار",
+    )
+    map_hide_stores_driver_on_trip = models.BooleanField(
+        default=True,
+        verbose_name="إخفاء متاجر ناولني تلقائياً أثناء رحلة الكابتن النشطة",
+    )
+    map_stores_color = models.CharField(
+        max_length=16,
+        default='#D70F64',
+        verbose_name="لون تمييز متاجر ناولني على الخريطة",
+        help_text="لون بصيغة Hex مثل #D70F64",
+    )
+    map_stores_style = models.CharField(
+        max_length=20,
+        choices=[
+            ('PIN_AND_LABEL', 'نقطة ملونة + اسم المتجر'),
+            ('LABEL_ONLY', 'اسم المتجر فقط بدون نقطة'),
+        ],
+        default='PIN_AND_LABEL',
+        verbose_name="شكل عرض متاجر ناولني على الخريطة",
+    )
     default_search_radius_km = models.FloatField(default=10.0, help_text="نطاق البحث الافتراضي بالكيلومتر")
     cod_max_ceiling = models.DecimalField(max_digits=10, decimal_places=2, default=500.00, help_text="الحد الأقصى لمديونية الكاش المسموحة للكابتن")
     supervisor_max_settlement_limit = models.DecimalField(max_digits=10, decimal_places=2, default=500.00, help_text="الحد الأقصى المسموح للسوبر فايزر بتسويته مباشرة دون اعتماد المدير")
@@ -259,6 +291,12 @@ class PlatformSetting(models.Model):
                 'driver_show_in_app_map',
                 'driver_show_external_nav_btn',
                 'driver_default_nav_app',
+                'map_show_stores_customer',
+                'map_show_stores_driver',
+                'map_show_stores_supervisor',
+                'map_hide_stores_driver_on_trip',
+                'map_stores_color',
+                'map_stores_style',
             ).first()
             if prev:
                 map_changed = any([
@@ -273,6 +311,12 @@ class PlatformSetting(models.Model):
                     prev['driver_show_in_app_map'] != self.driver_show_in_app_map,
                     prev['driver_show_external_nav_btn'] != self.driver_show_external_nav_btn,
                     prev['driver_default_nav_app'] != self.driver_default_nav_app,
+                    prev['map_show_stores_customer'] != self.map_show_stores_customer,
+                    prev['map_show_stores_driver'] != self.map_show_stores_driver,
+                    prev['map_show_stores_supervisor'] != self.map_show_stores_supervisor,
+                    prev['map_hide_stores_driver_on_trip'] != self.map_hide_stores_driver_on_trip,
+                    prev['map_stores_color'] != self.map_stores_color,
+                    prev['map_stores_style'] != self.map_stores_style,
                 ])
                 if map_changed and not kwargs.get('_skip_version_bump'):
                     self.map_config_version = int(self.map_config_version or 1) + 1
@@ -287,7 +331,7 @@ class PlatformSetting(models.Model):
                 pass
             try:
                 from apps.notifications.services import publish_centrifugo_event
-                publish_centrifugo_event('platform:config', self.public_map_config())
+                publish_centrifugo_event('platform:config', 'map_config_updated', self.public_map_config())
             except Exception:
                 pass
 
@@ -313,6 +357,12 @@ class PlatformSetting(models.Model):
             'driver_show_in_app_map': bool(self.driver_show_in_app_map),
             'driver_show_external_nav_btn': bool(self.driver_show_external_nav_btn),
             'driver_default_nav_app': self.driver_default_nav_app or 'google',
+            'map_show_stores_customer': bool(self.map_show_stores_customer),
+            'map_show_stores_driver': bool(self.map_show_stores_driver),
+            'map_show_stores_supervisor': bool(self.map_show_stores_supervisor),
+            'map_hide_stores_driver_on_trip': bool(self.map_hide_stores_driver_on_trip),
+            'map_stores_color': self.map_stores_color or '#D70F64',
+            'map_stores_style': self.map_stores_style or 'PIN_AND_LABEL',
         }
 
     @classmethod

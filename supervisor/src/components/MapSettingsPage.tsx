@@ -21,7 +21,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { api, API_BASE_URL } from '../api/client';
-import { refreshLiveMapConfig } from '../utils/mapConfig';
+import { createSupervisorBaseLayer, refreshLiveMapConfig } from '../utils/mapConfig';
 import { escapeHtml } from '../utils/format';
 
 interface MapSettingsPageProps {
@@ -80,6 +80,12 @@ const CHANGE_LABELS: Record<string, string> = {
   driver_show_in_app_map: 'خريطة الكابتن المباشرة',
   driver_show_external_nav_btn: 'زر الملاحة الخارجية للكابتن',
   driver_default_nav_app: 'تطبيق الملاحة الافتراضي',
+  map_show_stores_customer: 'متاجر ناولني على خريطة العميل',
+  map_show_stores_driver: 'متاجر ناولني على خريطة الكابتن',
+  map_show_stores_supervisor: 'متاجر ناولني على خريطة المشرف',
+  map_hide_stores_driver_on_trip: 'إخفاء المتاجر أثناء رحلة الكابتن',
+  map_stores_color: 'لون متاجر ناولني على الخريطة',
+  map_stores_style: 'شكل عرض متاجر ناولني',
   google_maps_client_key_updated: 'تحديث Client Key',
   google_maps_server_key_updated: 'تحديث Server Key',
   google_maps_server_key_cleared: 'مسح Server Key',
@@ -90,6 +96,8 @@ function formatChangeVal(val: any): string {
   if (val === 'google') return 'Google Maps';
   if (val === 'waze') return 'Waze';
   if (val === 'apple') return 'Apple Maps';
+  if (val === 'PIN_AND_LABEL') return 'نقطة + اسم';
+  if (val === 'LABEL_ONLY') return 'اسم فقط';
   return String(val ?? '—');
 }
 
@@ -132,6 +140,13 @@ export const MapSettingsPage: React.FC<MapSettingsPageProps> = ({ onNotify }) =>
   const [driverShowExternalBtn, setDriverShowExternalBtn] = useState(true);
   const [driverDefaultNavApp, setDriverDefaultNavApp] = useState<'google' | 'waze' | 'apple'>('google');
 
+  const [showStoresCustomer, setShowStoresCustomer] = useState(true);
+  const [showStoresDriver, setShowStoresDriver] = useState(true);
+  const [showStoresSupervisor, setShowStoresSupervisor] = useState(true);
+  const [hideStoresDriverOnTrip, setHideStoresDriverOnTrip] = useState(true);
+  const [storesColor, setStoresColor] = useState('#D70F64');
+  const [storesStyle, setStoresStyle] = useState<'PIN_AND_LABEL' | 'LABEL_ONLY'>('PIN_AND_LABEL');
+
   const [serverKeyInput, setServerKeyInput] = useState('');
   const [clientKeyInput, setClientKeyInput] = useState('');
   const [clearServerKey, setClearServerKey] = useState(false);
@@ -165,6 +180,12 @@ export const MapSettingsPage: React.FC<MapSettingsPageProps> = ({ onNotify }) =>
     setDriverShowMap(ms.driver_show_in_app_map !== false);
     setDriverShowExternalBtn(ms.driver_show_external_nav_btn !== false);
     setDriverDefaultNavApp(ms.driver_default_nav_app || 'google');
+    setShowStoresCustomer(ms.map_show_stores_customer !== false);
+    setShowStoresDriver(ms.map_show_stores_driver !== false);
+    setShowStoresSupervisor(ms.map_show_stores_supervisor !== false);
+    setHideStoresDriverOnTrip(ms.map_hide_stores_driver_on_trip !== false);
+    setStoresColor(ms.map_stores_color || '#D70F64');
+    setStoresStyle(ms.map_stores_style === 'LABEL_ONLY' ? 'LABEL_ONLY' : 'PIN_AND_LABEL');
     setVersion(Number(ms.map_config_version || 1));
     setHasServerKey(Boolean(ms.has_google_server_key));
     setMaskedKey(ms.google_maps_server_key_masked || '');
@@ -261,15 +282,8 @@ export const MapSettingsPage: React.FC<MapSettingsPageProps> = ({ onNotify }) =>
       zoomControl: false,
     });
     L.control.zoom({ position: 'bottomleft' }).addTo(map);
-    const apiBase = API_BASE_URL.replace(/\/$/, '');
     const tileProvider = tilesProvider === 'GOOGLE' && hasServerKey ? 'GOOGLE' : 'OSM';
-    previewTileRef.current = L.tileLayer(
-      `${apiBase}/api/v1/auth/tiles/{z}/{x}/{y}.png?provider=${tileProvider}&v=${version}`,
-      {
-        maxZoom: 19,
-        attribution: tileProvider === 'GOOGLE' ? '&copy; Google' : '&copy; OpenStreetMap',
-      }
-    ).addTo(map);
+    previewTileRef.current = createSupervisorBaseLayer(L, { effective_map_tiles_provider: tileProvider, map_config_version: version } as any, 'light', tileProvider, version).addTo(map);
 
     previewRouteLayerRef.current = L.layerGroup().addTo(map);
     previewMapRef.current = map;
@@ -291,16 +305,9 @@ export const MapSettingsPage: React.FC<MapSettingsPageProps> = ({ onNotify }) =>
     if (previewTileRef.current) {
       map.removeLayer(previewTileRef.current);
     }
-    const apiBase = API_BASE_URL.replace(/\/$/, '');
     const tileProvider = tilesProvider === 'GOOGLE' && (hasServerKey || serverKeyInput.trim()) ? 'GOOGLE' : 'OSM';
-    previewTileRef.current = L.tileLayer(
-      `${apiBase}/api/v1/auth/tiles/{z}/{x}/{y}.png?provider=${tileProvider}&v=${version}`,
-      {
-        maxZoom: 19,
-        attribution: tileProvider === 'GOOGLE' ? '&copy; Google' : '&copy; OpenStreetMap',
-      }
-    ).addTo(map);
-    previewTileRef.current.bringToBack();
+    previewTileRef.current = createSupervisorBaseLayer(L, { effective_map_tiles_provider: tileProvider, map_config_version: version } as any, 'light', tileProvider, version).addTo(map);
+    previewTileRef.current.bringToBack?.();
   }, [tilesProvider, hasServerKey, serverKeyInput, version]);
 
   // Reload preview route when user toggles routingProvider
@@ -336,6 +343,12 @@ export const MapSettingsPage: React.FC<MapSettingsPageProps> = ({ onNotify }) =>
       driver_show_in_app_map: driverShowMap,
       driver_show_external_nav_btn: driverShowExternalBtn,
       driver_default_nav_app: driverDefaultNavApp,
+      map_show_stores_customer: showStoresCustomer,
+      map_show_stores_driver: showStoresDriver,
+      map_show_stores_supervisor: showStoresSupervisor,
+      map_hide_stores_driver_on_trip: hideStoresDriverOnTrip,
+      map_stores_color: storesColor,
+      map_stores_style: storesStyle,
       google_maps_client_key: clientKeyInput.trim(),
     };
     if (clearServerKey) {
@@ -735,6 +748,109 @@ export const MapSettingsPage: React.FC<MapSettingsPageProps> = ({ onNotify }) =>
                       {opt.label}
                     </button>
                   ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-full border-2 border-white shadow-sm" style={{ backgroundColor: storesColor }} />
+                  <span>تمييز متاجر ناولني على خريطة Martin (لكل تطبيق)</span>
+                </div>
+                <span className="text-[10px] font-bold text-slate-500">يطبق لحظياً</span>
+              </div>
+
+              <div className="space-y-2">
+                {renderSwitchRow(
+                  showStoresCustomer,
+                  setShowStoresCustomer,
+                  'إظهار متاجر ناولني على خريطة العميل',
+                  'يعرض نقاط وأسماء متاجر ناولني النشطة ليتعرف العميل على المتاجر القريبة منه.',
+                  !canEdit
+                )}
+                {renderSwitchRow(
+                  showStoresDriver,
+                  setShowStoresDriver,
+                  'إظهار متاجر ناولني على خريطة الكابتن',
+                  'مفيد للكابتن أثناء الانتظار لمعرفة مناطق تمركز المتاجر.',
+                  !canEdit
+                )}
+                {showStoresDriver && renderSwitchRow(
+                  hideStoresDriverOnTrip,
+                  setHideStoresDriverOnTrip,
+                  'إخفاؤها تلقائياً أثناء رحلة الكابتن النشطة',
+                  'يمنع تداخل نقاط المتاجر الأخرى مع دبوس المتجر الحالي أثناء التوصيل.',
+                  !canEdit
+                )}
+                {renderSwitchRow(
+                  showStoresSupervisor,
+                  setShowStoresSupervisor,
+                  'إظهار متاجر ناولني على رادار المشرف',
+                  'يعرض توزيع المتاجر النشطة بجانب الكباتن في لوحة التشغيل.',
+                  !canEdit
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-slate-600 block">لون تمييز المتاجر</label>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {['#D70F64', '#EA580C', '#2563EB', '#059669', '#475569'].map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => setStoresColor(hex)}
+                        className={`w-7 h-7 rounded-full border-2 transition disabled:opacity-50 ${
+                          storesColor.toUpperCase() === hex
+                            ? 'border-slate-900 scale-110 shadow-sm'
+                            : 'border-white ring-1 ring-slate-200'
+                        }`}
+                        style={{ backgroundColor: hex }}
+                        title={hex}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      disabled={!canEdit}
+                      value={/^#[0-9A-Fa-f]{6}$/.test(storesColor) ? storesColor : '#D70F64'}
+                      onChange={(e) => setStoresColor(e.target.value.toUpperCase())}
+                      className="w-8 h-7 rounded cursor-pointer border border-slate-200 disabled:opacity-50"
+                      title="لون مخصص"
+                    />
+                    <span className="text-[11px] font-mono text-slate-500">{storesColor.toUpperCase()}</span>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-slate-600 block">شكل العرض</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => setStoresStyle('PIN_AND_LABEL')}
+                      className={`py-2 px-2.5 rounded-xl text-[11px] font-bold border transition disabled:opacity-50 ${
+                        storesStyle === 'PIN_AND_LABEL'
+                          ? 'bg-primary/5 border-primary text-primary'
+                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      نقطة + اسم
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => setStoresStyle('LABEL_ONLY')}
+                      className={`py-2 px-2.5 rounded-xl text-[11px] font-bold border transition disabled:opacity-50 ${
+                        storesStyle === 'LABEL_ONLY'
+                          ? 'bg-primary/5 border-primary text-primary'
+                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      اسم فقط
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

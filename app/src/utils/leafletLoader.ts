@@ -146,16 +146,99 @@ export function getMapVendorBaseUrl(): string {
   return `${API_BASE_URL.replace(/\/$/, '')}/api/v1/auth/map-vendor`;
 }
 
-export function attachOsmTileLayer(L: any, map: any): any {
-  ensureMapConfigSync();
-  let layer = L.tileLayer(getOsmTileUrl(cachedMapConfig), {
+export function getMartinStyleUrl(theme: 'light' | 'dark' = 'light', cfg?: LiveMapConfig): string {
+  const active = cfg || cachedMapConfig;
+  const base = API_BASE_URL.replace(/\/$/, '');
+  return `${base}/api/v1/auth/map-style/${theme}.json?v=${active.map_config_version}`;
+}
+
+let mapLibrePluginsPromise: Promise<boolean> | null = null;
+
+function ensureRtlPlugin(win: any, vendorBase: string) {
+  try {
+    const ml = win.maplibregl;
+    if (ml && typeof ml.setRTLTextPlugin === 'function' && !win.__nawlnyRtlLoaded) {
+      win.__nawlnyRtlLoaded = true;
+      ml.setRTLTextPlugin(`${vendorBase}/mapbox-gl-rtl-text.js`, true);
+    }
+  } catch {
+    // Ignore if already registered
+  }
+}
+
+export function loadMapLibrePlugins(): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.resolve(false);
+  const win = window as any;
+  if (typeof win.L?.maplibreGL === 'function' && win.maplibregl) {
+    ensureRtlPlugin(win, getMapVendorBaseUrl());
+    return Promise.resolve(true);
+  }
+  if (mapLibrePluginsPromise) return mapLibrePluginsPromise;
+
+  const vendorBase = getMapVendorBaseUrl();
+  mapLibrePluginsPromise = (async () => {
+    ensureCss(`${vendorBase}/maplibre-gl.css`, 'nawlny-maplibre-css');
+    await loadScriptOnce(`${vendorBase}/maplibre-gl.js`, () => Boolean(win.maplibregl));
+    await loadScriptOnce(`${vendorBase}/leaflet-maplibre-gl.js`, () => typeof win.L?.maplibreGL === 'function');
+    ensureRtlPlugin(win, vendorBase);
+    return typeof win.L?.maplibreGL === 'function';
+  })().catch(() => {
+    mapLibrePluginsPromise = null;
+    return false;
+  });
+  return mapLibrePluginsPromise;
+}
+
+function createRasterFallbackLayer(L: any, cfg: LiveMapConfig) {
+  return L.tileLayer(getOsmTileUrl(cfg), {
     maxZoom: 19,
     crossOrigin: 'anonymous',
     updateWhenIdle: true,
     updateWhenZooming: false,
     keepBuffer: 2,
-    attribution: cachedMapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
-  }).addTo(map);
+    attribution: cfg.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
+  });
+}
+
+function createDualModeBaseLayer(L: any, cfg: LiveMapConfig, theme: 'light' | 'dark') {
+  const win = typeof window !== 'undefined' ? (window as any) : null;
+  if (cfg.effective_map_tiles_provider !== 'GOOGLE' && win && typeof L?.maplibreGL === 'function') {
+    try {
+      ensureRtlPlugin(win, getMapVendorBaseUrl());
+      return L.maplibreGL({
+        style: getMartinStyleUrl(theme, cfg),
+        interactive: false,
+        attribution: '© OpenStreetMap contributors · Overture Maps',
+      });
+    } catch {
+      // Graceful fallback to raster proxy if WebGL context fails
+    }
+  }
+  return createRasterFallbackLayer(L, cfg);
+}
+
+export function attachOsmTileLayer(L: any, map: any, theme: 'light' | 'dark' = 'light'): any {
+  ensureMapConfigSync();
+  let layer: any = createDualModeBaseLayer(L, cachedMapConfig, theme).addTo(map);
+  if (layer?.bringToBack) layer.bringToBack();
+
+  // Upgrade initial raster layer to Martin vector tiles once MapLibre plugins finish loading
+  if (cachedMapConfig.effective_map_tiles_provider !== 'GOOGLE' && typeof L?.maplibreGL !== 'function') {
+    void loadMapLibrePlugins().then((ready) => {
+      if (!ready || cachedMapConfig.effective_map_tiles_provider === 'GOOGLE') return;
+      try {
+        if (!map || !map.hasLayer) return;
+        const vecLayer = createDualModeBaseLayer(L, cachedMapConfig, theme);
+        if (vecLayer && layer && map.hasLayer(layer)) {
+          map.removeLayer(layer);
+        }
+        layer = vecLayer.addTo(map);
+        if (layer?.bringToBack) layer.bringToBack();
+      } catch {
+        // Keep raster layer if upgrade fails
+      }
+    });
+  }
 
   const onUpdate = (nextCfg: LiveMapConfig) => {
     try {
@@ -163,15 +246,8 @@ export function attachOsmTileLayer(L: any, map: any): any {
       if (layer && map.hasLayer(layer)) {
         map.removeLayer(layer);
       }
-      layer = L.tileLayer(getOsmTileUrl(nextCfg), {
-        maxZoom: 19,
-        crossOrigin: 'anonymous',
-        updateWhenIdle: true,
-        updateWhenZooming: false,
-        keepBuffer: 2,
-        attribution: nextCfg.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
-      }).addTo(map);
-      if (layer.bringToBack) layer.bringToBack();
+      layer = createDualModeBaseLayer(L, nextCfg, theme).addTo(map);
+      if (layer?.bringToBack) layer.bringToBack();
     } catch {
       // Map likely unmounted
       configListeners.delete(onUpdate);
@@ -190,6 +266,7 @@ export function loadLeaflet(): Promise<any> {
   }
   const win = window as any;
   if (win.L && typeof win.L.map === 'function') {
+    void loadMapLibrePlugins();
     return Promise.resolve(win.L);
   }
   if (leafletPromise) return leafletPromise;
@@ -201,6 +278,8 @@ export function loadLeaflet(): Promise<any> {
     await loadScriptOnce(`${vendorBase}/leaflet.js`, () => Boolean(win.L?.map));
 
     if (!win.L) throw new Error('Leaflet loaded but window.L missing');
+    // Load MapLibre vector plugins in parallel so Martin z0-z16 + Overture renders cleanly
+    await loadMapLibrePlugins().catch(() => false);
     return win.L;
   })().catch((err) => {
     leafletPromise = null;

@@ -815,6 +815,12 @@ def _serialize_map_settings(setting: PlatformSetting, can_edit: bool) -> dict:
         'driver_show_in_app_map': bool(setting.driver_show_in_app_map),
         'driver_show_external_nav_btn': bool(setting.driver_show_external_nav_btn),
         'driver_default_nav_app': setting.driver_default_nav_app or 'google',
+        'map_show_stores_customer': bool(setting.map_show_stores_customer),
+        'map_show_stores_driver': bool(setting.map_show_stores_driver),
+        'map_show_stores_supervisor': bool(setting.map_show_stores_supervisor),
+        'map_hide_stores_driver_on_trip': bool(setting.map_hide_stores_driver_on_trip),
+        'map_stores_color': setting.map_stores_color or '#D70F64',
+        'map_stores_style': setting.map_stores_style or 'PIN_AND_LABEL',
         'google_maps_client_key': setting.google_maps_client_key or '',
         'has_google_server_key': bool((setting.google_maps_server_key or '').strip()),
         'google_maps_server_key_masked': _mask_key(setting.google_maps_server_key),
@@ -905,12 +911,33 @@ class SupervisorMapSettingsView(APIView):
             'customer_show_external_google_maps_btn',
             'driver_show_in_app_map',
             'driver_show_external_nav_btn',
+            'map_show_stores_customer',
+            'map_show_stores_driver',
+            'map_show_stores_supervisor',
+            'map_hide_stores_driver_on_trip',
         ):
             if bool_field in data:
                 val = bool(data.get(bool_field))
                 if getattr(setting, bool_field) != val:
                     changes[bool_field] = {'from': bool(getattr(setting, bool_field)), 'to': val}
                     setattr(setting, bool_field, val)
+
+        if 'map_stores_color' in data:
+            import re
+            val = str(data.get('map_stores_color') or '').strip().upper()
+            if not re.fullmatch(r'#[0-9A-F]{6}', val):
+                return Response({'error': 'صيغة اللون غير صالحة. استخدم Hex مثل #D70F64.'}, status=status.HTTP_400_BAD_REQUEST)
+            if (setting.map_stores_color or '').upper() != val:
+                changes['map_stores_color'] = {'from': setting.map_stores_color, 'to': val}
+                setting.map_stores_color = val
+
+        if 'map_stores_style' in data:
+            val = str(data.get('map_stores_style') or '').upper()
+            if val not in ('PIN_AND_LABEL', 'LABEL_ONLY'):
+                return Response({'error': 'شكل عرض المتاجر غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+            if setting.map_stores_style != val:
+                changes['map_stores_style'] = {'from': setting.map_stores_style, 'to': val}
+                setting.map_stores_style = val
 
         if 'driver_default_nav_app' in data:
             val = str(data.get('driver_default_nav_app') or '').lower()

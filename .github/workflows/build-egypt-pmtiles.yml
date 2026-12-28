@@ -145,7 +145,7 @@ jobs:
             WHERE bbox.xmin <= 36.9 AND bbox.xmax >= 24.6
               AND bbox.ymin <= 31.8 AND bbox.ymax >= 21.7
               AND COALESCE(names.primary, '') != ''
-              AND COALESCE(confidence, 0) >= 0.45
+              AND COALESCE(confidence, 0) >= 0.0
           ) TO '/tmp/egypt_places.fgb' WITH (FORMAT GDAL, DRIVER 'FlatGeobuf');
           EOF
           duckdb -c ".read /tmp/extract_places.sql"

@@ -9,7 +9,7 @@ import {
   type CameraRef,
 } from '@maplibre/maplibre-react-native';
 import { API_BASE_URL } from '../services/api';
-import { getOsmTileUrl, useLiveMapConfig } from '../utils/leafletLoader';
+import { getMartinStyleUrl, getOsmTileUrl, useLiveMapConfig } from '../utils/leafletLoader';
 import {
   ScooterPinSvg,
   AssistantScooterPin,
@@ -111,8 +111,11 @@ export const OrderTrackingMapNative: React.FC<OrderTrackingMapNativeProps> = ({
   const cameraRef = useRef<CameraRef>(null);
   const liveMapConfig = useLiveMapConfig();
   const mapStyle = useMemo(
-    () => buildOsmStyle(getOsmTileUrl(liveMapConfig)),
-    [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version],
+    () =>
+      liveMapConfig.effective_map_tiles_provider === 'GOOGLE'
+        ? buildOsmStyle(getOsmTileUrl(liveMapConfig))
+        : getMartinStyleUrl(isDark ? 'dark' : 'light', liveMapConfig),
+    [isDark, liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version],
   );
 
   const hasFittedRef = useRef(false);
