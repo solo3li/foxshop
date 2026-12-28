@@ -1436,7 +1436,9 @@ export default function SearchScreen() {
                       <FoodItemCard
                         key={product.id || idx}
                         item={product}
-                        containerStyle={styles.productCardNoMargin}
+                        variant="flat"
+                        showDivider={idx < matchingProducts.length - 1}
+                        containerStyle={{ paddingHorizontal: 0 }}
                         showRestaurantLink={true}
                       />
                     ))}
@@ -1690,15 +1692,23 @@ export default function SearchScreen() {
                     </Text>
                   </View>
 
-                  <View style={styles.productsList}>
-                    {areaProducts.slice(0, 4).map((product, idx) => (
-                      <FoodItemCard
-                        key={product.id || idx}
-                        item={product}
-                        containerStyle={styles.productCardNoMargin}
-                        showRestaurantLink={true}
-                      />
-                    ))}
+                  <View style={{ gap: 14, marginTop: 8 }}>
+                    {Array.from({ length: Math.ceil(Math.min(areaProducts.length, 4) / 2) }, (_, rowIdx) => {
+                      const pair = areaProducts.slice(rowIdx * 2, rowIdx * 2 + 2);
+                      return (
+                        <View key={`ap-row-${rowIdx}`} style={{ flexDirection: 'row', gap: 12 }}>
+                          {pair.map((product, idx) => (
+                            <FoodItemCard
+                              key={product.id || `${rowIdx}-${idx}`}
+                              item={product}
+                              variant="grid"
+                              showRestaurantLink={true}
+                            />
+                          ))}
+                          {pair.length === 1 ? <View style={{ flex: 1 }} /> : null}
+                        </View>
+                      );
+                    })}
                   </View>
                 </View>
               )}

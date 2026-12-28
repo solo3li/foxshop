@@ -394,8 +394,15 @@ export default function RestaurantScreen() {
                   )}
                 </View>
 
-                {cat.items.map((item) => (
-                  <FoodItemCard key={item.id} item={item} showRestaurantLink={false} />
+                {cat.items.map((item, idx) => (
+                  <FoodItemCard
+                    key={item.id}
+                    item={item}
+                    variant="flat"
+                    showRestaurantLink={false}
+                    showPopularBadge={idx < 2}
+                    showDivider={idx < cat.items.length - 1}
+                  />
                 ))}
               </View>
             ))

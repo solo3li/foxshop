@@ -27,21 +27,41 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: theme.primary,
         tabBarInactiveTintColor: theme.textMuted,
+        tabBarAllowFontScaling: false,
+        tabBarItemStyle: {
+          paddingHorizontal: 0,
+          paddingVertical: 2,
+          flex: 1,
+        },
         tabBarStyle: {
           backgroundColor: barBg,
-          height: 58 + bottomPad,
+          height: 60 + bottomPad,
           paddingBottom: bottomPad,
           paddingTop: 6,
+          paddingHorizontal: 4,
           borderTopWidth: 0.75,
           borderTopColor: barBorderTop,
           elevation: 0,
           shadowOpacity: 0,
         },
-        tabBarLabelStyle: {
-          fontFamily: 'Tajawal_500Medium',
-          fontSize: 11,
-          marginTop: 1,
-        },
+        tabBarLabel: ({ color, focused, children }) => (
+          <Text
+            numberOfLines={1}
+            allowFontScaling={false}
+            style={{
+              color,
+              fontFamily: focused ? 'Tajawal_700Bold' : 'Tajawal_500Medium',
+              fontSize: 11.5,
+              lineHeight: 16,
+              textAlign: 'center',
+              width: '100%',
+              marginTop: 2,
+              includeFontPadding: false,
+            }}
+          >
+            {children}
+          </Text>
+        ),
       }}
     >
       {/* ── 1. Discovery Home Tab ── */}

@@ -354,7 +354,7 @@ export const RadarMap: React.FC<RadarMapProps> = ({
       map.removeLayer(tileLayerRef.current);
     }
     tileLayerRef.current = createSupervisorBaseLayer(L, liveMapConfig, 'light').addTo(map);
-    tileLayerRef.current.bringToBack();
+    tileLayerRef.current?.bringToBack?.();
   }, [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 
   // In-place driver marker reconciliation (NO clearLayers(), NO popup closing, NO camera hijack!)

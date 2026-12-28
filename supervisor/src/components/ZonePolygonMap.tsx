@@ -136,7 +136,7 @@ export const ZonePolygonMap: React.FC<ZonePolygonMapProps> = ({
       map.removeLayer(tileLayerRef.current);
     }
     tileLayerRef.current = createSupervisorBaseLayer(L, liveMapConfig, 'light').addTo(map);
-    tileLayerRef.current.bringToBack();
+    tileLayerRef.current?.bringToBack?.();
   }, [liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 
   // Update cursor style during drawing

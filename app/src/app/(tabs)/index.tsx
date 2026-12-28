@@ -575,13 +575,7 @@ export default function HomeScreen() {
                   <FoodItemCard
                     key={item.id}
                     item={item}
-                    containerStyle={{
-                      width: 300,
-                      marginBottom: 0,
-                      borderWidth: 1,
-                      borderColor: theme.borderSubtle,
-                      borderRadius: 16,
-                    }}
+                    variant="horizontal"
                   />
                 ))}
               </ScrollView>
@@ -646,10 +640,18 @@ export default function HomeScreen() {
                     : 'منتجات متوفرة في منطقتك'}
                 </Text>
               </View>
-              <View style={{ marginBottom: 14 }}>
-                {quickProducts.map((item) => (
-                  <FoodItemCard key={item.id} item={item} />
-                ))}
+              <View style={{ paddingHorizontal: 16, gap: 16, marginBottom: 18 }}>
+                {Array.from({ length: Math.ceil(quickProducts.length / 2) }, (_, rowIdx) => {
+                  const pair = quickProducts.slice(rowIdx * 2, rowIdx * 2 + 2);
+                  return (
+                    <View key={`qp-row-${rowIdx}`} style={{ flexDirection: 'row', gap: 12 }}>
+                      {pair.map((item) => (
+                        <FoodItemCard key={item.id} item={item} variant="grid" />
+                      ))}
+                      {pair.length === 1 ? <View style={{ flex: 1 }} /> : null}
+                    </View>
+                  );
+                })}
               </View>
             </View>
           )}

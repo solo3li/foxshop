@@ -243,7 +243,9 @@ export default function FavoritesScreen() {
                 >
                   <FoodItemCard
                     item={item}
-                    containerStyle={{ marginHorizontal: 0 }}
+                    variant="flat"
+                    showDivider={index < items.length - 1}
+                    containerStyle={{ paddingHorizontal: 0 }}
                     showRestaurantLink={Boolean(item.restaurantId && item.restaurantName)}
                   />
                 </Animated.View>

@@ -11,31 +11,37 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { normalizeMediaUrl } from '../utils/media';
-import { Plus, Minus, Store, Heart, Flame, UtensilsCrossed } from 'lucide-react-native';
+import { Plus, Minus, UtensilsCrossed } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { FoodItem } from '../types/models';
 import { useCartStore } from '../store/cartStore';
-import { useFavoriteStore } from '../store/favoriteStore';
 import { useTheme } from '../hooks/use-theme';
 import { formatCurrency } from '../constants/config';
 import { PRICING_UNIT_LABELS } from '../constants/sectors';
 import { formatQuantityDisplay } from '../utils/quantity';
 
+export type FoodItemCardVariant = 'grid' | 'flat' | 'horizontal';
+
 interface FoodItemCardProps {
   item: FoodItem;
+  variant?: FoodItemCardVariant;
   containerStyle?: StyleProp<ViewStyle>;
   showRestaurantLink?: boolean;
+  showPopularBadge?: boolean;
+  showDivider?: boolean;
 }
 
 export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
   item,
+  variant = 'flat',
   containerStyle,
   showRestaurantLink = true,
+  showPopularBadge = false,
+  showDivider = false,
 }) => {
   const theme = useTheme();
   const router = useRouter();
   const [imageError, setImageError] = useState(false);
-  const [storeLogoError, setStoreLogoError] = useState(false);
 
   const addItem = useCartStore((state) => state.addItem);
   const removeItem = useCartStore((state) => state.removeItem);
@@ -43,16 +49,9 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
   const cartRestaurantId = useCartStore((state) => state.restaurantId);
   const cartRestaurantName = useCartStore((state) => state.restaurantName);
 
-  const isFavorite = useFavoriteStore((state) => state.isItemFavorite(item.id));
-  const toggleItem = useFavoriteStore((state) => state.toggleItem);
-
   useEffect(() => {
     setImageError(false);
   }, [item.image]);
-
-  useEffect(() => {
-    setStoreLogoError(false);
-  }, [item.restaurantLogo]);
 
   const matchingCartItems = cartItems.filter((i) => i.id === item.id);
   const quantity = matchingCartItems.reduce((sum, i) => sum + i.quantity, 0);
@@ -106,17 +105,10 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
     ]);
   };
 
-  const handleToggleFavorite = (e?: any) => {
-    e?.preventDefault?.();
-    e?.stopPropagation?.();
-    toggleItem(item);
-  };
-
+  // Hide "/ حبة" (PIECE) by default — only display unit for weight/volume items
   const unitLabel =
-    item.pricing_unit && PRICING_UNIT_LABELS[item.pricing_unit]
-      ? PRICING_UNIT_LABELS[item.pricing_unit]
-      : item.pricing_unit
-      ? ` / ${item.pricing_unit}`
+    item.pricing_unit && item.pricing_unit !== 'PIECE'
+      ? PRICING_UNIT_LABELS[item.pricing_unit] || ` / ${item.pricing_unit}`
       : '';
 
   const isOutOfStock =
@@ -130,118 +122,127 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
   );
 
   const showImage = Boolean(item.image && !imageError);
+  const showDiscount = Boolean(
+    item.hasDiscount && item.originalPrice && item.originalPrice > item.price
+  );
+  const discountPercent = Math.round(item.discountPercent || 0);
+  const discountLabel = `\u2066-${discountPercent}%\u2069`;
 
-  return (
-    <TouchableOpacity
-      activeOpacity={0.88}
-      onPress={navigateToDetail}
-      style={[
-        styles.card,
-        {
-          backgroundColor: theme.card,
-          shadowColor: theme.isDark ? '#000' : '#0F172A',
-        },
-        containerStyle,
-      ]}
-    >
-      <View style={styles.content}>
-        {item.is_popular ? (
-          <View
-            style={[
-              styles.popularBadge,
-              { backgroundColor: theme.isDark ? 'rgba(245, 158, 11, 0.18)' : '#FEF3C7' },
-            ]}
-          >
-            <Flame size={11} color="#D97706" fill="#D97706" />
-            <Text style={styles.popularBadgeText}>الأكثر طلباً</Text>
-          </View>
-        ) : null}
+  const showLowStock = Boolean(
+    item.is_stock_tracked &&
+      item.stock_quantity !== undefined &&
+      item.stock_quantity > 0 &&
+      item.stock_quantity <= 5
+  );
 
-        <Text style={[styles.name, { color: theme.text }]} numberOfLines={2}>
-          {item.name}
-        </Text>
-
-        {showRestaurantLink && item.restaurantName && item.restaurantId ? (
-          <TouchableOpacity
-            style={[styles.storePill, { backgroundColor: theme.surfaceSecondary }]}
-            activeOpacity={0.7}
-            onPress={(e) => {
-              e?.stopPropagation?.();
-              router.push(`/restaurant/${item.restaurantId}` as any);
-            }}
-          >
-            {item.restaurantLogo && !storeLogoError ? (
-              <Image
-                source={{ uri: normalizeMediaUrl(item.restaurantLogo) }}
-                style={styles.storePillLogo}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                onError={() => setStoreLogoError(true)}
-              />
-            ) : (
-              <Store size={11} color={theme.textSecondary} strokeWidth={1.8} />
-            )}
-            <Text style={[styles.storePillText, { color: theme.textSecondary }]} numberOfLines={1}>
-              {item.restaurantName}
-            </Text>
-          </TouchableOpacity>
-        ) : null}
-
-        {item.description ? (
-          <Text style={[styles.description, { color: theme.textSecondary }]} numberOfLines={2}>
-            {item.description}
-          </Text>
-        ) : null}
-
-        <View style={styles.priceRow}>
-          <Text style={[styles.price, { color: theme.text }]}>
-            {formatCurrency(item.price)}
-            {unitLabel ? <Text style={[styles.unitLabel, { color: theme.textSecondary }]}>{unitLabel}</Text> : null}
-          </Text>
-
-          {Boolean(item.hasDiscount && item.originalPrice && item.originalPrice > item.price) && (
-            <>
-              <Text style={[styles.originalPriceText, { color: theme.textMuted }]}>
-                {formatCurrency(item.originalPrice!)}
-              </Text>
-              {(item.discountPercent || 0) > 0 && (
-                <View
-                  style={[
-                    styles.discountChip,
-                    { backgroundColor: theme.isDark ? 'rgba(215, 15, 100, 0.2)' : '#FDF2F8' },
-                  ]}
-                >
-                  <Text style={styles.discountChipText}>-{item.discountPercent}%</Text>
-                </View>
-              )}
-            </>
-          )}
-
-          {Boolean(
-            item.is_stock_tracked &&
-              item.stock_quantity !== undefined &&
-              item.stock_quantity > 0 &&
-              item.stock_quantity <= 5
-          ) && (
-            <View
-              style={[
-                styles.lowStockPill,
-                { backgroundColor: theme.isDark ? 'rgba(220, 38, 38, 0.18)' : '#FEE2E2' },
-              ]}
-            >
-              <Text style={styles.lowStockText}>متبقي {item.stock_quantity} فقط</Text>
-            </View>
-          )}
-        </View>
-      </View>
-
-      <View style={styles.mediaColumn}>
+  const renderActionControl = () => {
+    if (isOutOfStock) {
+      return (
         <View
           style={[
-            styles.imageFrame,
+            styles.outOfStockPill,
+            { backgroundColor: theme.isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.94)' },
+          ]}
+        >
+          <Text style={[styles.outOfStockText, { color: theme.textSecondary }]}>نفدت</Text>
+        </View>
+      );
+    }
+
+    if (quantity > 0) {
+      return (
+        <View
+          style={[
+            styles.qtyPill,
+            {
+              backgroundColor: theme.primary,
+            },
+          ]}
+        >
+          <TouchableOpacity
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              const lastVariant = matchingCartItems[matchingCartItems.length - 1];
+              removeItem(lastVariant?.cartKey || item.id);
+            }}
+            style={styles.qtyBtn}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            activeOpacity={0.8}
+          >
+            <Minus size={13} color="#FFFFFF" strokeWidth={2.6} />
+          </TouchableOpacity>
+
+          <Text style={styles.qtyText}>
+            {formatQuantityDisplay(quantity, item.pricing_unit)}
+          </Text>
+
+          <TouchableOpacity
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              if (!isMaxStockReached) {
+                handleSafeAddItem();
+              }
+            }}
+            disabled={isMaxStockReached}
+            style={[styles.qtyBtn, isMaxStockReached && styles.qtyBtnDisabled]}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            activeOpacity={0.8}
+          >
+            <Plus size={13} color={isMaxStockReached ? 'rgba(255,255,255,0.5)' : '#FFFFFF'} strokeWidth={2.6} />
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    return (
+      <TouchableOpacity
+        style={[
+          styles.addBtn,
+          {
+            backgroundColor: theme.isDark ? theme.card : '#FFFFFF',
+            borderColor: theme.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15, 23, 42, 0.08)',
+          },
+        ]}
+        onPress={(e) => {
+          e?.stopPropagation?.();
+          handleSafeAddItem();
+        }}
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+        activeOpacity={0.85}
+      >
+        <Plus size={17} color={theme.primary} strokeWidth={2.7} />
+      </TouchableOpacity>
+    );
+  };
+
+  const renderMediaOverlays = () => (
+    <>
+      {showDiscount && discountPercent > 0 ? (
+        <View style={styles.discountBadge}>
+          <Text style={styles.discountBadgeText}>{discountLabel}</Text>
+        </View>
+      ) : null}
+      <View style={styles.actionAnchor}>{renderActionControl()}</View>
+    </>
+  );
+
+  // ── Grid & Horizontal vertical card (Home / Grocery / Deals / Retail) ──
+  if (variant === 'grid' || variant === 'horizontal') {
+    return (
+      <TouchableOpacity
+        activeOpacity={0.88}
+        onPress={navigateToDetail}
+        style={[
+          variant === 'horizontal' ? styles.horizontalCard : styles.gridCard,
+          containerStyle,
+        ]}
+      >
+        <View
+          style={[
+            styles.gridImageBox,
             {
               backgroundColor: theme.surfaceSecondary,
-              borderColor: theme.borderSubtle,
+              borderColor: theme.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15, 23, 42, 0.05)',
             },
           ]}
         >
@@ -253,246 +254,157 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = React.memo(({
               contentFit="cover"
               cachePolicy="memory-disk"
               recyclingKey={item.id}
-              transition={180}
-              resizeMode="cover"
+              transition={160}
               onError={() => setImageError(true)}
             />
           ) : (
             <View style={styles.imagePlaceholder}>
-              <UtensilsCrossed size={28} color={theme.textMuted} strokeWidth={1.5} />
+              <UtensilsCrossed size={28} color={theme.textMuted} strokeWidth={1.4} />
             </View>
           )}
-
-          <TouchableOpacity
-            style={[
-              styles.favoriteBtn,
-              {
-                backgroundColor: theme.isDark
-                  ? 'rgba(15, 23, 42, 0.8)'
-                  : 'rgba(255, 255, 255, 0.92)',
-              },
-            ]}
-            onPress={handleToggleFavorite}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            activeOpacity={0.75}
-          >
-            <Heart
-              size={14}
-              color={isFavorite ? theme.primary : theme.textSecondary}
-              fill={isFavorite ? theme.primary : 'transparent'}
-              strokeWidth={2}
-            />
-          </TouchableOpacity>
+          {renderMediaOverlays()}
         </View>
 
-        {isOutOfStock ? (
-          <View
-            style={[
-              styles.outOfStockBadge,
-              {
-                backgroundColor: theme.isDark ? theme.surfaceSecondary : '#F3F4F6',
-                borderColor: theme.card,
-              },
-            ]}
-          >
-            <Text style={[styles.outOfStockText, { color: theme.textSecondary }]}>نفدت الكمية</Text>
-          </View>
-        ) : quantity > 0 ? (
-          <View
-            style={[
-              styles.quantityControl,
-              {
-                backgroundColor: theme.card,
-                borderColor: theme.borderSubtle,
-              },
-            ]}
-          >
-            <TouchableOpacity
-              onPress={(e) => {
-                e?.stopPropagation?.();
-                const lastVariant = matchingCartItems[matchingCartItems.length - 1];
-                removeItem(lastVariant?.cartKey || item.id);
-              }}
-              style={[styles.btnSmall, { backgroundColor: theme.primaryLight }]}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              activeOpacity={0.8}
-            >
-              <Minus size={14} color={theme.primary} strokeWidth={2.5} />
-            </TouchableOpacity>
-
-            <Text style={[styles.quantityText, { color: theme.text }]}>
-              {formatQuantityDisplay(quantity, item.pricing_unit)}
+        <View style={styles.gridInfo}>
+          {/* Price first (visual hero) */}
+          <View style={styles.priceRow}>
+            <Text style={[styles.gridPrice, { color: theme.text }]} numberOfLines={1}>
+              {formatCurrency(item.price)}
+              {unitLabel ? (
+                <Text style={[styles.unitLabel, { color: theme.textSecondary }]}>{unitLabel}</Text>
+              ) : null}
             </Text>
+            {showDiscount ? (
+              <Text style={[styles.originalPriceText, { color: theme.textMuted }]} numberOfLines={1}>
+                {formatCurrency(item.originalPrice!)}
+              </Text>
+            ) : null}
+          </View>
 
+          {/* Name (max 2 lines) */}
+          <Text style={[styles.gridName, { color: theme.text }]} numberOfLines={2}>
+            {item.name}
+          </Text>
+
+          {/* Subtle single-line store name (no heavy gray pill) */}
+          {showRestaurantLink && item.restaurantName && item.restaurantId ? (
             <TouchableOpacity
+              activeOpacity={0.7}
               onPress={(e) => {
                 e?.stopPropagation?.();
-                if (!isMaxStockReached) {
-                  handleSafeAddItem();
-                }
+                router.push(`/restaurant/${item.restaurantId}` as any);
               }}
-              disabled={isMaxStockReached}
-              style={[
-                styles.btnSmall,
-                {
-                  backgroundColor: isMaxStockReached
-                    ? theme.isDark
-                      ? '#374151'
-                      : '#E5E7EB'
-                    : theme.primary,
-                },
-              ]}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              activeOpacity={0.8}
             >
-              <Plus size={14} color={isMaxStockReached ? '#9CA3AF' : '#FFFFFF'} strokeWidth={2.5} />
+              <Text style={[styles.subtleStoreText, { color: theme.textSecondary }]} numberOfLines={1}>
+                {item.restaurantName}
+              </Text>
             </TouchableOpacity>
-          </View>
-        ) : (
+          ) : showLowStock ? (
+            <Text style={styles.lowStockText} numberOfLines={1}>
+              متبقي {item.stock_quantity} فقط
+            </Text>
+          ) : null}
+        </View>
+      </TouchableOpacity>
+    );
+  }
+
+  // ── Flat horizontal row (Restaurant menu / Search results / Favorites) ──
+  return (
+    <TouchableOpacity
+      activeOpacity={0.86}
+      onPress={navigateToDetail}
+      style={[
+        styles.flatRow,
+        {
+          backgroundColor: theme.card,
+          borderBottomColor: theme.borderSubtle,
+          borderBottomWidth: showDivider ? StyleSheet.hairlineWidth : 0,
+        },
+        containerStyle,
+      ]}
+    >
+      <View style={styles.flatContent}>
+        {showPopularBadge && item.is_popular ? (
+          <Text style={styles.popularTextLabel}>الأكثر طلباً</Text>
+        ) : null}
+
+        <Text style={[styles.flatName, { color: theme.text }]} numberOfLines={2}>
+          {item.name}
+        </Text>
+
+        {item.description ? (
+          <Text style={[styles.flatDescription, { color: theme.textSecondary }]} numberOfLines={2}>
+            {item.description}
+          </Text>
+        ) : null}
+
+        <View style={styles.priceRow}>
+          <Text style={[styles.flatPrice, { color: theme.text }]}>
+            {formatCurrency(item.price)}
+            {unitLabel ? (
+              <Text style={[styles.unitLabel, { color: theme.textSecondary }]}>{unitLabel}</Text>
+            ) : null}
+          </Text>
+          {showDiscount ? (
+            <Text style={[styles.originalPriceText, { color: theme.textMuted }]}>
+              {formatCurrency(item.originalPrice!)}
+            </Text>
+          ) : null}
+          {showLowStock ? (
+            <Text style={styles.lowStockText}>• متبقي {item.stock_quantity}</Text>
+          ) : null}
+        </View>
+
+        {showRestaurantLink && item.restaurantName && item.restaurantId ? (
           <TouchableOpacity
-            style={[
-              styles.addButton,
-              {
-                backgroundColor: theme.primary,
-                borderColor: theme.card,
-              },
-            ]}
+            activeOpacity={0.7}
+            style={styles.flatStoreWrap}
             onPress={(e) => {
               e?.stopPropagation?.();
-              handleSafeAddItem();
+              router.push(`/restaurant/${item.restaurantId}` as any);
             }}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            activeOpacity={0.85}
           >
-            <Plus size={18} color="#FFFFFF" strokeWidth={2.6} />
+            <Text style={[styles.subtleStoreText, { color: theme.textMuted }]} numberOfLines={1}>
+              {item.restaurantName}
+            </Text>
           </TouchableOpacity>
+        ) : null}
+      </View>
+
+      <View
+        style={[
+          styles.flatImageBox,
+          {
+            backgroundColor: theme.surfaceSecondary,
+            borderColor: theme.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15, 23, 42, 0.05)',
+          },
+        ]}
+      >
+        {showImage ? (
+          <Image
+            source={{ uri: normalizeMediaUrl(item.image) }}
+            placeholder={item.imageBlurhash ? { blurhash: item.imageBlurhash } : undefined}
+            style={styles.image}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            recyclingKey={item.id}
+            transition={160}
+            onError={() => setImageError(true)}
+          />
+        ) : (
+          <View style={styles.imagePlaceholder}>
+            <UtensilsCrossed size={24} color={theme.textMuted} strokeWidth={1.4} />
+          </View>
         )}
+        {renderMediaOverlays()}
       </View>
     </TouchableOpacity>
   );
 });
 
 const styles = StyleSheet.create({
-  card: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 14,
-    borderRadius: 20,
-    marginVertical: 6,
-    marginHorizontal: 16,
-    elevation: 2,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-  },
-  content: {
-    flex: 1,
-    marginEnd: 14,
-    justifyContent: 'center',
-    alignItems: 'flex-start',
-  },
-  popularBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    marginBottom: 6,
-  },
-  popularBadgeText: {
-    fontSize: 10,
-    fontFamily: 'Tajawal_700Bold',
-    color: '#B45309',
-  },
-  name: {
-    fontSize: 15,
-    fontFamily: 'Tajawal_700Bold',
-    marginBottom: 4,
-    textAlign: 'left',
-    lineHeight: 21,
-  },
-  storePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    marginBottom: 6,
-    maxWidth: '100%',
-  },
-  storePillLogo: {
-    width: 16,
-    height: 16,
-    borderRadius: 4,
-  },
-  storePillText: {
-    fontSize: 11,
-    fontFamily: 'Tajawal_500Medium',
-  },
-  description: {
-    fontSize: 12.5,
-    fontFamily: 'Tajawal_400Regular',
-    marginBottom: 8,
-    lineHeight: 18,
-    textAlign: 'left',
-  },
-  priceRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 2,
-  },
-  price: {
-    fontSize: 15,
-    fontFamily: 'Tajawal_700Bold',
-  },
-  originalPriceText: {
-    fontSize: 12,
-    fontFamily: 'Tajawal_500Medium',
-    textDecorationLine: 'line-through',
-  },
-  discountChip: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  discountChipText: {
-    fontSize: 10.5,
-    fontFamily: 'Tajawal_700Bold',
-    color: '#D70F64',
-  },
-  unitLabel: {
-    fontSize: 12,
-    fontFamily: 'Tajawal_500Medium',
-  },
-  lowStockPill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  lowStockText: {
-    fontSize: 10.5,
-    fontFamily: 'Tajawal_700Bold',
-    color: '#DC2626',
-  },
-  mediaColumn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-    paddingBottom: 6,
-  },
-  imageFrame: {
-    width: 104,
-    height: 104,
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: 'hidden',
-    position: 'relative',
-  },
+  // ── Shared media elements ──
   image: {
     width: '100%',
     height: '100%',
@@ -502,78 +414,193 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  favoriteBtn: {
+  discountBadge: {
     position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.12,
-    shadowRadius: 3,
-    elevation: 2,
-    zIndex: 10,
+    top: 7,
+    end: 7,
+    backgroundColor: '#D70F64',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    zIndex: 4,
   },
-  addButton: {
+  discountBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontFamily: 'Tajawal_700Bold',
+    writingDirection: 'ltr',
+    includeFontPadding: false,
+  },
+  actionAnchor: {
     position: 'absolute',
-    bottom: 0,
-    left: -4,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 2.5,
+    bottom: 7,
+    start: 7,
+    zIndex: 5,
+  },
+  addBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 3,
-    shadowColor: '#000',
+    shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.14,
     shadowRadius: 4,
-  },
-  quantityControl: {
-    position: 'absolute',
-    bottom: -2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 3,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 5,
     elevation: 3,
   },
-  btnSmall: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    justifyContent: 'center',
+  qtyPill: {
+    flexDirection: 'row',
     alignItems: 'center',
+    height: 30,
+    borderRadius: 15,
+    paddingHorizontal: 3,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 4,
+    elevation: 3,
   },
-  quantityText: {
-    fontSize: 13.5,
-    fontFamily: 'Tajawal_700Bold',
-    marginHorizontal: 9,
-    minWidth: 16,
-    textAlign: 'center',
-  },
-  outOfStockBadge: {
-    position: 'absolute',
-    bottom: 0,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+  qtyBtn: {
+    width: 24,
+    height: 24,
     borderRadius: 12,
-    borderWidth: 2,
-    alignItems: 'center',
     justifyContent: 'center',
+    alignItems: 'center',
+  },
+  qtyBtnDisabled: {
+    opacity: 0.5,
+  },
+  qtyText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontFamily: 'Tajawal_700Bold',
+    minWidth: 18,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  outOfStockPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
   },
   outOfStockText: {
-    fontSize: 10.5,
+    fontSize: 10,
     fontFamily: 'Tajawal_700Bold',
+  },
+
+  // ── Grid / Horizontal card ──
+  gridCard: {
+    flex: 1,
+    minWidth: 0,
+  },
+  horizontalCard: {
+    width: 156,
+  },
+  gridImageBox: {
+    width: '100%',
+    aspectRatio: 1,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    position: 'relative',
+    marginBottom: 8,
+  },
+  gridInfo: {
+    alignItems: 'flex-start',
+    gap: 2,
+  },
+  gridPrice: {
+    fontSize: 14.5,
+    fontFamily: 'Tajawal_700Bold',
+    fontVariant: ['tabular-nums'],
+  },
+  gridName: {
+    fontSize: 13.5,
+    fontFamily: 'Tajawal_500Medium',
+    lineHeight: 19,
+    textAlign: 'left',
+  },
+
+  // ── Flat restaurant / search row ──
+  flatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    gap: 14,
+  },
+  flatContent: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-start',
+  },
+  popularTextLabel: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_700Bold',
+    color: '#D97706',
+    marginBottom: 2,
+  },
+  flatName: {
+    fontSize: 15,
+    fontFamily: 'Tajawal_700Bold',
+    lineHeight: 21,
+    textAlign: 'left',
+    marginBottom: 3,
+  },
+  flatDescription: {
+    fontSize: 12.5,
+    fontFamily: 'Tajawal_400Regular',
+    lineHeight: 17.5,
+    textAlign: 'left',
+    marginBottom: 6,
+  },
+  flatStoreWrap: {
+    marginTop: 4,
+  },
+  flatImageBox: {
+    width: 96,
+    height: 96,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    position: 'relative',
+    flexShrink: 0,
+  },
+
+  // ── Shared typography ──
+  priceRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  flatPrice: {
+    fontSize: 14.5,
+    fontFamily: 'Tajawal_700Bold',
+    fontVariant: ['tabular-nums'],
+  },
+  unitLabel: {
+    fontSize: 11.5,
+    fontFamily: 'Tajawal_400Regular',
+  },
+  originalPriceText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_400Regular',
+    textDecorationLine: 'line-through',
+    fontVariant: ['tabular-nums'],
+  },
+  subtleStoreText: {
+    fontSize: 11.5,
+    fontFamily: 'Tajawal_400Regular',
+    textAlign: 'left',
+  },
+  lowStockText: {
+    fontSize: 11,
+    fontFamily: 'Tajawal_700Bold',
+    color: '#DC2626',
   },
 });
