@@ -151,6 +151,9 @@ export function attachOsmTileLayer(L: any, map: any): any {
   let layer = L.tileLayer(getOsmTileUrl(cachedMapConfig), {
     maxZoom: 19,
     crossOrigin: 'anonymous',
+    updateWhenIdle: true,
+    updateWhenZooming: false,
+    keepBuffer: 2,
     attribution: cachedMapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
   }).addTo(map);
 
@@ -163,6 +166,9 @@ export function attachOsmTileLayer(L: any, map: any): any {
       layer = L.tileLayer(getOsmTileUrl(nextCfg), {
         maxZoom: 19,
         crossOrigin: 'anonymous',
+        updateWhenIdle: true,
+        updateWhenZooming: false,
+        keepBuffer: 2,
         attribution: nextCfg.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OpenStreetMap',
       }).addTo(map);
       if (layer.bringToBack) layer.bringToBack();

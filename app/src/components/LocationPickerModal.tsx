@@ -696,7 +696,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }
     searchDebounceRef.current = setTimeout(() => {
       handleSearchAddress(trimmed, true);
-    }, 220);
+    }, 350);
 
     return () => {
       if (searchDebounceRef.current) {

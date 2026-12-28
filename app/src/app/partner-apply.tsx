@@ -563,7 +563,7 @@ export default function PartnerApplyScreen() {
           </Text>
           <TouchableOpacity
             style={[styles.primaryBtn, { backgroundColor: theme.primary, marginTop: 18, width: '100%' }]}
-            onPress={() => Linking.openURL('https://tager-foxshop.169.58.32.179.nip.io').catch(() => {})}
+            onPress={() => Linking.openURL('https://tager-nawlny.169.58.32.179.nip.io').catch(() => {})}
           >
             <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6 }}>
               <ExternalLink size={16} color="#FFFFFF" />

@@ -5,7 +5,9 @@ const getBaseUrl = (): string => {
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {
     const { protocol, hostname } = window.location;
     if (protocol === 'https:' && hostname.endsWith('.nip.io')) {
-      const apiHost = hostname.replace(/^(app-foxshop|customer-foxshop|foxshop)\./, 'api-foxshop.');
+      const apiHost = hostname
+        .replace(/^(app-nawlny|customer-nawlny|web-nawlny|nawlny)\./, 'api-nawlny.')
+        .replace(/^(app-foxshop|customer-foxshop|foxshop)\./, 'api-foxshop.');
       return `https://${apiHost}`;
     }
   }
