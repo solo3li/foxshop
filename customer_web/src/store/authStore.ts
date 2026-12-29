@@ -18,7 +18,11 @@ interface AuthState {
   isHydrated: boolean;
   isLoading: boolean;
   hydrate: () => Promise<void>;
-  login: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  login: (
+    identifier: string,
+    password: string,
+    restoreAccount?: boolean
+  ) => Promise<{ ok: boolean; error?: string; errorData?: any; restored?: boolean }>;
   register: (payload: {
     first_name: string;
     last_name?: string;
@@ -31,6 +35,7 @@ interface AuthState {
   changePassword: (data: {
     old_password: string;
     new_password: string;
+    confirm_password?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   deleteAccount: () => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
@@ -79,16 +84,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  login: async (identifier, password) => {
+  login: async (identifier, password, restoreAccount = false) => {
     set({ isLoading: true });
     const res = await api.post<{
       access: string;
       refresh: string;
       user: UserProfile;
+      restored?: boolean;
     }>('/api/v1/auth/login/', {
       username: identifier.trim(),
       identifier: identifier.trim(),
       password,
+      ...(restoreAccount ? { restore_account: true } : {}),
     });
     set({ isLoading: false });
     if (res.data?.access) {
@@ -97,9 +104,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (res.data.user) setStoredToken(AUTH_KEYS.USER, JSON.stringify(res.data.user));
       set({ user: res.data.user || null, isAuthenticated: true });
       centrifugo.connect();
-      return { ok: true };
+      return { ok: true, restored: Boolean(res.data.restored) };
     }
-    return { ok: false, error: res.error || 'Invalid credentials' };
+    return {
+      ok: false,
+      error: res.error || 'Invalid credentials',
+      errorData: res.errorData,
+    };
   },
 
   register: async (payload) => {
@@ -135,7 +146,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   changePassword: async (data) => {
-    const res = await api.post('/api/v1/auth/change-password/', data);
+    const res = await api.post('/api/v1/auth/change-password/', {
+      ...data,
+      confirm_password: data.confirm_password ?? data.new_password,
+    });
     if (res.status >= 200 && res.status < 300) return { ok: true };
     return { ok: false, error: res.error || 'Could not change password' };
   },

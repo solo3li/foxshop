@@ -146,7 +146,10 @@ class RegisterSerializer(serializers.ModelSerializer):
         }
 
     def validate_username(self, value):
-        return validate_username_value(value)
+        cleaned = str(value or '').strip()
+        if not cleaned:
+            return ''
+        return validate_username_value(cleaned)
 
     def validate_phone_number(self, value):
         return validate_egyptian_phone_value(value, required=True)
@@ -215,7 +218,10 @@ class DriverRegisterSerializer(serializers.ModelSerializer):
         }
 
     def validate_username(self, value):
-        return validate_username_value(value)
+        cleaned = str(value or '').strip()
+        if not cleaned:
+            return ''
+        return validate_username_value(cleaned)
 
     def validate_phone_number(self, value):
         return validate_egyptian_phone_value(value, required=True)
@@ -597,9 +603,10 @@ def _validate_kyc_upload(file_obj, label: str):
 
 
 class PartnerRegisterSerializer(serializers.Serializer):
-    """Creates a pending Merchant user + Restaurant/Home-Based business with full KYC documents."""
-    username = serializers.CharField(max_length=150)
-    password = serializers.CharField(write_only=True, min_length=6)
+    """Creates a pending Merchant user (or links the currently authenticated user) + Restaurant/Home-Based business with full KYC documents."""
+    link_current_account = serializers.BooleanField(required=False, default=False)
+    username = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
+    password = serializers.CharField(write_only=True, required=False, allow_blank=True, default='')
     first_name = serializers.CharField(max_length=150, min_length=2)
     last_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default='')
     phone_number = serializers.CharField(max_length=25)
@@ -647,7 +654,10 @@ class PartnerRegisterSerializer(serializers.Serializer):
     product_sample_photo_2 = serializers.ImageField(required=False, allow_null=True, write_only=True)
 
     def validate_username(self, value):
-        return validate_username_value(value)
+        cleaned = str(value or '').strip()
+        if not cleaned:
+            return ''
+        return validate_username_value(cleaned)
 
     def validate_phone_number(self, value):
         return validate_egyptian_phone_value(value, required=True)
@@ -662,6 +672,24 @@ class PartnerRegisterSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         from apps.restaurants.models import DeliveryZone
+
+        request = self.context.get('request')
+        auth_user = (
+            request.user
+            if (request and getattr(request, 'user', None) and request.user.is_authenticated)
+            else None
+        )
+        link_existing = bool(auth_user and (attrs.get('link_current_account') or not str(attrs.get('username') or '').strip()))
+        if link_existing:
+            attrs['_existing_user'] = auth_user
+        else:
+            raw_username = str(attrs.get('username') or '').strip()
+            raw_password = str(attrs.get('password') or '')
+            if not raw_username:
+                raise serializers.ValidationError({'username': 'اسم المستخدم مطلوب لإنشاء حساب التاجر.'})
+            if len(raw_password) < 6:
+                raise serializers.ValidationError({'password': 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.'})
+            attrs['_existing_user'] = None
 
         doc_type = attrs.get('owner_id_document_type') or 'NATIONAL_ID'
         raw_nid = normalize_digits(attrs.get('owner_national_id', '')).replace(' ', '').strip()
@@ -731,18 +759,38 @@ class PartnerRegisterSerializer(serializers.Serializer):
         from apps.restaurants.models import Restaurant, DeliveryZone, StoreSector
 
         matched_zones = validated_data.pop('_matched_zones', [])
+        existing_user = validated_data.pop('_existing_user', None)
 
         with transaction.atomic():
-            user = User.objects.create_user(
-                username=validated_data['username'],
-                password=validated_data['password'],
-                first_name=validated_data['first_name'].strip(),
-                last_name=validated_data.get('last_name', '').strip(),
-                phone_number=validated_data['phone_number'],
-                email=validated_data.get('email', '').strip(),
-                role=User.Roles.MERCHANT,
-                is_active=False,  # Pending supervisor/admin approval
-            )
+            if existing_user is not None:
+                user = existing_user
+                update_fields = []
+                if not (user.first_name or '').strip() and validated_data['first_name'].strip():
+                    user.first_name = validated_data['first_name'].strip()
+                    update_fields.append('first_name')
+                if not (user.last_name or '').strip() and validated_data.get('last_name', '').strip():
+                    user.last_name = validated_data['last_name'].strip()
+                    update_fields.append('last_name')
+                if not (user.phone_number or '').strip() and validated_data.get('phone_number'):
+                    if not User.objects.filter(phone_number=validated_data['phone_number']).exclude(pk=user.pk).exists():
+                        user.phone_number = validated_data['phone_number']
+                        update_fields.append('phone_number')
+                if not (user.email or '').strip() and validated_data.get('email', '').strip():
+                    user.email = validated_data['email'].strip()
+                    update_fields.append('email')
+                if update_fields:
+                    user.save(update_fields=update_fields)
+            else:
+                user = User.objects.create_user(
+                    username=validated_data['username'],
+                    password=validated_data['password'],
+                    first_name=validated_data['first_name'].strip(),
+                    last_name=validated_data.get('last_name', '').strip(),
+                    phone_number=validated_data['phone_number'],
+                    email=validated_data.get('email', '').strip(),
+                    role=User.Roles.MERCHANT,
+                    is_active=False,  # Pending supervisor/admin approval
+                )
 
             sector_obj = None
             sector_id = validated_data.get('sector_id')

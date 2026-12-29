@@ -126,3 +126,40 @@ export function validateConfirmPassword(password: string, confirm: string): stri
   if (password !== confirm) return 'كلمتا المرور غير متطابقتين';
   return null;
 }
+
+// ── Live (as-you-type) helpers ──────────────────────────────────────────
+
+export interface LiveRule {
+  text: string;
+  ok: boolean;
+}
+
+/** Formats Egyptian mobile while typing: 010 1234 5678 */
+export function formatEgyptianPhoneInput(raw: string): string {
+  let d = normalizeDigits(raw || '').replace(/[^\d+]/g, '');
+  if (d.startsWith('+20')) d = '0' + d.slice(3);
+  else if (d.startsWith('0020')) d = '0' + d.slice(4);
+  d = d.replace(/\D/g, '');
+  if (d.startsWith('20') && d.length > 11) d = '0' + d.slice(2);
+  d = d.slice(0, 11);
+  return [d.slice(0, 3), d.slice(3, 7), d.slice(7, 11)].filter(Boolean).join(' ');
+}
+
+/** True when the text is an in-progress phone number (digits / spaces / leading +). */
+export function looksLikePhoneInput(raw: string): boolean {
+  const t = normalizeDigits(raw || '').trim();
+  return /^\+?[\d\s]{3,}$/.test(t) && /\d{3,}/.test(t.replace(/\s/g, ''));
+}
+
+export function getUsernameRules(raw: string): LiveRule[] {
+  const v = normalizeDigits(raw || '').trim();
+  return [
+    { text: '3 أحرف على الأقل', ok: v.length >= 3 },
+    { text: 'حروف إنجليزية وأرقام و (_) أو (.)', ok: v.length > 0 && /^[a-zA-Z0-9_.]+$/.test(v) },
+    { text: 'بدون مسافات', ok: v.length > 0 && !/\s/.test(raw || '') },
+  ];
+}
+
+export function getPasswordRules(raw: string): LiveRule[] {
+  return [{ text: '6 أحرف على الأقل', ok: (raw || '').length >= 6 }];
+}

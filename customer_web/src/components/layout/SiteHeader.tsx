@@ -21,11 +21,13 @@ import {
   ReceiptText,
   Settings,
   LogOut,
+  Download,
 } from 'lucide-react';
 import { useUiStore, useT } from '@/store/uiStore';
 import { useAuthStore } from '@/store/authStore';
 import { useCartStore, getCartDisplayCount } from '@/store/cartStore';
 import { useAddressStore } from '@/store/addressStore';
+import { usePwaStore } from '@/store/pwaStore';
 import { notificationService } from '@/services/notificationService';
 import { catalogService, mapMenuItem, mapRestaurant } from '@/services/catalogService';
 import { formatCurrency } from '@/lib/config';
@@ -46,6 +48,8 @@ export function SiteHeader() {
   const items = useCartStore((s) => s.items);
   const activeAddress = useAddressStore((s) => s.activeAddress);
   const addSearchHistory = useUiStore((s) => s.addSearchHistory);
+  const isPwaInstalled = usePwaStore((s) => s.isInstalled);
+  const triggerPwaInstall = usePwaStore((s) => s.triggerInstall);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedTerm, setDebouncedTerm] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -480,6 +484,25 @@ export function SiteHeader() {
                       {locale === 'ar' ? 'EN' : 'عربي'}
                     </span>
                   </button>
+                  {!isPwaInstalled && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void triggerPwaInstall();
+                      }}
+                      className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl hover:bg-surface transition-colors"
+                    >
+                      <div className="flex items-center gap-3 text-sm font-bold text-main">
+                        <Download className="w-4 h-4 text-brand shrink-0" />
+                        <span>{locale === 'ar' ? 'تثبيت تطبيق ناولني' : 'Install Nawlny App'}</span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-lg bg-brand-soft text-[11px] font-extrabold text-brand">
+                        {locale === 'ar' ? 'سريع' : 'App'}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 {isAuthenticated && (

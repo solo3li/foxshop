@@ -16,11 +16,13 @@ import {
   LogOut,
   ChevronLeft,
   ChevronRight,
+  Download,
 } from 'lucide-react';
 import { orderService } from '@/services/orderService';
 import { formatCurrency } from '@/lib/config';
 import { sanitizeImageUrl } from '@/lib/media';
 import { useAuthStore } from '@/store/authStore';
+import { usePwaStore } from '@/store/pwaStore';
 import { useT } from '@/store/uiStore';
 
 export default function AccountPage() {
@@ -28,6 +30,8 @@ export default function AccountPage() {
   const user = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const logout = useAuthStore((s) => s.logout);
+  const isPwaInstalled = usePwaStore((s) => s.isInstalled);
+  const triggerPwaInstall = usePwaStore((s) => s.triggerInstall);
   const Chevron = isRtl ? ChevronLeft : ChevronRight;
 
   const { data: wallet } = useQuery({
@@ -111,6 +115,28 @@ export default function AccountPage() {
       )}
 
       <div className="bg-card rounded-3xl border border-subtle divide-y divide-[var(--border-subtle)] overflow-hidden">
+        {!isPwaInstalled && (
+          <button
+            type="button"
+            onClick={() => void triggerPwaInstall()}
+            className="w-full flex items-center gap-3.5 px-5 py-4 hover:bg-surface transition-colors text-start"
+          >
+            <Download className="w-5 h-5 text-brand shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-bold text-main">
+                {locale === 'ar' ? 'تثبيت تطبيق ناولني' : 'Install Nawlny App'}
+              </div>
+              <div className="text-xs text-sub">
+                {locale === 'ar'
+                  ? 'أضف ناولني لشاشتك الرئيسية بنقرة واحدة'
+                  : 'Add Nawlny to your home screen in one tap'}
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-brand-soft text-brand text-[11px] font-extrabold shrink-0">
+              {locale === 'ar' ? 'تثبيت' : 'Install'}
+            </span>
+          </button>
+        )}
         {menu.map((item) => {
           const Icon = item.icon;
           return (

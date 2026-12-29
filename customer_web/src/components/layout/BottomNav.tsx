@@ -12,6 +12,14 @@ export function BottomNav() {
   const { t } = useT();
   const cartCount = useCartStore((s) => getCartDisplayCount(s.items));
 
+  if (
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/register') ||
+    pathname.startsWith('/partner')
+  ) {
+    return null;
+  }
+
   const tabs = [
     { href: '/', label: t('home'), icon: Home, match: (p: string) => p === '/' },
     {
@@ -37,7 +45,7 @@ export function BottomNav() {
   ];
 
   return (
-    <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-card/95 backdrop-blur-md border-t border-subtle pb-[env(safe-area-inset-bottom)]">
+    <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-card border-t border-subtle shadow-[0_-4px_16px_rgba(0,0,0,0.04)] pb-[env(safe-area-inset-bottom)]">
       <div className="grid grid-cols-4 h-16">
         {tabs.map((tab) => {
           const active = tab.match(pathname);

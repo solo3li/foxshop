@@ -228,13 +228,14 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'slug', 'description', 'logo', 'logo_blurhash', 'cover_image', 'cover_blurhash',
             'store_type', 'delivery_mode', 'business_kind', 'business_kind_display',
+            'approval_status', 'rejection_reason',
             'address_text', 'latitude', 'longitude', 'delivery_radius_km',
             'currency', 'min_order_amount', 'delivery_fee', 'estimated_prep_time_minutes',
             'rating', 'rating_count', 'is_active', 'is_busy', 'operating_hours', 'delivery_zones',
             'is_deliverable', 'delivery_restriction_message',
             'has_active_offers', 'max_discount_percent',
         ]
-        read_only_fields = ['id', 'slug', 'rating', 'rating_count']
+        read_only_fields = ['id', 'slug', 'rating', 'rating_count', 'approval_status', 'rejection_reason']
 
     def _ensure_offer_stats(self, obj):
         if not hasattr(obj, 'computed_max_discount_percent'):

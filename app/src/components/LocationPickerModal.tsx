@@ -237,18 +237,31 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         setAddressTitle('المنزل');
         setCustomTitle('');
         setSearchQuery('');
+        if (initialCoords?.latitude && initialCoords?.longitude) {
+          setSelectedCoords({
+            lat: Number(initialCoords.latitude),
+            lng: Number(initialCoords.longitude),
+          });
+        }
       }
     }
-  }, [visible, editingAddress]);
+  }, [visible, editingAddress, initialCoords?.latitude, initialCoords?.longitude]);
 
   // Load Google Maps first if key exists, otherwise load clean Carto Voyager OSM via Leaflet
   useEffect(() => {
     if (!visible) return;
+    const resolvedLat = editingAddress
+      ? Number(editingAddress.latitude) || DEFAULT_COORDINATES.latitude
+      : initialCoords?.latitude || selectedCoords.lat || DEFAULT_COORDINATES.latitude;
+    const resolvedLng = editingAddress
+      ? Number(editingAddress.longitude) || DEFAULT_COORDINATES.longitude
+      : initialCoords?.longitude || selectedCoords.lng || DEFAULT_COORDINATES.longitude;
+
     if (Platform.OS !== 'web') {
       let cancelled = false;
       setLoadingMap(true);
       setMapReady(true);
-      if (!initialCoords && !streetAddress) {
+      if (!editingAddress && !initialCoords) {
         getCurrentCoordinates(7000).then((coords) => {
           if (cancelled || hasUserMovedMapRef.current) return;
           if (coords) {
@@ -258,13 +271,21 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             reverseGeocode(userPos.lat, userPos.lng);
             checkZoneForCoords(userPos.lat, userPos.lng);
           } else {
-            reverseGeocode(selectedCoords.lat, selectedCoords.lng);
-            checkZoneForCoords(selectedCoords.lat, selectedCoords.lng);
+            const fallbackZoneCenter = zonesRef.current.find((z) => z.center?.latitude && z.center?.longitude)?.center;
+            const fbLat = fallbackZoneCenter?.latitude || resolvedLat;
+            const fbLng = fallbackZoneCenter?.longitude || resolvedLng;
+            setSelectedCoords({ lat: fbLat, lng: fbLng });
+            panMapTo(fbLat, fbLng, 14);
+            reverseGeocode(fbLat, fbLng);
+            checkZoneForCoords(fbLat, fbLng);
           }
         });
-      } else if (!streetAddress) {
-        reverseGeocode(selectedCoords.lat, selectedCoords.lng);
-        checkZoneForCoords(selectedCoords.lat, selectedCoords.lng);
+      } else {
+        panMapTo(resolvedLat, resolvedLng, initialCoords ? 14 : 16);
+        if (!editingAddress?.street) {
+          reverseGeocode(resolvedLat, resolvedLng);
+        }
+        checkZoneForCoords(resolvedLat, resolvedLng);
       }
       return () => {
         cancelled = true;
@@ -290,7 +311,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [visible]);
+  }, [visible, initialCoords?.latitude, initialCoords?.longitude, editingAddress?.id]);
 
   const isSameCoord = (lat: number, lng: number) => {
     const prev = lastGeocodedRef.current;
@@ -365,14 +386,19 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     let t1: any;
     let t2: any;
 
-    const startLat = selectedCoords.lat || initialCoords?.latitude || DEFAULT_COORDINATES.latitude;
-    const startLng = selectedCoords.lng || initialCoords?.longitude || DEFAULT_COORDINATES.longitude;
+    const startLat = editingAddress
+      ? Number(editingAddress.latitude) || DEFAULT_COORDINATES.latitude
+      : initialCoords?.latitude || selectedCoords.lat || DEFAULT_COORDINATES.latitude;
+    const startLng = editingAddress
+      ? Number(editingAddress.longitude) || DEFAULT_COORDINATES.longitude
+      : initialCoords?.longitude || selectedCoords.lng || DEFAULT_COORDINATES.longitude;
+    const startZoom = initialCoords && !editingAddress ? 14 : 16;
 
     if (mapEngineRef.current === 'google' && (window as any).google?.maps?.Map) {
       const g = (window as any).google.maps;
       const map = new g.Map(mapContainerRef.current, {
         center: { lat: startLat, lng: startLng },
-        zoom: 16,
+        zoom: startZoom,
         disableDefaultUI: true,
         zoomControl: false,
         gestureHandling: 'greedy',
@@ -403,7 +429,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       }
       const map = L.map(mapContainerRef.current, {
         center: [startLat, startLng],
-        zoom: 16,
+        zoom: startZoom,
         zoomControl: false,
         attributionControl: false,
       });
@@ -468,7 +494,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       });
     }
 
-    if (navigator.geolocation && !initialCoords && !streetAddress) {
+    if (navigator.geolocation && !initialCoords && !editingAddress) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (cancelled || hasUserMovedMapRef.current) return;
@@ -479,15 +505,25 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
           checkZoneForCoords(userPos.lat, userPos.lng);
         },
         () => {
-          if (!cancelled && !streetAddress && !hasUserMovedMapRef.current) {
-            reverseGeocode(startLat, startLng);
-            checkZoneForCoords(startLat, startLng);
+          if (!cancelled && !hasUserMovedMapRef.current) {
+            const fallbackZoneCenter = zonesRef.current.find((z) => z.center?.latitude && z.center?.longitude)?.center;
+            const fbLat = fallbackZoneCenter?.latitude || startLat;
+            const fbLng = fallbackZoneCenter?.longitude || startLng;
+            if (fallbackZoneCenter) {
+              panMapTo(fbLat, fbLng, 14);
+              setSelectedCoords({ lat: fbLat, lng: fbLng });
+            }
+            reverseGeocode(fbLat, fbLng);
+            checkZoneForCoords(fbLat, fbLng);
           }
         },
-        { enableHighAccuracy: true, timeout: 6000 }
+        { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 }
       );
-    } else if (!streetAddress) {
-      reverseGeocode(startLat, startLng);
+    } else {
+      setSelectedCoords({ lat: startLat, lng: startLng });
+      if (!editingAddress?.street) {
+        reverseGeocode(startLat, startLng);
+      }
       checkZoneForCoords(startLat, startLng);
     }
 
@@ -519,13 +555,19 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
         mapInstanceRef.current = null;
       }
     };
-  }, [visible, step, mapReady]);
+  }, [visible, step, mapReady, initialCoords?.latitude, initialCoords?.longitude, editingAddress?.id]);
 
   // Fetch & draw active DeliveryZone polygons on the map
   useEffect(() => {
     if (!visible || step !== 'map') return;
-    checkZoneForCoords(selectedCoords.lat, selectedCoords.lng);
-  }, [visible, step]);
+    const lat = editingAddress
+      ? Number(editingAddress.latitude) || selectedCoords.lat
+      : initialCoords?.latitude || selectedCoords.lat;
+    const lng = editingAddress
+      ? Number(editingAddress.longitude) || selectedCoords.lng
+      : initialCoords?.longitude || selectedCoords.lng;
+    checkZoneForCoords(lat, lng);
+  }, [visible, step, initialCoords?.latitude, initialCoords?.longitude, editingAddress?.id]);
 
   useEffect(() => {
     if (!visible || step !== 'map' || zones.length === 0) return;

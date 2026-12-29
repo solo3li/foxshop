@@ -149,21 +149,51 @@ class PartnerCheckStatusView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        import re
+        from django.core.cache import cache
+        from django.db.models import Q
         from .pending_tokens import extract_pending_token_from_request, verify_merchant_pending_token
+        from .serializers import normalize_digits, normalize_egyptian_phone
         from apps.restaurants.models import Restaurant
 
         pending_token = extract_pending_token_from_request(request)
-        if not pending_token:
-            return Response(
-                {'error': 'رمز متابعة الطلب مفقود'},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
+        token_user = verify_merchant_pending_token(pending_token) if pending_token else None
+        verified_by_token = bool(token_user)
 
-        token_user = verify_merchant_pending_token(pending_token)
+        if not token_user and getattr(request, 'user', None) and request.user.is_authenticated:
+            token_user = request.user
+
+        if not token_user:
+            q_username = normalize_digits(str(request.query_params.get('username') or '')).strip()
+            q_phone = normalize_digits(str(request.query_params.get('phone') or '')).strip()
+            if q_username or q_phone:
+                ip = (request.META.get('HTTP_X_FORWARDED_FOR') or '').split(',')[0].strip() or request.META.get('REMOTE_ADDR') or 'anon'
+                rl_key = f"partner_status_rl:{ip}"
+                cnt = cache.get(rl_key, 0)
+                if cnt >= 25:
+                    return Response({'error': 'محاولات كثيرة جداً، يرجى المحاولة بعد دقيقة.'}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+                cache.set(rl_key, cnt + 1, timeout=60)
+
+                if q_username:
+                    token_user = User.objects.filter(username__iexact=q_username).first()
+                if not token_user and q_phone:
+                    digits = re.sub(r'\D', '', q_phone)
+                    norm = normalize_egyptian_phone(q_phone)
+                    pq = Q(phone_number=q_phone) | Q(phone_number=norm)
+                    if len(digits) >= 7:
+                        pq |= Q(phone_number__endswith=digits[-10:] if len(digits) >= 10 else digits)
+                    token_user = User.objects.filter(pq).first()
+                    if not token_user and len(digits) >= 7:
+                        r_by_wa = Restaurant.objects.filter(
+                            Q(whatsapp_number=norm) | Q(whatsapp_number__endswith=digits[-10:] if len(digits) >= 10 else digits)
+                        ).select_related('owner').order_by('-created_at').first()
+                        if r_by_wa:
+                            token_user = r_by_wa.owner
+
         if not token_user:
             return Response(
-                {'error': 'رمز متابعة الطلب غير صالح أو منتهي الصلاحية'},
-                status=status.HTTP_401_UNAUTHORIZED,
+                {'error': 'لم يتم العثور على طلب متجر بهذه البيانات.'},
+                status=status.HTTP_404_NOT_FOUND,
             )
 
         restaurant = Restaurant.objects.filter(owner=token_user).order_by('-created_at').first()
@@ -206,7 +236,8 @@ class PartnerCheckStatusView(APIView):
         }
 
         if (
-            token_user.is_active
+            verified_by_token
+            and token_user.is_active
             and restaurant.is_active
             and approval_status == Restaurant.ApprovalStatus.APPROVED
             and getattr(token_user, 'scheduled_deletion_at', None) is None
@@ -217,6 +248,67 @@ class PartnerCheckStatusView(APIView):
             payload['user'] = UserSerializer(token_user, context={'request': request}).data
 
         return Response(payload)
+
+
+class CheckIdentifierView(APIView):
+    """Rate-limited identifier check for unified step-by-step auth (Uber/Talabat flow)."""
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        import re
+        from django.core.cache import cache
+        from django.db.models import Q
+        from .serializers import normalize_digits, normalize_egyptian_phone
+
+        ip = (request.META.get('HTTP_X_FORWARDED_FOR') or '').split(',')[0].strip() or request.META.get('REMOTE_ADDR') or 'anon'
+        rl_key = f"auth_check_id_rl:{ip}"
+        count = cache.get(rl_key, 0)
+        if count >= 60:
+            return Response(
+                {'error': 'محاولات كثيرة جداً، يرجى المحاولة بعد دقيقة.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        cache.set(rl_key, count + 1, timeout=60)
+
+        raw = str(request.data.get('identifier') or request.data.get('username') or '')
+        login_input = normalize_digits(raw).strip()
+        if not login_input or len(login_input) < 3:
+            return Response({'error': 'يرجى إدخال رقم الموبايل أو اسم المستخدم.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        field = str(request.data.get('field') or 'any').lower().strip()
+        role_filter = str(request.data.get('role') or '').upper().strip()
+        qs = User.objects.all()
+        if role_filter in ('DRIVER', 'CUSTOMER', 'MERCHANT'):
+            qs = qs.filter(role=role_filter)
+
+        digits = re.sub(r'\D', '', login_input)
+        is_phone = len(digits) >= 9 and not any(ch.isalpha() for ch in login_input)
+
+        user = None
+        if field in ('any', 'username'):
+            user = qs.filter(username__iexact=login_input).first()
+        if not user and field == 'any' and '@' in login_input:
+            user = qs.filter(email__iexact=login_input).first()
+        if not user and field in ('any', 'phone') and len(digits) >= 7:
+            normalized_eg = normalize_egyptian_phone(login_input)
+            phone_q = Q(phone_number=login_input) | Q(phone_number=normalized_eg)
+            phone_q |= Q(phone_number__endswith=digits[-10:] if len(digits) >= 10 else digits)
+            user = qs.filter(phone_q).first()
+
+        if user:
+            return Response({
+                'exists': True,
+                'display_hint': (user.first_name or '').strip(),
+                'is_phone': is_phone,
+                'normalized_phone': normalize_egyptian_phone(login_input) if is_phone else '',
+            }, status=status.HTTP_200_OK)
+
+        return Response({
+            'exists': False,
+            'display_hint': '',
+            'is_phone': is_phone,
+            'normalized_phone': normalize_egyptian_phone(login_input) if is_phone else '',
+        }, status=status.HTTP_200_OK)
 
 
 class LoginView(APIView):

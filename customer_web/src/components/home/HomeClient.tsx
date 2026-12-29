@@ -159,31 +159,24 @@ export function HomeClient({
         </section>
       )}
 
-      {/* Sector Photo Tiles (Talabat-style backend images) */}
+      {/* Sector Photo Tiles (Talabat-style backend images — tap active sector again to reset to ALL) */}
       <section className="space-y-3">
         <div className="flex items-start gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2 pt-1 px-0.5">
-          <SectorTile
-            label={getSectorLabel('ALL', locale)}
-            active={selectedSector === 'ALL'}
-            onClick={() => {
-              setSelectedSector('ALL');
-              setVisibleStoreCount(INITIAL_VISIBLE_STORES);
-            }}
-          />
           {sectors.map((sec) => {
             const label =
               locale === 'ar'
                 ? sec.short_title || sec.name
                 : getSectorLabel(sec.code, 'en');
+            const isSelected = selectedSector === sec.code;
             return (
               <SectorTile
                 key={sec.id || sec.code}
                 sector={sec}
                 label={label}
-                active={selectedSector === sec.code}
+                active={isSelected}
                 priority
                 onClick={() => {
-                  setSelectedSector(sec.code);
+                  setSelectedSector(isSelected ? 'ALL' : sec.code);
                   setVisibleStoreCount(INITIAL_VISIBLE_STORES);
                 }}
               />
@@ -215,15 +208,29 @@ export function HomeClient({
 
       {/* Stores Grid */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-extrabold text-main">
-            {selectedSector === 'ALL'
-              ? t('popularStores')
-              : getSectorLabel(selectedSector, locale)}
-          </h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-xl font-extrabold text-main truncate">
+              {selectedSector === 'ALL'
+                ? t('popularStores')
+                : getSectorLabel(selectedSector, locale)}
+            </h2>
+            {selectedSector !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSector('ALL');
+                  setVisibleStoreCount(INITIAL_VISIBLE_STORES);
+                }}
+                className="px-2.5 py-1 rounded-full bg-surface hover:bg-surface-2 text-xs font-bold text-sub shrink-0 transition-colors"
+              >
+                {locale === 'ar' ? 'عرض الكل' : 'Show all'}
+              </button>
+            )}
+          </div>
           <Link
             href={selectedSector === 'ALL' ? '/stores' : `/stores?sector=${selectedSector}`}
-            className="text-sm font-bold text-brand flex items-center gap-1 hover:underline"
+            className="text-sm font-bold text-brand flex items-center gap-1 hover:underline shrink-0"
           >
             {t('viewAll')}
             <ArrowIcon className="w-4 h-4" />

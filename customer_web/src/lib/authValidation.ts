@@ -5,8 +5,38 @@ const ARABIC_DIGITS_MAP: Record<string, string> = {
   '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
 };
 
+export interface ValidationRule {
+  label: string;
+  met: boolean;
+}
+
 export function normalizeDigits(value: string): string {
   return (value || '').replace(/[٠-٩۰-۹]/g, (ch) => ARABIC_DIGITS_MAP[ch] ?? ch);
+}
+
+export function looksLikePhoneInput(raw: string): boolean {
+  const clean = normalizeDigits(raw).trim();
+  if (!clean || clean.includes('@') || /[a-zA-Z_]/.test(clean)) return false;
+  return /^[+\d\s\-()]+$/.test(clean);
+}
+
+/**
+ * Progressive Egyptian mobile formatter: `01012345678` -> `010 1234 5678`.
+ */
+export function formatEgyptianPhoneInput(raw: string): string {
+  const normalized = normalizeDigits(raw);
+  let digits = normalized.replace(/\D/g, '');
+  if (digits.startsWith('0020')) {
+    digits = '0' + digits.slice(4);
+  } else if (digits.startsWith('20') && digits.length > 10) {
+    digits = '0' + digits.slice(2);
+  } else if (digits.length === 10 && digits.startsWith('1')) {
+    digits = '0' + digits;
+  }
+  digits = digits.slice(0, 11);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 7) return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+  return `${digits.slice(0, 3)} ${digits.slice(3, 7)} ${digits.slice(7)}`;
 }
 
 export function normalizeEgyptianPhone(raw: string): string | null {
@@ -33,8 +63,16 @@ export function validateLoginIdentifier(raw: string, locale: 'ar' | 'en' = 'ar')
   const clean = normalizeDigits(raw).trim();
   if (!clean) {
     return locale === 'en'
-      ? 'Please enter username, phone number, or email'
-      : 'يرجى إدخال اسم المستخدم أو رقم الموبايل أو البريد';
+      ? 'Enter your mobile number, username, or email'
+      : 'أدخل رقم الموبايل أو اسم المستخدم أو البريد الإلكتروني';
+  }
+  if (looksLikePhoneInput(clean)) {
+    if (!normalizeEgyptianPhone(clean)) {
+      return locale === 'en'
+        ? 'Enter a valid Egyptian mobile number (e.g. 010 1234 5678)'
+        : 'أدخل رقم موبايل مصري صحيح (مثال: 010 1234 5678)';
+    }
+    return null;
   }
   if (clean.length < 3) {
     return locale === 'en'
@@ -98,13 +136,75 @@ export function validateUsername(raw: string, locale: 'ar' | 'en' = 'ar'): strin
   return null;
 }
 
+export function getUsernameRules(raw: string, locale: 'ar' | 'en' = 'ar'): ValidationRule[] {
+  const clean = normalizeDigits(raw).trim();
+  return [
+    {
+      label: locale === 'en' ? '3–30 characters' : 'من 3 إلى 30 حرفاً',
+      met: clean.length >= 3 && clean.length <= 30,
+    },
+    {
+      label: locale === 'en' ? 'English letters, numbers, _ or .' : 'حروف إنجليزية وأرقام و (_) أو (.) فقط',
+      met: clean.length > 0 && /^[a-zA-Z0-9_.]+$/.test(clean),
+    },
+    {
+      label: locale === 'en' ? 'No spaces' : 'بدون مسافات',
+      met: clean.length > 0 && !/\s/.test(clean),
+    },
+  ];
+}
+
 export function validateEgyptianPhone(raw: string, locale: 'ar' | 'en' = 'ar'): string | null {
   const clean = normalizeDigits(raw).trim();
-  if (!clean) return locale === 'en' ? 'Phone number is required' : 'رقم الموبايل مطلوب';
+  if (!clean) return locale === 'en' ? 'Mobile number is required' : 'رقم الموبايل مطلوب';
   if (!normalizeEgyptianPhone(clean)) {
     return locale === 'en'
-      ? 'Enter a valid Egyptian mobile number (e.g. 010xxxxxxxx)'
-      : 'أدخل رقم موبايل مصري صحيح (مثال: 010xxxxxxxx)';
+      ? 'Enter a valid Egyptian mobile (010 / 011 / 012 / 015)'
+      : 'أدخل رقم موبايل مصري صحيح (010 / 011 / 012 / 015)';
+  }
+  return null;
+}
+
+export function validateOptionalEmail(raw: string, locale: 'ar' | 'en' = 'ar'): string | null {
+  const clean = (raw || '').trim();
+  if (!clean) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+    return locale === 'en'
+      ? 'Enter a valid email like name@example.com'
+      : 'أدخل بريداً إلكترونياً صحيحاً مثل name@example.com';
+  }
+  return null;
+}
+
+export function validateNationalId(
+  raw: string,
+  docType: 'NATIONAL_ID' | 'PASSPORT' | 'BIRTH_CERTIFICATE' = 'NATIONAL_ID',
+  locale: 'ar' | 'en' = 'ar'
+): string | null {
+  const clean = normalizeDigits(raw).replace(/\s+/g, '').trim();
+  if (!clean) {
+    return locale === 'en' ? 'ID number is required' : 'رقم إثبات الهوية مطلوب';
+  }
+  if (docType === 'NATIONAL_ID') {
+    if (!/^[23]\d{13}$/.test(clean)) {
+      return locale === 'en'
+        ? 'Egyptian National ID must be 14 digits starting with 2 or 3'
+        : 'الرقم القومي المصري يجب أن يكون 14 رقماً ويبدأ بـ 2 أو 3';
+    }
+    return null;
+  }
+  if (docType === 'PASSPORT') {
+    if (!/^[a-zA-Z0-9]{6,20}$/.test(clean)) {
+      return locale === 'en'
+        ? 'Passport number must be 6–20 letters or digits'
+        : 'رقم جواز السفر يجب أن يكون من 6 إلى 20 حرفاً أو رقماً';
+    }
+    return null;
+  }
+  if (!/^[23]\d{13}$/.test(clean) && clean.length < 6) {
+    return locale === 'en'
+      ? 'Enter the 14-digit National ID on the birth certificate'
+      : 'أدخل الرقم القومي (14 رقماً) أو رقم القيد الصحيح';
   }
   return null;
 }
@@ -166,12 +266,30 @@ export function getPasswordStrength(
   };
 }
 
+export function getPasswordRules(password: string, locale: 'ar' | 'en' = 'ar'): ValidationRule[] {
+  const { checks } = getPasswordStrength(password, locale);
+  return [
+    {
+      label: locale === 'en' ? 'At least 6 characters' : '6 أحرف على الأقل',
+      met: checks.minLength,
+    },
+    {
+      label: locale === 'en' ? 'Contains a letter' : 'تحتوي على حرف واحد على الأقل',
+      met: checks.hasLetter,
+    },
+    {
+      label: locale === 'en' ? 'Contains a number' : 'تحتوي على رقم واحد على الأقل',
+      met: checks.hasNumber,
+    },
+  ];
+}
+
 export function validateConfirmPassword(
   password: string,
   confirm: string,
   locale: 'ar' | 'en' = 'ar'
 ): string | null {
-  if (!confirm) return locale === 'en' ? 'Please confirm password' : 'يرجى تأكيد كلمة المرور';
+  if (!confirm) return locale === 'en' ? 'Please confirm your password' : 'يرجى تأكيد كلمة المرور';
   if (password !== confirm) {
     return locale === 'en' ? 'Passwords do not match' : 'كلمتا المرور غير متطابقتين';
   }

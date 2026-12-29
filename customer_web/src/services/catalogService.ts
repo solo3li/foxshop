@@ -253,6 +253,62 @@ export const catalogService = {
       lat !== undefined && lng !== undefined ? { lat, lng } : undefined
     );
   },
+  getZones() {
+    return api.get<DeliveryZone[] | { results?: DeliveryZone[]; zones?: DeliveryZone[] }>(
+      '/api/v1/customer/zones/'
+    );
+  },
+  geocodeSearch(q: string, lat?: number, lng?: number) {
+    return api.get<{
+      results: Array<{
+        display_name: string;
+        lat: number;
+        lng: number;
+        is_in_zone?: boolean;
+        is_current_zone?: boolean;
+        zone_id?: string | null;
+        zone_name?: string | null;
+      }>;
+    }>('/api/v1/auth/geocode-search/', { q, lat, lng });
+  },
+  reverseGeocode(lat: number, lng: number) {
+    return api.get<{ display_name?: string; street?: string; city?: string }>(
+      '/api/v1/auth/reverse-geocode/',
+      { lat, lng }
+    );
+  },
+  checkIdentifier(payload: { identifier: string; field?: 'any' | 'username' | 'phone'; role?: string }) {
+    return api.post<{
+      exists: boolean;
+      display_hint?: string;
+      is_phone?: boolean;
+      normalized_phone?: string | null;
+    }>('/api/v1/auth/check-identifier/', payload);
+  },
+  checkPartnerStatus(params?: { phone?: string; username?: string }) {
+    return api.get<{
+      user_id?: string;
+      store_id?: string;
+      store_name?: string;
+      business_kind?: string;
+      is_active?: boolean;
+      approval_status?: string;
+      rejection_reason?: string;
+      status?: 'ACTIVE' | 'PENDING' | 'REJECTED' | 'SUSPENDED';
+      message?: string;
+    }>('/api/v1/auth/partner/check-status/', params);
+  },
+  checkDriverStatus(params?: { phone?: string; username?: string }) {
+    return api.get<{
+      user_id?: string;
+      username?: string;
+      is_active?: boolean;
+      approval_status?: string;
+      rejection_reason?: string;
+      status?: 'ACTIVE' | 'PENDING' | 'REJECTED' | 'SUSPENDED';
+      message?: string;
+    }>('/api/v1/auth/driver/check-status/', params);
+  },
   registerPartner(payload: FormData) {
     return api.post<{
       message: string;
@@ -262,7 +318,7 @@ export const catalogService = {
     }>('/api/v1/auth/partner-register/', payload);
   },
   registerDriver(payload: FormData) {
-    return api.post<{ message: string; application_id?: string }>(
+    return api.post<{ message: string; application_id?: string; user_id?: string }>(
       '/api/v1/auth/driver-register/',
       payload
     );

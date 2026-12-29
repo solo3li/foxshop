@@ -1,5 +1,6 @@
 import React, { forwardRef, useEffect, useState } from 'react';
 import {
+  Platform,
   Text,
   TextInput,
   TextInputProps,
@@ -7,20 +8,23 @@ import {
   StyleSheet,
   View,
   ActivityIndicator,
+  Vibration,
 } from 'react-native';
 import Animated, {
   FadeInDown,
   FadeOutUp,
   LinearTransition,
+  interpolate,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react-native';
+import { AlertCircle, Check, CheckCircle2, Circle, Eye, EyeOff, X, XCircle } from 'lucide-react-native';
 import { useTheme } from '../../hooks/use-theme';
-import { getPasswordStrength } from '../../utils/authValidation';
+import { getPasswordStrength, type LiveRule } from '../../utils/authValidation';
+import type { AvailabilityState } from '../../hooks/useUsernameAvailability';
 
 interface AnimatedAuthInputProps extends TextInputProps {
   label: string;
@@ -28,10 +32,20 @@ interface AnimatedAuthInputProps extends TextInputProps {
   error?: string | null;
   isValid?: boolean;
   hint?: string;
+  /** Live rules rendered under the field while typing (turn green as satisfied). */
+  rules?: LiveRule[];
+  /** Debounced username availability state. */
+  availability?: AvailabilityState;
+  /** e.g. national id 7/14 */
+  counter?: { current: number; max: number };
+  /** Static prefix shown once the label floats, e.g. "+20". */
+  prefix?: string;
+  /** Deprecated: leading icons were removed for a cleaner look. Accepted for compatibility. */
   leftIcon?: React.ReactNode;
   isPassword?: boolean;
   shakeKey?: number;
   containerStyle?: any;
+  onClear?: () => void;
 }
 
 export const AnimatedAuthInput = forwardRef<TextInput, AnimatedAuthInputProps>(
@@ -42,10 +56,15 @@ export const AnimatedAuthInput = forwardRef<TextInput, AnimatedAuthInputProps>(
       error,
       isValid,
       hint,
-      leftIcon,
+      rules,
+      availability,
+      counter,
+      prefix,
+      leftIcon: _leftIcon,
       isPassword = false,
       shakeKey = 0,
       containerStyle,
+      onClear,
       onFocus,
       onBlur,
       ...inputProps
@@ -56,15 +75,20 @@ export const AnimatedAuthInput = forwardRef<TextInput, AnimatedAuthInputProps>(
     const [focused, setFocused] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
 
+    const value = typeof inputProps.value === 'string' ? inputProps.value : '';
+    const hasValue = value.length > 0;
+    const isFloating = focused || hasValue;
+
+    const float = useSharedValue(isFloating ? 1 : 0);
     const shakeX = useSharedValue(0);
-    const focusProgress = useSharedValue(0);
 
     useEffect(() => {
-      focusProgress.value = withTiming(focused ? 1 : 0, { duration: 180 });
-    }, [focused, focusProgress]);
+      float.value = withTiming(isFloating ? 1 : 0, { duration: 150 });
+    }, [isFloating, float]);
 
     useEffect(() => {
       if (shakeKey > 0 && error) {
+        if (Platform.OS !== 'web') Vibration.vibrate(14);
         shakeX.value = withSequence(
           withTiming(-6, { duration: 45 }),
           withTiming(6, { duration: 45 }),
@@ -75,98 +99,198 @@ export const AnimatedAuthInput = forwardRef<TextInput, AnimatedAuthInputProps>(
       }
     }, [shakeKey, error, shakeX]);
 
-    const boxAnimatedStyle = useAnimatedStyle(() => ({
-      transform: [{ translateX: shakeX.value }],
+    const shakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shakeX.value }] }));
+    const labelStyle = useAnimatedStyle(() => ({
+      top: interpolate(float.value, [0, 1], [18, 7]),
+      fontSize: interpolate(float.value, [0, 1], [15, 11.5]),
     }));
 
-    const borderColor = error
+    const takenByAvailability = availability === 'taken';
+    const hasError = Boolean(error) || takenByAvailability;
+    const okState = !hasError && (isValid || availability === 'available');
+
+    const borderColor = hasError
       ? theme.error
       : focused
       ? theme.primary
-      : isValid
+      : okState && hasValue
       ? theme.success
-      : theme.borderSubtle;
+      : '#D8DDE6';
 
-    const backgroundColor = error
-      ? theme.errorLight
-      : focused
-      ? theme.primaryLight
-      : theme.surface;
+    const boxBg = hasError ? '#FFF7F7' : theme.card;
+    const labelColor = hasError ? theme.error : focused ? theme.primary : theme.textSecondary;
+
+    const showRules =
+      Boolean(rules && rules.length) && (focused || (hasValue && Boolean(rules?.some((r) => !r.ok))));
+
+    const handleClear = () => {
+      if (onClear) onClear();
+      else inputProps.onChangeText?.('');
+    };
+
+    const renderTrailing = () => {
+      if (isPassword) {
+        return (
+          <TouchableOpacity
+            onPress={() => setShowPassword((p) => !p)}
+            style={styles.iconBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityLabel={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+          >
+            {showPassword ? (
+              <EyeOff size={19} color={focused ? theme.primary : theme.textMuted} strokeWidth={1.8} />
+            ) : (
+              <Eye size={19} color={focused ? theme.primary : theme.textMuted} strokeWidth={1.8} />
+            )}
+          </TouchableOpacity>
+        );
+      }
+      if (availability === 'checking') {
+        return <ActivityIndicator size="small" color={theme.textMuted} style={styles.iconBtn} />;
+      }
+      if (focused && hasValue) {
+        return (
+          <TouchableOpacity
+            onPress={handleClear}
+            style={[styles.clearBtn, { backgroundColor: `${theme.textMuted}33` }]}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityLabel="مسح"
+          >
+            <X size={12} color={theme.textSecondary} strokeWidth={2.4} />
+          </TouchableOpacity>
+        );
+      }
+      if (hasError && hasValue) {
+        return <XCircle size={18} color={theme.error} strokeWidth={2} style={styles.iconBtn} />;
+      }
+      if (okState && hasValue) {
+        return <CheckCircle2 size={18} color={theme.success} strokeWidth={2.1} style={styles.iconBtn} />;
+      }
+      return null;
+    };
+
+    const focusRingWeb =
+      Platform.OS === 'web' && focused
+        ? ({
+            boxShadow: hasError
+              ? '0 0 0 3px rgba(220, 38, 38, 0.12)'
+              : '0 0 0 3px rgba(215, 15, 100, 0.11)',
+          } as any)
+        : null;
 
     return (
-      <Animated.View
-        layout={LinearTransition.duration(180)}
-        style={[styles.fieldWrap, containerStyle]}
-      >
-        <View style={styles.labelRow}>
-          <Text style={[styles.label, { color: error ? theme.error : focused ? theme.primary : theme.text }]}>
-            {label}
-            {required ? <Text style={{ color: theme.primary }}> *</Text> : null}
-          </Text>
-          {hint && !error ? (
-            <Text style={[styles.hintText, { color: theme.textMuted }]}>{hint}</Text>
-          ) : null}
-        </View>
-
-        <Animated.View
+      <Animated.View layout={LinearTransition.duration(170)} style={[styles.fieldWrap, containerStyle, shakeStyle]}>
+        <View
           style={[
-            styles.inputBox,
-            boxAnimatedStyle,
+            styles.box,
             {
-              backgroundColor,
+              backgroundColor: boxBg,
               borderColor,
-              borderWidth: focused || error ? 1.5 : 1,
+              borderWidth: focused || hasError ? 1.5 : 1,
             },
+            focusRingWeb,
           ]}
         >
-          {leftIcon ? <View style={styles.leadingIcon}>{leftIcon}</View> : null}
-
-          <TextInput
-            ref={ref}
-            placeholderTextColor={theme.textMuted}
-            {...inputProps}
-            secureTextEntry={isPassword ? !showPassword : inputProps.secureTextEntry}
-            autoCapitalize={isPassword ? 'none' : inputProps.autoCapitalize}
-            autoCorrect={isPassword ? false : inputProps.autoCorrect}
-            onFocus={(e) => {
-              setFocused(true);
-              onFocus?.(e);
-            }}
-            onBlur={(e) => {
-              setFocused(false);
-              onBlur?.(e);
-            }}
-            style={[styles.input, { color: theme.text }, inputProps.style]}
-          />
-
-          {isValid && !error && !isPassword ? (
-            <CheckCircle2 size={16} color={theme.success} strokeWidth={2.2} style={styles.statusIcon} />
-          ) : null}
-
-          {isPassword ? (
-            <TouchableOpacity
-              onPress={() => setShowPassword((prev) => !prev)}
-              style={styles.eyeBtn}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-            >
-              {showPassword ? (
-                <EyeOff size={18} color={focused ? theme.primary : theme.textMuted} strokeWidth={1.85} />
-              ) : (
-                <Eye size={18} color={focused ? theme.primary : theme.textMuted} strokeWidth={1.85} />
-              )}
-            </TouchableOpacity>
-          ) : null}
-        </Animated.View>
-
-        {error ? (
-          <Animated.View
-            entering={FadeInDown.duration(180)}
-            exiting={FadeOutUp.duration(140)}
-            style={styles.errorRow}
+          {/* Full-width right-aligned floating label (bulletproof RTL on Web + Android + iOS) */}
+          <Animated.Text
+            pointerEvents="none"
+            numberOfLines={1}
+            style={[
+              styles.label,
+              labelStyle,
+              {
+                color: labelColor,
+                fontFamily: isFloating ? 'Tajawal_700Bold' : 'Tajawal_500Medium',
+              },
+            ]}
           >
-            <AlertCircle size={13} color={theme.error} strokeWidth={2} />
-            <Text style={[styles.errorText, { color: theme.error }]}>{error}</Text>
+            {label}
+            {required ? <Text style={{ color: theme.primary }}> *</Text> : null}
+          </Animated.Text>
+
+          <View style={styles.inputRow}>
+            {prefix && isFloating ? (
+              <Text style={[styles.prefix, { color: theme.textSecondary }]}>{prefix}</Text>
+            ) : null}
+
+            <TextInput
+              ref={ref}
+              placeholderTextColor={theme.textMuted}
+              {...inputProps}
+              placeholder={focused ? inputProps.placeholder : undefined}
+              secureTextEntry={isPassword ? !showPassword : inputProps.secureTextEntry}
+              autoCapitalize={isPassword ? 'none' : inputProps.autoCapitalize}
+              autoCorrect={isPassword ? false : inputProps.autoCorrect}
+              onFocus={(e) => {
+                setFocused(true);
+                onFocus?.(e);
+              }}
+              onBlur={(e) => {
+                setFocused(false);
+                onBlur?.(e);
+              }}
+              style={[styles.input, { color: theme.text }, inputProps.style]}
+            />
+
+            <View style={styles.trailingWrap}>{renderTrailing()}</View>
+          </View>
+        </View>
+
+        {/* Footer row: Error / Availability / Hint + optional Counter */}
+        {(error || availability === 'taken' || availability === 'available' || availability === 'checking' || (hint && !showRules) || counter) ? (
+          <View style={styles.metaRow}>
+            <View style={styles.metaMsgWrap}>
+              {error ? (
+                <Animated.View entering={FadeInDown.duration(160)} exiting={FadeOutUp.duration(120)} style={styles.msgRow}>
+                  <AlertCircle size={13} color={theme.error} strokeWidth={2} />
+                  <Text style={[styles.msgText, { color: theme.error }]}>{error}</Text>
+                </Animated.View>
+              ) : availability === 'taken' ? (
+                <Animated.View entering={FadeInDown.duration(160)} style={styles.msgRow}>
+                  <XCircle size={13} color={theme.error} strokeWidth={2} />
+                  <Text style={[styles.msgText, { color: theme.error }]}>اسم المستخدم مستخدم بالفعل، جرّب اسماً آخر</Text>
+                </Animated.View>
+              ) : availability === 'available' ? (
+                <Animated.View entering={FadeInDown.duration(160)} style={styles.msgRow}>
+                  <CheckCircle2 size={13} color={theme.success} strokeWidth={2.2} />
+                  <Text style={[styles.msgText, { color: theme.success }]}>اسم المستخدم متاح</Text>
+                </Animated.View>
+              ) : availability === 'checking' ? (
+                <View style={styles.msgRow}>
+                  <Text style={[styles.msgText, { color: theme.textMuted }]}>جارٍ التحقق من التوفر…</Text>
+                </View>
+              ) : hint && !showRules ? (
+                <View style={styles.msgRow}>
+                  <Text style={[styles.msgText, { color: theme.textMuted }]}>{hint}</Text>
+                </View>
+              ) : null}
+            </View>
+
+            {counter ? (
+              <Text
+                style={[
+                  styles.counter,
+                  { color: counter.current === counter.max ? theme.success : theme.textMuted },
+                ]}
+              >
+                {counter.current}/{counter.max}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        {showRules ? (
+          <Animated.View entering={FadeInDown.duration(150)} exiting={FadeOutUp.duration(110)} style={styles.rulesWrap}>
+            {rules!.map((r) => (
+              <View key={r.text} style={styles.ruleItem}>
+                {r.ok ? (
+                  <Check size={13} color={theme.success} strokeWidth={2.6} />
+                ) : (
+                  <Circle size={11} color={theme.textMuted} strokeWidth={2} />
+                )}
+                <Text style={[styles.ruleText, { color: r.ok ? theme.success : theme.textMuted }]}>{r.text}</Text>
+              </View>
+            ))}
           </Animated.View>
         ) : null}
       </Animated.View>
@@ -179,59 +303,26 @@ AnimatedAuthInput.displayName = 'AnimatedAuthInput';
 export function PasswordStrengthMeter({ password }: { password: string }) {
   const theme = useTheme();
   const strength = getPasswordStrength(password);
-  const barRatio = useSharedValue(0);
-
-  useEffect(() => {
-    barRatio.value = withTiming(strength.score / 4, { duration: 220 });
-  }, [strength.score, barRatio]);
-
-  const fillStyle = useAnimatedStyle(() => ({
-    width: `${Math.round(barRatio.value * 100)}%`,
-  }));
-
   if (!password) return null;
 
   const activeColor =
-    strength.level === 'strong'
-      ? theme.success
-      : strength.level === 'medium'
-      ? theme.warning
-      : theme.error;
+    strength.level === 'strong' ? theme.success : strength.level === 'medium' ? theme.warning : theme.error;
 
   return (
-    <Animated.View
-      entering={FadeInDown.duration(180)}
-      exiting={FadeOutUp.duration(140)}
-      style={[styles.strengthCard, { backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}
-    >
-      <View style={styles.strengthHeader}>
-        <Text style={[styles.strengthTitle, { color: theme.textSecondary }]}>قوة كلمة المرور</Text>
-        <Text style={[styles.strengthBadge, { color: activeColor }]}>{strength.label}</Text>
+    <Animated.View entering={FadeInDown.duration(150)} exiting={FadeOutUp.duration(110)} style={styles.strengthWrap}>
+      <View style={styles.strengthBars}>
+        {[1, 2, 3, 4].map((i) => (
+          <View
+            key={i}
+            style={[
+              styles.strengthSeg,
+              { backgroundColor: strength.score >= i ? activeColor : `${theme.textMuted}33` },
+            ]}
+          />
+        ))}
       </View>
-
-      <View style={[styles.strengthTrack, { backgroundColor: theme.borderSubtle }]}>
-        <Animated.View style={[styles.strengthFill, fillStyle, { backgroundColor: activeColor }]} />
-      </View>
-
-      <View style={styles.rulesRow}>
-        <RulePill ok={strength.checks.minLength} text="6 أحرف فأكثر" theme={theme} />
-        <RulePill ok={strength.checks.hasLetter && strength.checks.hasNumber} text="حروف وأرقام" theme={theme} />
-      </View>
+      <Text style={[styles.strengthLabel, { color: activeColor }]}>{strength.label}</Text>
     </Animated.View>
-  );
-}
-
-function RulePill({ ok, text, theme }: { ok: boolean; text: string; theme: any }) {
-  return (
-    <View
-      style={[
-        styles.rulePill,
-        { backgroundColor: ok ? theme.successLight : theme.surfaceSecondary },
-      ]}
-    >
-      <CheckCircle2 size={12} color={ok ? theme.success : theme.textMuted} strokeWidth={2.2} />
-      <Text style={[styles.ruleText, { color: ok ? theme.success : theme.textMuted }]}>{text}</Text>
-    </View>
   );
 }
 
@@ -248,10 +339,7 @@ export function AnimatedSubmitButton({
 }) {
   const theme = useTheme();
   const scale = useSharedValue(1);
-
-  const animStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
+  const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
 
   return (
     <Animated.View style={animStyle}>
@@ -259,7 +347,7 @@ export function AnimatedSubmitButton({
         activeOpacity={0.9}
         disabled={loading}
         onPressIn={() => {
-          scale.value = withSpring(0.97, { damping: 16, stiffness: 280 });
+          scale.value = withSpring(0.98, { damping: 16, stiffness: 280 });
         }}
         onPressOut={() => {
           scale.value = withSpring(1, { damping: 16, stiffness: 280 });
@@ -268,14 +356,10 @@ export function AnimatedSubmitButton({
         style={[
           styles.submitBtn,
           { backgroundColor: theme.primary },
-          (dimmed || loading) && { opacity: loading ? 0.8 : 0.72 },
+          (dimmed || loading) && { opacity: loading ? 0.8 : 0.55 },
         ]}
       >
-        {loading ? (
-          <ActivityIndicator color="#FFFFFF" />
-        ) : (
-          <Text style={styles.submitBtnText}>{title}</Text>
-        )}
+        {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.submitBtnText}>{title}</Text>}
       </TouchableOpacity>
     </Animated.View>
   );
@@ -285,119 +369,132 @@ const styles = StyleSheet.create({
   fieldWrap: {
     marginBottom: 14,
   },
-  labelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
+  box: {
+    height: 58,
+    borderRadius: 14,
+    paddingHorizontal: 15,
+    justifyContent: 'center',
+    position: 'relative',
   },
   label: {
-    fontSize: 13,
-    fontFamily: 'Tajawal_700Bold',
+    position: 'absolute',
+    left: 44,
+    right: 15,
     textAlign: 'right',
+    writingDirection: 'rtl',
+    zIndex: 1,
   },
-  hintText: {
-    fontSize: 11,
-    fontFamily: 'Tajawal_500Medium',
-  },
-  inputBox: {
+  inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 13,
-    paddingHorizontal: 14,
-    height: 50,
-    gap: 10,
+    height: '100%',
+    gap: 8,
   },
-  leadingIcon: {
-    alignItems: 'center',
-    justifyContent: 'center',
+  prefix: {
+    fontSize: 15,
+    fontFamily: 'Tajawal_700Bold',
+    paddingTop: 15,
+    writingDirection: 'ltr',
   },
   input: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 15.5,
     fontFamily: 'Tajawal_500Medium',
     textAlign: 'right',
-    paddingVertical: 0,
+    writingDirection: 'rtl',
+    paddingTop: 22,
+    paddingBottom: 6,
+    paddingHorizontal: 0,
+    height: '100%',
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as any) : null),
   },
-  statusIcon: {
-    marginStart: 6,
+  trailingWrap: {
+    minWidth: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  eyeBtn: {
-    padding: 6,
-    marginStart: 2,
+  iconBtn: {
+    padding: 2,
   },
-  errorRow: {
+  clearBtn: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 6,
+    paddingHorizontal: 2,
+  },
+  metaMsgWrap: {
+    flex: 1,
+  },
+  msgRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginTop: 5,
-    paddingHorizontal: 2,
   },
-  errorText: {
+  msgText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 12.5,
+    fontFamily: 'Tajawal_500Medium',
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  rulesWrap: {
+    marginTop: 7,
+    paddingHorizontal: 2,
+    gap: 4,
+  },
+  ruleItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  ruleText: {
+    fontSize: 12.5,
     fontFamily: 'Tajawal_500Medium',
     textAlign: 'right',
   },
-  strengthCard: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 10,
-    marginTop: -6,
-    marginBottom: 14,
-  },
-  strengthHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 7,
-  },
-  strengthTitle: {
-    fontSize: 11.5,
-    fontFamily: 'Tajawal_500Medium',
-  },
-  strengthBadge: {
+  counter: {
     fontSize: 11.5,
     fontFamily: 'Tajawal_700Bold',
+    writingDirection: 'ltr',
   },
-  strengthTrack: {
-    height: 5,
-    borderRadius: 99,
-    overflow: 'hidden',
-    marginBottom: 8,
-  },
-  strengthFill: {
-    height: '100%',
-    borderRadius: 99,
-  },
-  rulesRow: {
-    flexDirection: 'row',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  rulePill: {
+  strengthWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
+    gap: 10,
+    marginTop: -4,
+    marginBottom: 14,
+    paddingHorizontal: 2,
   },
-  ruleText: {
-    fontSize: 11,
-    fontFamily: 'Tajawal_500Medium',
+  strengthBars: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 4,
+  },
+  strengthSeg: {
+    flex: 1,
+    height: 3.5,
+    borderRadius: 2,
+  },
+  strengthLabel: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_700Bold',
+    minWidth: 64,
+    textAlign: 'left',
   },
   submitBtn: {
     height: 52,
     borderRadius: 14,
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 8,
-    shadowColor: '#D70F64',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.22,
-    shadowRadius: 12,
-    elevation: 4,
   },
   submitBtnText: {
     color: '#FFFFFF',

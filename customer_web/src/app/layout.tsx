@@ -8,6 +8,7 @@ import { BottomNav } from '@/components/layout/BottomNav';
 import { SiteFooter } from '@/components/layout/SiteFooter';
 import { CartDrawer } from '@/components/cart/CartDrawer';
 import { AddressPickerModal } from '@/components/address/AddressPickerModal';
+import { PwaInstallManager } from '@/components/pwa/PwaInstallManager';
 
 const tajawal = Tajawal({
   subsets: ['arabic', 'latin'],
@@ -59,7 +60,13 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: '/favicon.png',
-    apple: '/nawlny-logo.png',
+    apple: '/icons/apple-touch-icon.png',
+  },
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    title: 'ناولني',
+    statusBarStyle: 'default',
   },
   robots: {
     index: true,
@@ -87,6 +94,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
         />
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__nawlnyDeferredPrompt=e;});",
+          }}
+        />
       </head>
       <body className="min-h-screen flex flex-col bg-app text-main antialiased">
         <Providers>
@@ -96,6 +109,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <BottomNav />
           <CartDrawer />
           <AddressPickerModal />
+          <PwaInstallManager />
         </Providers>
       </body>
     </html>

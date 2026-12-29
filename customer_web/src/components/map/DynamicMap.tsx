@@ -5,6 +5,7 @@ import type LType from 'leaflet';
 import polyline from '@mapbox/polyline';
 import { getPublicApiBaseUrl } from '@/lib/config';
 import { useMapConfigStore } from '@/store/mapConfigStore';
+import { useUiStore } from '@/store/uiStore';
 
 function buildProxyTileUrl(provider: 'OSM' | 'GOOGLE', version: number): string {
   const base = getPublicApiBaseUrl().replace(/\/$/, '');
@@ -34,7 +35,12 @@ function loadVendorScript(src: string, ready: () => boolean): Promise<void> {
   });
 }
 
-async function createWebBaseLayer(L: any, provider: 'OSM' | 'GOOGLE', version: number): Promise<any> {
+async function createWebBaseLayer(
+  L: any,
+  provider: 'OSM' | 'GOOGLE',
+  version: number,
+  theme: 'light' | 'dark' = 'light'
+): Promise<any> {
   if (provider !== 'GOOGLE' && typeof window !== 'undefined') {
     try {
       const win = window as any;
@@ -56,7 +62,7 @@ async function createWebBaseLayer(L: any, provider: 'OSM' | 'GOOGLE', version: n
       }
       if (typeof win.L?.maplibreGL === 'function') {
         return win.L.maplibreGL({
-          style: buildMartinStyleUrl('light', version),
+          style: buildMartinStyleUrl(theme, version),
           interactive: false,
           attribution: '© OpenStreetMap contributors · Overture Maps',
         });
@@ -117,6 +123,8 @@ export function DynamicMap({
   const layerGroupRef = useRef<LType.LayerGroup | null>(null);
   const tileLayerRef = useRef<LType.TileLayer | null>(null);
   const mapConfig = useMapConfigStore((s) => s.config);
+  const uiTheme = useUiStore((s) => s.theme);
+  const mapTheme: 'light' | 'dark' = uiTheme === 'dark' ? 'dark' : 'light';
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
 
@@ -138,10 +146,11 @@ export function DynamicMap({
 
       const provider = mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM';
       const version = mapConfig.map_config_version || 1;
-      void createWebBaseLayer(L, provider, version).then((baseLayer) => {
+      void createWebBaseLayer(L, provider, version, mapTheme).then((baseLayer) => {
         if (!active || !mapRef.current) return;
         tileLayerRef.current = baseLayer.addTo(mapRef.current);
         (tileLayerRef.current as any)?.bringToBack?.();
+        setTimeout(() => mapRef.current?.invalidateSize(), 120);
       });
 
       if (pickable) {
@@ -163,7 +172,7 @@ export function DynamicMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Dynamically switch OSM <-> Google tile provider live when PlatformSetting changes
+  // Dynamically switch OSM <-> Google tile provider or light/dark theme live
   useEffect(() => {
     if (!mapRef.current) return;
     import('leaflet').then((mod) => {
@@ -174,13 +183,14 @@ export function DynamicMap({
       }
       const provider = mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM';
       const version = mapConfig.map_config_version || 1;
-      void createWebBaseLayer(L, provider, version).then((baseLayer) => {
+      void createWebBaseLayer(L, provider, version, mapTheme).then((baseLayer) => {
         if (!mapRef.current) return;
         tileLayerRef.current = baseLayer.addTo(mapRef.current);
         (tileLayerRef.current as any)?.bringToBack?.();
+        setTimeout(() => mapRef.current?.invalidateSize(), 80);
       });
     });
-  }, [mapConfig.effective_map_tiles_provider, mapConfig.map_config_version]);
+  }, [mapConfig.effective_map_tiles_provider, mapConfig.map_config_version, mapTheme]);
 
   // Update markers & polyline
   useEffect(() => {
@@ -225,7 +235,7 @@ export function DynamicMap({
       }
 
       if (pickable) {
-        map.panTo([center.lat, center.lng], { animate: true });
+        map.setView([center.lat, center.lng], zoom, { animate: true });
       } else if (bounds.length >= 2) {
         map.fitBounds(bounds, { padding: [44, 44], maxZoom: 16 });
       } else if (bounds.length === 1) {

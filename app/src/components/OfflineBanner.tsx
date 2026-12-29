@@ -12,6 +12,26 @@ export const OfflineBanner: React.FC<OfflineBannerProps> = ({ onReconnect }) => 
   const wasOfflineRef = useRef(false);
 
   useEffect(() => {
+    // On Web, NetInfo's isInternetReachable ping fails due to CORS and causes false offline banners.
+    // Rely on the native browser navigator.onLine + online/offline events instead.
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const updateFromBrowser = () => {
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        setIsOffline(offline);
+        if (wasOfflineRef.current && !offline) {
+          onReconnect?.();
+        }
+        wasOfflineRef.current = offline;
+      };
+      updateFromBrowser();
+      window.addEventListener('online', updateFromBrowser);
+      window.addEventListener('offline', updateFromBrowser);
+      return () => {
+        window.removeEventListener('online', updateFromBrowser);
+        window.removeEventListener('offline', updateFromBrowser);
+      };
+    }
+
     const unsubscribe = NetInfo.addEventListener((state) => {
       const offline = state.isConnected === false || state.isInternetReachable === false;
       setIsOffline(offline);
@@ -38,7 +58,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#DC2626',
     paddingVertical: 8,
     paddingHorizontal: 14,
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,

@@ -4,6 +4,7 @@ import { View, Text, StyleSheet, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 import { useCartStore, getCartDisplayCount } from '../../store/cartStore';
+import { useAddressStore } from '../../store/addressStore';
 import { useTheme } from '../../hooks/use-theme';
 import {
   HomeFoodSvg,
@@ -15,11 +16,26 @@ import {
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  const bottomPad = Math.max(insets.bottom, Platform.OS === 'ios' ? 14 : 6);
+  const bottomPad = Math.max(insets.bottom, Platform.OS === 'ios' ? 14 : 8);
   const cartItemsCount = useCartStore((state) => getCartDisplayCount(state.items));
+  const needsMandatoryAddress = useAddressStore(
+    (state) => state.isInitialized && !state.selectedAddress
+  );
 
   const barBg = theme.isDark ? '#09090B' : '#FFFFFF';
   const barBorderTop = theme.borderSubtle;
+
+  const baseTabBarStyle = {
+    backgroundColor: barBg,
+    height: 64 + bottomPad,
+    paddingBottom: bottomPad,
+    paddingTop: 6,
+    paddingHorizontal: 6,
+    borderTopWidth: 0.75,
+    borderTopColor: barBorderTop,
+    elevation: 0,
+    shadowOpacity: 0,
+  };
 
   return (
     <Tabs
@@ -29,33 +45,25 @@ export default function TabsLayout() {
         tabBarInactiveTintColor: theme.textMuted,
         tabBarAllowFontScaling: false,
         tabBarItemStyle: {
-          paddingHorizontal: 0,
+          paddingHorizontal: 2,
           paddingVertical: 2,
           flex: 1,
+          minWidth: 0,
         },
-        tabBarStyle: {
-          backgroundColor: barBg,
-          height: 60 + bottomPad,
-          paddingBottom: bottomPad,
-          paddingTop: 6,
-          paddingHorizontal: 4,
-          borderTopWidth: 0.75,
-          borderTopColor: barBorderTop,
-          elevation: 0,
-          shadowOpacity: 0,
-        },
+        tabBarStyle: baseTabBarStyle,
         tabBarLabel: ({ color, focused, children }) => (
           <Text
             numberOfLines={1}
+            ellipsizeMode="clip"
             allowFontScaling={false}
             style={{
               color,
               fontFamily: focused ? 'Tajawal_700Bold' : 'Tajawal_500Medium',
               fontSize: 11.5,
-              lineHeight: 16,
+              lineHeight: 20,
+              minHeight: 20,
               textAlign: 'center',
-              width: '100%',
-              marginTop: 2,
+              paddingHorizontal: 2,
               includeFontPadding: false,
             }}
           >
@@ -69,6 +77,7 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'الرئيسية',
+          tabBarStyle: needsMandatoryAddress ? { display: 'none' } : baseTabBarStyle,
           tabBarIcon: ({ color, focused }) => (
             <View style={styles.tabIconWrapper}>
               <HomeFoodSvg size={22} color={color} focused={focused} />
