@@ -20,10 +20,39 @@ export interface DriverUser {
 export interface DriverProfileData {
   vehicle_type?: string;
   license_plate?: string;
+  whatsapp_number?: string;
+  id_document_type?: 'NATIONAL_ID' | 'PASSPORT' | 'BIRTH_CERTIFICATE' | string;
+  national_id_masked?: string;
+  personal_photo?: string | null;
+  approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  rejection_reason?: string;
+  submitted_docs?: {
+    personal_photo?: boolean;
+    id_document_front?: boolean;
+    id_document_back?: boolean;
+    vehicle_photo?: boolean;
+    plate_photo?: boolean;
+    selfie_with_vehicle_photo?: boolean;
+  };
+  created_at?: string | null;
   rating?: number;
   total_delivered_orders?: number;
   cash_in_hand?: string | number;
   is_online?: boolean;
+}
+
+export interface ResubmitDriverDocumentsPayload {
+  vehicle_type: 'MOTORCYCLE' | 'CAR' | 'BICYCLE';
+  license_plate?: string;
+  id_document_type: 'NATIONAL_ID' | 'PASSPORT' | 'BIRTH_CERTIFICATE';
+  national_id?: string;
+  whatsapp_number?: string;
+  personal_photo?: PickedMedia | null;
+  id_document_front?: PickedMedia | null;
+  id_document_back?: PickedMedia | null;
+  vehicle_photo?: PickedMedia | null;
+  plate_photo?: PickedMedia | null;
+  selfie_with_vehicle_photo?: PickedMedia | null;
 }
 
 interface RegisterDriverPayload {
@@ -59,8 +88,11 @@ interface AuthState {
   isLoading: boolean;
   error: string | null;
 
-  login: (username: string, password: string) => Promise<boolean>;
+  login: (username: string, password: string) => Promise<'ACTIVE' | 'PENDING' | 'ERROR'>;
   register: (payload: RegisterDriverPayload) => Promise<{ success: boolean; isPending?: boolean }>;
+  resubmitDocuments: (
+    payload: ResubmitDriverDocumentsPayload
+  ) => Promise<{ success: boolean; message?: string; error?: string }>;
   checkApprovalStatus: () => Promise<'ACTIVE' | 'PENDING' | 'REJECTED' | 'NEEDS_LOGIN'>;
   setApproved: () => Promise<void>;
   setRejected: (reason?: string) => Promise<void>;
@@ -76,8 +108,10 @@ const PENDING_FLAG_KEY = 'foxshop_driver_pending_approval';
 const PENDING_TOKEN_KEY = 'foxshop_driver_pending_token';
 const APPROVAL_STATUS_KEY = 'foxshop_driver_approval_status';
 const REJECTION_REASON_KEY = 'foxshop_driver_rejection_reason';
+const DRIVER_PROFILE_KEY = 'foxshop_driver_profile';
 
 async function clearPendingStorage() {
+  api.setCachedPendingToken(null);
   await Promise.allSettled([
     storage.removeItem(PENDING_FLAG_KEY),
     storage.removeItem(PENDING_TOKEN_KEY),
@@ -164,12 +198,26 @@ export const useAuthStore = create<AuthState>((set, get) => {
         access?: string;
         refresh?: string;
         user?: DriverUser;
+        driver_profile?: DriverProfileData | null;
       }>(`/api/v1/auth/driver/check-status/${qs}`, {
         method: 'GET',
         ...(pendingToken ? { headers: { 'X-Pending-Token': pendingToken } } : {}),
       });
 
       if (!res.data) return 'PENDING';
+
+      if (res.data.driver_profile || res.data.user) {
+        const nextUser = res.data.user || user;
+        const nextProfile = res.data.driver_profile || get().driverProfile;
+        await Promise.allSettled([
+          ...(nextUser ? [storage.setItem('foxshop_driver_user', JSON.stringify(nextUser))] : []),
+          ...(nextProfile ? [storage.setItem(DRIVER_PROFILE_KEY, JSON.stringify(nextProfile))] : []),
+        ]);
+        set({
+          ...(nextUser ? { user: nextUser } : {}),
+          ...(nextProfile ? { driverProfile: nextProfile } : {}),
+        });
+      }
 
       if (res.data.approval_status === 'REJECTED') {
         await get().setRejected(res.data.rejection_reason || '');
@@ -188,6 +236,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           ]);
           set({
             user: finalUser || null,
+            driverProfile: res.data.driver_profile || get().driverProfile,
             token: res.data.access,
             refreshToken: res.data.refresh,
             pendingToken: null,
@@ -219,8 +268,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
             errData.code === 'DRIVER_REJECTED' ? 'REJECTED' : 'PENDING';
           const nextPendingToken = errData.pending_token || null;
           const nextReason = errData.rejection_reason || '';
+          const nextProfile: DriverProfileData | null = errData.driver_profile || null;
+          api.setCachedToken(null);
+          api.setCachedPendingToken(nextPendingToken);
           await Promise.allSettled([
             storage.setItem('foxshop_driver_user', JSON.stringify(errData.user)),
+            ...(nextProfile ? [storage.setItem(DRIVER_PROFILE_KEY, JSON.stringify(nextProfile))] : []),
             storage.setItem(PENDING_FLAG_KEY, '1'),
             storage.setItem(APPROVAL_STATUS_KEY, nextStatus),
             storage.setItem(REJECTION_REASON_KEY, nextReason),
@@ -228,6 +281,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           ]);
           set({
             user: errData.user,
+            driverProfile: nextProfile,
             pendingToken: nextPendingToken,
             approvalStatus: nextStatus,
             rejectionReason: nextReason || null,
@@ -241,17 +295,17 @@ export const useAuthStore = create<AuthState>((set, get) => {
               registerDriverPushToken(nextPendingToken)
             );
           }
-          return false;
+          return 'PENDING';
         }
         set({ isLoading: false, error: res.error || 'فشل تسجيل الدخول' });
-        return false;
+        return 'ERROR';
       }
 
       const { access, refresh, user } = res.data;
 
       if (user.role !== 'DRIVER') {
         set({ isLoading: false, error: 'هذا الحساب غير مصرح له باستخدام تطبيق السائقين' });
-        return false;
+        return 'ERROR';
       }
 
       api.setCachedToken(access);
@@ -278,7 +332,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       // Fetch full driver profile & sync native FCM credentials
       void syncOfferCredentials(false);
       get().fetchProfile();
-      return true;
+      return 'ACTIVE';
     },
 
     register: async (payload: RegisterDriverPayload) => {
@@ -329,10 +383,21 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
 
       const user = res.data.user;
+      const driverProfile: DriverProfileData | null = res.data.driver_profile || {
+        vehicle_type: payload.vehicle_type,
+        license_plate: payload.license_plate || '',
+        whatsapp_number: payload.whatsapp_number,
+        id_document_type: payload.id_document_type,
+        approval_status: 'PENDING',
+      };
       const pendingToken: string | null = res.data.pending_token || null;
+
+      api.setCachedToken(null);
+      api.setCachedPendingToken(pendingToken);
 
       await Promise.allSettled([
         ...(user ? [storage.setItem('foxshop_driver_user', JSON.stringify(user))] : []),
+        ...(driverProfile ? [storage.setItem(DRIVER_PROFILE_KEY, JSON.stringify(driverProfile))] : []),
         storage.setItem(PENDING_FLAG_KEY, '1'),
         storage.setItem(APPROVAL_STATUS_KEY, 'PENDING'),
         storage.removeItem(REJECTION_REASON_KEY),
@@ -341,6 +406,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
       set({
         user: user || null,
+        driverProfile,
         pendingToken,
         approvalStatus: 'PENDING',
         rejectionReason: null,
@@ -357,6 +423,91 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
 
       return { success: true, isPending: true };
+    },
+
+    resubmitDocuments: async (payload: ResubmitDriverDocumentsPayload) => {
+      const pendingToken = get().pendingToken || (await storage.getItem(PENDING_TOKEN_KEY));
+      if (!pendingToken) {
+        return { success: false, error: 'جلسة التحقق غير متوفرة، يرجى تسجيل الدخول مجدداً.' };
+      }
+
+      set({ isLoading: true, error: null });
+      const formData = new FormData();
+      formData.append('vehicle_type', payload.vehicle_type);
+      formData.append('license_plate', payload.license_plate || '');
+      formData.append('id_document_type', payload.id_document_type);
+      if (payload.national_id && payload.national_id.trim()) {
+        formData.append('national_id', payload.national_id.trim());
+      }
+      if (payload.whatsapp_number && payload.whatsapp_number.trim()) {
+        formData.append('whatsapp_number', payload.whatsapp_number.trim());
+      }
+
+      if (payload.personal_photo) {
+        await appendMediaToFormData(formData, 'personal_photo', payload.personal_photo);
+      }
+      if (payload.id_document_front) {
+        await appendMediaToFormData(formData, 'id_document_front', payload.id_document_front);
+      }
+      if (payload.id_document_back) {
+        await appendMediaToFormData(formData, 'id_document_back', payload.id_document_back);
+      }
+      if (payload.vehicle_photo) {
+        await appendMediaToFormData(formData, 'vehicle_photo', payload.vehicle_photo);
+      }
+      if (payload.plate_photo) {
+        await appendMediaToFormData(formData, 'plate_photo', payload.plate_photo);
+      }
+      if (payload.selfie_with_vehicle_photo) {
+        await appendMediaToFormData(
+          formData,
+          'selfie_with_vehicle_photo',
+          payload.selfie_with_vehicle_photo
+        );
+      }
+
+      const res = await api.request<{
+        message?: string;
+        user?: DriverUser;
+        driver_profile?: DriverProfileData;
+      }>('/api/v1/auth/driver/resubmit/', {
+        method: 'POST',
+        body: formData as any,
+        headers: { 'X-Pending-Token': pendingToken },
+      });
+
+      if (res.error || !res.data) {
+        const err = res.error || 'تعذر إعادة إرسال المستندات حالياً.';
+        set({ isLoading: false, error: err });
+        return { success: false, error: err };
+      }
+
+      const nextUser = res.data.user || get().user;
+      const nextProfile = res.data.driver_profile || get().driverProfile;
+
+      await Promise.allSettled([
+        storage.setItem(PENDING_FLAG_KEY, '1'),
+        storage.setItem(APPROVAL_STATUS_KEY, 'PENDING'),
+        storage.removeItem(REJECTION_REASON_KEY),
+        ...(nextUser ? [storage.setItem('foxshop_driver_user', JSON.stringify(nextUser))] : []),
+        ...(nextProfile ? [storage.setItem(DRIVER_PROFILE_KEY, JSON.stringify(nextProfile))] : []),
+      ]);
+
+      set({
+        user: nextUser || null,
+        driverProfile: nextProfile || null,
+        approvalStatus: 'PENDING',
+        rejectionReason: null,
+        isPendingApproval: true,
+        isAuthenticated: false,
+        isLoading: false,
+        error: null,
+      });
+
+      return {
+        success: true,
+        message: res.data.message || 'تم إعادة إرسال المستندات للمراجعة بنجاح.',
+      };
     },
 
     fetchProfile: async () => {
@@ -390,6 +541,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
         storage.removeItem('foxshop_driver_access_token'),
         storage.removeItem('foxshop_driver_refresh_token'),
         storage.removeItem('foxshop_driver_user'),
+        storage.removeItem(DRIVER_PROFILE_KEY),
         storage.removeItem('foxshop_driver_trips_cache_v1'),
         storage.removeItem('foxshop_driver_analytics_cache_v1'),
         storage.removeItem('foxshop_driver_wallet_cache_v1'),
@@ -434,6 +586,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           token,
           refreshToken,
           storedUser,
+          storedProfile,
           pendingFlag,
           pendingToken,
           savedApprovalStatus,
@@ -442,6 +595,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           storage.getItem('foxshop_driver_access_token'),
           storage.getItem('foxshop_driver_refresh_token'),
           storage.getItem('foxshop_driver_user'),
+          storage.getItem(DRIVER_PROFILE_KEY),
           storage.getItem(PENDING_FLAG_KEY),
           storage.getItem(PENDING_TOKEN_KEY),
           storage.getItem(APPROVAL_STATUS_KEY),
@@ -450,6 +604,15 @@ export const useAuthStore = create<AuthState>((set, get) => {
         ]);
 
         api.setCachedToken(token || null);
+        api.setCachedPendingToken(token ? null : pendingToken || null);
+        let parsedProfile: DriverProfileData | null = null;
+        if (storedProfile) {
+          try {
+            parsedProfile = JSON.parse(storedProfile);
+          } catch {
+            parsedProfile = null;
+          }
+        }
 
         if (token && storedUser) {
           const user = JSON.parse(storedUser);
@@ -458,6 +621,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
             token,
             refreshToken: refreshToken || null,
             user,
+            driverProfile: parsedProfile,
             pendingToken: null,
             approvalStatus: 'APPROVED',
             rejectionReason: null,
@@ -471,6 +635,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           const user = JSON.parse(storedUser);
           set({
             user,
+            driverProfile: parsedProfile,
             pendingToken: pendingToken || null,
             approvalStatus: (savedApprovalStatus as 'PENDING' | 'REJECTED') || 'PENDING',
             rejectionReason: savedRejectionReason || null,

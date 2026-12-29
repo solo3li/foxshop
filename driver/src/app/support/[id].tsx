@@ -593,6 +593,7 @@ export default function TicketChatScreen() {
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
   const userId = useAuthStore((s) => s.user?.id);
+  const pendingToken = useAuthStore((s) => s.pendingToken);
   const activeTicket = useSupportStore((s) => s.activeTicket);
   const isLoading = useSupportStore((s) => s.isLoading);
   const fetchTicketDetail = useSupportStore((s) => s.fetchTicketDetail);
@@ -630,7 +631,7 @@ export default function TicketChatScreen() {
     if (!id) return;
 
     if (userId) {
-      centrifugo.connect(userId);
+      centrifugo.connect(userId, pendingToken || undefined);
     }
 
     const channel = `support:ticket_${id}`;

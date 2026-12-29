@@ -13,6 +13,7 @@ from apps.accounts.models import User, PlatformSetting
 from apps.restaurants.models import Restaurant
 from apps.orders.models import Order
 from apps.deliveries.models import DriverProfile, ShiftSettlement
+from apps.deliveries.permissions import IsApprovedDriver
 from apps.deliveries.serializers import ShiftSettlementSerializer
 from apps.payments.models import Wallet, Transaction
 from apps.notifications.services import publish_centrifugo_event
@@ -24,7 +25,7 @@ class DriverPendingSettlementsView(APIView):
     """
     Returns pending shift settlements for the authenticated driver.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request):
         settlements = ShiftSettlement.objects.filter(
@@ -45,7 +46,7 @@ class DriverVerifySettlementOTPView(APIView):
     Clears the driver's cash_in_hand for those orders, records settlement as completed,
     and automatically deducts platform commission from merchant's wallet balance.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request):
         otp_code = str(request.data.get('otp_code') or request.data.get('otp') or '').strip()
@@ -196,7 +197,7 @@ class DriverSettlementRouteView(APIView):
     where the driver currently owes unsettled COD cash, so the driver can settle
     all custodies in one continuous trip and close their shift.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def _build_route(self, request, pause_offers=False):
         from .services import build_driver_settlement_route
@@ -279,7 +280,7 @@ class MerchantSettlementsListView(APIView):
     """
     Returns list of shift settlements and active unsettled drivers for merchant (supports multi-branch merchants).
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request):
         restaurant_id = request.query_params.get('restaurant_id') or request.query_params.get('restaurant')
@@ -356,7 +357,7 @@ class MerchantPendingSettlementsView(APIView):
     """
     Returns active PENDING settlements showing the 6-digit OTP code to hand to the driver (supports multi-branch merchants).
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request):
         restaurant_id = request.query_params.get('restaurant_id') or request.query_params.get('restaurant')
@@ -385,7 +386,7 @@ class MerchantCreateSettlementOTPView(APIView):
     """
     Initiates a shift settlement with a driver, calculating 100% merchandise value and generating OTP.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request):
         driver_id = request.data.get('driver_id')

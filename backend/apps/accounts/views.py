@@ -72,7 +72,7 @@ class DriverRegisterView(generics.CreateAPIView):
                 },
             )
 
-        from .pending_tokens import make_driver_pending_token
+        from .pending_tokens import make_driver_pending_token, serialize_pending_driver_profile
         from apps.notifications.services import notify_supervisors_new_driver_application
 
         profile = getattr(user, 'driver_profile', None)
@@ -82,6 +82,7 @@ class DriverRegisterView(generics.CreateAPIView):
         return Response({
             'message': 'تم تسجيل طلب انضمام الكابتن بنجاح، وحسابك الآن قيد مراجعة وتدقيق الإدارة',
             'user': UserSerializer(user, context={'request': request}).data,
+            'driver_profile': serialize_pending_driver_profile(profile, request=request),
             'pending_token': pending_token,
             'approval_status': getattr(profile, 'approval_status', 'PENDING'),
             'is_pending_approval': True,
@@ -953,6 +954,11 @@ class DriverCheckStatusView(APIView):
             'message': msg,
         }
 
+        if token_user is not None and str(token_user.id) == str(user.id):
+            from .pending_tokens import serialize_pending_driver_profile
+            payload['user'] = UserSerializer(user, context={'request': request}).data
+            payload['driver_profile'] = serialize_pending_driver_profile(profile, request=request)
+
         if (
             token_user is not None
             and str(token_user.id) == str(user.id)
@@ -963,9 +969,145 @@ class DriverCheckStatusView(APIView):
             refresh = RefreshToken.for_user(user)
             payload['access'] = str(refresh.access_token)
             payload['refresh'] = str(refresh)
-            payload['user'] = UserSerializer(user, context={'request': request}).data
 
         return Response(payload)
+
+
+class DriverResubmitDocumentsView(APIView):
+    """
+    Allows a REJECTED driver (authenticated strictly via signed X-Pending-Token)
+    to update vehicle/ID details and re-upload KYC documents on the same account,
+    returning approval_status back to PENDING for supervisor/admin re-review.
+    """
+    permission_classes = [permissions.AllowAny]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
+
+    def post(self, request):
+        from .pending_tokens import (
+            extract_pending_token_from_request,
+            serialize_pending_driver_profile,
+            verify_driver_pending_token,
+        )
+        from .serializers import normalize_digits
+        from apps.deliveries.models import DriverProfile
+        from apps.notifications.services import (
+            notify_supervisors_new_driver_application,
+            publish_centrifugo_event,
+        )
+        from django.core.cache import cache
+
+        pending_token = extract_pending_token_from_request(request)
+        user = verify_driver_pending_token(pending_token)
+        if not user:
+            return Response(
+                {'error': 'جلسة التحقق غير صالحة أو منتهية؛ يرجى تسجيل الدخول مجدداً.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        profile = getattr(user, 'driver_profile', None)
+        if not profile:
+            return Response({'error': 'ملف الكابتن غير موجود.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if user.is_active and profile.approval_status == DriverProfile.ApprovalStatus.APPROVED:
+            return Response({'error': 'حسابك مفعّل بالفعل.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if profile.approval_status != DriverProfile.ApprovalStatus.REJECTED:
+            return Response(
+                {'error': 'طلبك قيد المراجعة بالفعل حالياً ولا يتطلب إعادة إرسال.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        data = request.data
+        vehicle_type = str(data.get('vehicle_type') or profile.vehicle_type or 'MOTORCYCLE').strip().upper()
+        if vehicle_type not in ('MOTORCYCLE', 'CAR', 'BICYCLE'):
+            return Response({'error': 'نوع المركبة غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        id_document_type = str(data.get('id_document_type') or profile.id_document_type or 'NATIONAL_ID').strip().upper()
+        if id_document_type not in ('NATIONAL_ID', 'PASSPORT', 'BIRTH_CERTIFICATE'):
+            return Response({'error': 'نوع وثيقة الهوية غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        license_plate = (
+            normalize_digits(str(data.get('license_plate'))).strip()
+            if 'license_plate' in data and data.get('license_plate') is not None
+            else (profile.license_plate or '')
+        )
+        if vehicle_type == 'BICYCLE':
+            license_plate = ''
+        elif not license_plate:
+            return Response({'error': 'رقم اللوحة المعدنية مطلوب للمركبة المختارة.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_nid = str(data.get('national_id') or '').strip()
+        if raw_nid:
+            clean_nid = normalize_digits(raw_nid).replace(' ', '')
+            if id_document_type == 'NATIONAL_ID':
+                if not clean_nid.isdigit() or len(clean_nid) != 14:
+                    return Response({'error': 'الرقم القومي يجب أن يتكون من 14 رقماً.'}, status=status.HTTP_400_BAD_REQUEST)
+            elif len(clean_nid) < 6:
+                return Response({'error': 'رقم الوثيقة غير مكتمل.'}, status=status.HTTP_400_BAD_REQUEST)
+            dup = (
+                DriverProfile.objects.filter(national_id__iexact=clean_nid)
+                .exclude(pk=profile.pk)
+                .exclude(approval_status=DriverProfile.ApprovalStatus.REJECTED)
+                .exists()
+            )
+            if dup:
+                return Response({'error': 'رقم الهوية هذا مسجّل لحساب آخر بالفعل.'}, status=status.HTTP_400_BAD_REQUEST)
+            profile.national_id = clean_nid.upper() if id_document_type == 'PASSPORT' else clean_nid
+
+        if 'whatsapp_number' in data and str(data.get('whatsapp_number') or '').strip():
+            profile.whatsapp_number = normalize_digits(str(data.get('whatsapp_number'))).strip()[:25]
+
+        profile.vehicle_type = vehicle_type
+        profile.license_plate = license_plate
+        profile.id_document_type = id_document_type
+
+        file_fields = (
+            'personal_photo',
+            'id_document_front',
+            'id_document_back',
+            'vehicle_photo',
+            'plate_photo',
+            'selfie_with_vehicle_photo',
+        )
+        for fname in file_fields:
+            uploaded = request.FILES.get(fname)
+            if uploaded is not None:
+                setattr(profile, fname, uploaded)
+
+        if not profile.personal_photo or not profile.id_document_front:
+            return Response(
+                {'error': 'الصورة الشخصية وصورة الهوية (الأمامية) مطلوبتان.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if vehicle_type != 'BICYCLE' and (not profile.vehicle_photo or not profile.plate_photo or not profile.selfie_with_vehicle_photo):
+            return Response(
+                {'error': 'صور المركبة واللوحة وصورة الكابتن مع المركبة مطلوبة للمركبة المختارة.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        profile.approval_status = DriverProfile.ApprovalStatus.PENDING
+        profile.rejection_reason = ''
+        profile.is_online = False
+        profile.save()
+
+        if user.is_active:
+            user.is_active = False
+            user.save(update_fields=['is_active'])
+
+        cache.delete('supervisor_stats:v1')
+        notify_supervisors_new_driver_application(user, profile=profile)
+        publish_centrifugo_event('supervisor:operations', 'DRIVER_RESUBMITTED', {
+            'driver_id': str(user.id),
+            'driver_name': user.get_full_name() or user.username,
+        })
+
+        return Response({
+            'message': 'تم إعادة إرسال مستنداتك بنجاح، وحسابك الآن قيد المراجعة مجدداً.',
+            'approval_status': profile.approval_status,
+            'rejection_reason': '',
+            'user': UserSerializer(user, context={'request': request}).data,
+            'driver_profile': serialize_pending_driver_profile(profile, request=request),
+        }, status=status.HTTP_200_OK)
 
 
 _tile_session = None

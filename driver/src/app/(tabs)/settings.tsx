@@ -40,6 +40,9 @@ import {
   ShieldCheck,
   Trash2,
   X,
+  Lock,
+  Upload,
+  Clock,
 } from 'lucide-react-native';
 import { ShiftSlider } from '../../components/ShiftSlider';
 import { ToggleSwitch } from '../../components/ToggleSwitch';
@@ -53,6 +56,263 @@ const VEHICLE_LABELS: Record<string, string> = {
 };
 
 export default function DriverSettingsScreen() {
+  const isPendingApproval = useAuthStore((s) => s.isPendingApproval);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  if (isPendingApproval && !isAuthenticated) {
+    return <PendingDriverSettingsScreen />;
+  }
+  return <ActiveDriverSettingsScreen />;
+}
+
+function PendingDriverSettingsScreen() {
+  const router = useRouter();
+  const mode = useThemeStore((s) => s.mode);
+  const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const colors = useThemeStore((s) => s.colors);
+
+  const user = useAuthStore((s) => s.user);
+  const driverProfile = useAuthStore((s) => s.driverProfile);
+  const approvalStatus = useAuthStore((s) => s.approvalStatus);
+  const logout = useAuthStore((s) => s.logout);
+
+  const isRejected = approvalStatus === 'REJECTED';
+  const rawVehicle = driverProfile?.vehicle_type;
+  const vehicleLabel = (rawVehicle && VEHICLE_LABELS[rawVehicle]) || rawVehicle || 'دراجة نارية';
+  const licensePlate = driverProfile?.license_plate || '';
+  const photoRaw = driverProfile?.personal_photo || user?.avatar || '';
+  const photoUri = photoRaw ? normalizeMediaUrl(photoRaw) : '';
+
+  const handleLogout = async () => {
+    await logout({ skipRemote: true });
+    router.replace('/auth/login');
+  };
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <View
+        style={[
+          styles.header,
+          Shadows.soft,
+          { backgroundColor: colors.card, borderBottomColor: colors.border },
+        ]}
+      >
+        <TouchableOpacity
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
+          activeOpacity={0.8}
+          style={[styles.backBtn, { backgroundColor: colors.surface }]}
+          accessibilityLabel="العودة للرئيسية"
+        >
+          <ArrowRight size={20} color={colors.text} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: colors.text, fontFamily: Fonts.bold }]}>
+          حسابي والإعدادات
+        </Text>
+        <View style={styles.headerSpacer} />
+      </View>
+
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Pending Account Identity Card */}
+        <View style={[styles.profileCard, Shadows.soft, { backgroundColor: colors.card }]}>
+          <View style={styles.avatarWrapper}>
+            {photoUri ? (
+              <Image
+                source={{ uri: photoUri }}
+                style={styles.avatarImage}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={150}
+              />
+            ) : (
+              <View style={[styles.avatarBox, { backgroundColor: colors.primaryLight }]}>
+                <User size={36} color={colors.primary} />
+              </View>
+            )}
+          </View>
+
+          <View style={styles.profileText}>
+            <View style={styles.nameEditRow}>
+              <View
+                style={[
+                  styles.badge,
+                  { backgroundColor: isRejected ? `${colors.danger}18` : `${colors.primary}15` },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.badgeText,
+                    { color: isRejected ? colors.danger : colors.primary, fontFamily: Fonts.bold },
+                  ]}
+                >
+                  {isRejected ? 'مرفوض' : 'قيد المراجعة'}
+                </Text>
+              </View>
+              <Text style={[styles.driverFullName, { color: colors.text, fontFamily: Fonts.bold }]}>
+                {user?.first_name} {user?.last_name}
+              </Text>
+            </View>
+
+            <Text style={[styles.driverPhone, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+              {user?.username ? `@${user.username} · ` : ''}
+              {user?.phone_number || 'رقم الهاتف غير مسجل'}
+            </Text>
+
+            <View style={styles.vehicleBadgeRow}>
+              <View style={[styles.badge, { backgroundColor: colors.surface }]}>
+                <Bike size={14} color={colors.primary} />
+                <Text style={[styles.badgeText, { color: colors.text, fontFamily: Fonts.medium }]}>
+                  {vehicleLabel}
+                </Text>
+              </View>
+              {licensePlate ? (
+                <View style={[styles.badge, { backgroundColor: colors.surface }]}>
+                  <Text style={[styles.badgeText, { color: colors.textSecondary, fontFamily: Fonts.regular }]}>
+                    لوحة: {licensePlate}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+        </View>
+
+        {/* Application Status & Resubmit */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+            حالة التفعيل والعمل
+          </Text>
+          <View style={[styles.cardGroup, Shadows.soft, { backgroundColor: colors.card }]}>
+            <TouchableOpacity onPress={() => router.replace('/(tabs)')} style={styles.settingItem}>
+              <ChevronLeft size={18} color={colors.textSecondary} />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  متابعة حالة طلب الانضمام
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Clock size={18} color={colors.primary} />
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            {isRejected && (
+              <>
+                <View style={[styles.divider, { backgroundColor: colors.surface }]} />
+                <TouchableOpacity
+                  onPress={() => router.push('/auth/resubmit' as any)}
+                  style={styles.settingItem}
+                >
+                  <ChevronLeft size={18} color={colors.primary} />
+                  <View style={styles.settingItemRight}>
+                    <Text style={[styles.settingItemLabel, { color: colors.primary, fontFamily: Fonts.bold }]}>
+                      تعديل وإعادة إرسال المستندات
+                    </Text>
+                    <View style={[styles.iconCircle, { backgroundColor: `${colors.danger}16` }]}>
+                      <Upload size={18} color={colors.danger} />
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              </>
+            )}
+
+            <View style={[styles.divider, { backgroundColor: colors.surface }]} />
+
+            <TouchableOpacity onPress={() => router.push('/(tabs)/trips')} style={styles.settingItem}>
+              <Lock size={15} color={colors.textMuted} />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.textMuted, fontFamily: Fonts.medium }]}>
+                  مشاويري وسجل الرحلات (بعد التفعيل)
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
+                  <ClipboardList size={18} color={colors.textMuted} />
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            <View style={[styles.divider, { backgroundColor: colors.surface }]} />
+
+            <TouchableOpacity onPress={() => router.push('/(tabs)/wallet')} style={styles.settingItem}>
+              <Lock size={15} color={colors.textMuted} />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.textMuted, fontFamily: Fonts.medium }]}>
+                  المحفظة والأرباح (بعد التفعيل)
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
+                  <Wallet size={18} color={colors.textMuted} />
+                </View>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Support & Appearance */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
+            الدعم والمظهر
+          </Text>
+          <View style={[styles.cardGroup, Shadows.soft, { backgroundColor: colors.card }]}>
+            <TouchableOpacity onPress={() => router.push('/support' as any)} style={styles.settingItem}>
+              <ChevronLeft size={18} color={colors.textSecondary} />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.bold }]}>
+                  مركز الدعم الفني
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Headphones size={18} color={colors.primary} />
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            <View style={[styles.divider, { backgroundColor: colors.surface }]} />
+
+            <View style={styles.settingItem}>
+              <ToggleSwitch
+                value={mode === 'dark'}
+                onValueChange={toggleTheme}
+                activeColor="#D70F64"
+                inactiveColor={mode === 'dark' ? '#39393D' : '#E9E9EA'}
+              />
+              <View style={styles.settingItemRight}>
+                <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.medium }]}>
+                  الوضع الليلي
+                </Text>
+                <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
+                  {mode === 'dark' ? (
+                    <Moon size={18} color={colors.primary} />
+                  ) : (
+                    <Sun size={18} color={colors.warning} />
+                  )}
+                </View>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Sign Out */}
+        <TouchableOpacity
+          onPress={() => void handleLogout()}
+          activeOpacity={0.8}
+          style={[
+            styles.cardGroup,
+            Shadows.soft,
+            { backgroundColor: colors.card, marginTop: 6 },
+          ]}
+        >
+          <View style={styles.settingItem}>
+            <ChevronLeft size={18} color={colors.danger} />
+            <View style={styles.settingItemRight}>
+              <Text style={[styles.settingItemLabel, { color: colors.danger, fontFamily: Fonts.bold }]}>
+                تسجيل الخروج / تبديل الحساب
+              </Text>
+              <View style={[styles.iconCircle, { backgroundColor: `${colors.danger}14` }]}>
+                <LogOut size={18} color={colors.danger} />
+              </View>
+            </View>
+          </View>
+        </TouchableOpacity>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function ActiveDriverSettingsScreen() {
   const router = useRouter();
   const mode = useThemeStore((s) => s.mode);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);

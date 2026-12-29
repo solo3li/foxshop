@@ -124,8 +124,12 @@ export default function DriverLoginScreen() {
       return;
     }
 
-    const ok = await login(cleanId, password);
-    if (!ok) {
+    const outcome = await login(cleanId, password);
+    if (outcome === 'PENDING') {
+      router.replace('/(tabs)');
+      return;
+    }
+    if (outcome !== 'ACTIVE') {
       hapticError();
       setShakeKey((k) => k + 1);
     }

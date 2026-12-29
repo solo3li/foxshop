@@ -13,7 +13,9 @@ import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useTripStore, DeliveryTrip } from '../../store/tripStore';
+import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
+import { PendingLockedFeatureView } from '../../components/PendingLockedFeatureView';
 import { ColorPalette, Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
 import { formatDistanceKm, formatEGP } from '../../utils/currency';
 import { normalizeMediaUrl } from '../../utils/media';
@@ -183,6 +185,20 @@ const TripCardItem = React.memo<TripCardItemProps>(({ item, colors, onPress }) =
 const ListSeparator = () => <View style={styles.separator} />;
 
 export default function DriverTripsScreen() {
+  const isPendingApproval = useAuthStore((s) => s.isPendingApproval);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  if (isPendingApproval && !isAuthenticated) {
+    return (
+      <PendingLockedFeatureView
+        title="مشاويري وسجل الرحلات"
+        description="ستظهر جميع رحلاتك وسجل الطلبات المكتملة هنا تلقائياً فور اعتماد وتفعيل حسابك من الإدارة أو المشرف."
+      />
+    );
+  }
+  return <ActiveDriverTripsScreen />;
+}
+
+function ActiveDriverTripsScreen() {
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
   const tripsHistory = useTripStore((s) => s.tripsHistory);

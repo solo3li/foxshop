@@ -1,4 +1,5 @@
 from django.contrib import admin, messages
+from django.core.cache import cache
 from django.utils.html import format_html
 from django.utils import timezone
 from django.urls import path
@@ -15,7 +16,42 @@ from .models import (
     FleetAgency,
     AgencySettlement,
 )
-from apps.notifications.services import notify_driver_approved
+from apps.notifications.services import (
+    notify_driver_approved,
+    notify_driver_rejected,
+    publish_centrifugo_event,
+)
+
+
+def _approve_driver_profile_from_admin(profile: DriverProfile) -> bool:
+    """Keep Django Admin driver approvals 100% in sync with Supervisor approvals."""
+    user = profile.user
+    changed = False
+    if not user.is_active:
+        user.is_active = True
+        user.save(update_fields=['is_active'])
+        changed = True
+    update_fields = []
+    if profile.approval_status != DriverProfile.ApprovalStatus.APPROVED:
+        profile.approval_status = DriverProfile.ApprovalStatus.APPROVED
+        update_fields.append('approval_status')
+    if profile.rejection_reason:
+        profile.rejection_reason = ''
+        update_fields.append('rejection_reason')
+    if profile.approved_at is None:
+        profile.approved_at = timezone.now()
+        update_fields.append('approved_at')
+    if update_fields:
+        profile.save(update_fields=update_fields)
+        changed = True
+    if changed:
+        cache.delete('supervisor_stats:v1')
+        notify_driver_approved(user)
+        publish_centrifugo_event('supervisor:operations', 'DRIVER_APPROVED', {
+            'driver_id': str(user.id),
+            'driver_name': user.get_full_name() or user.username,
+        })
+    return changed
 
 
 @admin.register(DriverProfile)
@@ -68,19 +104,39 @@ class DriverProfileAdmin(admin.ModelAdmin):
         )
     account_status_badge.short_description = 'حالة الحساب'
 
+    def save_model(self, request, obj, form, change):
+        prev_status = None
+        if change and obj.pk:
+            prev_status = (
+                DriverProfile.objects.filter(pk=obj.pk)
+                .values_list('approval_status', flat=True)
+                .first()
+            )
+        super().save_model(request, obj, form, change)
+        if obj.approval_status == DriverProfile.ApprovalStatus.APPROVED and (
+            prev_status != DriverProfile.ApprovalStatus.APPROVED or not obj.user.is_active
+        ):
+            _approve_driver_profile_from_admin(obj)
+        elif obj.approval_status == DriverProfile.ApprovalStatus.REJECTED and prev_status != DriverProfile.ApprovalStatus.REJECTED:
+            if obj.user.is_active:
+                obj.user.is_active = False
+                obj.user.save(update_fields=['is_active'])
+            if obj.is_online:
+                obj.is_online = False
+                obj.save(update_fields=['is_online'])
+            cache.delete('supervisor_stats:v1')
+            notify_driver_rejected(obj.user, reason=obj.rejection_reason or '')
+
     @admin.action(description='✅ تفعيل واعتماد الكباتن المحددين فورياً')
     def approve_selected_drivers(self, request, queryset):
         count = 0
         for profile in queryset:
-            if not profile.user.is_active:
-                profile.user.is_active = True
-                profile.user.save(update_fields=['is_active'])
-                notify_driver_approved(profile.user)
+            if _approve_driver_profile_from_admin(profile):
                 count += 1
         if request:
             self.message_user(
                 request,
-                f"تم اعتماد وتفعيل حسابات {count} كابتن بنجاح وإشعارهم لحظياً 🎉",
+                f"تم اعتماد وتفعيل حسابات {count} كابتن بنجاح وإشعارهم لحظياً",
                 level=messages.SUCCESS
             )
 
@@ -161,12 +217,10 @@ class PendingDriverAdmin(admin.ModelAdmin):
     def approve_single_driver(self, request, profile_id):
         profile = get_object_or_404(DriverProfile, pk=profile_id)
         user = profile.user
-        user.is_active = True
-        user.save(update_fields=['is_active'])
-        notify_driver_approved(user)
+        _approve_driver_profile_from_admin(profile)
         self.message_user(
             request,
-            f"تم اعتماد وتفعيل حساب الكابتن ({user.get_full_name() or user.username}) بنجاح وإرسال الإشعار اللحظي له 🎉",
+            f"تم اعتماد وتفعيل حساب الكابتن ({user.get_full_name() or user.username}) بنجاح وإرسال الإشعار اللحظي له",
             level=messages.SUCCESS
         )
         return redirect('admin:deliveries_pendingdriver_changelist')
@@ -175,9 +229,7 @@ class PendingDriverAdmin(admin.ModelAdmin):
     def approve_selected_pending_drivers(self, request, queryset):
         count = 0
         for profile in queryset:
-            profile.user.is_active = True
-            profile.user.save(update_fields=['is_active'])
-            notify_driver_approved(profile.user)
+            _approve_driver_profile_from_admin(profile)
             count += 1
         if request:
             self.message_user(

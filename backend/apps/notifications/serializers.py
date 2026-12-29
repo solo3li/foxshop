@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from .models import Notification
-from .services import get_brand_logo_url, resolve_store_logo_url
+from .services import get_brand_logo_url, normalize_notification_image_url, resolve_store_logo_url
 
 
 class NotificationSerializer(serializers.ModelSerializer):
@@ -32,7 +32,18 @@ class NotificationSerializer(serializers.ModelSerializer):
 
     def get_image_url(self, obj):
         if isinstance(obj.data, dict) and obj.data.get('image_url'):
-            return obj.data['image_url']
+            return normalize_notification_image_url(obj.data['image_url'])
         if obj.notification_type == Notification.NotificationType.ORDER and obj.order_id:
-            return resolve_store_logo_url(getattr(obj.order, 'restaurant', None))
+            return normalize_notification_image_url(
+                resolve_store_logo_url(getattr(obj.order, 'restaurant', None))
+            )
         return get_brand_logo_url()
+
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        if isinstance(rep.get('data'), dict) and rep['data'].get('image_url'):
+            rep['data'] = {
+                **rep['data'],
+                'image_url': normalize_notification_image_url(rep['data']['image_url']),
+            }
+        return rep

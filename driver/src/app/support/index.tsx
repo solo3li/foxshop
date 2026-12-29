@@ -358,6 +358,7 @@ export default function SupportHubScreen() {
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
   const userId = useAuthStore((s) => s.user?.id);
+  const pendingToken = useAuthStore((s) => s.pendingToken);
   const tickets = useSupportStore((s) => s.tickets);
   const isLoading = useSupportStore((s) => s.isLoading);
   const hydrateFromCache = useSupportStore((s) => s.hydrateFromCache);
@@ -373,7 +374,7 @@ export default function SupportHubScreen() {
 
   useEffect(() => {
     if (!userId) return;
-    centrifugo.connect(userId);
+    centrifugo.connect(userId, pendingToken || undefined);
     const unsubscribe = centrifugo.subscribe(`support:user_${userId}`, () => {
       void fetchTickets();
     });

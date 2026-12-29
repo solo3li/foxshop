@@ -13,7 +13,9 @@ import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTripStore } from '../../store/tripStore';
+import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
+import { PendingLockedFeatureView } from '../../components/PendingLockedFeatureView';
 import { useWalletStore, WalletTransactionItem } from '../../store/walletStore';
 import { ColorPalette, Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
 import { formatDistanceKm, formatEGP } from '../../utils/currency';
@@ -150,6 +152,20 @@ const TransactionRow = React.memo<TransactionRowProps>(({ tx, colors, onPress })
 const RowSeparator = () => <View style={styles.rowSeparator} />;
 
 export default function DriverWalletScreen() {
+  const isPendingApproval = useAuthStore((s) => s.isPendingApproval);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  if (isPendingApproval && !isAuthenticated) {
+    return (
+      <PendingLockedFeatureView
+        title="المحفظة والأرباح"
+        description="ستُفتح المحفظة وسجل الأرباح وطلبات السحب تلقائياً فور مراجعة واعتماد حسابك من الإدارة أو المشرف."
+      />
+    );
+  }
+  return <ActiveDriverWalletScreen />;
+}
+
+function ActiveDriverWalletScreen() {
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
 

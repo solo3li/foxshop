@@ -41,8 +41,18 @@ import {
 } from '../../components/DriverNavIcons';
 import { driverNotificationService } from '../../services/notificationService';
 import { centrifugo } from '../../services/centrifugo';
+import { PendingDriverDashboard } from '../../components/PendingDriverDashboard';
 
 export default function DriverHomeScreen() {
+  const isPendingApproval = useAuthStore((s) => s.isPendingApproval);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  if (isPendingApproval && !isAuthenticated) {
+    return <PendingDriverDashboard />;
+  }
+  return <ActiveDriverHomeScreen />;
+}
+
+function ActiveDriverHomeScreen() {
   const router = useRouter();
 
   // Atomic Zustand selectors

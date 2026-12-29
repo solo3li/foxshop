@@ -25,7 +25,7 @@ import {
 } from '../../services/restaurantService';
 import { FoodItemCard } from '../../components/FoodItemCard';
 import { ReviewsSection } from '../../components/ReviewsSection';
-import { ArrowRight, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store, Home } from 'lucide-react-native';
+import { ArrowRight, Star, Clock, Bike, Search, X, MapPin, ShieldCheck, PhoneCall, UtensilsCrossed, Store, Home, MessageSquare } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useCartStore, getCartDisplayCount } from '../../store/cartStore';
 import { useTheme } from '../../hooks/use-theme';
@@ -59,6 +59,9 @@ export default function RestaurantScreen() {
   }, [id, queryClient]);
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(seededStore);
+  const [activeStoreTab, setActiveStoreTab] = useState<'menu' | 'reviews'>('menu');
+  const [liveRatingAvg, setLiveRatingAvg] = useState<number>(seededStore?.rating || 0);
+  const [liveRatingCount, setLiveRatingCount] = useState<number>(seededStore?.ratingCount || 0);
   const [categories, setCategories] = useState<CategoryWithItems[]>([]);
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -90,7 +93,10 @@ export default function RestaurantScreen() {
         if (!isMounted) return;
         if (detailRes.data) {
           storeName = detailRes.data.name;
-          setRestaurant(mapBackendRestaurantToModel(detailRes.data));
+          const mapped = mapBackendRestaurantToModel(detailRes.data);
+          setRestaurant(mapped);
+          setLiveRatingAvg(mapped.rating || 0);
+          setLiveRatingCount(mapped.ratingCount || 0);
         }
       })
       .catch(() => {})
@@ -245,15 +251,19 @@ export default function RestaurantScreen() {
 
           {/* Stats Badges */}
           <View style={styles.statsRow}>
-            <View style={[styles.statPill, { backgroundColor: theme.surfaceSecondary }]}>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => setActiveStoreTab('reviews')}
+              style={[styles.statPill, { backgroundColor: theme.surfaceSecondary }]}
+            >
               <Star size={15} color="#FFB800" fill="#FFB800" />
               <Text style={[styles.statTextBold, { color: theme.text }]}>
-                {restaurant?.rating?.toFixed(1) || '4.8'}
+                {liveRatingAvg > 0 ? liveRatingAvg.toFixed(1) : 'جديد'}
               </Text>
-              {restaurant?.ratingCount ? (
-                <Text style={[styles.statSubText, { color: theme.textMuted }]}>({restaurant.ratingCount})</Text>
+              {liveRatingCount > 0 ? (
+                <Text style={[styles.statSubText, { color: theme.textMuted }]}>({liveRatingCount})</Text>
               ) : null}
-            </View>
+            </TouchableOpacity>
 
             <View style={[styles.statPill, { backgroundColor: theme.surfaceSecondary }]}>
               <Clock size={14} color={theme.textSecondary} strokeWidth={1.8} />
@@ -271,6 +281,62 @@ export default function RestaurantScreen() {
           </View>
         </View>
 
+        {/* Clean Top Segmented Tabs: Menu | Ratings & Reviews */}
+        <View style={[styles.storeTabsBar, { backgroundColor: theme.card, borderBottomColor: theme.borderSubtle }]}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setActiveStoreTab('menu')}
+            style={[
+              styles.storeTabBtn,
+              { backgroundColor: activeStoreTab === 'menu' ? theme.primary : theme.surfaceSecondary },
+            ]}
+          >
+            <UtensilsCrossed size={15} color={activeStoreTab === 'menu' ? '#FFFFFF' : theme.textSecondary} />
+            <Text
+              style={[
+                styles.storeTabText,
+                { color: activeStoreTab === 'menu' ? '#FFFFFF' : theme.textSecondary },
+              ]}
+            >
+              القائمة
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setActiveStoreTab('reviews')}
+            style={[
+              styles.storeTabBtn,
+              { backgroundColor: activeStoreTab === 'reviews' ? theme.primary : theme.surfaceSecondary },
+            ]}
+          >
+            <MessageSquare size={15} color={activeStoreTab === 'reviews' ? '#FFFFFF' : theme.textSecondary} />
+            <Text
+              style={[
+                styles.storeTabText,
+                { color: activeStoreTab === 'reviews' ? '#FFFFFF' : theme.textSecondary },
+              ]}
+            >
+              التقييمات والتعليقات{liveRatingCount > 0 ? ` (${liveRatingCount})` : ''}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {activeStoreTab === 'reviews' ? (
+          <View style={styles.menuContainer}>
+            {restaurant?.id ? (
+              <ReviewsSection
+                targetType="restaurant"
+                targetId={restaurant.id}
+                onSummaryLoaded={(s) => {
+                  setLiveRatingAvg(s.rating);
+                  setLiveRatingCount(s.rating_count);
+                }}
+              />
+            ) : null}
+          </View>
+        ) : (
+          <>
         {/* Search Bar Inside Menu */}
         <View style={[styles.menuSearchWrapper, { backgroundColor: theme.card }]}>
           <View style={[styles.menuSearchBox, { backgroundColor: theme.surfaceSecondary }]}>
@@ -408,10 +474,9 @@ export default function RestaurantScreen() {
               </View>
             ))
           )}
-          {restaurant?.id ? (
-            <ReviewsSection targetType="restaurant" targetId={restaurant.id} />
-          ) : null}
         </View>
+          </>
+        )}
       </ScrollView>
 
       {/* Floating Checkout Button */}
@@ -676,6 +741,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     backgroundColor: '#FFFFFF',
+  },
+  storeTabsBar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  storeTabBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    height: 38,
+    borderRadius: 12,
+  },
+  storeTabText: {
+    fontSize: 13,
+    fontFamily: 'Tajawal_700Bold',
   },
   menuSearchBox: {
     flexDirection: 'row',

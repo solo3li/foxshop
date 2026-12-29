@@ -69,6 +69,8 @@ export interface DeliveryInfo {
   picked_up_at?: string | null;
   completed_at?: string | null;
   is_large_order?: boolean;
+  stops_ahead?: number;
+  batch_delivery_message?: string;
   assistants?: Array<{
     id: string;
     driver_id: string;

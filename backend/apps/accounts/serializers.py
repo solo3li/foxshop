@@ -437,11 +437,12 @@ class LoginSerializer(serializers.Serializer):
                     })
             else:
                 if user.role == User.Roles.DRIVER:
-                    from .pending_tokens import make_driver_pending_token
+                    from .pending_tokens import make_driver_pending_token, serialize_pending_driver_profile
 
                     profile = getattr(user, 'driver_profile', None)
                     approval_status = getattr(profile, 'approval_status', 'PENDING') or 'PENDING'
                     rejection_reason = (getattr(profile, 'rejection_reason', '') or '').strip()
+                    profile_summary = serialize_pending_driver_profile(profile, request=self.context.get('request'))
                     if approval_status == 'REJECTED':
                         msg = (
                             f"تم رفض طلب انضمام الكابتن: {rejection_reason}"
@@ -456,6 +457,7 @@ class LoginSerializer(serializers.Serializer):
                             'rejection_reason': rejection_reason,
                             'pending_token': make_driver_pending_token(user.id),
                             'user': UserSerializer(user, context=self.context).data,
+                            'driver_profile': profile_summary,
                         })
                     if approval_status == 'PENDING':
                         msg = "حساب الكابتن قيد المراجعة والاعتماد حالياً من قِبل الإدارة، سيتم إشعارك فور تفعيله."
@@ -467,6 +469,7 @@ class LoginSerializer(serializers.Serializer):
                             'rejection_reason': '',
                             'pending_token': make_driver_pending_token(user.id),
                             'user': UserSerializer(user, context=self.context).data,
+                            'driver_profile': profile_summary,
                         })
                     raise serializers.ValidationError(
                         "تم تعطيل حساب الكابتن من قِبل الإدارة، يرجى التواصل مع الدعم الفني."

@@ -11,6 +11,7 @@ from core.image_utils import build_imgproxy_url
 
 from apps.accounts.models import User
 from apps.deliveries.models import DriverProfile
+from apps.deliveries.permissions import IsApprovedDriver
 from apps.deliveries.osrm_service import get_driving_route
 from apps.notifications.services import (
     publish_centrifugo_event,
@@ -83,7 +84,7 @@ class SupportCreateReturnView(APIView):
     - PHYSICAL_RETURN: creates APPROVED return (or ASSIGNED if driver_id provided) with
       return_pickup_otp (shown to Driver, entered by Customer) and return_store_otp (shown to Merchant).
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, ticket_id):
         if not _is_support_or_supervisor(request.user):
@@ -209,7 +210,7 @@ class SupportCreateReturnView(APIView):
 
 class SupervisorReturnsListView(APIView):
     """GET /api/v1/supervisor/returns/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request):
         if not _is_support_or_supervisor(request.user):
@@ -233,7 +234,7 @@ class SupervisorReturnsListView(APIView):
 
 class SupervisorAssignReturnDriverView(APIView):
     """POST /api/v1/supervisor/returns/<uuid:return_id>/assign-driver/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, return_id):
         if not _is_support_or_supervisor(request.user):
@@ -299,7 +300,7 @@ class CustomerConfirmReturnHandoverView(APIView):
     Customer enters the 4-digit return_pickup_otp provided by the Driver to confirm
     handing the returned order to the driver.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, return_id):
         otp = str(request.data.get('otp') or request.data.get('otp_code') or '').strip()
@@ -341,7 +342,7 @@ class CustomerConfirmReturnHandoverView(APIView):
 
 class DriverReturnsListView(APIView):
     """GET /api/v1/driver/returns/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request):
         base_qs = OrderReturn.objects.filter(driver=request.user).select_related(
@@ -375,7 +376,7 @@ class DriverReturnsListView(APIView):
 
 class DriverReturnAcceptView(APIView):
     """POST /api/v1/driver/returns/<uuid:return_id>/accept/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, return_id):
         with transaction.atomic():
@@ -408,7 +409,7 @@ class DriverReturnAcceptView(APIView):
 
 class DriverReturnRejectView(APIView):
     """POST /api/v1/driver/returns/<uuid:return_id>/reject/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, return_id):
         with transaction.atomic():
@@ -436,7 +437,7 @@ class DriverReturnRejectView(APIView):
 
 class DriverReturnRouteView(APIView):
     """POST /api/v1/driver/returns/<uuid:return_id>/route/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, return_id):
         ret = OrderReturn.objects.select_related(
@@ -502,7 +503,7 @@ class DriverReturnRouteView(APIView):
 
 class DriverReturnPickupPhotoView(APIView):
     """POST /api/v1/driver/returns/<uuid:return_id>/pickup-photo/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, return_id):
@@ -523,7 +524,7 @@ class DriverReturnCompleteStoreView(APIView):
     Driver uploads store_dropoff_photo + enters return_store_otp (from Merchant)
     to finalize returning items to the store and trigger customer refund.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, return_id):
@@ -594,7 +595,7 @@ class SupervisorOrdersListView(APIView):
     Query params: q, status, payment_method, has_return, date_from, date_to
     Supports searching by order_number, customer username, customer email, phone, or restaurant name.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request):
         if not _is_support_or_supervisor(request.user):
@@ -726,7 +727,7 @@ class SupervisorOrdersListView(APIView):
 
 class SupervisorOrderDetailView(APIView):
     """GET /api/v1/supervisor/orders/<uuid:order_id>/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request, order_id):
         if not _is_support_or_supervisor(request.user):
@@ -757,7 +758,7 @@ class SupervisorOrderCreateReturnView(APIView):
     Supervisor creates a return (usually PHYSICAL_RETURN) directly on an order
     and optionally offers it to a selected driver.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, order_id):
         if not _is_support_or_supervisor(request.user):
@@ -897,7 +898,7 @@ class SupervisorOrderCreateReturnView(APIView):
 
 class DriverReturnRequestAssistanceView(APIView):
     """POST /api/v1/driver/returns/<uuid:return_id>/request-assistance/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, return_id):
@@ -982,7 +983,7 @@ class DriverReturnRequestAssistanceView(APIView):
 
 class DriverReturnAssistantStatusView(APIView):
     """POST /api/v1/driver/return-assistants/<uuid:assistant_id>/status/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, assistant_id):
         asst = OrderReturnAssistant.objects.select_related('order_return', 'order_return__order', 'driver__driver_profile').filter(
@@ -1020,7 +1021,7 @@ class DriverReturnAssistantStatusView(APIView):
 
 class SupervisorReturnAssignTeamView(APIView):
     """POST /api/v1/supervisor/returns/<uuid:return_id>/assign-team/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, return_id):
         if not _is_support_or_supervisor(request.user):

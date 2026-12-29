@@ -95,6 +95,42 @@ def get_brand_logo_url() -> str:
     return f"{get_public_api_base()}/static/nawlny-logo.png"
 
 
+def normalize_notification_image_url(raw_url: str | None) -> str:
+    """Rewrite legacy/internal API hosts or relative paths to the active public API base."""
+    url = str(raw_url or '').strip()
+    if not url:
+        return get_brand_logo_url()
+
+    api_base = get_public_api_base()
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(url)
+        if parsed.scheme in ('http', 'https') and parsed.netloc:
+            host = (parsed.hostname or '').lower()
+            is_legacy_host = (
+                host.startswith('api-foxshop.')
+                or host.startswith('api-hatly.')
+                or host in ('localhost', '127.0.0.1', 'web', 'foxshop_web')
+            )
+            if is_legacy_host:
+                path = parsed.path or ''
+                if path == '/static/hatly-logo.png':
+                    path = '/static/nawlny-logo.png'
+                query = f'?{parsed.query}' if parsed.query else ''
+                return f'{api_base}{path}{query}'
+            if parsed.path == '/static/hatly-logo.png':
+                return f'{api_base}/static/nawlny-logo.png'
+            return url
+    except Exception:
+        pass
+
+    if url == '/static/hatly-logo.png':
+        return f'{api_base}/static/nawlny-logo.png'
+    if url.startswith('/'):
+        return f'{api_base}{url}'
+    return url
+
+
 def resolve_store_logo_url(restaurant) -> str:
     """Resolve store logo (or cover) as an absolute 256x256 PNG URL, falling back to Nawlny logo."""
     if not restaurant:

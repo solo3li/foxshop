@@ -95,7 +95,11 @@ export default function NotificationsPage() {
               <img
                 src={n.image_url || '/nawlny-logo.png'}
                 alt="Nawlny"
-                className="w-10 h-10 rounded-xl object-cover shrink-0"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = '/nawlny-logo.png';
+                }}
+                className="w-10 h-10 rounded-xl object-cover shrink-0 bg-surface"
               />
               <div className="min-w-0 flex-1">
                 <div className="font-extrabold text-sm text-main">{n.title}</div>

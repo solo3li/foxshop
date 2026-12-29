@@ -29,6 +29,8 @@ import {
   Wallet,
   MessageSquare,
   AlertCircle,
+  Bike,
+  CheckCircle2,
 } from 'lucide-react-native';
 import { BackButton } from '../../components/BackButton';
 import { useCartStore, getCartDisplayCount } from '../../store/cartStore';
@@ -1122,14 +1124,21 @@ export default function CartScreen() {
                 },
               ]}
             >
-              <Text
-                style={[
-                  styles.subsidyBannerText,
-                  { color: subsidyHint.unlocked_min_fee ? theme.success : theme.primary },
-                ]}
-              >
-                {subsidyHint.message}
-              </Text>
+              <View style={styles.subsidyHeaderRow}>
+                {subsidyHint.unlocked_min_fee ? (
+                  <CheckCircle2 size={16} color={theme.success} />
+                ) : (
+                  <Bike size={16} color={theme.primary} />
+                )}
+                <Text
+                  style={[
+                    styles.subsidyBannerText,
+                    { color: subsidyHint.unlocked_min_fee ? theme.success : theme.primary },
+                  ]}
+                >
+                  {subsidyHint.message}
+                </Text>
+              </View>
               <View
                 style={[
                   styles.subsidyTrack,
@@ -1756,7 +1765,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 8,
   },
+  subsidyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   subsidyBannerText: {
+    flex: 1,
     fontSize: 12.5,
     fontFamily: 'Tajawal_700Bold',
     textAlign: Platform.OS === 'web' ? 'right' : 'left',

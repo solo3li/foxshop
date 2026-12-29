@@ -22,6 +22,7 @@ from .serializers import (
     build_restaurant_logo,
 )
 from .services import update_driver_gps
+from .permissions import IsApprovedDriver
 from apps.orders.models import Order
 from apps.notifications.services import publish_centrifugo_event
 
@@ -38,7 +39,7 @@ class DriverTripsPagination(PageNumberPagination):
 
 class DriverProfileView(generics.RetrieveUpdateAPIView):
     serializer_class = DriverProfileSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get_object(self):
         profile, _ = DriverProfile.objects.get_or_create(user=self.request.user)
@@ -50,7 +51,7 @@ class DriverProfileView(generics.RetrieveUpdateAPIView):
 
 
 class DriverToggleOnlineView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request):
         profile, _ = DriverProfile.objects.get_or_create(user=request.user)
@@ -80,7 +81,7 @@ class DriverToggleOnlineView(APIView):
 
 
 class DriverUpdateGPSView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request):
         if getattr(request.user, 'role', '') != 'DRIVER' and not request.user.is_superuser:
@@ -107,7 +108,7 @@ class DriverUpdateGPSView(APIView):
 
 class DriverCurrentTripView(generics.RetrieveAPIView):
     serializer_class = DeliveryTripDetailSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get_object(self):
         return (
@@ -270,7 +271,7 @@ class DriverCurrentTripView(generics.RetrieveAPIView):
 class DriverOffersListView(generics.ListAPIView):
     """List active pending offers for the authenticated driver."""
     serializer_class = DeliveryOfferDetailSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get_queryset(self):
         now = timezone.now()
@@ -294,7 +295,7 @@ class DriverOffersListView(generics.ListAPIView):
 
 class DriverAcceptOfferView(APIView):
     """Driver accepts an offer atomically. Creates DeliveryTrip or DeliveryTripAssistant on success."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, id):
         from .dispatch import accept_delivery_offer
@@ -315,7 +316,7 @@ class DriverAcceptOfferView(APIView):
 
 class DriverRejectOfferView(APIView):
     """Driver explicitly rejects an offer."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, id):
         from .dispatch import reject_delivery_offer
@@ -326,7 +327,7 @@ class DriverRejectOfferView(APIView):
 
 
 class DriverAcceptTripView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, id):
         # 1. First check if id is an offer id (backward-compatible fallback)
@@ -376,7 +377,7 @@ class DriverAcceptTripView(APIView):
 
 
 class DriverRejectTripView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, id):
         if DeliveryOffer.objects.filter(id=id, driver=request.user).exists():
@@ -390,7 +391,7 @@ class DriverRejectTripView(APIView):
 
 
 class DriverPickupOrderView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, id):
@@ -437,7 +438,7 @@ class DriverPickupOrderView(APIView):
 
 
 class DriverVerifyOTPAndCompleteView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, id):
@@ -561,7 +562,7 @@ class DriverVerifyOTPAndCompleteView(APIView):
 
 
 class DriverShiftView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request):
         status_val = request.data.get('status', 'TOGGLE').upper()
@@ -629,7 +630,7 @@ class DriverShiftView(APIView):
 class DriverTripsListView(generics.ListAPIView):
     serializer_class = DeliveryTripListSerializer
     pagination_class = DriverTripsPagination
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get_queryset(self):
         status_filter = self.request.query_params.get('status')
@@ -663,7 +664,7 @@ class DriverTripsListView(generics.ListAPIView):
 
 class DriverTripDetailView(generics.RetrieveAPIView):
     serializer_class = DeliveryTripDetailSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
     lookup_field = 'id'
 
     def get_queryset(self):
@@ -684,7 +685,7 @@ class DriverTripDetailView(generics.RetrieveAPIView):
 
 
 class DriverRouteView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, id):
         try:
@@ -824,7 +825,7 @@ class DriverRouteView(APIView):
 
 
 class DriverAnalyticsView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request):
         from apps.accounts.models import PlatformSetting
@@ -894,7 +895,7 @@ class DriverAnalyticsView(APIView):
 
 class DriverWalletPayoutRequestView(APIView):
     """POST /api/v1/driver/wallet/payout-request/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request):
         import uuid
@@ -972,7 +973,7 @@ class DriverWalletPayoutRequestView(APIView):
 
 class DriverWalletCashDepositView(APIView):
     """POST /api/v1/driver/wallet/cash-deposit/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request):
@@ -984,7 +985,7 @@ class DriverWalletCashDepositView(APIView):
 
 class DriverWalletTransactionsView(APIView):
     """GET /api/v1/driver/wallet/transactions/"""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def get(self, request):
         from apps.payments.models import Wallet, Transaction
@@ -1072,7 +1073,7 @@ class DriverWalletTransactionsView(APIView):
 
 class DriverRequestAssistanceView(APIView):
     """Leader submits an assistance request form (reason, count, optional photo) + opens SupportTicket for supervisor approval & chat."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, id):
@@ -1171,7 +1172,7 @@ class DriverRequestAssistanceView(APIView):
 
 class DriverAssistantStatusUpdateView(APIView):
     """Assistant driver updates their own status (ARRIVED_AT_STORE -> PICKED_UP -> DELIVERED)."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsApprovedDriver]
 
     def post(self, request, id):
         from .dispatch import broadcast_team_updated

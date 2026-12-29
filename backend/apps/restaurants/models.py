@@ -571,7 +571,7 @@ def calculate_order_pricing(
         ).quantize(Decimal('0.01'))
 
         if final_customer_fee <= target_floor_fee:
-            label = "مبروك! حصلت على توصيل مجاني لطلبك 🎉" if target_floor_fee == Decimal('0.00') else f"مبروك! وصلت لأقل رسوم توصيل ({target_floor_fee:.0f} ج.م) 🎉"
+            label = "حصلت على توصيل مجاني لطلبك" if target_floor_fee == Decimal('0.00') else f"وصلت لأقل رسوم توصيل ({target_floor_fee:.0f} ج.م)"
             subsidy_hint = {
                 'unlocked_min_fee': True,
                 'is_free_delivery': target_floor_fee == Decimal('0.00'),

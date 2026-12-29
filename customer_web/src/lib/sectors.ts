@@ -73,6 +73,13 @@ export const ORDER_STATUS_META: Record<
     bg: 'rgba(8,145,178,0.12)',
     step: 3,
   },
+  ON_THE_WAY: {
+    ar: 'في الطريق إليك',
+    en: 'On the way',
+    color: '#D70F64',
+    bg: 'rgba(215,15,100,0.12)',
+    step: 4,
+  },
   OUT_FOR_DELIVERY: {
     ar: 'في الطريق إليك',
     en: 'On the way',

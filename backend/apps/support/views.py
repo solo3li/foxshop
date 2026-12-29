@@ -7,6 +7,8 @@ from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.accounts.pending_tokens import PendingDriverTokenAuthentication
 from apps.support.models import SupportTicket, TicketMessage
 from apps.support.services import broadcast_ticket_event
 from apps.support.serializers import (
@@ -27,6 +29,7 @@ class SupportTicketPagination(PageNumberPagination):
 
 
 class SupportTicketViewSet(viewsets.ModelViewSet):
+    authentication_classes = [JWTAuthentication, PendingDriverTokenAuthentication]
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 

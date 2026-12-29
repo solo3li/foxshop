@@ -36,6 +36,7 @@ class ApiService {
   private baseUrl: string = API_BASE_URL;
   private isRefreshing = false;
   private cachedAccessToken: string | null | undefined = undefined;
+  private cachedPendingToken: string | null | undefined = undefined;
   private unauthorizedListeners: (() => void)[] = [];
   private failedQueue: Array<{
     resolve: (token: string) => void;
@@ -55,6 +56,14 @@ class ApiService {
 
   public getCachedToken(): string | null {
     return this.cachedAccessToken || null;
+  }
+
+  public setCachedPendingToken(token: string | null) {
+    this.cachedPendingToken = token || null;
+  }
+
+  public getCachedPendingToken(): string | null {
+    return this.cachedPendingToken || null;
   }
 
   setBaseUrl(url: string) {
@@ -120,6 +129,8 @@ class ApiService {
       endpoint.includes('/api/v1/auth/logout/') ||
       endpoint.includes('/api/v1/auth/token/refresh/') ||
       endpoint.includes('/api/v1/auth/driver/register/') ||
+      endpoint.includes('/api/v1/auth/driver/check-status/') ||
+      endpoint.includes('/api/v1/auth/driver/resubmit/') ||
       endpoint.includes('/api/v1/auth/register/')
     );
   }
@@ -198,6 +209,13 @@ class ApiService {
     }
     if (this.cachedAccessToken) {
       headers['Authorization'] = `Bearer ${this.cachedAccessToken}`;
+    } else {
+      if (this.cachedPendingToken === undefined) {
+        this.cachedPendingToken = await storage.getItem('foxshop_driver_pending_token');
+      }
+      if (this.cachedPendingToken) {
+        headers['X-Pending-Token'] = this.cachedPendingToken;
+      }
     }
     return headers;
   }
@@ -261,6 +279,13 @@ class ApiService {
 
       // 401 Unauthorized Interceptor with Mutex & Queue
       if (response.status === 401 && !this.isAuthEndpoint(endpoint) && !isRetry) {
+        // Pending drivers use scoped X-Pending-Token (no JWT refresh); don't wipe pending session
+        if (!this.cachedAccessToken && this.cachedPendingToken) {
+          return {
+            error: 'هذا الإجراء متاح فقط بعد اعتماد وتفعيل حسابك من الإدارة.',
+            status: 401,
+          };
+        }
         if (this.isRefreshing) {
           try {
             const newToken = await new Promise<string>((resolve, reject) => {

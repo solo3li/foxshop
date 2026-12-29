@@ -16,6 +16,7 @@ import {
 import { useT } from '@/store/uiStore';
 import { useCartStore } from '@/store/cartStore';
 import { useFavoriteStore } from '@/store/favoriteStore';
+import { ReviewsSection } from '@/components/reviews/ReviewsSection';
 import type { FoodItem, SelectedModifier } from '@/types/models';
 
 export function ItemDetailClient({ item }: { item: FoodItem }) {
@@ -62,7 +63,7 @@ export function ItemDetailClient({ item }: { item: FoodItem }) {
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-6 md:py-10">
+    <div className="max-w-5xl mx-auto px-4 py-6 md:py-10 space-y-8">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-10">
         <div className="relative rounded-3xl overflow-hidden bg-surface aspect-square">
           <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
@@ -174,6 +175,11 @@ export function ItemDetailClient({ item }: { item: FoodItem }) {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Interactive Product Reviews & Q&A */}
+      <div className="pt-6 border-t border-subtle">
+        <ReviewsSection targetType="item" targetId={item.id} />
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Star,
@@ -13,6 +13,8 @@ import {
   Minus,
   ShoppingBag,
   Home,
+  MessageSquare,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useGsapOverlay } from '@/lib/animations';
@@ -22,6 +24,7 @@ import { useT } from '@/store/uiStore';
 import { useCartStore } from '@/store/cartStore';
 import { useFavoriteStore } from '@/store/favoriteStore';
 import { FoodItemCard } from '@/components/catalog/FoodItemCard';
+import { ReviewsSection } from '@/components/reviews/ReviewsSection';
 import type { FoodItem, MenuCategory, Restaurant, SelectedModifier } from '@/types/models';
 
 export function StoreDetailClient({
@@ -39,10 +42,21 @@ export function StoreDetailClient({
   const cartResId = useCartStore((s) => s.restaurantId);
   const getTotalPrice = useCartStore((s) => s.getTotalPrice);
 
+  const [activeTab, setActiveTab] = useState<'menu' | 'reviews'>('menu');
+  const [liveRatingCount, setLiveRatingCount] = useState<number>(restaurant.ratingCount || 0);
+  const [liveRatingAvg, setLiveRatingAvg] = useState<number>(restaurant.rating || 0);
+  const tabsSectionRef = useRef<HTMLDivElement | null>(null);
   const [activeCat, setActiveCat] = useState<string>(categories[0]?.id || 'ALL');
   const [modalItem, setModalItem] = useState<FoodItem | null>(null);
   const [selectedMods, setSelectedMods] = useState<Record<string, SelectedModifier[]>>({});
   const [modalQty, setModalQty] = useState(1);
+
+  const openReviewsTab = () => {
+    setActiveTab('reviews');
+    setTimeout(() => {
+      tabsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
 
   const storeCartTotal = cartResId === restaurant.id ? getTotalPrice() : 0;
   const storeCartCount =
@@ -140,13 +154,23 @@ export function StoreDetailClient({
 
         {/* Metrics Bar */}
         <div className="bg-card px-5 py-3.5 flex flex-wrap items-center gap-4 sm:gap-8 text-sm border-t border-subtle">
-          <div className="flex items-center gap-1.5 font-extrabold">
+          <button
+            type="button"
+            onClick={openReviewsTab}
+            className="flex items-center gap-1.5 font-extrabold px-2.5 py-1 -mx-2 rounded-xl hover:bg-surface transition-colors"
+          >
             <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-            <span>{restaurant.rating > 0 ? restaurant.rating.toFixed(1) : '—'}</span>
-            {restaurant.ratingCount ? (
-              <span className="text-xs text-muted font-medium">({restaurant.ratingCount})</span>
+            <span>
+              {liveRatingAvg > 0
+                ? liveRatingAvg.toFixed(1)
+                : locale === 'ar'
+                ? 'جديد'
+                : 'New'}
+            </span>
+            {liveRatingCount > 0 ? (
+              <span className="text-xs text-muted font-medium">({liveRatingCount})</span>
             ) : null}
-          </div>
+          </button>
           <div className="flex items-center gap-1.5 font-bold text-sub">
             <Clock className="w-4 h-4 text-muted" />
             {restaurant.prepMinutes || 25} {t('min')}
@@ -167,61 +191,105 @@ export function StoreDetailClient({
       </div>
 
       {/* Main layout with sticky desktop cart summary */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div ref={tabsSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 space-y-6">
-          {/* Category Pills */}
-          {categories.length > 0 && (
-            <div className="sticky top-16 md:top-[72px] z-20 bg-app/95 backdrop-blur py-2.5 flex gap-2 overflow-x-auto no-scrollbar border-b border-subtle">
-              <button
-                onClick={() => setActiveCat('ALL')}
-                className={`shrink-0 h-9 px-4 rounded-xl text-xs font-bold ${
-                  activeCat === 'ALL' ? 'bg-brand text-white' : 'bg-surface text-sub'
-                }`}
-              >
-                {locale === 'ar' ? 'الكل' : 'All'}
-              </button>
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  onClick={() => setActiveCat(cat.id)}
-                  className={`shrink-0 h-9 px-4 rounded-xl text-xs font-bold ${
-                    activeCat === cat.id ? 'bg-brand text-white' : 'bg-surface text-sub'
-                  }`}
-                >
-                  {cat.name}
-                </button>
-              ))}
-            </div>
-          )}
+          {/* Top Clean Segmented Tabs: Menu | Ratings & Reviews (Talabat / Noon style) */}
+          <div className="flex items-center gap-2 border-b border-subtle pb-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('menu')}
+              className={`h-10 px-4 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-colors ${
+                activeTab === 'menu'
+                  ? 'bg-brand text-white shadow-xs'
+                  : 'bg-surface text-sub hover:text-main'
+              }`}
+            >
+              <UtensilsCrossed className="w-4 h-4" />
+              <span>{locale === 'ar' ? 'القائمة' : 'Menu'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('reviews')}
+              className={`h-10 px-4 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-colors ${
+                activeTab === 'reviews'
+                  ? 'bg-brand text-white shadow-xs'
+                  : 'bg-surface text-sub hover:text-main'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>
+                {locale === 'ar' ? 'التقييمات والتعليقات' : 'Ratings & Reviews'}
+                {liveRatingCount > 0 ? ` (${liveRatingCount})` : ''}
+              </span>
+            </button>
+          </div>
 
-          {visibleCategories.length === 0 ? (
-            <div className="p-10 rounded-3xl bg-surface text-center text-sub font-bold">
-              {locale === 'ar' ? 'لا توجد منتجات متاحة حالياً' : 'No menu items available yet'}
-            </div>
+          {activeTab === 'reviews' ? (
+            <ReviewsSection
+              targetType="restaurant"
+              targetId={restaurant.id}
+              onSummaryLoaded={(s) => {
+                if (typeof s.rating === 'number') setLiveRatingAvg(s.rating);
+                if (typeof s.rating_count === 'number') setLiveRatingCount(s.rating_count);
+              }}
+            />
           ) : (
-            visibleCategories.map((cat) => (
-              <section key={cat.id} className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-extrabold text-main">{cat.name}</h2>
-                  {cat.active_discount_percent ? (
-                    <span className="px-2 py-0.5 rounded-full bg-brand-soft text-brand text-[11px] font-extrabold">
-                      -{cat.active_discount_percent}%
-                    </span>
-                  ) : null}
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {cat.items.map((item) => (
-                    <FoodItemCard
-                      key={item.id}
-                      item={item}
-                      restaurantId={restaurant.id}
-                      restaurantName={restaurant.name}
-                      onSelectModifiers={openModifierModal}
-                    />
+            <>
+              {/* Category Pills */}
+              {categories.length > 0 && (
+                <div className="sticky top-16 md:top-[72px] z-20 bg-app/95 backdrop-blur py-2.5 flex gap-2 overflow-x-auto no-scrollbar border-b border-subtle">
+                  <button
+                    onClick={() => setActiveCat('ALL')}
+                    className={`shrink-0 h-9 px-4 rounded-xl text-xs font-bold ${
+                      activeCat === 'ALL' ? 'bg-brand text-white' : 'bg-surface text-sub'
+                    }`}
+                  >
+                    {locale === 'ar' ? 'الكل' : 'All'}
+                  </button>
+                  {categories.map((cat) => (
+                    <button
+                      key={cat.id}
+                      onClick={() => setActiveCat(cat.id)}
+                      className={`shrink-0 h-9 px-4 rounded-xl text-xs font-bold ${
+                        activeCat === cat.id ? 'bg-brand text-white' : 'bg-surface text-sub'
+                      }`}
+                    >
+                      {cat.name}
+                    </button>
                   ))}
                 </div>
-              </section>
-            ))
+              )}
+
+              {visibleCategories.length === 0 ? (
+                <div className="p-10 rounded-3xl bg-surface text-center text-sub font-bold">
+                  {locale === 'ar' ? 'لا توجد منتجات متاحة حالياً' : 'No menu items available yet'}
+                </div>
+              ) : (
+                visibleCategories.map((cat) => (
+                  <section key={cat.id} className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-extrabold text-main">{cat.name}</h2>
+                      {cat.active_discount_percent ? (
+                        <span className="px-2 py-0.5 rounded-full bg-brand-soft text-brand text-[11px] font-extrabold">
+                          -{cat.active_discount_percent}%
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {cat.items.map((item) => (
+                        <FoodItemCard
+                          key={item.id}
+                          item={item}
+                          restaurantId={restaurant.id}
+                          restaurantName={restaurant.name}
+                          onSelectModifiers={openModifierModal}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))
+              )}
+            </>
           )}
         </div>
 

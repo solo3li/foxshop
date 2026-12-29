@@ -8,20 +8,31 @@ import {
   Linking,
   Platform,
   Alert,
-  Modal,
-  Pressable,
   ScrollView,
   TextInput,
+  useWindowDimensions,
 } from 'react-native';
 import polyline from '@mapbox/polyline';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Bike, Clock, AlertCircle, ChevronLeft, ShieldCheck, Package, X, ExternalLink, MapPin } from 'lucide-react-native';
+import {
+  AlertCircle,
+  Bike,
+  Check,
+  Clock,
+  ExternalLink,
+  HelpCircle,
+  MapPin,
+  Receipt,
+  ShieldCheck,
+  Store,
+} from 'lucide-react-native';
 import { orderService, OrderResponse } from '../../services/orderService';
 import { centrifugo } from '../../services/centrifugo';
 import { OrderTrackingMap, computeRouteProgress } from '../../components/OrderTrackingMap';
 import { useLiveMapConfig } from '../../utils/leafletLoader';
 import { useTheme } from '../../hooks/use-theme';
+import { formatCurrency } from '../../constants/config';
 import {
   PhoneCallSvg,
   WhatsAppSvg,
@@ -29,21 +40,28 @@ import {
   MapRadarSvg,
 } from '../../components/TrackingIcons';
 
+const TIMELINE_STEPS = [
+  { key: 'PENDING', label: 'تم استلام الطلب', sub: 'بانتظار تأكيد المتجر' },
+  { key: 'PREPARING', label: 'جاري التجهيز', sub: 'المتجر يحضّر طلبك الآن' },
+  { key: 'ON_THE_WAY', label: 'الكابتن في الطريق إليك', sub: 'طلبك في طريقه لباب بيتك' },
+  { key: 'DELIVERED', label: 'تم التسليم بنجاح', sub: 'بالهناء والشفاء!' },
+];
+
 export default function OrderLiveTrackingScreen() {
   const router = useRouter();
   const theme = useTheme();
   const mapConfig = useLiveMapConfig();
+  const { width } = useWindowDimensions();
+  const isWide = width >= 900;
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [order, setOrder] = useState<OrderResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [returnOtp, setReturnOtp] = useState('');
   const [returnOtpError, setReturnOtpError] = useState<string | null>(null);
   const [isConfirmingReturn, setIsConfirmingReturn] = useState(false);
 
-  // Real-time live driver coordinates
   const [liveDriverLoc, setLiveDriverLoc] = useState<{
     latitude: number;
     longitude: number;
@@ -51,7 +69,6 @@ export default function OrderLiveTrackingScreen() {
     speed?: number;
   } | null>(null);
 
-  // 1. Fetch Order Details
   const fetchOrder = useCallback(async () => {
     if (!id) return;
     try {
@@ -86,14 +103,11 @@ export default function OrderLiveTrackingScreen() {
     fetchOrder();
   }, [fetchOrder]);
 
-  // 2. Real-time Subscription via Centrifugo for live driver location
   useEffect(() => {
     if (!id) return;
-
     centrifugo.connect();
     const channel = `orders:order_${id}`;
     const unsubscribe = centrifugo.subscribe(channel, (data) => {
-      // Driver GPS move event (only apply coords when not privacy-masked for a queued batch stop)
       if (data?.latitude != null && data?.longitude != null && !data?.location_hidden) {
         setLiveDriverLoc({
           latitude: Number(data.latitude),
@@ -102,19 +116,13 @@ export default function OrderLiveTrackingScreen() {
           speed: Number(data.speed || 0),
         });
       }
-
-      // Only refetch full order on actual status/trip/return events — never on every GPS ping
       if (data?.event !== 'DRIVER_LOCATION' && (data?.status || data?.trip_status || data?.event)) {
         fetchOrder();
       }
     });
-
-    return () => {
-      unsubscribe();
-    };
+    return () => unsubscribe();
   }, [id, fetchOrder]);
 
-  // Handle Phone Call
   const handleCall = (phoneNumber?: string) => {
     if (!phoneNumber) {
       if (Platform.OS === 'web') window.alert('رقم الهاتف غير متاح حالياً');
@@ -124,7 +132,6 @@ export default function OrderLiveTrackingScreen() {
     Linking.openURL(`tel:${phoneNumber}`);
   };
 
-  // Handle WhatsApp
   const handleWhatsApp = (phoneNumber?: string) => {
     if (!phoneNumber) {
       if (Platform.OS === 'web') window.alert('رقم الواتساب غير متاح حالياً');
@@ -164,16 +171,26 @@ export default function OrderLiveTrackingScreen() {
     if (order.active_return) {
       if (order.active_return.status === 'ASSIGNED') return 'كابتن الإرجاع في الطريق لاستلام المرتجع منك';
       if (order.active_return.status === 'PICKED_UP_FROM_CUSTOMER') return 'تم استلام المرتجع وجارٍ إرجاعه للمتجر';
-      if (order.active_return.status === 'COMPLETED' || order.active_return.status === 'RETURNED_TO_STORE') return 'تم إرجاع الطلب للمتجر ورد المبلغ لمحفظتك';
+      if (order.active_return.status === 'COMPLETED' || order.active_return.status === 'RETURNED_TO_STORE') {
+        return 'تم إرجاع الطلب للمتجر ورد المبلغ لمحفظتك';
+      }
       return `مرتجع: ${order.active_return.status_display}`;
     }
     if (isDelivered) return 'تم تسليم الطلب بنجاح';
     if (isCancelled) return 'تم إلغاء هذا الطلب';
     if (order.status === 'ON_THE_WAY') return 'الكابتن في الطريق لتسليم طلبك';
-    if (order.status === 'READY_FOR_PICKUP') return 'الكابتن في طريقه للمطعم لاستلام الطلب';
-    if (order.status === 'PREPARING') return 'المطعم يقوم بتجهيز وجبتك';
-    return order.status_display || 'جارٍ متابعة مسار الطلب';
+    if (order.status === 'READY_FOR_PICKUP') return 'الطلب جاهز وبانتظار استلام الكابتن';
+    if (order.status === 'PREPARING') return 'المطعم يقوم بتجهيز طلبك الآن';
+    return order.status_display || 'بانتظار موافقة المتجر';
   }, [order?.status, order?.active_return?.status, order?.active_return?.status_display, isDelivered, isCancelled, order?.status_display]);
+
+  const activeStepIdx = useMemo(() => {
+    const s = order?.status || 'PENDING';
+    if (s === 'DELIVERED') return 3;
+    if (s === 'ON_THE_WAY') return 2;
+    if (s === 'CONFIRMED' || s === 'PREPARING' || s === 'READY_FOR_PICKUP') return 1;
+    return 0;
+  }, [order?.status]);
 
   const decodedRouteCoords = useMemo(() => {
     const raw = order?.delivery_info?.route_polyline;
@@ -190,7 +207,6 @@ export default function OrderLiveTrackingScreen() {
     [decodedRouteCoords, liveDriverLoc?.latitude, liveDriverLoc?.longitude]
   );
 
-  // Map markers locations (kept above early returns to satisfy Rules of Hooks)
   const restLoc =
     order?.restaurant_latitude && order?.restaurant_longitude
       ? {
@@ -238,7 +254,6 @@ export default function OrderLiveTrackingScreen() {
     } else {
       return null;
     }
-
     return `https://www.google.com/maps/dir/?${params.join('&')}`;
   }, [
     order?.delivery_info?.status,
@@ -264,7 +279,7 @@ export default function OrderLiveTrackingScreen() {
       <SafeAreaView style={[styles.centeredScreen, { backgroundColor: theme.background }]}>
         <ActivityIndicator size="large" color={theme.primary} />
         <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
-          جارٍ فتح الخريطة والاتصال بنظام التتبع المباشر...
+          جارٍ تحميل التتبع المباشر للطلب...
         </Text>
       </SafeAreaView>
     );
@@ -281,670 +296,437 @@ export default function OrderLiveTrackingScreen() {
         <TouchableOpacity style={[styles.retryBtn, { backgroundColor: theme.primary }]} onPress={fetchOrder}>
           <Text style={styles.retryBtnText}>إعادة المحاولة</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.backHomeBtn} onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}>
-          <Text style={[styles.backHomeBtnText, { color: theme.textSecondary }]}>العودة للطلب</Text>
-        </TouchableOpacity>
       </SafeAreaView>
     );
   }
 
-  const glassBg = theme.isDark ? 'rgba(21, 29, 47, 0.92)' : 'rgba(255, 255, 255, 0.94)';
-
-  const renderDetailsBody = () => (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.drawerScrollContent}>
-      {/* Route Progress */}
-      {routeProgress.totalKm > 0 && (
-        <>
-          <View style={styles.drawerSection}>
-            <View style={styles.drawerStatsRow}>
-              <Text style={[styles.drawerDirLabel, { color: theme.primary }]}>
-                {order.delivery_info?.status === 'PICKED_UP' || order.status === 'ON_THE_WAY'
-                  ? 'الكابتن متجه إليك'
-                  : 'الكابتن متجه إلى المطعم'}
-              </Text>
-              <Text style={[styles.drawerDistLabel, { color: theme.textSecondary }]}>
-                انقطع {routeProgress.coveredKm.toFixed(1)} كم ({routeProgress.progressPct}%) · متبقي {routeProgress.remainingKm.toFixed(1)} كم
-              </Text>
-            </View>
-            <View style={[styles.drawerProgressTrack, { backgroundColor: theme.surfaceSecondary }]}>
-              <View style={[styles.drawerProgressFill, { backgroundColor: theme.primary, width: `${routeProgress.progressPct}%` }]} />
-            </View>
-          </View>
-          <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
-        </>
-      )}
-
-      {/* Trip Status */}
-      <View style={styles.drawerSection}>
-        <View style={styles.statusBannerRow}>
-          <MapRadarSvg size={18} color={theme.primary} />
-          <Text style={[styles.statusBannerText, { color: theme.text }]}>{statusLabel}</Text>
+  const mapSection = showInAppMap ? (
+    <View style={[styles.mapCard, { borderColor: theme.borderSubtle, height: isWide ? 440 : 310 }]}>
+      <OrderTrackingMap
+        restaurantLocation={restLoc}
+        customerLocation={custLoc}
+        driverLocation={liveDriverLoc}
+        assistants={order.delivery_info?.assistants || []}
+        routePolyline={order.delivery_info?.route_polyline}
+        orderStatus={order.delivery_info?.status || order.status}
+        isDark={theme.isDark}
+      />
+      {showExternalGmapsBtn && externalGoogleMapsUrl ? (
+        <TouchableOpacity
+          onPress={handleOpenExternalGoogleMaps}
+          activeOpacity={0.85}
+          style={[styles.floatingGmapsPill, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}
+        >
+          <ExternalLink size={14} color="#2563EB" />
+          <Text style={[styles.floatingGmapsText, { color: theme.text }]}>خرائط Google</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  ) : showExternalGmapsBtn && externalGoogleMapsUrl ? (
+    <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
+      <View style={styles.externalFallbackRow}>
+        <View style={[styles.iconBox, { backgroundColor: theme.primaryLight }]}>
+          <MapPin size={20} color={theme.primary} />
         </View>
-        {showExternalGmapsBtn && externalGoogleMapsUrl ? (
-          <View style={styles.drawerGmapsWrap}>
-            <TouchableOpacity
-              onPress={handleOpenExternalGoogleMaps}
-              activeOpacity={0.85}
-              style={styles.externalGmapsPrimaryBtn}
-            >
-              <ExternalLink size={16} color="#FFFFFF" />
-              <Text style={styles.externalGmapsPrimaryText}>فتح المسار في خرائط Google</Text>
-            </TouchableOpacity>
-            <Text style={[styles.snapshotNote, { color: theme.textSecondary }]}>
-              تعرض خرائط Google لقطة لموقع الكابتن لحظة الضغط، بينما يستمر التتبع المباشر داخل التطبيق.
-            </Text>
-          </View>
-        ) : null}
+        <Text style={[styles.externalFallbackText, { color: theme.textSecondary }]}>
+          افتح المسار الحي لطلبك مباشرة عبر خرائط Google
+        </Text>
+        <TouchableOpacity
+          onPress={handleOpenExternalGoogleMaps}
+          style={[styles.externalFallbackBtn, { backgroundColor: theme.surfaceSecondary, borderColor: theme.borderSubtle }]}
+        >
+          <ExternalLink size={14} color="#2563EB" />
+          <Text style={[styles.externalFallbackBtnText, { color: theme.text }]}>فتح</Text>
+        </TouchableOpacity>
       </View>
+    </View>
+  ) : null;
 
-      {/* Delivery OTP */}
-      {order.delivery_info?.delivery_otp && !isDelivered && !isCancelled && (
-        <>
-          <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
-          <View style={styles.drawerSection}>
-            <View style={styles.otpInlineRow}>
-              <View style={[styles.otpCodeBadge, { backgroundColor: theme.primary }]}>
-                <Text style={styles.otpCodeText}>{order.delivery_info.delivery_otp}</Text>
-              </View>
-              <View style={styles.otpTextCol}>
-                <Text style={[styles.otpTitle, { color: theme.text }]}>رمز تأكيد الاستلام (OTP)</Text>
-                <Text style={[styles.otpSubtitle, { color: theme.textSecondary }]}>أعطه للكابتن فقط عند وصول الوجبة إليك</Text>
-              </View>
-              <ShieldCheck size={20} color={theme.primary} />
-            </View>
-          </View>
-        </>
-      )}
-
-      {/* Active Return & Customer Handover OTP */}
-      {order.active_return && (
-        <>
-          <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
-          <View style={styles.drawerSection}>
-            <View style={{ backgroundColor: theme.surfaceSecondary, borderRadius: 12, padding: 12, gap: 8 }}>
-              <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={{ fontSize: 13, fontWeight: '800', color: theme.text }}>
-                  طلب إرجاع / استرداد ({order.active_return.refund_amount} ج.م)
-                </Text>
-                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.primary }}>
-                  {order.active_return.status_display}
-                </Text>
-              </View>
-              {order.active_return.status === 'ASSIGNED' && (
-                <View style={{ gap: 8, marginTop: 4 }}>
-                  <Text style={{ fontSize: 12, color: theme.textSecondary, textAlign: 'right' }}>
-                    عند وصول الكابتن ({order.active_return.driver_name || 'المندوب'}) لاستلام المرتجع، اطلب منه رمز التأكيد (4 أرقام) وأدخله هنا:
-                  </Text>
-                  <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
-                    <TextInput
-                      value={returnOtp}
-                      onChangeText={(t) => {
-                        setReturnOtp(t);
-                        setReturnOtpError(null);
-                      }}
-                      placeholder="----"
-                      placeholderTextColor={theme.textSecondary}
-                      keyboardType="number-pad"
-                      maxLength={4}
-                      style={{
-                        width: 105,
-                        height: 42,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: returnOtpError ? '#EF4444' : theme.border,
-                        backgroundColor: theme.surface,
-                        color: theme.text,
-                        textAlign: 'center',
-                        fontSize: 18,
-                        fontWeight: '800',
-                        letterSpacing: 4,
-                      }}
-                    />
-                    <TouchableOpacity
-                      onPress={handleConfirmReturnHandover}
-                      disabled={isConfirmingReturn}
-                      style={{
-                        flex: 1,
-                        height: 42,
-                        borderRadius: 10,
-                        backgroundColor: theme.primary,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      {isConfirmingReturn ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>
-                          تأكيد تسليم المرتجع للكابتن
-                        </Text>
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                  {returnOtpError ? (
-                    <Text style={{ color: '#EF4444', fontSize: 11, textAlign: 'right' }}>{returnOtpError}</Text>
-                  ) : null}
-                </View>
-              )}
-            </View>
-          </View>
-        </>
-      )}
-
-      <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
-
-      {/* Driver Info & Actions */}
-      <View style={styles.drawerSection}>
-        {Number((order.delivery_info as any)?.stops_ahead || 0) > 0 && (
-          <View style={{ backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1, borderRadius: 12, padding: 10, marginBottom: 10 }}>
-            <Text style={{ color: '#92400E', fontSize: 12, fontWeight: '700', textAlign: 'right' }}>
-              {(order.delivery_info as any)?.batch_delivery_message ||
-                'الكابتن في طريقه لتسليم طلب قريب أولاً ثم سيتجه إليك مباشرة.'}
+  const detailsSection = (
+    <View style={styles.detailsStack}>
+      {/* Live Route Progress Bar */}
+      {routeProgress.totalKm > 0 && (
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
+          <View style={styles.progressHeaderRow}>
+            <Text style={[styles.progressDir, { color: theme.primary }]}>
+              {order.delivery_info?.status === 'PICKED_UP' || order.status === 'ON_THE_WAY'
+                ? 'الكابتن متجه إليك'
+                : 'الكابتن متجه للمتجر'}
+            </Text>
+            <Text style={[styles.progressDist, { color: theme.textSecondary }]}>
+              متبقي {routeProgress.remainingKm.toFixed(1)} كم ({routeProgress.progressPct}%)
             </Text>
           </View>
-        )}
-        {order.delivery_info?.driver_name ? (
-          <View style={{ gap: 12 }}>
-            <View style={styles.driverInfoRow}>
-              <View style={[styles.driverAvatar, { backgroundColor: theme.surfaceSecondary }]}>
-                <Bike size={20} color={theme.primary} />
+          <View style={[styles.progressTrack, { backgroundColor: theme.surfaceSecondary }]}>
+            <View
+              style={[
+                styles.progressFill,
+                { backgroundColor: theme.primary, width: `${routeProgress.progressPct}%` },
+              ]}
+            />
+          </View>
+        </View>
+      )}
+
+      {/* Delivery OTP Security Card */}
+      {order.delivery_info?.delivery_otp && !isDelivered && !isCancelled && (
+        <View
+          style={[
+            styles.otpCard,
+            { backgroundColor: `${theme.primary}10`, borderColor: `${theme.primary}30` },
+          ]}
+        >
+          <View style={[styles.otpBadge, { backgroundColor: theme.primary }]}>
+            <Text style={styles.otpBadgeText}>{order.delivery_info.delivery_otp}</Text>
+          </View>
+          <View style={styles.otpTextCol}>
+            <Text style={[styles.otpTitle, { color: theme.primary }]}>رمز تسليم الطلب (OTP)</Text>
+            <Text style={[styles.otpSub, { color: theme.textSecondary }]}>
+              أعطه للكابتن فقط عند استلام طلبك.
+            </Text>
+          </View>
+          <ShieldCheck size={20} color={theme.primary} />
+        </View>
+      )}
+
+      {/* Active Return Handover OTP */}
+      {order.active_return && (
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: '#FDBA74' }]}>
+          <View style={styles.progressHeaderRow}>
+            <Text style={[styles.cardTitle, { color: theme.text }]}>
+              مرتجع ({order.active_return.refund_amount} ج.م)
+            </Text>
+            <Text style={{ fontSize: 12, fontFamily: 'Tajawal_700Bold', color: '#EA580C' }}>
+              {order.active_return.status_display}
+            </Text>
+          </View>
+          {order.active_return.status === 'ASSIGNED' && (
+            <View style={{ gap: 8, marginTop: 8 }}>
+              <Text style={[styles.helperText, { color: theme.textSecondary }]}>
+                اطلب رمز تأكيد المرتجع (4 أرقام) من الكابتن ({order.active_return.driver_name || 'المندوب'}) وأدخله هنا:
+              </Text>
+              <View style={styles.returnOtpRow}>
+                <TextInput
+                  value={returnOtp}
+                  onChangeText={(t) => {
+                    setReturnOtp(t);
+                    setReturnOtpError(null);
+                  }}
+                  placeholder="----"
+                  placeholderTextColor={theme.textMuted}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  style={[
+                    styles.returnOtpInput,
+                    {
+                      borderColor: returnOtpError ? theme.error : theme.borderSubtle,
+                      backgroundColor: theme.surfaceSecondary,
+                      color: theme.text,
+                    },
+                  ]}
+                />
+                <TouchableOpacity
+                  onPress={handleConfirmReturnHandover}
+                  disabled={isConfirmingReturn}
+                  style={styles.returnOtpBtn}
+                >
+                  {isConfirmingReturn ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.returnOtpBtnText}>تأكيد التسليم</Text>
+                  )}
+                </TouchableOpacity>
               </View>
-              <View style={styles.driverDetailsCol}>
-                <Text style={[styles.driverRole, { color: theme.textSecondary }]}>
-                  {order.delivery_info.is_large_order ? 'قائد فريق التوصيل' : 'كابتن التوصيل'}
+              {returnOtpError ? (
+                <Text style={{ fontSize: 12, color: theme.error, textAlign: 'right' }}>
+                  {returnOtpError}
                 </Text>
-                <Text style={[styles.driverName, { color: theme.text }]}>{order.delivery_info.driver_name}</Text>
-                {liveDriverLoc?.speed ? (
-                  <Text style={styles.driverSpeedText}>
-                    السرعة الحالية: {Math.round(liveDriverLoc.speed * 3.6)} كم/ساعة
-                  </Text>
-                ) : null}
-              </View>
+              ) : null}
             </View>
+          )}
+        </View>
+      )}
 
-            {Array.isArray(order.delivery_info.assistants) && order.delivery_info.assistants.length > 0 && (
-              <View style={{ gap: 6, padding: 10, borderRadius: 10, backgroundColor: theme.surfaceSecondary }}>
-                <Text style={[styles.driverRole, { color: theme.textSecondary }]}>المساعدون في التوصيل</Text>
-                {order.delivery_info.assistants.map((a: any) => (
-                  <View key={a.id} style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13 }}>{a.driver_name}</Text>
-                    <Text style={{ color: '#2563EB', fontSize: 11, fontWeight: '600' }}>{a.status_display}</Text>
+      {/* Privacy-safe batch delivery notice */}
+      {Boolean(order.delivery_info?.stops_ahead && order.delivery_info.stops_ahead > 0) && (
+        <View style={styles.batchBanner}>
+          <Bike size={16} color="#B45309" />
+          <Text style={styles.batchBannerText}>
+            {order.delivery_info?.batch_delivery_message ||
+              'الكابتن في طريقه لتسليم طلب قريب أولاً ثم سيتجه إليك مباشرة.'}
+          </Text>
+        </View>
+      )}
+
+      {/* Connected 4-Step Vertical Progress Timeline */}
+      {!isCancelled && (
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
+          <View style={styles.statusBannerRow}>
+            <MapRadarSvg size={17} color={theme.primary} />
+            <Text style={[styles.cardTitle, { color: theme.text }]}>{statusLabel}</Text>
+          </View>
+
+          <View style={styles.timeline}>
+            {TIMELINE_STEPS.map((st, idx) => {
+              const done = idx < activeStepIdx || isDelivered;
+              const current = idx === activeStepIdx && !isDelivered;
+              const isLast = idx === TIMELINE_STEPS.length - 1;
+              return (
+                <View key={st.key} style={styles.stepRow}>
+                  <View style={styles.stepRail}>
+                    {done ? (
+                      <View style={styles.stepNodeDone}>
+                        <Check size={12} color="#FFFFFF" strokeWidth={3} />
+                      </View>
+                    ) : current ? (
+                      <View style={[styles.stepNodeActiveOuter, { backgroundColor: `${theme.primary}20` }]}>
+                        <View style={[styles.stepNodeActiveInner, { backgroundColor: theme.primary }]} />
+                      </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.stepNodePending,
+                          { borderColor: theme.borderSubtle, backgroundColor: theme.card },
+                        ]}
+                      />
+                    )}
+                    {!isLast && (
+                      <View
+                        style={[
+                          styles.stepLine,
+                          { backgroundColor: done ? '#10B981' : theme.borderSubtle },
+                        ]}
+                      />
+                    )}
                   </View>
-                ))}
-              </View>
-            )}
+                  <View style={[styles.stepBody, isLast && { paddingBottom: 0 }]}>
+                    <Text
+                      style={[
+                        styles.stepLabel,
+                        { color: done || current ? theme.text : theme.textMuted },
+                      ]}
+                    >
+                      {st.label}
+                    </Text>
+                    {(current || (done && isLast)) && (
+                      <Text style={[styles.stepSub, { color: theme.textSecondary }]}>{st.sub}</Text>
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
 
-            <View style={styles.driverActionsGroup}>
+      {/* Captain Contact Card */}
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}>
+        {order.delivery_info?.driver_name ? (
+          <View style={styles.driverRow}>
+            <View style={styles.driverActions}>
               <TouchableOpacity
-                style={[styles.hudActionBtn, styles.whatsappActionBtn, { flex: 1, justifyContent: 'center' }]}
-                onPress={() => handleWhatsApp(order.delivery_info?.driver_phone)}
-                activeOpacity={0.8}
-              >
-                <WhatsAppSvg size={18} color="#FFFFFF" />
-                <Text style={styles.hudActionBtnText}>واتساب</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.hudActionBtn, styles.callActionBtn, { flex: 1, justifyContent: 'center' }]}
                 onPress={() => handleCall(order.delivery_info?.driver_phone)}
-                activeOpacity={0.8}
+                style={[styles.callBtn, { backgroundColor: theme.primary }]}
               >
-                <PhoneCallSvg size={18} color="#FFFFFF" />
-                <Text style={styles.hudActionBtnText}>اتصال</Text>
+                <PhoneCallSvg size={15} color="#FFFFFF" />
+                <Text style={styles.callBtnText}>اتصال</Text>
               </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => handleWhatsApp(order.delivery_info?.driver_phone)}
+                style={styles.waBtn}
+              >
+                <WhatsAppSvg size={16} color="#059669" />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.driverInfo}>
+              <Text style={[styles.driverRole, { color: theme.textMuted }]}>كابتن التوصيل</Text>
+              <Text style={[styles.driverName, { color: theme.text }]} numberOfLines={1}>
+                {order.delivery_info.driver_name}
+              </Text>
+            </View>
+            <View style={[styles.iconBox, { backgroundColor: theme.primaryLight }]}>
+              <Bike size={20} color={theme.primary} />
             </View>
           </View>
         ) : (
-          <View style={styles.pendingDriverBox}>
-            <Clock size={18} color={theme.primary} />
-            <View style={styles.pendingDriverTextCol}>
-              <Text style={[styles.pendingDriverTitle, { color: theme.text }]}>جارٍ تخصيص كابتن التوصيل</Text>
-              <Text style={[styles.pendingDriverSub, { color: theme.textSecondary }]}>
-                سيظهر موقع الكابتن وبياناته هنا فور قبول المهمة
+          <View style={styles.driverRow}>
+            <View style={styles.driverInfo}>
+              <Text style={[styles.driverName, { color: theme.text }]}>كابتن التوصيل</Text>
+              <Text style={[styles.driverRole, { color: theme.textSecondary }]}>
+                جارٍ إسناد الطلب لأقرب كابتن متاح...
               </Text>
+            </View>
+            <View style={[styles.iconBox, { backgroundColor: theme.surfaceSecondary }]}>
+              <Clock size={20} color={theme.primary} />
             </View>
           </View>
         )}
       </View>
 
-      <View style={[styles.hairlineDivider, { backgroundColor: theme.border }]} />
-
-      {/* Full Order Details Link */}
-      <TouchableOpacity
-        style={styles.orderDetailsLink}
-        onPress={() => {
-          setIsDrawerOpen(false);
-          router.canGoBack() ? router.back() : router.replace('/(tabs)');
-        }}
-        activeOpacity={0.8}
-      >
-        <View style={styles.orderDetailsLinkContent}>
-          <Text style={[styles.orderDetailsLinkText, { color: theme.primary }]}>عرض الفاتورة وتفاصيل الطلب الكاملة</Text>
-          <ChevronLeft size={16} color={theme.primary} />
+      {/* Store + Address + Total Quick Card */}
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.borderSubtle, gap: 10 }]}>
+        <View style={styles.metaLine}>
+          <Text style={[styles.metaStoreName, { color: theme.text }]}>{order.restaurant_name}</Text>
+          <Store size={16} color={theme.primary} />
         </View>
-      </TouchableOpacity>
-    </ScrollView>
-  );
-
-  // Full-page inline view when in-app map is remotely disabled (no side drawer, no floating buttons)
-  if (!showInAppMap) {
-    return (
-      <SafeAreaView edges={['top', 'bottom']} style={[styles.container, { backgroundColor: theme.card }]}>
-        <View style={[styles.drawerHeader, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border }]}>
-          <View style={styles.drawerHeaderRight}>
-            <TouchableOpacity
-              onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-              style={styles.drawerCloseBtn}
-              accessibilityLabel="رجوع"
-            >
-              <BackArrowSvg size={20} color={theme.text} />
-            </TouchableOpacity>
-            <View style={[styles.liveChip, { backgroundColor: isDelivered ? (theme.isDark ? '#064E3B' : '#ECFDF5') : (theme.isDark ? '#831843' : theme.primaryLight) }]}>
-              <View style={[styles.livePulseDot, { backgroundColor: isDelivered ? '#10B981' : theme.primary }]} />
-              <Text style={[styles.liveChipText, { color: isDelivered ? '#10B981' : theme.primary }]}>
-                {isDelivered ? 'مكتمل' : liveDriverLoc ? 'مباشر' : 'متصل'}
-              </Text>
-            </View>
-            <View style={styles.drawerTitleCol}>
-              <Text style={[styles.headerOrderNum, { color: theme.text }]} numberOfLines={1} ellipsizeMode="middle">
-                #{order.order_number}
-              </Text>
-              <Text style={[styles.headerRestaurantName, { color: theme.textSecondary }]} numberOfLines={1}>
-                {order.restaurant_name}
-              </Text>
-            </View>
+        {order.delivery_address_snapshot?.street ? (
+          <View style={styles.metaLine}>
+            <Text style={[styles.metaAddr, { color: theme.textSecondary }]} numberOfLines={2}>
+              {order.delivery_address_snapshot.street}
+            </Text>
+            <MapPin size={15} color="#059669" />
           </View>
+        ) : null}
+        <View style={[styles.totalDivider, { borderTopColor: theme.borderSubtle }]}>
+          <Text style={[styles.totalVal, { color: theme.primary }]}>
+            {formatCurrency(order.total_amount)}
+          </Text>
+          <Text style={[styles.totalLabel, { color: theme.textSecondary }]}>الإجمالي النهائي</Text>
         </View>
-
-        {renderDetailsBody()}
-      </SafeAreaView>
-    );
-  }
-
-  return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* ── 1. Full-Screen Interactive Live Map ── */}
-      <View style={styles.mapLayer}>
-        <OrderTrackingMap
-          restaurantLocation={restLoc}
-          customerLocation={custLoc}
-          driverLocation={liveDriverLoc}
-          assistants={order.delivery_info?.assistants || []}
-          routePolyline={order.delivery_info?.route_polyline}
-          orderStatus={order.delivery_info?.status || order.status}
-          isDark={theme.isDark}
-        />
       </View>
 
-      {/* ── 2. Minimal Floating Back Button (Top Right) ── */}
-      <SafeAreaView edges={['top']} style={styles.floatingBackWrap} pointerEvents="box-none">
+      {/* Bottom Action Row: Full Invoice + Support */}
+      <View style={styles.bottomActionsRow}>
         <TouchableOpacity
-          style={[styles.floatingBackBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
-          activeOpacity={0.85}
+          onPress={() => router.push(`/order/${order.id}` as any)}
+          style={[styles.outlineActionBtn, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}
+        >
+          <Receipt size={16} color={theme.primary} />
+          <Text style={[styles.outlineActionText, { color: theme.text }]}>الفاتورة الكاملة</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => router.push('/help' as any)}
+          style={[styles.outlineActionBtn, { backgroundColor: theme.card, borderColor: theme.borderSubtle }]}
+        >
+          <HelpCircle size={16} color={theme.textSecondary} />
+          <Text style={[styles.outlineActionText, { color: theme.text }]}>الدعم الفني</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
+      {/* Compact Clean Header */}
+      <View style={[styles.header, { backgroundColor: theme.card, borderBottomColor: theme.borderSubtle }]}>
+        <View
+          style={[
+            styles.liveChip,
+            {
+              backgroundColor: isDelivered
+                ? theme.isDark
+                  ? '#064E3B'
+                  : '#ECFDF5'
+                : theme.isDark
+                ? '#831843'
+                : theme.primaryLight,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.liveDot,
+              { backgroundColor: isDelivered ? '#10B981' : theme.primary },
+            ]}
+          />
+          <Text
+            style={[
+              styles.liveChipText,
+              { color: isDelivered ? '#10B981' : theme.primary },
+            ]}
+          >
+            {isDelivered ? 'مكتمل' : liveDriverLoc ? 'مباشر' : 'متصل'}
+          </Text>
+        </View>
+
+        <View style={styles.headerTitles}>
+          <Text style={[styles.headerTitle, { color: theme.text }]} numberOfLines={1}>
+            تتبع الطلب المباشر
+          </Text>
+          <Text style={[styles.headerSub, { color: theme.textSecondary }]} numberOfLines={1}>
+            {order.restaurant_name} · #{order.order_number}
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          onPress={() => (router.canGoBack() ? router.back() : router.replace(`/order/${order.id}` as any))}
+          style={[styles.backBtn, { backgroundColor: theme.surfaceSecondary }]}
           accessibilityLabel="رجوع"
         >
           <BackArrowSvg size={20} color={theme.text} />
         </TouchableOpacity>
-      </SafeAreaView>
+      </View>
 
-      {/* ── 3. Floating InstaShop-style External Google Maps Button (Bottom Left) ── */}
-      {showExternalGmapsBtn && externalGoogleMapsUrl && !isDrawerOpen ? (
-        <TouchableOpacity
-          onPress={handleOpenExternalGoogleMaps}
-          activeOpacity={0.88}
-          style={[
-            styles.floatingGmapsBtn,
-            { backgroundColor: theme.card, borderColor: theme.border },
-          ]}
-          accessibilityLabel="فتح المسار في خرائط Google"
-        >
-          <ExternalLink size={16} color="#1A73E8" />
-          <Text style={[styles.floatingGmapsText, { color: theme.text }]}>
-            خرائط Google
-          </Text>
-        </TouchableOpacity>
-      ) : null}
-
-      {/* ── 4. Floating Box Icon Button to Open Side Drawer (Bottom Right) ── */}
-      {!isDrawerOpen && (
-        <TouchableOpacity
-          onPress={() => setIsDrawerOpen(true)}
-          activeOpacity={0.85}
-          style={[styles.floatingBoxBtn, { backgroundColor: theme.primary }]}
-          accessibilityLabel="فتح تفاصيل الطلب"
-        >
-          <Package size={22} color="#FFFFFF" />
-        </TouchableOpacity>
-      )}
-
-      {/* ── 5. Seamless Side Drawer with Thin Hairline Dividers ── */}
-      <Modal
-        visible={isDrawerOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsDrawerOpen(false)}
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, isWide && styles.scrollContentWide]}
+        showsVerticalScrollIndicator={false}
       >
-        <View style={styles.drawerOverlay}>
-          <Pressable style={styles.drawerBackdrop} onPress={() => setIsDrawerOpen(false)} />
-          <SafeAreaView edges={['top', 'bottom']} style={[styles.sideDrawer, { backgroundColor: theme.card }]}>
-            {/* Drawer Header */}
-            <View style={[styles.drawerHeader, { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border }]}>
-              <View style={styles.drawerHeaderRight}>
-                <View style={[styles.liveChip, { backgroundColor: isDelivered ? (theme.isDark ? '#064E3B' : '#ECFDF5') : (theme.isDark ? '#831843' : theme.primaryLight) }]}>
-                  <View style={[styles.livePulseDot, { backgroundColor: isDelivered ? '#10B981' : theme.primary }]} />
-                  <Text style={[styles.liveChipText, { color: isDelivered ? '#10B981' : theme.primary }]}>
-                    {isDelivered ? 'مكتمل' : liveDriverLoc ? 'مباشر' : 'متصل'}
-                  </Text>
-                </View>
-                <View style={styles.drawerTitleCol}>
-                  <Text style={[styles.headerOrderNum, { color: theme.text }]} numberOfLines={1} ellipsizeMode="middle">
-                    #{order.order_number}
-                  </Text>
-                  <Text style={[styles.headerRestaurantName, { color: theme.textSecondary }]} numberOfLines={1}>
-                    {order.restaurant_name}
-                  </Text>
-                </View>
-              </View>
-
-              <TouchableOpacity
-                onPress={() => setIsDrawerOpen(false)}
-                style={styles.drawerCloseBtn}
-                accessibilityLabel="إغلاق"
-              >
-                <X size={20} color={theme.text} />
-              </TouchableOpacity>
-            </View>
-
-            {renderDetailsBody()}
-          </SafeAreaView>
-        </View>
-      </Modal>
-    </View>
+        {isWide ? (
+          <View style={styles.wideGrid}>
+            <View style={styles.wideMapCol}>{mapSection}</View>
+            <View style={styles.wideDetailsCol}>{detailsSection}</View>
+          </View>
+        ) : (
+          <View style={styles.mobileStack}>
+            {mapSection}
+            {detailsSection}
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  safe: {
     flex: 1,
-  },
-  mapLayer: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  floatingBackWrap: {
-    position: 'absolute',
-    top: 12,
-    right: 16,
-    zIndex: 60,
-  },
-  floatingBackBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.14,
-    shadowRadius: 6,
-    elevation: 5,
-  },
-  floatingBoxBtn: {
-    position: 'absolute',
-    bottom: 24,
-    right: 16,
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 60,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  floatingGmapsBtn: {
-    position: 'absolute',
-    bottom: 24,
-    left: 16,
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
-    zIndex: 60,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.18,
-    shadowRadius: 7,
-    elevation: 5,
-  },
-  floatingGmapsText: {
-    fontSize: 12,
-    fontFamily: 'Tajawal_700Bold',
-  },
-  drawerGmapsWrap: {
-    gap: 6,
-    marginTop: 4,
-  },
-  externalGmapsPrimaryBtn: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#1A73E8',
-    paddingVertical: 11,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-  },
-  externalGmapsPrimaryText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontFamily: 'Tajawal_700Bold',
-  },
-  snapshotNote: {
-    fontSize: 10.5,
-    fontFamily: 'Tajawal_400Regular',
-    textAlign: 'right',
-    lineHeight: 16,
-  },
-  mapDisabledFallback: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  mapDisabledCard: {
-    width: '100%',
-    maxWidth: 360,
-    borderRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: 24,
-    alignItems: 'center',
-    gap: 12,
-  },
-  mapDisabledIconWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mapDisabledTitle: {
-    fontSize: 16,
-    fontFamily: 'Tajawal_700Bold',
-    textAlign: 'center',
-  },
-  mapDisabledSub: {
-    fontSize: 13,
-    fontFamily: 'Tajawal_500Medium',
-    textAlign: 'center',
-  },
-  drawerOverlay: {
-    flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0, 0, 0, 0.35)',
-  },
-  drawerBackdrop: {
-    flex: 1,
-  },
-  sideDrawer: {
-    width: '86%',
-    maxWidth: 380,
-    height: '100%',
-  },
-  drawerHeader: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 10,
-  },
-  drawerHeaderRight: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 10,
-  },
-  drawerTitleCol: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'flex-end',
-  },
-  drawerCloseBtn: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  drawerScrollContent: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 28,
-  },
-  drawerSection: {
-    gap: 6,
-  },
-  drawerStatsRow: {
-    flexDirection: 'row-reverse',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-  },
-  drawerDirLabel: {
-    fontSize: 13,
-    fontFamily: 'Tajawal_700Bold',
-  },
-  drawerDistLabel: {
-    fontSize: 11,
-    fontFamily: 'Tajawal_500Medium',
-  },
-  drawerProgressTrack: {
-    height: 3,
-    width: '100%',
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  drawerProgressFill: {
-    height: '100%',
-    borderRadius: 2,
-  },
-  hairlineDivider: {
-    height: StyleSheet.hairlineWidth,
-    width: '100%',
-  },
-  otpInlineRow: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 10,
   },
   centeredScreen: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
+    gap: 12,
   },
   loadingText: {
-    marginTop: 14,
-    fontSize: 14,
+    fontSize: 13.5,
     fontFamily: 'Tajawal_500Medium',
-    textAlign: 'center',
   },
   errorIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
   },
   errorTitle: {
     fontSize: 18,
-    fontFamily: 'Tajawal_700Bold',
+    fontFamily: 'Tajawal_800ExtraBold',
   },
   errorSub: {
     fontSize: 13,
-    fontFamily: 'Tajawal_400Regular',
-    marginTop: 6,
+    fontFamily: 'Tajawal_500Medium',
     textAlign: 'center',
   },
   retryBtn: {
-    marginTop: 18,
-    paddingVertical: 10,
     paddingHorizontal: 24,
+    paddingVertical: 11,
     borderRadius: 12,
+    marginTop: 6,
   },
   retryBtnText: {
     color: '#FFFFFF',
     fontSize: 14,
     fontFamily: 'Tajawal_700Bold',
   },
-  backHomeBtn: {
-    marginTop: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 20,
-  },
-  backHomeBtnText: {
-    fontSize: 13,
-    fontFamily: 'Tajawal_500Medium',
-  },
-
-  // ── Top Floating Glass Header ──
-  topHeaderWrapper: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 30,
-    pointerEvents: 'box-none',
-  },
-  topHeader: {
-    marginHorizontal: 16,
-    marginTop: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    flexDirection: 'row-reverse',
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    elevation: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    borderWidth: 0,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
   },
   backBtn: {
     width: 38,
@@ -952,225 +734,399 @@ const styles = StyleSheet.create({
     borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 0,
   },
-  headerInfoCol: {
+  headerTitles: {
     flex: 1,
     alignItems: 'flex-end',
-    marginHorizontal: 12,
   },
-  headerTitleRow: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 6,
+  headerTitle: {
+    fontSize: 16,
+    fontFamily: 'Tajawal_800ExtraBold',
   },
-  headerOrderNum: {
-    fontSize: 15,
-    fontFamily: 'Tajawal_700Bold',
-  },
-  headerRestaurantName: {
-    fontSize: 12,
+  headerSub: {
+    fontSize: 11.5,
     fontFamily: 'Tajawal_500Medium',
-    marginTop: 2,
+    marginTop: 1,
   },
   liveChip: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 14,
-    borderWidth: 0,
+    borderRadius: 999,
   },
-  livePulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   liveChipText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontFamily: 'Tajawal_700Bold',
   },
-
-  // ── Bottom Floating Glass HUD ──
-  bottomHudWrapper: {
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  scrollContentWide: {
+    maxWidth: 1100,
+    width: '100%',
+    alignSelf: 'center',
+    padding: 24,
+  },
+  mobileStack: {
+    gap: 14,
+  },
+  wideGrid: {
+    flexDirection: 'row-reverse',
+    gap: 20,
+    alignItems: 'flex-start',
+  },
+  wideMapCol: {
+    flex: 7,
+  },
+  wideDetailsCol: {
+    flex: 5,
+  },
+  detailsStack: {
+    gap: 12,
+  },
+  mapCard: {
+    borderRadius: 22,
+    overflow: 'hidden',
+    borderWidth: 1,
+    position: 'relative',
+  },
+  floatingGmapsPill: {
     position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    zIndex: 30,
-    pointerEvents: 'box-none',
-  },
-  hudCard: {
-    marginHorizontal: 16,
-    marginBottom: 14,
-    padding: 18,
-    borderRadius: 24,
-    elevation: 12,
+    bottom: 12,
+    left: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    borderWidth: 0,
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
   },
-
-  // OTP Banner
-  otpBanner: {
+  floatingGmapsText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  card: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 15,
+  },
+  cardTitle: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_800ExtraBold',
+    textAlign: 'right',
+    flexShrink: 1,
+  },
+  externalFallbackRow: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
-    padding: 10,
-    borderRadius: 14,
-    marginBottom: 14,
     gap: 10,
-    borderWidth: 0,
   },
-  otpIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  externalFallbackText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontFamily: 'Tajawal_500Medium',
+    textAlign: 'right',
+  },
+  externalFallbackBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  externalFallbackBtnText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  progressHeaderRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  progressDir: {
+    fontSize: 13,
+    fontFamily: 'Tajawal_800ExtraBold',
+  },
+  progressDist: {
+    fontSize: 11.5,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  progressTrack: {
+    height: 7,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  otpCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  otpBadge: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 12,
+  },
+  otpBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontFamily: 'Tajawal_800ExtraBold',
+    letterSpacing: 3,
   },
   otpTextCol: {
     flex: 1,
     alignItems: 'flex-end',
   },
   otpTitle: {
+    fontSize: 13,
+    fontFamily: 'Tajawal_800ExtraBold',
+  },
+  otpSub: {
+    fontSize: 11.5,
+    fontFamily: 'Tajawal_500Medium',
+    marginTop: 2,
+    textAlign: 'right',
+  },
+  helperText: {
+    fontSize: 12,
+    fontFamily: 'Tajawal_500Medium',
+    textAlign: 'right',
+    lineHeight: 18,
+  },
+  returnOtpRow: {
+    flexDirection: 'row-reverse',
+    gap: 8,
+    alignItems: 'center',
+  },
+  returnOtpInput: {
+    width: 108,
+    height: 42,
+    borderRadius: 10,
+    borderWidth: 1,
+    textAlign: 'center',
+    fontSize: 16,
+    fontFamily: 'Tajawal_800ExtraBold',
+    letterSpacing: 4,
+  },
+  returnOtpBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#EA580C',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  returnOtpBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontFamily: 'Tajawal_700Bold',
+  },
+  batchBanner: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.28)',
+  },
+  batchBannerText: {
+    flex: 1,
     fontSize: 12,
     fontFamily: 'Tajawal_700Bold',
+    color: '#92400E',
+    textAlign: 'right',
+    lineHeight: 18,
   },
-  otpSubtitle: {
-    fontSize: 10,
-    fontFamily: 'Tajawal_400Regular',
-    marginTop: 1,
-  },
-  otpCodeBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  otpCodeText: {
-    fontSize: 15,
-    fontFamily: 'Tajawal_700Bold',
-    color: '#FFFFFF',
-    letterSpacing: 2,
-  },
-
-  // Status Banner
   statusBannerRow: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: 8,
-    paddingBottom: 12,
-    marginBottom: 12,
-    borderBottomWidth: 0,
+    marginBottom: 14,
   },
-  statusBannerText: {
-    fontSize: 14,
-    fontFamily: 'Tajawal_700Bold',
+  timeline: {
+    gap: 0,
   },
-
-  // Driver Section
-  driverSection: {
-    marginBottom: 12,
-  },
-  driverInfoRow: {
+  stepRow: {
     flexDirection: 'row-reverse',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: 12,
   },
-  driverAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  stepRail: {
+    width: 22,
+    alignItems: 'center',
+  },
+  stepNodeDone: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#059669',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  stepNodeActiveOuter: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  driverDetailsCol: {
+  stepNodeActiveInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  stepNodePending: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    marginTop: 2,
+  },
+  stepLine: {
+    width: 1.5,
+    flex: 1,
+    minHeight: 20,
+    marginVertical: 4,
+  },
+  stepBody: {
+    flex: 1,
+    paddingBottom: 16,
+    alignItems: 'flex-end',
+  },
+  stepLabel: {
+    fontSize: 13.5,
+    fontFamily: 'Tajawal_700Bold',
+    textAlign: 'right',
+  },
+  stepSub: {
+    fontSize: 11.5,
+    fontFamily: 'Tajawal_400Regular',
+    marginTop: 2,
+    textAlign: 'right',
+  },
+  driverRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  driverInfo: {
     flex: 1,
     alignItems: 'flex-end',
   },
   driverRole: {
     fontSize: 11,
-    fontFamily: 'Tajawal_400Regular',
+    fontFamily: 'Tajawal_500Medium',
   },
   driverName: {
     fontSize: 14,
-    fontFamily: 'Tajawal_700Bold',
-    marginTop: 2,
+    fontFamily: 'Tajawal_800ExtraBold',
   },
-  driverSpeedText: {
-    fontSize: 10,
-    fontFamily: 'Tajawal_500Medium',
-    color: '#0284C7',
-    marginTop: 2,
-  },
-  driverActionsGroup: {
-    flexDirection: 'row-reverse',
-    gap: 8,
-  },
-  hudActionBtn: {
-    flexDirection: 'row-reverse',
+  driverActions: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingVertical: 8,
+  },
+  callBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 12,
-    borderRadius: 12,
-    borderWidth: 0,
+    height: 36,
+    borderRadius: 10,
   },
-  callActionBtn: {
-    backgroundColor: '#0284C7',
-  },
-  whatsappActionBtn: {
-    backgroundColor: '#16A34A',
-  },
-  hudActionBtnText: {
+  callBtnText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontFamily: 'Tajawal_700Bold',
   },
-
-  // Pending Driver
-  pendingDriverBox: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 8,
-    marginBottom: 10,
-  },
-  pendingDriverIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+  waBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(5, 150, 105, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pendingDriverTextCol: {
-    flex: 1,
-    alignItems: 'flex-end',
+  metaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
   },
-  pendingDriverTitle: {
+  metaStoreName: {
+    fontSize: 14,
+    fontFamily: 'Tajawal_800ExtraBold',
+  },
+  metaAddr: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: 'Tajawal_500Medium',
+    textAlign: 'right',
+  },
+  totalDivider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  totalLabel: {
     fontSize: 13,
     fontFamily: 'Tajawal_700Bold',
   },
-  pendingDriverSub: {
-    fontSize: 11,
-    fontFamily: 'Tajawal_400Regular',
-    marginTop: 2,
+  totalVal: {
+    fontSize: 16,
+    fontFamily: 'Tajawal_800ExtraBold',
   },
-
-  // Order details link
-  orderDetailsLink: {
-    alignItems: 'center',
-    paddingTop: 8,
+  bottomActionsRow: {
+    flexDirection: 'row-reverse',
+    gap: 10,
   },
-  orderDetailsLinkContent: {
+  outlineActionBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
     flexDirection: 'row-reverse',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    gap: 6,
   },
-  orderDetailsLinkText: {
-    fontSize: 12,
+  outlineActionText: {
+    fontSize: 12.5,
     fontFamily: 'Tajawal_700Bold',
   },
 });

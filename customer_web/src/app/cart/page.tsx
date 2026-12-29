@@ -12,7 +12,8 @@ import {
   Wallet,
   Banknote,
   ShoppingBag,
-  Sparkles,
+  Bike,
+  CheckCircle2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatCurrency } from '@/lib/config';
@@ -161,14 +162,32 @@ export default function CartPage() {
 
         {/* Subsidy Progress Hint */}
         {!quote?.below_min_order && quote?.subsidy_hint && (
-          <div className="p-4 rounded-2xl bg-brand-soft space-y-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-brand">
-              <Sparkles className="w-4 h-4 shrink-0" />
+          <div
+            className={`p-4 rounded-2xl border space-y-2 transition-colors ${
+              quote.subsidy_hint.unlocked_min_fee
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30'
+                : 'bg-brand-soft border-[#D70F64]/20'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-2 text-xs font-extrabold ${
+                quote.subsidy_hint.unlocked_min_fee
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-brand'
+              }`}
+            >
+              {quote.subsidy_hint.unlocked_min_fee ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <Bike className="w-4 h-4 shrink-0" />
+              )}
               <span>{quote.subsidy_hint.message}</span>
             </div>
             <div className="w-full h-2 rounded-full bg-white/70 dark:bg-black/30 overflow-hidden">
               <div
-                className="h-full bg-brand rounded-full transition-all duration-300"
+                className={`h-full rounded-full transition-all duration-300 ${
+                  quote.subsidy_hint.unlocked_min_fee ? 'bg-emerald-600' : 'bg-brand'
+                }`}
                 style={{ width: `${Math.min(100, quote.subsidy_hint.progress_percent)}%` }}
               />
             </div>

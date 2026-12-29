@@ -304,7 +304,7 @@ export default function DriverRegisterScreen() {
     });
 
     if (result.success) {
-      router.replace('/auth/pending');
+      router.replace('/(tabs)');
     } else {
       triggerErrorFeedback();
       scrollRef.current?.scrollTo({ y: 0, animated: true });

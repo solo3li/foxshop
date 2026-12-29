@@ -18,6 +18,7 @@ import { useThemeStore } from '../store/themeStore';
 import { centrifugo } from '../services/centrifugo';
 import {
   registerDriverPushToken,
+  presentLocalDriverStatusNotification,
   handleOfferActionResponse,
   startOfferRealtimeListener,
   startFcmForegroundOfferFallback,
@@ -50,6 +51,7 @@ export default function RootLayout() {
 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isPendingApproval = useAuthStore((s) => s.isPendingApproval);
+  const pendingToken = useAuthStore((s) => s.pendingToken);
   const isInitialized = useAuthStore((s) => s.isInitialized);
   const loadStoredAuth = useAuthStore((s) => s.loadStoredAuth);
   const userId = useAuthStore((s) => s.user?.id);
@@ -100,10 +102,57 @@ export default function RootLayout() {
         stopFcmFallback();
         appStateSub.remove();
       };
-    } else if (!isPendingApproval) {
+    } else if (isPendingApproval && userId) {
+      if (pendingToken) {
+        void registerDriverPushToken(pendingToken);
+      }
+      centrifugo.connect(userId, pendingToken || undefined);
+      const channel = `orders:driver_${userId}`;
+      const unsub = centrifugo.subscribe(channel, (data) => {
+        if (data?.event === 'DRIVER_APPROVED') {
+          void presentLocalDriverStatusNotification(
+            'تم قبول وتفعيل حساب الكابتن',
+            data?.message || 'تهانينا! تم اعتماد حسابك ويمكنك الآن بدء العمل واستقبال الطلبات.'
+          );
+          void useAuthStore.getState().setApproved().then(() => {
+            const state = useAuthStore.getState();
+            if (state.isAuthenticated) {
+              router.replace('/(tabs)');
+            } else if (!state.isPendingApproval) {
+              router.replace('/auth/login');
+            }
+          });
+        } else if (data?.event === 'DRIVER_REJECTED') {
+          void presentLocalDriverStatusNotification(
+            'تحديث بخصوص طلب الانضمام',
+            data?.message || 'تعذر قبول طلب انضمامك حالياً، يرجى مراجعة التفاصيل في التطبيق.'
+          );
+          void useAuthStore.getState().setRejected(data?.rejection_reason || '');
+        }
+      });
+
+      const appStateSub = AppState.addEventListener('change', (nextState) => {
+        if (nextState === 'active') {
+          centrifugo.connect(userId, pendingToken || undefined);
+          void useAuthStore.getState().checkApprovalStatus();
+        }
+      });
+
+      const intervalId = setInterval(() => {
+        void useAuthStore.getState().checkApprovalStatus();
+      }, 15000);
+
+      void useAuthStore.getState().checkApprovalStatus();
+
+      return () => {
+        unsub();
+        appStateSub.remove();
+        clearInterval(intervalId);
+      };
+    } else {
       centrifugo.disconnect();
     }
-  }, [isAuthenticated, isPendingApproval, userId]);
+  }, [isAuthenticated, isPendingApproval, pendingToken, userId, router]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || (!isAuthenticated && !isPendingApproval)) return;
@@ -134,10 +183,20 @@ export default function RootLayout() {
   useEffect(() => {
     if (!isInitialized) return;
 
-    const inAuthGroup = segments[0] === 'auth';
+    const firstSegment = segments[0];
+    const secondSegment = segments[1];
+    const inAuthGroup = firstSegment === 'auth';
 
     if (isPendingApproval) {
-      router.replace('/auth/pending');
+      // Model B: Pending/rejected drivers enter the app in Locked Mode.
+      // Allowed routes: /(tabs) (locked home/settings/trips/wallet), /support, /auth/resubmit.
+      const allowedPendingRoute =
+        firstSegment === '(tabs)' ||
+        firstSegment === 'support' ||
+        (firstSegment === 'auth' && secondSegment === 'resubmit');
+      if (!allowedPendingRoute) {
+        router.replace('/(tabs)');
+      }
     } else if (!isAuthenticated && !inAuthGroup) {
       router.replace('/auth/login');
     } else if (isAuthenticated && inAuthGroup) {
