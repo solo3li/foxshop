@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   BellRing,
+  Building2,
   Check,
   ChevronLeft,
   Home,
@@ -47,6 +48,7 @@ export const PendingApprovalPage: React.FC<PendingApprovalPageProps> = ({ onBack
 
   const isRejected = approvalStatus === 'REJECTED';
   const isHome = pendingBusinessKind === 'HOME_BASED';
+  const isAgency = pendingBusinessKind === 'FLEET_AGENCY';
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 15000);
@@ -107,7 +109,13 @@ export const PendingApprovalPage: React.FC<PendingApprovalPageProps> = ({ onBack
       centrifugo.connect(pendingToken);
       unsub = centrifugo.subscribe(`orders:merchant_${pendingUserId}`, (msg: any) => {
         const ev = msg?.event || msg?.data?.event;
-        if (ev === 'STORE_APPROVED' || ev === 'STORE_REJECTED' || msg?.approval_status) {
+        if (
+          ev === 'STORE_APPROVED' ||
+          ev === 'STORE_REJECTED' ||
+          ev === 'AGENCY_APPROVED' ||
+          ev === 'AGENCY_REJECTED' ||
+          msg?.approval_status
+        ) {
           void syncStatus(false);
         }
       });
@@ -168,13 +176,23 @@ export const PendingApprovalPage: React.FC<PendingApprovalPageProps> = ({ onBack
             </span>
 
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-zinc-100 text-zinc-600">
-              {isHome ? <Home className="w-3 h-3" /> : <Store className="w-3 h-3" />}
-              <span>{pendingStoreName || 'متجرك'}</span>
+              {isAgency ? (
+                <Building2 className="w-3 h-3" />
+              ) : isHome ? (
+                <Home className="w-3 h-3" />
+              ) : (
+                <Store className="w-3 h-3" />
+              )}
+              <span>{pendingStoreName || (isAgency ? 'مكتب التوصيل' : 'متجرك')}</span>
             </span>
           </div>
 
           <h1 className="text-2xl font-extrabold text-zinc-900 leading-snug tracking-tight">
-            {isRejected ? 'تعذر قبول طلب الانضمام' : 'طلب متجرك قيد المراجعة'}
+            {isRejected
+              ? 'تعذر قبول طلب الانضمام'
+              : isAgency
+                ? 'طلب مكتب التوصيل قيد المراجعة'
+                : 'طلب متجرك قيد المراجعة'}
           </h1>
 
           <p className="text-sm text-zinc-500 leading-relaxed">

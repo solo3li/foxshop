@@ -28,6 +28,7 @@ import { toast } from 'sonner';
 import { api, API_BASE_URL } from '../api/client';
 import { centrifugo } from '../api/centrifugo';
 import { useAuthStore } from '../store/authStore';
+import { AgencyRegisterForm } from './AgencyRegisterForm';
 
 interface RegisterStorePageProps {
   onBackToLogin: () => void;
@@ -218,6 +219,7 @@ const ImageDropzone: React.FC<ImageDropzoneProps> = ({
 
 export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLogin }) => {
   const { setPendingApplication } = useAuthStore();
+  const [partnerMode, setPartnerMode] = useState<'STORE' | 'AGENCY'>('STORE');
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -580,9 +582,13 @@ export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLo
           <div className="flex items-center gap-3">
             <img src="/nawlny-logo.png" alt="ناولني" className="w-11 h-11 rounded-2xl object-cover shadow-sm" />
             <div>
-              <h1 className="text-lg font-black text-slate-900">سجّل متجرك أو مشروعك المنزلي</h1>
+              <h1 className="text-lg font-black text-slate-900">
+                {partnerMode === 'AGENCY' ? 'سجّل مكتب التوصيل الخارجي (3PL)' : 'سجّل متجرك أو مشروعك المنزلي'}
+              </h1>
               <p className="text-[11px] text-slate-500 font-medium">
-                انضم لشركاء ناولني بخطوات بسيطة وتوثيق آمن — سواء كنت محل تجاري أو تعمل من البيت
+                {partnerMode === 'AGENCY'
+                  ? 'انضم كشريك توصيل معتمد وأدر كباتنك وحساباتك مباشرة من بوابة الشركاء'
+                  : 'انضم لشركاء ناولني بخطوات بسيطة وتوثيق آمن — سواء كنت محل تجاري أو تعمل من البيت'}
               </p>
             </div>
           </div>
@@ -596,6 +602,38 @@ export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLo
           </button>
         </div>
 
+        {/* Partner Type Switcher: Store/Home Business vs External 3PL Fleet Agency */}
+        <div className="px-6 py-3 bg-white border-b border-slate-100 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setPartnerMode('STORE')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+              partnerMode === 'STORE'
+                ? 'bg-primary text-white border-primary shadow-sm'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <Store size={15} />
+            <span>متجر / مشروع منزلي</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPartnerMode('AGENCY')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+              partnerMode === 'AGENCY'
+                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <Building2 size={15} />
+            <span>مكتب توصيل خارجي (3PL)</span>
+          </button>
+        </div>
+
+        {partnerMode === 'AGENCY' ? (
+          <AgencyRegisterForm onBackToLogin={onBackToLogin} />
+        ) : (
+        <>
         {/* Stepper */}
         <div className="px-6 py-3.5 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between gap-2 text-[11px] font-bold">
           {[
@@ -1166,6 +1204,8 @@ export const RegisterStorePage: React.FC<RegisterStorePageProps> = ({ onBackToLo
             )}
           </div>
         </form>
+        </>
+        )}
       </div>
     </div>
   );

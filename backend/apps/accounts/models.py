@@ -14,6 +14,7 @@ class User(AbstractUser):
     class Roles(models.TextChoices):
         CUSTOMER = 'CUSTOMER', 'عميل'
         MERCHANT = 'MERCHANT', 'صاحب مطعم'
+        AGENCY_MANAGER = 'AGENCY_MANAGER', 'مدير مكتب توصيل'
         DRIVER = 'DRIVER', 'كابتن توصيل'
         SUPERVISOR = 'SUPERVISOR', 'مشرف تشغيل'
         OPS_MANAGER = 'OPS_MANAGER', 'مدير عمليات'
@@ -34,6 +35,10 @@ class User(AbstractUser):
     @property
     def is_merchant(self):
         return self.role == self.Roles.MERCHANT
+
+    @property
+    def is_agency_manager(self):
+        return self.role == self.Roles.AGENCY_MANAGER
 
     @property
     def is_driver(self):

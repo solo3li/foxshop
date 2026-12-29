@@ -7,10 +7,12 @@ import type { User, Restaurant } from '../types';
 const PENDING_TOKEN_KEY = 'tager_pending_token';
 const PENDING_META_KEY = 'tager_pending_meta';
 
+type PartnerKind = 'COMMERCIAL_STORE' | 'HOME_BASED' | 'FLEET_AGENCY';
+
 interface PendingMeta {
   userId: string;
   storeName: string;
-  businessKind: 'COMMERCIAL_STORE' | 'HOME_BASED';
+  businessKind: PartnerKind;
   approvalStatus: 'PENDING' | 'REJECTED';
   rejectionReason: string;
 }
@@ -38,7 +40,7 @@ interface AuthState {
   pendingToken: string | null;
   pendingUserId: string | null;
   pendingStoreName: string | null;
-  pendingBusinessKind: 'COMMERCIAL_STORE' | 'HOME_BASED' | null;
+  pendingBusinessKind: PartnerKind | null;
   approvalStatus: 'PENDING' | 'REJECTED' | null;
   rejectionReason: string;
 
@@ -48,7 +50,7 @@ interface AuthState {
     pendingToken: string;
     userId: string;
     storeName: string;
-    businessKind: 'COMMERCIAL_STORE' | 'HOME_BASED';
+    businessKind: PartnerKind;
     approvalStatus: 'PENDING' | 'REJECTED';
     rejectionReason?: string;
   }) => void;
@@ -147,6 +149,52 @@ export const useAuthStore = create<AuthState>((set, get) => {
     checkApprovalStatus: async () => {
       const pToken = get().pendingToken;
       if (!pToken) return 'ERROR';
+      const isAgency = get().pendingBusinessKind === 'FLEET_AGENCY';
+
+      if (isAgency) {
+        const agRes = await api.checkAgencyStatus(pToken);
+        if (agRes.status === 401) {
+          get().clearPendingApplication();
+          return 'ERROR';
+        }
+        if (!agRes.data) return 'ERROR';
+        const ad = agRes.data;
+        if (ad.access && ad.refresh && ad.user) {
+          api.setToken(ad.access, ad.refresh);
+          get().clearPendingApplication();
+          set({
+            token: ad.access,
+            user: ad.user,
+            restaurant: null,
+            isAuthenticated: true,
+            isLoading: false,
+            error: null,
+          });
+          toast.success(`تم اعتماد وتفعيل مكتب التوصيل «${ad.agency_name}»! أهلاً بك في بوابة الشركاء`);
+          return 'APPROVED';
+        }
+        if (ad.approval_status === 'REJECTED') {
+          get().setPendingApplication({
+            pendingToken: pToken,
+            userId: ad.user_id,
+            storeName: ad.agency_name,
+            businessKind: 'FLEET_AGENCY',
+            approvalStatus: 'REJECTED',
+            rejectionReason: ad.rejection_reason || '',
+          });
+          return 'REJECTED';
+        }
+        get().setPendingApplication({
+          pendingToken: pToken,
+          userId: ad.user_id,
+          storeName: ad.agency_name,
+          businessKind: 'FLEET_AGENCY',
+          approvalStatus: 'PENDING',
+          rejectionReason: '',
+        });
+        return 'PENDING';
+      }
+
       const res = await api.checkPartnerStatus(pToken);
       if (res.status === 401) {
         get().clearPendingApplication();
@@ -200,10 +248,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
       if (res.data?.access) {
         const user = res.data.user;
-        if (!user || user.role !== 'MERCHANT') {
+        if (!user || (user.role !== 'MERCHANT' && user.role !== 'AGENCY_MANAGER')) {
           api.setToken(null);
           set({
-            error: 'عذراً، هذا الحساب ليس حساب تاجر مصرح له بدخول لوحة المتجر',
+            error: 'عذراً، هذا الحساب غير مصرح له بدخول بوابة الشركاء (تجار / مكاتب توصيل)',
             isLoading: false,
             isAuthenticated: false,
             token: null,
@@ -215,6 +263,32 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
         get().clearPendingApplication();
         api.setToken(res.data.access, res.data.refresh);
+
+        if (user.role === 'AGENCY_MANAGER') {
+          const agDash = await api.getAgencyDashboard();
+          if (agDash.error || !agDash.data?.agency) {
+            api.setToken(null);
+            set({
+              error: agDash.error || 'عذراً، لا يوجد مكتب توصيل مفعّل مرتبط بهذا الحساب.',
+              isLoading: false,
+              isAuthenticated: false,
+              token: null,
+              user: null,
+              restaurant: null,
+            });
+            return false;
+          }
+          set({
+            token: res.data.access,
+            user,
+            restaurant: null,
+            isAuthenticated: true,
+            isLoading: false,
+            error: null,
+          });
+          return true;
+        }
+
         const restRes = await api.getMyRestaurants();
 
         if (restRes.error || !restRes.data || restRes.data.length === 0) {
@@ -248,14 +322,19 @@ export const useAuthStore = create<AuthState>((set, get) => {
         if (
           res.status === 403 &&
           ed?.pending_token &&
-          (ed.code === 'MERCHANT_PENDING_APPROVAL' || ed.code === 'MERCHANT_REJECTED')
+          (ed.code === 'MERCHANT_PENDING_APPROVAL' ||
+            ed.code === 'MERCHANT_REJECTED' ||
+            ed.code === 'AGENCY_PENDING_APPROVAL' ||
+            ed.code === 'AGENCY_REJECTED')
         ) {
+          const isAg = ed.code === 'AGENCY_PENDING_APPROVAL' || ed.code === 'AGENCY_REJECTED';
           get().setPendingApplication({
             pendingToken: ed.pending_token,
             userId: String(ed.user_id || ed.user?.id || ''),
-            storeName: ed.store_name || 'متجرك',
-            businessKind: ed.business_kind || 'COMMERCIAL_STORE',
-            approvalStatus: ed.code === 'MERCHANT_REJECTED' ? 'REJECTED' : 'PENDING',
+            storeName: (isAg ? ed.agency_name : ed.store_name) || (isAg ? 'مكتب التوصيل' : 'متجرك'),
+            businessKind: isAg ? 'FLEET_AGENCY' : ed.business_kind || 'COMMERCIAL_STORE',
+            approvalStatus:
+              ed.code === 'MERCHANT_REJECTED' || ed.code === 'AGENCY_REJECTED' ? 'REJECTED' : 'PENDING',
             rejectionReason: ed.rejection_reason || '',
           });
           return false;
@@ -295,9 +374,21 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
 
       const user = profileRes.data;
-      if (user.role !== 'MERCHANT') {
+      if (user.role !== 'MERCHANT' && user.role !== 'AGENCY_MANAGER') {
         get().logout();
-        set({ error: 'عذراً، هذا الحساب ليس حساب تاجر مصرح له بدخول لوحة المتجر', isLoading: false });
+        set({ error: 'عذراً، هذا الحساب غير مصرح له بدخول بوابة الشركاء', isLoading: false });
+        return;
+      }
+
+      if (user.role === 'AGENCY_MANAGER') {
+        set({
+          token: api.getToken(),
+          user,
+          restaurant: null,
+          isAuthenticated: true,
+          isLoading: false,
+          error: null,
+        });
         return;
       }
 

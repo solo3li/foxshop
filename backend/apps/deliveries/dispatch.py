@@ -92,13 +92,23 @@ def find_candidate_drivers(order, radius_km=5.0, limit=3, exclude_user_ids=None,
         candidates = candidates.filter(is_busy=False)
     if rejected_ids:
         candidates = candidates.exclude(user_id__in=rejected_ids)
-    candidates = candidates.select_related('user')
+    candidates = candidates.select_related('user', 'agency').prefetch_related('agency__assigned_restaurants')
 
     free_candidates = []
     addon_candidates = []
     addon_meta = {}
 
     for profile in candidates:
+        # Isolate store-own-fleet riders strictly to their own restaurant
+        if profile.own_fleet_restaurant_id and str(profile.own_fleet_restaurant_id) != str(order.restaurant_id):
+            continue
+        # Enforce 3PL FleetAgency active/approved status & store-scoped restaurant assignment
+        if profile.agency_id and profile.agency:
+            if not profile.agency.is_active or profile.agency.approval_status != 'APPROVED':
+                continue
+            scoped_ids = {str(r.id) for r in profile.agency.assigned_restaurants.all()}
+            if scoped_ids and str(order.restaurant_id) not in scoped_ids:
+                continue
         if not (profile.current_latitude and profile.current_longitude):
             continue
         dist = haversine_distance_km(

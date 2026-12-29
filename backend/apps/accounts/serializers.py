@@ -546,6 +546,49 @@ class LoginSerializer(serializers.Serializer):
                     raise serializers.ValidationError(
                         "حساب المتجر معطّل حالياً من قِبل الإدارة، يرجى التواصل مع الدعم الفني."
                     )
+                if user.role == User.Roles.AGENCY_MANAGER:
+                    from .pending_tokens import make_agency_pending_token
+                    from apps.deliveries.models import FleetAgency
+
+                    agency = FleetAgency.objects.filter(manager_user=user).order_by('-created_at').first()
+                    if agency is not None:
+                        approval_status = getattr(agency, 'approval_status', 'APPROVED') or 'APPROVED'
+                        rejection_reason = (getattr(agency, 'rejection_reason', '') or '').strip()
+                        if approval_status == FleetAgency.ApprovalStatus.REJECTED:
+                            msg = (
+                                f"تم رفض طلب انضمام مكتب التوصيل: {rejection_reason}"
+                                if rejection_reason
+                                else "تم رفض طلب انضمام مكتب التوصيل حالياً؛ يرجى التواصل مع الدعم الفني."
+                            )
+                            raise PendingAccountDeletionError({
+                                'code': 'AGENCY_REJECTED',
+                                'error': msg,
+                                'detail': msg,
+                                'approval_status': 'REJECTED',
+                                'rejection_reason': rejection_reason,
+                                'pending_token': make_agency_pending_token(user.id),
+                                'user_id': str(user.id),
+                                'agency_id': str(agency.id),
+                                'agency_name': agency.name,
+                                'user': UserSerializer(user, context=self.context).data,
+                            })
+                        if approval_status == FleetAgency.ApprovalStatus.PENDING:
+                            msg = "طلب انضمام مكتب التوصيل قيد المراجعة حالياً من قِبل الإدارة، سيتم إشعارك فور تفعيله."
+                            raise PendingAccountDeletionError({
+                                'code': 'AGENCY_PENDING_APPROVAL',
+                                'error': msg,
+                                'detail': msg,
+                                'approval_status': 'PENDING',
+                                'rejection_reason': '',
+                                'pending_token': make_agency_pending_token(user.id),
+                                'user_id': str(user.id),
+                                'agency_id': str(agency.id),
+                                'agency_name': agency.name,
+                                'user': UserSerializer(user, context=self.context).data,
+                            })
+                    raise serializers.ValidationError(
+                        "تم تعطيل حساب مكتب التوصيل من قِبل الإدارة، يرجى التواصل مع الدعم الفني."
+                    )
                 raise serializers.ValidationError("تم تعطيل هذا الحساب، يرجى التواصل مع الدعم الفني.")
 
         self.user = user

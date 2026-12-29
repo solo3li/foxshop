@@ -11,6 +11,7 @@ from .views import (
     MapStyleView,
     MapVendorAssetView,
 )
+from apps.deliveries.views_agencies import AgencyRegisterView, AgencyCheckStatusView
 
 router = DefaultRouter()
 router.register('addresses', AddressViewSet, basename='address')
@@ -22,6 +23,8 @@ urlpatterns = [
     path('driver/resubmit/', DriverResubmitDocumentsView.as_view(), name='driver-resubmit'),
     path('partner-register/', PartnerRegisterView.as_view(), name='partner-register'),
     path('partner/check-status/', PartnerCheckStatusView.as_view(), name='partner-check-status'),
+    path('agency-register/', AgencyRegisterView.as_view(), name='agency-register'),
+    path('agency/check-status/', AgencyCheckStatusView.as_view(), name='agency-check-status'),
     path('check-identifier/', CheckIdentifierView.as_view(), name='auth-check-identifier'),
     path('login/', LoginView.as_view(), name='auth-login'),
     path('logout/', LogoutView.as_view(), name='auth-logout'),

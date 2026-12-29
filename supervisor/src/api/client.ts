@@ -1404,7 +1404,14 @@ class SupervisorApiClient {
 
   // ── Fleet Agencies (3PL) ──
   async getFleetAgencies() {
-    return this.request<{ agencies: any[] }>('/api/v1/supervisor/agencies/');
+    return this.request<{ agencies: any[]; restaurants?: Array<{ id: string; name: string }> }>('/api/v1/supervisor/agencies/');
+  }
+
+  async agencyAction(agencyId: string, action: 'approve' | 'reject', reason?: string) {
+    return this.request<{ message: string; agency: any }>(`/api/v1/supervisor/agencies/${agencyId}/action/`, {
+      method: 'POST',
+      body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
+    });
   }
 
   async createFleetAgency(payload: Record<string, any>) {

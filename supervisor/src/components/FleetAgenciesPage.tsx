@@ -28,6 +28,17 @@ interface FleetAgency {
   name: string;
   contact_person: string;
   phone: string;
+  city_area?: string;
+  notes?: string;
+  approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
+  rejection_reason?: string;
+  manager_user_id?: string | null;
+  manager_username?: string;
+  manager_name?: string;
+  manager_phone?: string;
+  assigned_restaurants?: Array<{ id: string; name: string }>;
+  assigned_restaurant_ids?: string[];
+  is_store_scoped?: boolean;
   payout_model: 'FLAT' | 'TIERED' | 'ZONE';
   payout_model_label: string;
   fixed_payout_per_order: number;
@@ -77,6 +88,7 @@ const formatEGP = (val: number) => `${Number(val || 0).toLocaleString('ar-EG', {
 
 export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
   const [agencies, setAgencies] = useState<FleetAgency[]>([]);
+  const [restaurants, setRestaurants] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -85,6 +97,7 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
     drivers: AgencyDriver[];
     available_drivers: AgencyDriver[];
     settlements: AgencySettlement[];
+    restaurants?: Array<{ id: string; name: string }>;
   } | null>(null);
 
   const [showForm, setShowForm] = useState(false);
@@ -93,14 +106,22 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
     name: '',
     contact_person: '',
     phone: '',
+    city_area: '',
+    notes: '',
     payout_model: 'FLAT' as 'FLAT' | 'TIERED' | 'ZONE',
     fixed_payout_per_order: '22',
     cod_ceiling: '15000',
     hide_payout_from_driver: true,
     is_active: true,
     tiered_rates_text: '4:20, 8:28, 999:35',
+    manager_username: '',
+    manager_password: '',
+    manager_phone: '',
+    scope_mode: 'ALL' as 'ALL' | 'SCOPED',
+    assigned_restaurant_ids: [] as string[],
   });
   const [saving, setSaving] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [settleForm, setSettleForm] = useState({
@@ -115,6 +136,7 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
     const res = await api.getFleetAgencies();
     if (res.data?.agencies) {
       setAgencies(res.data.agencies);
+      if (res.data.restaurants) setRestaurants(res.data.restaurants);
     } else if (res.error) {
       onNotify(res.error, 'error');
     }
@@ -126,6 +148,7 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
     const res = await api.getFleetAgencyDetail(id);
     if (res.data) {
       setDetail(res.data);
+      if ((res.data as any).restaurants) setRestaurants((res.data as any).restaurants);
     } else if (res.error) {
       onNotify(res.error, 'error');
     }
@@ -146,30 +169,61 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
       name: '',
       contact_person: '',
       phone: '',
+      city_area: '',
+      notes: '',
       payout_model: 'FLAT',
       fixed_payout_per_order: '22',
       cod_ceiling: '15000',
       hide_payout_from_driver: true,
       is_active: true,
       tiered_rates_text: '4:20, 8:28, 999:35',
+      manager_username: '',
+      manager_password: '',
+      manager_phone: '',
+      scope_mode: 'ALL',
+      assigned_restaurant_ids: [],
     });
     setShowForm(true);
   };
 
   const openEdit = (ag: FleetAgency) => {
     setEditing(ag);
+    const scopedIds = ag.assigned_restaurant_ids || (ag.assigned_restaurants || []).map((r) => r.id);
     setFormState({
       name: ag.name,
       contact_person: ag.contact_person || '',
       phone: ag.phone || '',
+      city_area: ag.city_area || '',
+      notes: ag.notes || '',
       payout_model: ag.payout_model,
       fixed_payout_per_order: String(ag.fixed_payout_per_order),
       cod_ceiling: String(ag.cod_ceiling),
       hide_payout_from_driver: ag.hide_payout_from_driver,
       is_active: ag.is_active,
       tiered_rates_text: (ag.tiered_rates || []).map((t) => `${t.max_km}:${t.payout}`).join(', '),
+      manager_username: ag.manager_username || '',
+      manager_password: '',
+      manager_phone: ag.manager_phone || '',
+      scope_mode: scopedIds.length > 0 ? 'SCOPED' : 'ALL',
+      assigned_restaurant_ids: scopedIds,
     });
     setShowForm(true);
+  };
+
+  const handleAgencyApproval = async (agencyId: string, action: 'approve' | 'reject') => {
+    let reason = '';
+    if (action === 'reject') {
+      const prompted = window.prompt('سبب رفض طلب انضمام مكتب التوصيل (سيظهر لصاحب المكتب):', '');
+      if (prompted === null) return;
+      reason = prompted.trim();
+    }
+    setActionBusy(true);
+    const res = await api.agencyAction(agencyId, action, reason);
+    setActionBusy(false);
+    if (res.error) return onNotify(res.error, 'error');
+    onNotify(res.data?.message || (action === 'approve' ? 'تم اعتماد وتفعيل المكتب.' : 'تم رفض الطلب.'), 'success');
+    await loadAgencies();
+    if (selectedAgencyId === agencyId) await loadDetail(agencyId);
   };
 
   const parseTiers = (text: string): TierRate[] =>
@@ -186,17 +240,23 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
     e.preventDefault();
     if (!formState.name.trim()) return onNotify('يرجى إدخال اسم المكتب.', 'error');
     setSaving(true);
-    const payload = {
+    const payload: Record<string, any> = {
       name: formState.name.trim(),
       contact_person: formState.contact_person.trim(),
       phone: formState.phone.trim(),
+      city_area: formState.city_area.trim(),
+      notes: formState.notes.trim(),
       payout_model: formState.payout_model,
       fixed_payout_per_order: Number(formState.fixed_payout_per_order) || 0,
       cod_ceiling: Number(formState.cod_ceiling) || 0,
       hide_payout_from_driver: formState.hide_payout_from_driver,
       is_active: formState.is_active,
       tiered_rates: parseTiers(formState.tiered_rates_text),
+      assigned_restaurant_ids: formState.scope_mode === 'SCOPED' ? formState.assigned_restaurant_ids : [],
     };
+    if (formState.manager_username.trim()) payload.manager_username = formState.manager_username.trim();
+    if (formState.manager_password.trim()) payload.manager_password = formState.manager_password.trim();
+    if (formState.manager_phone.trim()) payload.manager_phone = formState.manager_phone.trim();
     const res = editing
       ? await api.updateFleetAgency(editing.id, payload)
       : await api.createFleetAgency(payload);
@@ -325,14 +385,30 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-black text-sm text-slate-900">{ag.name}</span>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${ag.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                          {ag.is_active ? 'نشط' : 'موقوف'}
-                        </span>
+                        {ag.approval_status === 'PENDING' ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                            بانتظار الاعتماد
+                          </span>
+                        ) : ag.approval_status === 'REJECTED' ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
+                            مرفوض
+                          </span>
+                        ) : (
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${ag.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                            {ag.is_active ? 'نشط' : 'موقوف'}
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         {ag.contact_person || '—'} • {ag.phone || 'بدون هاتف'}
+                        {ag.manager_username ? ` • بوابة الشركاء: @${ag.manager_username}` : ''}
+                      </p>
+                      <p className="text-[10px] font-bold mt-1 text-indigo-600">
+                        {ag.is_store_scoped
+                          ? `نطاق مخصص (${(ag.assigned_restaurants || []).length} متجر)`
+                          : 'نطاق العمل: المنصة ككل'}
                       </p>
                     </div>
                     <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
@@ -391,9 +467,49 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
                       </span>
                       <span>•</span>
                       <span>سقف الكاش: {formatEGP(detail.agency.cod_ceiling)}</span>
+                      {detail.agency.manager_username && (
+                        <>
+                          <span>•</span>
+                          <span className="font-bold text-slate-700">حساب مدير المكتب: @{detail.agency.manager_username}</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {detail.agency.is_store_scoped ? (
+                        (detail.agency.assigned_restaurants || []).map((r) => (
+                          <span key={r.id} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            متجر: {r.name}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          يخدم كل متاجر المنصة
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canEdit && detail.agency.approval_status === 'PENDING' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={actionBusy}
+                          onClick={() => void handleAgencyApproval(detail.agency.id, 'approve')}
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>اعتماد وتفعيل المكتب</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionBusy}
+                          onClick={() => void handleAgencyApproval(detail.agency.id, 'reject')}
+                          className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-black cursor-pointer disabled:opacity-50"
+                        >
+                          رفض الطلب
+                        </button>
+                      </>
+                    )}
                     {canEdit && (
                       <button
                         type="button"
@@ -634,6 +750,87 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
                 />
                 <span>المكتب نشط</span>
               </label>
+
+              {/* Store Scoping */}
+              <div className="sm:col-span-2 pt-2 border-t border-slate-100 space-y-2">
+                <label className="font-black text-slate-800 block">نطاق التوصيل للمكتب:</label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFormState((s) => ({ ...s, scope_mode: 'ALL', assigned_restaurant_ids: [] }))}
+                    className={`flex-1 py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                      formState.scope_mode === 'ALL' ? 'bg-primary text-white border-primary' : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    يخدم كل متاجر المنصة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormState((s) => ({ ...s, scope_mode: 'SCOPED' }))}
+                    className={`flex-1 py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                      formState.scope_mode === 'SCOPED' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    مخصص لمتاجر محددة فقط
+                  </button>
+                </div>
+                {formState.scope_mode === 'SCOPED' && (
+                  <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1 bg-slate-50">
+                    {restaurants.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">لا توجد متاجر معتمدة حالياً.</p>
+                    ) : (
+                      restaurants.map((r) => {
+                        const checked = formState.assigned_restaurant_ids.includes(r.id);
+                        return (
+                          <label key={r.id} className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer py-0.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setFormState((s) => ({
+                                  ...s,
+                                  assigned_restaurant_ids: checked
+                                    ? s.assigned_restaurant_ids.filter((id) => id !== r.id)
+                                    : [...s.assigned_restaurant_ids, r.id],
+                                }))
+                              }
+                            />
+                            <span>{r.name}</span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Partner Portal (Tager) Manager Login Credentials */}
+              <div className="sm:col-span-2 pt-2 border-t border-slate-100 space-y-2">
+                <label className="font-black text-slate-800 block">
+                  حساب مدير المكتب للدخول على بوابة الشركاء (tager):
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    value={formState.manager_username}
+                    onChange={(e) => setFormState((s) => ({ ...s, manager_username: e.target.value }))}
+                    placeholder="اسم المستخدم (Username)"
+                    className="px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                  <input
+                    type="password"
+                    value={formState.manager_password}
+                    onChange={(e) => setFormState((s) => ({ ...s, manager_password: e.target.value }))}
+                    placeholder={editing?.manager_username ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور (6+ أحرف)'}
+                    className="px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                  <input
+                    value={formState.manager_phone}
+                    onChange={(e) => setFormState((s) => ({ ...s, manager_phone: e.target.value }))}
+                    placeholder="موبايل المدير"
+                    className="px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button type="button" onClick={() => setShowForm(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer">

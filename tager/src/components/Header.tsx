@@ -18,6 +18,8 @@ import {
   BarChart3,
   Settings,
   FileText,
+  Truck,
+  MessageSquare,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useOrderStore } from '../store/orderStore';
@@ -33,8 +35,10 @@ const TAB_TITLES: Record<TagerTab, { title: string; icon: React.ComponentType<{ 
   orders: { title: 'لوحة تجهيز الطلبات الحية', icon: Package },
   all_orders: { title: 'سجل الطلبات والأرشيف', icon: ClipboardList },
   menu: { title: 'كتالوج المنتجات والأصناف', icon: ShoppingBag },
+  fleet: { title: 'إدارة أسطول المتجر الخاص', icon: Truck },
   hours: { title: 'ساعات العمل الأسبوعية', icon: Clock },
   promotions: { title: 'العروض وكوبونات الخصم', icon: Tag },
+  reviews: { title: 'التقييمات والتعليقات', icon: MessageSquare },
   settlements: { title: 'تسوية شفتات الكباتن النقدية', icon: Receipt },
   invoices: { title: 'الفواتير وكشف الحساب الدوري', icon: FileText },
   support: { title: 'مركز الدعم الفني والمساعدة', icon: Headphones },

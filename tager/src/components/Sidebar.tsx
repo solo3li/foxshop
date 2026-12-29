@@ -15,6 +15,7 @@ import {
   Tag,
   FileText,
   MessageSquare,
+  Truck,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useOrderStore } from '../store/orderStore';
@@ -86,6 +87,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: ShoppingBag,
       badge: null,
     },
+    ...(restaurant?.delivery_mode === 'STORE_OWN_FLEET'
+      ? [
+          {
+            id: 'fleet' as TagerTab,
+            label: 'أسطولي الخاص',
+            icon: Truck,
+            badge: null,
+          },
+        ]
+      : []),
     {
       id: 'hours',
       label: 'ساعات العمل',

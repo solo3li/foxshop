@@ -77,16 +77,23 @@ def resolve_return_driver_earnings(order):
 
 
 class FleetAgency(models.Model):
-    """3PL Delivery Agency / Fleet Office (مكتب توصيل خارجي) managed on Nawlny Driver app."""
+    """3PL Delivery Agency / Fleet Office (مكتب توصيل خارجي) managed via Partner Portal (tager)."""
     class PayoutModel(models.TextChoices):
         FLAT = 'FLAT', 'مبلغ ثابت للأوردر'
         TIERED = 'TIERED', 'شرائح مسافة ثابتة'
         ZONE = 'ZONE', 'معادلة المنطقة'
 
+    class ApprovalStatus(models.TextChoices):
+        PENDING = 'PENDING', 'بانتظار الاعتماد'
+        APPROVED = 'APPROVED', 'معتمد ومفعّل'
+        REJECTED = 'REJECTED', 'مرفوض'
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=120, verbose_name="اسم مكتب التوصيل")
     contact_person = models.CharField(max_length=120, blank=True, default='', verbose_name="الشخص المسؤول")
     phone = models.CharField(max_length=30, blank=True, default='', verbose_name="رقم التواصل")
+    city_area = models.CharField(max_length=120, blank=True, default='', verbose_name="منطقة التغطية / المدينة")
+    notes = models.TextField(blank=True, default='', verbose_name="ملاحظات إضافية")
     manager_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -94,6 +101,21 @@ class FleetAgency(models.Model):
         on_delete=models.SET_NULL,
         related_name='managed_agencies',
         verbose_name="حساب مدير المكتب",
+    )
+    approval_status = models.CharField(
+        max_length=20,
+        choices=ApprovalStatus.choices,
+        default=ApprovalStatus.APPROVED,
+        db_index=True,
+        verbose_name="حالة اعتماد المكتب",
+    )
+    rejection_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب الرفض")
+    approved_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الاعتماد")
+    assigned_restaurants = models.ManyToManyField(
+        'restaurants.Restaurant',
+        blank=True,
+        related_name='assigned_agencies',
+        verbose_name="المتاجر المخصصة للمكتب (فارغ = المنصة ككل)",
     )
     payout_model = models.CharField(
         max_length=16,

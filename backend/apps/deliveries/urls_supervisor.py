@@ -26,6 +26,7 @@ from .views_users import (
 from .views_agencies import (
     SupervisorFleetAgenciesView,
     SupervisorFleetAgencyDetailView,
+    SupervisorAgencyActionView,
     SupervisorAgencyAssignDriverView,
     SupervisorAgencySettleView,
 )
@@ -71,6 +72,7 @@ urlpatterns = [
     path('ops/users/<uuid:user_id>/', SupervisorUserDetailView.as_view(), name='ops-user-detail'),
     path('agencies/', SupervisorFleetAgenciesView.as_view(), name='supervisor-agencies-list'),
     path('agencies/<uuid:agency_id>/', SupervisorFleetAgencyDetailView.as_view(), name='supervisor-agency-detail'),
+    path('agencies/<uuid:agency_id>/action/', SupervisorAgencyActionView.as_view(), name='supervisor-agency-action'),
     path('agencies/<uuid:agency_id>/assign-driver/', SupervisorAgencyAssignDriverView.as_view(), name='supervisor-agency-assign-driver'),
     path('agencies/<uuid:agency_id>/settle/', SupervisorAgencySettleView.as_view(), name='supervisor-agency-settle'),
     path('ops/audit-log/', SupervisorAuditLogView.as_view(), name='ops-audit-log'),

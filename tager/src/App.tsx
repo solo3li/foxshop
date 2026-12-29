@@ -23,6 +23,7 @@ import {
   FileText,
   MessageSquare,
   MoreHorizontal,
+  Truck,
   X,
   RefreshCw,
 } from 'lucide-react';
@@ -64,6 +65,12 @@ const PromotionsPage = lazy(() =>
 const MerchantReviewsPage = lazy(() =>
   import('./components/MerchantReviewsPage').then((m) => ({ default: m.MerchantReviewsPage }))
 );
+const MerchantFleetPage = lazy(() =>
+  import('./components/MerchantFleetPage').then((m) => ({ default: m.MerchantFleetPage }))
+);
+const AgencyPortalApp = lazy(() =>
+  import('./components/AgencyPortalApp').then((m) => ({ default: m.AgencyPortalApp }))
+);
 
 const PageSkeleton: React.FC = () => (
   <div className="flex-1 p-6 space-y-5 max-w-7xl mx-auto w-full">
@@ -96,6 +103,8 @@ const MORE_TABS: Array<{
 
 export function App() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const currentUserRole = useAuthStore((s) => s.user?.role);
+  const deliveryMode = useAuthStore((s) => s.restaurant?.delivery_mode);
   const isLoading = useAuthStore((s) => s.isLoading);
   const authError = useAuthStore((s) => s.error);
   const token = useAuthStore((s) => s.token);
@@ -262,6 +271,15 @@ export function App() {
     return <LoginPage onOpenRegister={() => setAuthView('register')} />;
   }
 
+  // Isolated Partner Portal mode for External 3PL Fleet Agency Managers
+  if (currentUserRole === 'AGENCY_MANAGER') {
+    return (
+      <Suspense fallback={<PageSkeleton />}>
+        <AgencyPortalApp />
+      </Suspense>
+    );
+  }
+
   const activeOrdersCount = orders.filter(
     (o) => o.status === 'PENDING' || o.status === 'CONFIRMED' || o.status === 'PREPARING'
   ).length;
@@ -327,6 +345,7 @@ export function App() {
                 <OrdersArchive onSelectOrder={(id) => setSelectedOrderId(id)} />
               ))}
             {activeTab === 'menu' && <MenuManager />}
+            {activeTab === 'fleet' && <MerchantFleetPage />}
             {activeTab === 'hours' && <OperatingHoursManager />}
             {activeTab === 'promotions' && <PromotionsPage />}
             {activeTab === 'reviews' && <MerchantReviewsPage />}
@@ -359,7 +378,12 @@ export function App() {
               </button>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              {MORE_TABS.map((item) => {
+              {[
+                ...(deliveryMode === 'STORE_OWN_FLEET'
+                  ? [{ id: 'fleet' as TagerTab, label: 'أسطولي الخاص', icon: Truck }]
+                  : []),
+                ...MORE_TABS,
+              ].map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 return (

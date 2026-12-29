@@ -51,6 +51,8 @@ urlpatterns = [
         path('invoices/', include('apps.payments.urls_merchant_invoices')),
     ])),
 
+    path('api/v1/agency/', include('apps.deliveries.urls_agency')),
+
     path('api/v1/driver/', include([
         path('deliveries/', include('apps.deliveries.urls_driver')),
         path('', include('apps.deliveries.urls_driver')),

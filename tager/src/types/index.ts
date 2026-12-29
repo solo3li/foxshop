@@ -2,6 +2,7 @@ export type TagerTab =
   | 'orders'
   | 'all_orders'
   | 'menu'
+  | 'fleet'
   | 'hours'
   | 'promotions'
   | 'reviews'
@@ -15,9 +16,86 @@ export interface User {
   id: string;
   username: string;
   phone_number?: string;
-  role: 'CUSTOMER' | 'MERCHANT' | 'DRIVER' | 'ADMIN';
+  role: 'CUSTOMER' | 'MERCHANT' | 'AGENCY_MANAGER' | 'DRIVER' | 'ADMIN';
   first_name?: string;
   last_name?: string;
+}
+
+export interface PartnerCaptain {
+  id: string;
+  user_id: string;
+  username: string;
+  name: string;
+  phone_number: string;
+  vehicle_type: 'MOTORCYCLE' | 'CAR' | 'BICYCLE' | string;
+  vehicle_type_display?: string;
+  license_plate?: string;
+  is_active: boolean;
+  approval_status?: string;
+  is_suspended?: boolean;
+  suspension_type?: string;
+  is_online: boolean;
+  is_busy: boolean;
+  total_delivered_orders: number;
+  rating?: number;
+  cash_in_hand?: number;
+}
+
+export interface AgencyDashboardData {
+  agency: {
+    id: string;
+    name: string;
+    contact_person: string;
+    phone: string;
+    city_area?: string;
+    notes?: string;
+    approval_status: string;
+    manager_username?: string;
+    assigned_restaurants: Array<{ id: string; name: string }>;
+    is_store_scoped: boolean;
+    payout_model: 'FLAT' | 'TIERED' | 'ZONE' | string;
+    payout_model_label: string;
+    fixed_payout_per_order: number;
+    tiered_rates: Array<{ max_km: number; payout: number }>;
+    cod_ceiling: number;
+    hide_payout_from_driver: boolean;
+    is_active: boolean;
+    drivers_count: number;
+    online_drivers_count?: number;
+    unsettled_trips_count: number;
+    unsettled_cod: number;
+    unsettled_payout: number;
+    unsettled_net: number;
+  };
+  captains: PartnerCaptain[];
+  recent_trips: Array<{
+    id: string;
+    order_number: string;
+    restaurant_name: string;
+    driver_name: string;
+    status: string;
+    status_display: string;
+    payment_method: string;
+    order_total: number;
+    agency_payout: number;
+    distance_km: number;
+    is_settled: boolean;
+    offered_at: string | null;
+    completed_at: string | null;
+  }>;
+  settlements: Array<{
+    id: string;
+    period_label: string;
+    trips_count: number;
+    cod_collected: number;
+    payout_due: number;
+    adjustments: number;
+    net_amount: number;
+    status: string;
+    notes: string;
+    settled_at: string | null;
+    created_at: string;
+  }>;
 }
 
 export interface Restaurant {

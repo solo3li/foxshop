@@ -829,6 +829,162 @@ class ApiClient {
       }
     );
   }
+
+  // --- Agency Manager Onboarding & Isolated Portal ---
+  async registerAgency(payload: {
+    agency_name: string;
+    contact_person: string;
+    phone_number: string;
+    username: string;
+    password: string;
+    city_area?: string;
+    notes?: string;
+  }) {
+    return this.request<{
+      message: string;
+      user: import('../types').User;
+      user_id: string;
+      agency_id: string;
+      agency_name: string;
+      approval_status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      pending_token: string;
+      is_pending_approval: boolean;
+    }>('/api/v1/auth/agency-register/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async checkAgencyStatus(pendingToken: string) {
+    return this.request<{
+      user_id: string;
+      agency_id: string;
+      agency_name: string;
+      is_active: boolean;
+      approval_status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      rejection_reason?: string;
+      access?: string;
+      refresh?: string;
+      user?: import('../types').User;
+    }>(`/api/v1/auth/agency/check-status/?pending_token=${encodeURIComponent(pendingToken)}`, {
+      method: 'GET',
+      headers: { 'X-Pending-Token': pendingToken },
+    });
+  }
+
+  async getAgencyDashboard() {
+    return this.request<import('../types').AgencyDashboardData>('/api/v1/agency/dashboard/');
+  }
+
+  async addAgencyCaptain(payload: {
+    name?: string;
+    phone_number: string;
+    password?: string;
+    vehicle_type?: 'MOTORCYCLE' | 'CAR' | 'BICYCLE';
+    license_plate?: string;
+  }) {
+    return this.request<{
+      message: string;
+      captain: import('../types').PartnerCaptain;
+      credentials?: { username: string; phone_number: string; password?: string };
+    }>('/api/v1/agency/captains/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateAgencyCaptain(
+    profileId: string,
+    payload: {
+      name?: string;
+      vehicle_type?: string;
+      license_plate?: string;
+      password?: string;
+      is_active?: boolean;
+    }
+  ) {
+    return this.request<{ message: string; captain: import('../types').PartnerCaptain }>(
+      `/api/v1/agency/captains/${profileId}/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async removeAgencyCaptain(profileId: string) {
+    return this.request<{ message: string }>(`/api/v1/agency/captains/${profileId}/`, {
+      method: 'DELETE',
+    });
+  }
+
+  // --- Merchant Own-Fleet Management ---
+  async getMerchantFleet() {
+    return this.request<{
+      delivery_mode: string;
+      captains: import('../types').PartnerCaptain[];
+      active_orders: Array<{
+        id: string;
+        order_number: string;
+        status: string;
+        total_amount: number;
+        assigned_driver_id: string | null;
+        assigned_driver_name: string;
+      }>;
+    }>('/api/v1/merchant/orders/store-captains/');
+  }
+
+  async addMerchantCaptain(payload: {
+    name?: string;
+    phone_number: string;
+    password?: string;
+    vehicle_type?: 'MOTORCYCLE' | 'CAR' | 'BICYCLE';
+    license_plate?: string;
+  }) {
+    return this.request<{
+      message: string;
+      captain: import('../types').PartnerCaptain;
+      credentials?: { username: string; phone_number: string; password?: string };
+    }>('/api/v1/merchant/orders/store-captains/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateMerchantCaptain(
+    profileId: string,
+    payload: {
+      name?: string;
+      vehicle_type?: string;
+      license_plate?: string;
+      password?: string;
+      is_active?: boolean;
+    }
+  ) {
+    return this.request<{ message: string; captain: import('../types').PartnerCaptain }>(
+      `/api/v1/merchant/orders/store-captains/${profileId}/`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  async removeMerchantCaptain(profileId: string) {
+    return this.request<{ message: string }>(`/api/v1/merchant/orders/store-captains/${profileId}/`, {
+      method: 'DELETE',
+    });
+  }
+
+  async assignOrderToOwnCaptain(orderId: string, driverProfileId: string) {
+    return this.request<{ message: string; trip_id: string }>(
+      `/api/v1/merchant/orders/${orderId}/assign-own-captain/`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ driver_profile_id: driverProfileId }),
+      }
+    );
+  }
 }
 
 export const api = new ApiClient();
