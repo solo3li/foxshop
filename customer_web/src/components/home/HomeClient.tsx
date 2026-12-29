@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Search, ArrowLeft, ArrowRight, Store, Bike } from 'lucide-react';
+import { Search, ArrowLeft, ArrowRight, Store } from 'lucide-react';
 import { catalogService, mapMenuItem, mapRestaurant } from '@/services/catalogService';
 import { getSectorLabel } from '@/lib/sectors';
 import { SectorTile } from '@/components/catalog/SectorVisual';
@@ -290,38 +290,25 @@ export function HomeClient({
       )}
 
       {/* Partner CTA Section */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <section>
         <Link
           href="/partner"
-          className="p-6 rounded-3xl bg-surface hover:bg-surface-2 transition-colors flex items-center gap-4 border border-subtle"
+          className="p-5 sm:p-6 rounded-3xl bg-surface hover:bg-surface-2 transition-colors flex items-center justify-between gap-4 border border-subtle"
         >
-          <div className="w-14 h-14 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
-            <Store className="w-7 h-7" />
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-14 h-14 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
+              <Store className="w-7 h-7" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-extrabold text-base text-main">{t('applyStore')}</h3>
+              <p className="text-xs text-sub mt-0.5">
+                {locale === 'ar'
+                  ? 'مطعم، سوبرماركت، صيدلية أو مشروع منزلي — ابدأ البيع اليوم بمرونة كاملة في التوصيل'
+                  : 'Restaurant, supermarket, pharmacy, or home business — start selling today'}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h3 className="font-extrabold text-base text-main">{t('applyStore')}</h3>
-            <p className="text-xs text-sub mt-0.5">
-              {locale === 'ar'
-                ? 'مطعم، سوبرماركت، صيدلية أو مشروع منزلي — ابدأ البيع اليوم'
-                : 'Restaurant, supermarket, pharmacy, or home business — start selling today'}
-            </p>
-          </div>
-        </Link>
-        <Link
-          href="/partner?tab=captain"
-          className="p-6 rounded-3xl bg-surface hover:bg-surface-2 transition-colors flex items-center gap-4 border border-subtle"
-        >
-          <div className="w-14 h-14 rounded-2xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-            <Bike className="w-7 h-7" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="font-extrabold text-base text-main">{t('applyCaptain')}</h3>
-            <p className="text-xs text-sub mt-0.5">
-              {locale === 'ar'
-                ? 'دخل مرن يومي مع متابعة لحظية للرحلات والمحفظة'
-                : 'Flexible daily earnings with real-time trip & wallet tracking'}
-            </p>
-          </div>
+          <ArrowIcon className="w-5 h-5 text-brand shrink-0 hidden sm:block" />
         </Link>
       </section>
     </div>

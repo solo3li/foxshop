@@ -34,9 +34,9 @@ export function WebStepShell({
   const pct = Math.min(100, Math.max(0, (step / Math.max(1, totalSteps)) * 100));
 
   return (
-    <div className="min-h-[calc(100vh-72px)] bg-surface/60 dark:bg-app flex flex-col items-center justify-start sm:justify-center px-4 py-5 sm:py-10">
+    <div className="min-h-[calc(100vh-64px)] bg-card sm:bg-surface/60 dark:sm:bg-app flex flex-col items-center justify-start sm:justify-center sm:px-4 sm:py-10">
       <div
-        className={`w-full ${maxWidthClass} bg-card rounded-3xl sm:border sm:border-subtle sm:shadow-[0_12px_40px_rgba(0,0,0,0.06)] overflow-hidden`}
+        className={`w-full ${maxWidthClass} bg-card sm:rounded-3xl sm:border sm:border-subtle sm:shadow-[0_12px_40px_rgba(0,0,0,0.06)] overflow-hidden`}
       >
         {/* Top thin progress bar */}
         {totalSteps > 1 && (

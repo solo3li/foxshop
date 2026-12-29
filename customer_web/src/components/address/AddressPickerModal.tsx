@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { APP_CONFIG } from '@/lib/config';
+import { findZoneForPoint, getZoneCenter } from '@/lib/geo';
 import { useUiStore, useT } from '@/store/uiStore';
 import { useAuthStore } from '@/store/authStore';
 import { useAddressStore } from '@/store/addressStore';
@@ -41,31 +42,6 @@ interface GeocodeSuggestion {
   zone_name?: string | null;
 }
 
-function getZoneCenter(zone: DeliveryZone): { lat: number; lng: number } | null {
-  if (zone.center && Number.isFinite(zone.center.latitude) && Number.isFinite(zone.center.longitude)) {
-    return { lat: Number(zone.center.latitude), lng: Number(zone.center.longitude) };
-  }
-  const poly = zone.polygon_coordinates;
-  if (Array.isArray(poly) && poly.length >= 3) {
-    let sumLat = 0;
-    let sumLng = 0;
-    let count = 0;
-    for (const pt of poly) {
-      if (Array.isArray(pt) && pt.length >= 2) {
-        const a = Number(pt[0]);
-        const b = Number(pt[1]);
-        if (Number.isFinite(a) && Number.isFinite(b)) {
-          sumLat += a;
-          sumLng += b;
-          count += 1;
-        }
-      }
-    }
-    if (count > 0) return { lat: sumLat / count, lng: sumLng / count };
-  }
-  return null;
-}
-
 export function AddressPickerModal() {
   const open = useUiStore((s) => s.addressModalOpen);
   const setOpen = useUiStore((s) => s.setAddressModalOpen);
@@ -80,12 +56,13 @@ export function AddressPickerModal() {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedOutsideRef = useRef(false);
   const lookupSeqRef = useRef(0);
+  const reverseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [mode, setMode] = useState<'pick' | 'map'>('pick');
+  const [mode, setMode] = useState<'pick' | 'map' | 'details'>('pick');
   const [zones, setZones] = useState<DeliveryZone[]>([]);
   const [loadingZones, setLoadingZones] = useState(false);
 
-  // Instant place search
+  // Instant place search (shared across pick & map steps)
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<GeocodeSuggestion[]>([]);
   const [searching, setSearching] = useState(false);
@@ -96,7 +73,9 @@ export function AddressPickerModal() {
     lat: activeAddress?.latitude || APP_CONFIG.defaultCoordinates.latitude,
     lng: activeAddress?.longitude || APP_CONFIG.defaultCoordinates.longitude,
   });
-  const [mapZoom, setMapZoom] = useState<number>(15);
+  const [mapZoom, setMapZoom] = useState<number>(16);
+  const [flyToKey, setFlyToKey] = useState<number>(0);
+  const [isMapMoving, setIsMapMoving] = useState(false);
   const [zoneName, setZoneName] = useState<string | null>(null);
   const [inCoverage, setInCoverage] = useState<boolean>(true);
   const [checkingPoint, setCheckingPoint] = useState(false);
@@ -176,52 +155,94 @@ export function AddressPickerModal() {
     }
     setSearching(true);
     const timer = setTimeout(async () => {
-      const bias = activeAddress
-        ? { lat: activeAddress.latitude, lng: activeAddress.longitude }
-        : defaultFallbackCoords;
+      const bias =
+        mode === 'map'
+          ? coords
+          : activeAddress
+          ? { lat: activeAddress.latitude, lng: activeAddress.longitude }
+          : defaultFallbackCoords;
       const res = await catalogService.geocodeSearch(q, bias.lat, bias.lng);
       setSearching(false);
       setSearchResults(res.data?.results || []);
     }, 280);
     return () => clearTimeout(timer);
-  }, [searchQuery, open, activeAddress, defaultFallbackCoords]);
+  }, [searchQuery, open, mode, coords, activeAddress, defaultFallbackCoords]);
 
+  // Zero-network local polygon check + debounced reverse geocode (matches app/LocationPickerModal)
   const inspectPoint = useCallback(
-    async (lat: number, lng: number, presetStreet?: string) => {
-      const seq = ++lookupSeqRef.current;
-      setCheckingPoint(true);
-      const [zoneRes, revRes] = await Promise.all([
-        catalogService.detectZone(lat, lng),
-        presetStreet ? Promise.resolve(null) : catalogService.reverseGeocode(lat, lng),
-      ]);
-      if (seq !== lookupSeqRef.current) return;
-      setCheckingPoint(false);
+    (lat: number, lng: number, presetStreet?: string, immediate = false) => {
+      if (reverseTimerRef.current) clearTimeout(reverseTimerRef.current);
 
-      const matched = zoneRes.data?.matched_zone || null;
-      const allZones = zoneRes.data?.zones || zones;
-      setZoneName(matched?.name || null);
-      setInCoverage(allZones.length === 0 ? true : Boolean(matched));
+      let covered = true;
+      if (zones.length > 0) {
+        const localMatch = findZoneForPoint(lat, lng, zones);
+        covered = Boolean(localMatch);
+        setZoneName(localMatch?.name || null);
+        setInCoverage(covered);
+      }
 
       if (presetStreet) {
         setStreet(presetStreet);
         setStreetError(null);
-      } else if (revRes?.data) {
-        const resolved = (revRes.data.display_name || revRes.data.street || '').trim();
-        if (resolved) {
-          setStreet(resolved);
-          setStreetError(null);
+      }
+
+      const runLookup = async () => {
+        const seq = ++lookupSeqRef.current;
+        // Skip reverseGeocode if we already know locally the pin is outside all polygons
+        if (zones.length > 0 && !covered) {
+          setCheckingPoint(false);
+          return;
         }
+        setCheckingPoint(true);
+        const [zoneRes, revRes] = await Promise.all([
+          zones.length === 0 ? catalogService.detectZone(lat, lng) : Promise.resolve(null),
+          presetStreet ? Promise.resolve(null) : catalogService.reverseGeocode(lat, lng),
+        ]);
+        if (seq !== lookupSeqRef.current) return;
+        setCheckingPoint(false);
+
+        if (zoneRes?.data) {
+          const matched = zoneRes.data.matched_zone || null;
+          const allZones = zoneRes.data.zones || [];
+          if (allZones.length > 0 && zones.length === 0) setZones(allZones);
+          setZoneName(matched?.name || null);
+          setInCoverage(allZones.length === 0 ? true : Boolean(matched));
+        }
+
+        if (!presetStreet && revRes?.data) {
+          const resolved = (revRes.data.display_name || revRes.data.street || '').trim();
+          if (resolved) {
+            setStreet(resolved);
+            setStreetError(null);
+          }
+        }
+      };
+
+      if (immediate) {
+        void runLookup();
+      } else {
+        setCheckingPoint(true);
+        reverseTimerRef.current = setTimeout(() => {
+          void runLookup();
+        }, 320);
       }
     },
     [zones]
   );
 
-  const openMapAt = useCallback(
+  useEffect(() => {
+    return () => {
+      if (reverseTimerRef.current) clearTimeout(reverseTimerRef.current);
+    };
+  }, []);
+
+  const flyMapTo = useCallback(
     (lat: number, lng: number, zoomLevel: number, presetStreet?: string) => {
       setCoords({ lat, lng });
       setMapZoom(zoomLevel);
+      setFlyToKey((k) => k + 1);
       setMode('map');
-      void inspectPoint(lat, lng, presetStreet);
+      inspectPoint(lat, lng, presetStreet, true);
     },
     [inspectPoint]
   );
@@ -234,7 +255,7 @@ export function AddressPickerModal() {
           : 'المتصفح لا يدعم تحديد الموقع تلقائياً'
       );
       if (!fromMap) {
-        openMapAt(defaultFallbackCoords.lat, defaultFallbackCoords.lng, 14);
+        flyMapTo(defaultFallbackCoords.lat, defaultFallbackCoords.lng, 15);
       }
       return;
     }
@@ -243,17 +264,17 @@ export function AddressPickerModal() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
-        openMapAt(pos.coords.latitude, pos.coords.longitude, 16);
+        flyMapTo(pos.coords.latitude, pos.coords.longitude, 17);
       },
       () => {
         setLocating(false);
         toast.error(
           locale === 'en'
-            ? 'Could not detect your location. Please pick it on the map.'
-            : 'تعذر الوصول لموقعك الحالي، يمكنك اختياره بسهولة على الخريطة.'
+            ? 'Could not detect your location. Drag the map to place the pin.'
+            : 'تعذر الوصول لموقعك الحالي، حرّك الخريطة لوضع الدبوس على موقعك.'
         );
         if (!fromMap) {
-          openMapAt(defaultFallbackCoords.lat, defaultFallbackCoords.lng, 14);
+          flyMapTo(defaultFallbackCoords.lat, defaultFallbackCoords.lng, 15);
         }
       },
       { enableHighAccuracy: true, timeout: 8000 }
@@ -261,9 +282,8 @@ export function AddressPickerModal() {
   };
 
   const handleOpenMapFresh = () => {
-    // If user already has an active address, start there; otherwise try GPS then first active zone
     if (activeAddress?.latitude && activeAddress?.longitude) {
-      openMapAt(Number(activeAddress.latitude), Number(activeAddress.longitude), 15);
+      flyMapTo(Number(activeAddress.latitude), Number(activeAddress.longitude), 16);
       return;
     }
     if (typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -271,30 +291,29 @@ export function AddressPickerModal() {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           setLocating(false);
-          openMapAt(pos.coords.latitude, pos.coords.longitude, 15);
+          flyMapTo(pos.coords.latitude, pos.coords.longitude, 16);
         },
         () => {
           setLocating(false);
-          openMapAt(defaultFallbackCoords.lat, defaultFallbackCoords.lng, 14);
+          flyMapTo(defaultFallbackCoords.lat, defaultFallbackCoords.lng, 15);
         },
         { enableHighAccuracy: false, timeout: 4500 }
       );
       return;
     }
-    openMapAt(defaultFallbackCoords.lat, defaultFallbackCoords.lng, 14);
+    flyMapTo(defaultFallbackCoords.lat, defaultFallbackCoords.lng, 15);
   };
 
   const handleSelectZone = (zone: DeliveryZone) => {
     const center = getZoneCenter(zone);
     if (!center) return;
-    // Direct jump to zone center at zoom 14 — no GPS hijack!
-    openMapAt(center.lat, center.lng, 14);
+    flyMapTo(center.lat, center.lng, 15);
   };
 
   const handleSelectSearchSuggestion = (item: GeocodeSuggestion) => {
     setSearchQuery('');
     setSearchResults([]);
-    openMapAt(item.lat, item.lng, 16, item.display_name);
+    flyMapTo(item.lat, item.lng, 17, item.display_name);
   };
 
   const handleClose = () => {
@@ -310,8 +329,8 @@ export function AddressPickerModal() {
     if (!inCoverage) {
       toast.error(
         locale === 'en'
-          ? 'Delivery is not available in this area yet. Please choose a covered zone.'
-          : 'التوصيل غير متوفر في هذه المنطقة حالياً، يرجى اختيار موقع داخل منطقة مغطاة.'
+          ? 'Delivery is not available in this area yet.'
+          : 'التوصيل غير متوفر في هذه المنطقة حالياً.'
       );
       return;
     }
@@ -350,7 +369,6 @@ export function AddressPickerModal() {
     }
   };
 
-  // Fallback light-dismiss for Safari / browsers without HTMLDialogElement closedby
   const isOutsideDialog = (e: React.PointerEvent<HTMLDialogElement>) => {
     const el = dialogRef.current;
     if (!el) return false;
@@ -363,12 +381,88 @@ export function AddressPickerModal() {
     );
   };
 
-  const quickLabels =
-    locale === 'en'
-      ? ['Home', 'Work', 'Other']
-      : ['المنزل', 'العمل', 'عنوان آخر'];
-
+  const quickLabels = locale === 'en' ? ['Home', 'Work', 'Other'] : ['المنزل', 'العمل', 'عنوان آخر'];
   const savedList = addresses.length > 0 ? addresses : activeAddress ? [activeAddress] : [];
+
+  const renderSearchBox = () => (
+    <div className="relative">
+      <Search className="w-4 h-4 text-muted absolute top-1/2 -translate-y-1/2 start-4 pointer-events-none" />
+      <input
+        type="search"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        enterKeyHint="search"
+        placeholder={
+          locale === 'en'
+            ? 'Search street, compound, or landmark...'
+            : 'ابحث عن الشارع، الكمبوند، أو أقرب معلم...'
+        }
+        className="w-full h-11 rounded-2xl bg-surface border border-subtle focus:border-[#D70F64] focus:ring-[3px] focus:ring-[#D70F64]/12 ps-11 pe-10 text-sm font-medium text-main placeholder:text-muted outline-none transition-all"
+      />
+      {searching ? (
+        <Loader2 className="w-4 h-4 text-brand animate-spin absolute top-1/2 -translate-y-1/2 end-3.5" />
+      ) : searchQuery ? (
+        <button
+          type="button"
+          onClick={() => {
+            setSearchQuery('');
+            setSearchResults([]);
+          }}
+          aria-label="مسح البحث"
+          className="w-6 h-6 rounded-full bg-surface-2 text-sub flex items-center justify-center absolute top-1/2 -translate-y-1/2 end-3"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      ) : null}
+
+      {searchQuery.trim().length >= 2 && (
+        <div className="absolute top-[calc(100%+6px)] inset-x-0 z-[520] max-h-60 overflow-y-auto rounded-2xl border border-subtle bg-card shadow-xl divide-y divide-[var(--border-subtle)]">
+          {searching && searchResults.length === 0 ? (
+            <div className="p-3.5 text-xs text-sub text-center">
+              {locale === 'en' ? 'Searching places...' : 'جاري البحث عن الأماكن...'}
+            </div>
+          ) : searchResults.length === 0 ? (
+            <div className="p-3.5 text-xs text-sub text-center">
+              {locale === 'en'
+                ? 'No matches found — drag the map to drop the pin.'
+                : 'لم نعثر على نتائج — حرّك الخريطة لتحديد الموقع بدقة.'}
+            </div>
+          ) : (
+            searchResults.map((item, idx) => (
+              <button
+                key={`${item.lat}-${item.lng}-${idx}`}
+                type="button"
+                onClick={() => handleSelectSearchSuggestion(item)}
+                className="w-full px-3.5 py-2.5 text-start hover:bg-surface transition-colors flex items-start gap-2.5"
+              >
+                <MapPin className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-xs font-bold text-main line-clamp-2">{item.display_name}</div>
+                  <div className="mt-1">
+                    {item.is_in_zone === false ? (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400">
+                        {locale === 'en' ? 'Outside coverage' : 'خارج نطاق التوصيل'}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                        {item.zone_name
+                          ? locale === 'en'
+                            ? `Covered · ${item.zone_name}`
+                            : `ضمن التغطية · ${item.zone_name}`
+                          : locale === 'en'
+                          ? 'Covered'
+                          : 'ضمن التغطية'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <dialog
@@ -393,16 +487,16 @@ export function AddressPickerModal() {
         pressedOutsideRef.current = false;
       }}
       {...({ closedby: 'any' } as any)}
-      className="nawlny-dialog m-auto w-[calc(100%-1.5rem)] max-w-xl"
+      className="nawlny-dialog m-auto w-[calc(100%-1.25rem)] max-w-xl"
     >
-      <div className="bg-card rounded-3xl border border-subtle shadow-2xl flex flex-col max-h-[88vh] overflow-hidden">
+      <div className="bg-card rounded-3xl border border-subtle shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
         {/* Header */}
-        <div className="px-5 h-16 border-b border-subtle flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 h-15 border-b border-subtle flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            {mode === 'map' && (
+            {mode !== 'pick' && (
               <button
                 type="button"
-                onClick={() => setMode('pick')}
+                onClick={() => setMode(mode === 'details' ? 'map' : 'pick')}
                 aria-label={locale === 'en' ? 'Back' : 'رجوع'}
                 className="w-9 h-9 rounded-full bg-surface hover:bg-surface-2 text-main flex items-center justify-center shrink-0 transition-colors"
               >
@@ -414,9 +508,13 @@ export function AddressPickerModal() {
                 ? locale === 'en'
                   ? 'Delivery address'
                   : 'أين تريد التوصيل؟'
+                : mode === 'map'
+                ? locale === 'en'
+                  ? 'Move map to place the pin'
+                  : 'حرّك الخريطة لتحديد موقعك بدقة'
                 : locale === 'en'
-                ? 'Confirm pin & details'
-                : 'تأكيد الموقع وتفاصيل العنوان'}
+                ? 'Address details'
+                : 'تفاصيل العنوان'}
             </h1>
           </div>
 
@@ -431,92 +529,12 @@ export function AddressPickerModal() {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {mode === 'pick' ? (
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+          {mode === 'pick' && (
             <>
-              {/* Instant Search Input (Uber Eats / Noon style) */}
-              <div className="relative">
-                <Search className="w-4 h-4 text-muted absolute top-1/2 -translate-y-1/2 start-4 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  enterKeyHint="search"
-                  placeholder={
-                    locale === 'en'
-                      ? 'Search street, compound, or landmark...'
-                      : 'ابحث عن الشارع، الكمبوند، أو أقرب معلم...'
-                  }
-                  className="w-full h-12 rounded-2xl bg-surface border border-subtle focus:border-[#D70F64] focus:ring-[3px] focus:ring-[#D70F64]/12 ps-11 pe-10 text-sm font-medium text-main placeholder:text-muted outline-none transition-all"
-                />
-                {searching ? (
-                  <Loader2 className="w-4 h-4 text-brand animate-spin absolute top-1/2 -translate-y-1/2 end-3.5" />
-                ) : searchQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setSearchResults([]);
-                    }}
-                    aria-label="مسح البحث"
-                    className="w-6 h-6 rounded-full bg-surface-2 text-sub flex items-center justify-center absolute top-1/2 -translate-y-1/2 end-3"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                ) : null}
-              </div>
+              {renderSearchBox()}
 
-              {/* Search autocomplete results */}
-              {searchQuery.trim().length >= 2 && (
-                <div className="rounded-2xl border border-subtle bg-card divide-y divide-[var(--border-subtle)] overflow-hidden">
-                  {searching && searchResults.length === 0 ? (
-                    <div className="p-4 text-xs text-sub text-center">
-                      {locale === 'en' ? 'Searching places...' : 'جاري البحث عن الأماكن...'}
-                    </div>
-                  ) : searchResults.length === 0 ? (
-                    <div className="p-4 text-xs text-sub text-center">
-                      {locale === 'en'
-                        ? 'No matching places found — try picking directly on the map.'
-                        : 'لم نعثر على نتائج مطابقة — يمكنك التحديد مباشرة على الخريطة.'}
-                    </div>
-                  ) : (
-                    searchResults.map((item, idx) => (
-                      <button
-                        key={`${item.lat}-${item.lng}-${idx}`}
-                        type="button"
-                        onClick={() => handleSelectSearchSuggestion(item)}
-                        className="w-full px-4 py-3 text-start hover:bg-surface transition-colors flex items-start gap-3"
-                      >
-                        <MapPin className="w-4 h-4 text-brand shrink-0 mt-1" />
-                        <div className="flex-1 min-w-0">
-                          <div className="text-sm font-bold text-main line-clamp-2">
-                            {item.display_name}
-                          </div>
-                          <div className="mt-1 flex items-center gap-1.5">
-                            {item.is_in_zone === false ? (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400">
-                                {locale === 'en' ? 'Outside coverage' : 'خارج نطاق التوصيل'}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                                {item.zone_name
-                                  ? locale === 'en'
-                                    ? `Covered · ${item.zone_name}`
-                                    : `ضمن التغطية · ${item.zone_name}`
-                                  : locale === 'en'
-                                  ? 'Covered'
-                                  : 'ضمن التغطية'}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {/* Clean hairline quick actions (zero technical GPS jargon) */}
+              {/* Clean hairline quick actions */}
               <div className="rounded-2xl border border-subtle bg-card divide-y divide-[var(--border-subtle)] overflow-hidden">
                 <button
                   type="button"
@@ -558,8 +576,8 @@ export function AddressPickerModal() {
                     </div>
                     <div className="text-xs text-sub">
                       {locale === 'en'
-                        ? 'Drop a pin anywhere inside our delivery zones'
-                        : 'حرّك الدبوس بدقة على باب العمارة أو الفيلا'}
+                        ? 'Drag the map to place the pin at your doorstep'
+                        : 'حرّك الخريطة لوضع الدبوس بدقة على باب العمارة'}
                     </div>
                   </div>
                   <Chevron className="w-4 h-4 text-muted shrink-0" />
@@ -618,11 +636,7 @@ export function AddressPickerModal() {
                               selected ? 'bg-brand text-white' : 'bg-surface text-sub'
                             }`}
                           >
-                            {selected ? (
-                              <Check className="w-4 h-4" />
-                            ) : (
-                              <MapPin className="w-4 h-4" />
-                            )}
+                            {selected ? <Check className="w-4 h-4" /> : <MapPin className="w-4 h-4" />}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="font-extrabold text-sm text-main">{addr.title}</div>
@@ -648,69 +662,59 @@ export function AddressPickerModal() {
                 </div>
               )}
             </>
-          ) : (
-            <form onSubmit={handleSave} noValidate className="space-y-4">
-              {/* Interactive Map */}
+          )}
+
+          {/* STEP 2: WIDE CENTER-PIN MAP (MATCHING app/LocationPickerModal) */}
+          {mode === 'map' && (
+            <div className="space-y-3.5">
+              {renderSearchBox()}
+
               <div className="relative">
                 <DynamicMap
                   center={coords}
                   zoom={mapZoom}
-                  pickable
-                  onPick={(c) => {
-                    setCoords(c);
-                    void inspectPoint(c.lat, c.lng);
+                  centerPin
+                  flyToKey={flyToKey}
+                  zones={zones}
+                  inCoverage={inCoverage}
+                  onMovingChange={setIsMapMoving}
+                  onCenterChange={(next) => {
+                    setCoords(next);
+                    inspectPoint(next.lat, next.lng, undefined, false);
                   }}
-                  markers={[{ lat: coords.lat, lng: coords.lng, kind: 'pin', color: '#D70F64' }]}
-                  className="w-full h-60 rounded-2xl overflow-hidden border border-subtle"
+                  className="w-full h-[330px] sm:h-[380px] rounded-2xl overflow-hidden border border-subtle"
                 />
+
+                {/* Clean floating circular GPS button at bottom-end (zero +/- overlap!) */}
                 <button
                   type="button"
                   disabled={locating}
                   onClick={() => handleUseCurrentLocation(true)}
-                  className="absolute top-3 end-3 z-[500] px-3 py-2 rounded-xl bg-card/95 backdrop-blur-sm border border-subtle text-xs font-extrabold text-main shadow-md flex items-center gap-1.5 hover:bg-surface transition-colors"
+                  aria-label={locale === 'en' ? 'My current location' : 'موقعي الحالي'}
+                  title={locale === 'en' ? 'My current location' : 'موقعي الحالي'}
+                  className="absolute bottom-3 end-3 z-[460] w-11 h-11 rounded-full bg-card border border-subtle text-main shadow-lg flex items-center justify-center hover:bg-surface transition-colors"
                 >
                   {locating ? (
-                    <Loader2 className="w-3.5 h-3.5 text-brand animate-spin" />
+                    <Loader2 className="w-5 h-5 text-brand animate-spin" />
                   ) : (
-                    <Crosshair className="w-3.5 h-3.5 text-brand" />
+                    <Crosshair className="w-5 h-5 text-main" />
                   )}
-                  <span>{locale === 'en' ? 'My location' : 'موقعي الحالي'}</span>
                 </button>
               </div>
 
-              {/* Coverage status banner */}
-              {checkingPoint ? (
-                <div className="text-xs font-bold px-3.5 py-2.5 rounded-2xl bg-surface text-sub flex items-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-brand shrink-0" />
-                  <span>
-                    {locale === 'en'
-                      ? 'Checking delivery coverage & address...'
-                      : 'جاري التحقق من التغطية وتحديد اسم الشارع...'}
-                  </span>
-                </div>
-              ) : inCoverage ? (
-                zoneName && (
-                  <div className="text-xs font-bold px-3.5 py-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>
-                      {locale === 'en'
-                        ? `Inside delivery zone: ${zoneName}`
-                        : `ضمن منطقة التوصيل: ${zoneName}`}
-                    </span>
-                  </div>
-                )
-              ) : (
-                <div className="text-xs font-bold px-3.5 py-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 space-y-2">
-                  <div className="flex items-start gap-2">
+              {/* Live resolved street & coverage bar */}
+              {!inCoverage ? (
+                <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 space-y-2">
+                  <div className="flex items-start gap-2 text-xs font-bold">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
                       {locale === 'en'
-                        ? 'Delivery is not available here yet. Pick one of our covered areas below or tap inside the zone.'
-                        : 'التوصيل غير متوفر في هذه النقطة حالياً. اختر إحدى المناطق المتاحة أدناه أو حرّك الدبوس داخل التغطية.'}
+                        ? 'Outside delivery coverage — move the pin inside the shaded zone or pick an area:'
+                        : 'خارج نطاق التوصيل — حرّك الدبوس داخل المنطقة المظللة أو اختر منطقة:'}
                     </span>
                   </div>
                   {zones.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
+                    <div className="flex flex-wrap gap-1.5">
                       {zones.map((z) => (
                         <button
                           key={z.id}
@@ -724,9 +728,91 @@ export function AddressPickerModal() {
                     </div>
                   )}
                 </div>
+              ) : (
+                <div className="p-3.5 rounded-2xl bg-surface border border-subtle flex items-start gap-2.5">
+                  <MapPin className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    {isMapMoving || checkingPoint ? (
+                      <div className="text-xs font-bold text-sub flex items-center gap-1.5">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
+                        <span>
+                          {isMapMoving
+                            ? locale === 'en'
+                              ? 'Release to set pin...'
+                              : 'اترك الخريطة لتحديد العنوان...'
+                            : locale === 'en'
+                            ? 'Resolving address...'
+                            : 'جاري قراءة اسم الشارع...'}
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="text-xs font-extrabold text-main line-clamp-2">
+                          {street ||
+                            (locale === 'en'
+                              ? 'Selected point on map'
+                              : 'الموقع المحدد على الخريطة')}
+                        </div>
+                        {zoneName && (
+                          <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>
+                              {locale === 'en'
+                                ? `Covered · ${zoneName}`
+                                : `ضمن منطقة التوصيل · ${zoneName}`}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
               )}
 
-              {/* Quick address label pills */}
+              <button
+                type="button"
+                disabled={!inCoverage || isMapMoving || checkingPoint}
+                onClick={() => setMode('details')}
+                className="w-full h-[52px] rounded-2xl bg-brand hover:opacity-95 disabled:opacity-50 text-white font-extrabold text-[15px] shadow-sm transition-all"
+              >
+                {!inCoverage
+                  ? locale === 'en'
+                    ? 'Outside delivery coverage'
+                    : 'خارج مناطق التوصيل'
+                  : locale === 'en'
+                  ? 'Confirm location'
+                  : 'تأكيد الموقع والمتابعة'}
+              </button>
+            </div>
+          )}
+
+          {/* STEP 3: CLEAN ADDRESS DETAILS FORM */}
+          {mode === 'details' && (
+            <form onSubmit={handleSave} noValidate className="space-y-4">
+              {/* Compact confirmed location summary */}
+              <div className="p-3.5 rounded-2xl bg-surface border border-subtle flex items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <MapPin className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-main truncate">
+                      {street || zoneName || (locale === 'en' ? 'Pinned location' : 'الموقع المحدد')}
+                    </div>
+                    {zoneName && (
+                      <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
+                        {zoneName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMode('map')}
+                  className="text-xs font-extrabold text-brand hover:underline shrink-0"
+                >
+                  {locale === 'en' ? 'Adjust pin' : 'تعديل الموقع'}
+                </button>
+              </div>
+
               <div className="flex flex-wrap gap-2">
                 {quickLabels.map((lbl) => {
                   const active = title === lbl;
@@ -750,7 +836,9 @@ export function AddressPickerModal() {
               <OutlinedFloatingInput
                 id="addr-title"
                 name="address-label"
-                label={locale === 'en' ? 'Address label (e.g. Home, Work)' : 'تسمية العنوان (المنزل، العمل...)'}
+                label={
+                  locale === 'en' ? 'Address label (e.g. Home, Work)' : 'تسمية العنوان (المنزل، العمل...)'
+                }
                 value={title}
                 onChange={setTitle}
                 clearable
@@ -807,7 +895,7 @@ export function AddressPickerModal() {
 
               <button
                 type="submit"
-                disabled={saving || !inCoverage || checkingPoint}
+                disabled={saving}
                 className="w-full h-[52px] rounded-2xl bg-brand hover:opacity-95 disabled:opacity-50 text-white font-extrabold text-[15px] shadow-sm transition-all flex items-center justify-center gap-2"
               >
                 {saving ? (
@@ -815,10 +903,8 @@ export function AddressPickerModal() {
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>{t('loading')}</span>
                   </>
-                ) : !inCoverage ? (
-                  <span>{locale === 'en' ? 'Outside delivery coverage' : 'خارج مناطق التوصيل'}</span>
                 ) : (
-                  <span>{locale === 'en' ? 'Confirm & save address' : 'تأكيد وحفظ العنوان'}</span>
+                  <span>{locale === 'en' ? 'Save delivery address' : 'حفظ عنوان التوصيل'}</span>
                 )}
               </button>
             </form>

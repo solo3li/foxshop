@@ -38,7 +38,6 @@ export function SiteFooter() {
           <h3 className="font-bold text-sm text-main">{t('partnerLinks')}</h3>
           <ul className="space-y-2 text-sm text-sub">
             <li><Link href="/partner" className="hover:text-brand">{t('applyStore')}</Link></li>
-            <li><Link href="/partner?tab=captain" className="hover:text-brand">{t('applyCaptain')}</Link></li>
             <li><Link href="/privacy-policy" className="hover:text-brand">{t('privacyPolicy')}</Link></li>
             <li><Link href="/account-deletion" className="hover:text-brand">{t('accountDeletion')}</Link></li>
           </ul>

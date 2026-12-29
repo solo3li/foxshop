@@ -317,10 +317,30 @@ export const catalogService = {
       detected_zone?: { id: string; name: string; city: string } | null;
     }>('/api/v1/auth/partner-register/', payload);
   },
-  registerDriver(payload: FormData) {
-    return api.post<{ message: string; application_id?: string; user_id?: string }>(
-      '/api/v1/auth/driver-register/',
-      payload
-    );
+  getMyStores() {
+    return api.get<
+      Array<{
+        id: string;
+        name: string;
+        description?: string;
+        logo?: string | null;
+        cover_image?: string | null;
+        store_type?: string;
+        business_kind?: string;
+        approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+        rejection_reason?: string;
+        address_text?: string;
+        min_order_amount?: string | number;
+        estimated_prep_time_minutes?: number;
+        is_active: boolean;
+        is_busy: boolean;
+      }>
+    >('/api/v1/merchant/restaurants/');
+  },
+  updateMyStore(id: string, payload: FormData) {
+    return api.patch<any>(`/api/v1/merchant/restaurants/${id}/`, payload);
+  },
+  updateMyStoreStatus(id: string, status: 'OPEN' | 'BUSY' | 'CLOSED') {
+    return api.post<any>(`/api/v1/merchant/restaurants/${id}/update-status/`, { status });
   },
 };

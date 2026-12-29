@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type LType from 'leaflet';
 import polyline from '@mapbox/polyline';
 import { getPublicApiBaseUrl } from '@/lib/config';
 import { useMapConfigStore } from '@/store/mapConfigStore';
 import { useUiStore } from '@/store/uiStore';
+import type { DeliveryZone } from '@/types/models';
 
 function buildProxyTileUrl(provider: 'OSM' | 'GOOGLE', version: number): string {
   const base = getPublicApiBaseUrl().replace(/\/$/, '');
@@ -52,7 +53,6 @@ async function createWebBaseLayer(
         link.href = `${vendorBase}/maplibre-gl.css`;
         document.head.appendChild(link);
       }
-      // leaflet-maplibre-gl attaches to window.L
       if (!win.L) win.L = L;
       await loadVendorScript(`${vendorBase}/maplibre-gl.js`, () => Boolean(win.maplibregl));
       await loadVendorScript(`${vendorBase}/leaflet-maplibre-gl.js`, () => typeof win.L?.maplibreGL === 'function');
@@ -95,6 +95,18 @@ interface DynamicMapProps {
   encodedPolyline?: string | null;
   pickable?: boolean;
   onPick?: (coords: { lat: number; lng: number }) => void;
+  /** World-class Uber/Talabat center-pin drag mode (matches app/LocationPickerModal) */
+  centerPin?: boolean;
+  /** Increment to programmatically fly/recenter the map in centerPin mode */
+  flyToKey?: number;
+  /** Active delivery zones drawn as soft pink coverage polygons */
+  zones?: DeliveryZone[];
+  /** Controls center pin color (pink when covered, red when outside coverage) */
+  inCoverage?: boolean;
+  /** Fired on moveend (user pan/zoom) in centerPin mode */
+  onCenterChange?: (coords: { lat: number; lng: number }) => void;
+  /** Fired on movestart / moveend in centerPin mode */
+  onMovingChange?: (moving: boolean) => void;
   className?: string;
 }
 
@@ -111,22 +123,49 @@ const MARKER_HTML: Record<string, (color: string, label?: string) => string> = {
 
 export function DynamicMap({
   center,
-  zoom = 14,
+  zoom = 16,
   markers = [],
   encodedPolyline,
   pickable = false,
   onPick,
+  centerPin = false,
+  flyToKey = 0,
+  zones = [],
+  inCoverage = true,
+  onCenterChange,
+  onMovingChange,
   className = 'w-full h-[360px] rounded-2xl overflow-hidden',
 }: DynamicMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<LType.Map | null>(null);
   const layerGroupRef = useRef<LType.LayerGroup | null>(null);
+  const polygonGroupRef = useRef<LType.LayerGroup | null>(null);
   const tileLayerRef = useRef<LType.TileLayer | null>(null);
+  const isProgrammaticRef = useRef(false);
+  const progTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastFlyKeyRef = useRef<number>(flyToKey);
+
+  const [isDragging, setIsDragging] = useState(false);
+
   const mapConfig = useMapConfigStore((s) => s.config);
   const uiTheme = useUiStore((s) => s.theme);
   const mapTheme: 'light' | 'dark' = uiTheme === 'dark' ? 'dark' : 'light';
+
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  const onCenterChangeRef = useRef(onCenterChange);
+  onCenterChangeRef.current = onCenterChange;
+  const onMovingChangeRef = useRef(onMovingChange);
+  onMovingChangeRef.current = onMovingChange;
+
+  const beginProgrammaticMove = () => {
+    isProgrammaticRef.current = true;
+    if (progTimerRef.current) clearTimeout(progTimerRef.current);
+    progTimerRef.current = setTimeout(() => {
+      isProgrammaticRef.current = false;
+      progTimerRef.current = null;
+    }, 550);
+  };
 
   useEffect(() => {
     let active = true;
@@ -136,12 +175,14 @@ export function DynamicMap({
       const map = L.map(containerRef.current, {
         center: [center.lat, center.lng],
         zoom,
-        zoomControl: true,
+        zoomControl: !centerPin,
         attributionControl: false,
       });
 
+      const polyGroup = L.layerGroup().addTo(map);
       const group = L.layerGroup().addTo(map);
       mapRef.current = map;
+      polygonGroupRef.current = polyGroup;
       layerGroupRef.current = group;
 
       const provider = mapConfig.effective_map_tiles_provider === 'GOOGLE' ? 'GOOGLE' : 'OSM';
@@ -151,9 +192,24 @@ export function DynamicMap({
         tileLayerRef.current = baseLayer.addTo(mapRef.current);
         (tileLayerRef.current as any)?.bringToBack?.();
         setTimeout(() => mapRef.current?.invalidateSize(), 120);
+        setTimeout(() => mapRef.current?.invalidateSize(), 360);
       });
 
-      if (pickable) {
+      if (centerPin) {
+        map.on('movestart', () => {
+          if (isProgrammaticRef.current) return;
+          setIsDragging(true);
+          onMovingChangeRef.current?.(true);
+        });
+        map.on('moveend', () => {
+          setIsDragging(false);
+          onMovingChangeRef.current?.(false);
+          if (isProgrammaticRef.current) return;
+          const c = map.getCenter();
+          onCenterChangeRef.current?.({ lat: c.lat, lng: c.lng });
+          onPickRef.current?.({ lat: c.lat, lng: c.lng });
+        });
+      } else if (pickable) {
         map.on('click', (e: LType.LeafletMouseEvent) => {
           onPickRef.current?.({ lat: e.latlng.lat, lng: e.latlng.lng });
         });
@@ -162,14 +218,26 @@ export function DynamicMap({
 
     return () => {
       active = false;
+      if (progTimerRef.current) clearTimeout(progTimerRef.current);
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
         layerGroupRef.current = null;
+        polygonGroupRef.current = null;
         tileLayerRef.current = null;
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-measure map smoothly on container resize (essential inside <dialog> modals)
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined' || !containerRef.current) return;
+    const obs = new ResizeObserver(() => {
+      mapRef.current?.invalidateSize();
+    });
+    obs.observe(containerRef.current);
+    return () => obs.disconnect();
   }, []);
 
   // Dynamically switch OSM <-> Google tile provider or light/dark theme live
@@ -192,9 +260,41 @@ export function DynamicMap({
     });
   }, [mapConfig.effective_map_tiles_provider, mapConfig.map_config_version, mapTheme]);
 
-  // Update markers & polyline
+  // Draw active delivery zone polygons (matching app/LocationPickerModal soft pink overlay)
   useEffect(() => {
-    if (!mapRef.current || !layerGroupRef.current) return;
+    if (!mapRef.current || !polygonGroupRef.current) return;
+    import('leaflet').then((mod) => {
+      const L = mod.default;
+      const group = polygonGroupRef.current;
+      if (!group) return;
+      group.clearLayers();
+      for (const z of zones) {
+        if (!Array.isArray(z.polygon_coordinates) || z.polygon_coordinates.length < 3) continue;
+        L.polygon(z.polygon_coordinates, {
+          color: '#D70F64',
+          weight: 1.5,
+          opacity: 0.55,
+          fillColor: '#D70F64',
+          fillOpacity: 0.08,
+          interactive: false,
+        }).addTo(group);
+      }
+    });
+  }, [zones]);
+
+  // Programmatic flyTo when flyToKey changes in centerPin mode
+  useEffect(() => {
+    if (!centerPin || !mapRef.current) return;
+    if (flyToKey === lastFlyKeyRef.current) return;
+    lastFlyKeyRef.current = flyToKey;
+    beginProgrammaticMove();
+    mapRef.current.setView([center.lat, center.lng], zoom, { animate: true });
+    setTimeout(() => mapRef.current?.invalidateSize(), 100);
+  }, [centerPin, flyToKey, center.lat, center.lng, zoom]);
+
+  // Update markers & polyline (non-centerPin modes)
+  useEffect(() => {
+    if (centerPin || !mapRef.current || !layerGroupRef.current) return;
     import('leaflet').then((mod) => {
       const L = mod.default;
       const map = mapRef.current;
@@ -244,13 +344,54 @@ export function DynamicMap({
         map.setView([center.lat, center.lng], zoom);
       }
     });
-  }, [markers, encodedPolyline, center.lat, center.lng, pickable, zoom]);
+  }, [centerPin, markers, encodedPolyline, center.lat, center.lng, pickable, zoom]);
+
+  const pinColor = inCoverage ? '#D70F64' : '#DC2626';
 
   return (
-    <div className={`relative bg-surface ${className}`}>
+    <div className={`relative bg-surface select-none ${className}`}>
       <div ref={containerRef} className="w-full h-full" />
-      <span className="pointer-events-none absolute bottom-2 start-2 z-[500] px-2 py-0.5 rounded-md bg-black/60 text-white text-[10px] font-bold">
-        {mapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google Maps' : '© OSM · Overture (Martin)'}
+
+      {/* Uber / Talabat style Animated Center Pin Overlay */}
+      {centerPin && (
+        <div className="pointer-events-none absolute inset-0 z-[450] flex items-center justify-center">
+          <div className="relative flex flex-col items-center">
+            {/* Pin head + stem lifted smoothly when dragging */}
+            <div
+              className="flex flex-col items-center transition-transform duration-150 ease-out"
+              style={{
+                transform: isDragging
+                  ? 'translateY(-28px) scale(1.06)'
+                  : 'translateY(-19px) scale(1)',
+              }}
+            >
+              <div
+                className="w-9 h-9 rounded-full flex items-center justify-center shadow-[0_6px_16px_rgba(0,0,0,0.28)] border-[3px] border-white transition-colors duration-150"
+                style={{ backgroundColor: pinColor }}
+              >
+                <div className="w-2.5 h-2.5 rounded-full bg-white" />
+              </div>
+              <div
+                className="w-[3px] h-3.5 -mt-0.5 rounded-b-full transition-colors duration-150"
+                style={{ backgroundColor: pinColor }}
+              />
+            </div>
+
+            {/* Ground target dot + dynamic shadow directly at exact center */}
+            <div
+              className="w-3 h-1.5 rounded-full bg-black/25 -mt-4 transition-all duration-150"
+              style={{
+                transform: isDragging ? 'scale(0.65)' : 'scale(1)',
+                opacity: isDragging ? 0.25 : 0.45,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Subtle unobtrusive attribution */}
+      <span className="pointer-events-none absolute bottom-1.5 start-2 z-[420] px-1.5 py-0.5 rounded bg-black/45 text-white/90 text-[9px] font-semibold">
+        {mapConfig.effective_map_tiles_provider === 'GOOGLE' ? '© Google' : '© OSM · Nawlny'}
       </span>
     </div>
   );
