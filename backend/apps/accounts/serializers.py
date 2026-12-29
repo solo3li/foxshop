@@ -534,6 +534,23 @@ class AddressSerializer(serializers.ModelSerializer):
         fields = ['id', 'title', 'street', 'building_number', 'floor', 'apartment_number', 'delivery_instructions', 'latitude', 'longitude', 'is_default']
         read_only_fields = ['id']
 
+    def to_internal_value(self, data):
+        if hasattr(data, 'copy'):
+            mutable = data.copy()
+        elif isinstance(data, dict):
+            mutable = dict(data)
+        else:
+            mutable = data
+        if isinstance(mutable, dict) or hasattr(mutable, '__setitem__'):
+            for coord_key in ('latitude', 'longitude'):
+                raw = mutable.get(coord_key)
+                if raw is not None and raw != '':
+                    try:
+                        mutable[coord_key] = f"{round(float(raw), 6):.6f}"
+                    except (TypeError, ValueError):
+                        pass
+        return super().to_internal_value(mutable)
+
     def validate(self, attrs):
         lat = attrs.get('latitude')
         lng = attrs.get('longitude')
@@ -652,6 +669,18 @@ class PartnerRegisterSerializer(serializers.Serializer):
     tax_card_photo = serializers.ImageField(required=False, allow_null=True, write_only=True)
     product_sample_photo_1 = serializers.ImageField(required=False, allow_null=True, write_only=True)
     product_sample_photo_2 = serializers.ImageField(required=False, allow_null=True, write_only=True)
+
+    def to_internal_value(self, data):
+        mutable = data.copy() if hasattr(data, 'copy') else (dict(data) if isinstance(data, dict) else data)
+        if isinstance(mutable, dict) or hasattr(mutable, '__setitem__'):
+            for coord_key in ('latitude', 'longitude'):
+                raw = mutable.get(coord_key)
+                if raw is not None and raw != '':
+                    try:
+                        mutable[coord_key] = f"{round(float(raw), 6):.6f}"
+                    except (TypeError, ValueError):
+                        pass
+        return super().to_internal_value(mutable)
 
     def validate_username(self, value):
         cleaned = str(value or '').strip()

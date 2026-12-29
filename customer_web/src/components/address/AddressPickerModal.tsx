@@ -353,8 +353,8 @@ export function AddressPickerModal() {
         floor: floor.trim() || undefined,
         apartment_number: apartment.trim() || undefined,
         delivery_instructions: instructions.trim() || undefined,
-        latitude: coords.lat,
-        longitude: coords.lng,
+        latitude: Number(coords.lat.toFixed(6)),
+        longitude: Number(coords.lng.toFixed(6)),
         is_default: true,
       },
       isAuthenticated

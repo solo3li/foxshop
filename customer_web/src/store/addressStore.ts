@@ -63,23 +63,33 @@ export const useAddressStore = create<AddressState>((set, get) => ({
   },
 
   addAddress: async (data, isAuthenticated) => {
+    const roundedLat =
+      data.latitude !== undefined ? Number(Number(data.latitude).toFixed(6)) : undefined;
+    const roundedLng =
+      data.longitude !== undefined ? Number(Number(data.longitude).toFixed(6)) : undefined;
+    const cleanData: Partial<Address> = {
+      ...data,
+      ...(roundedLat !== undefined && Number.isFinite(roundedLat) ? { latitude: roundedLat } : {}),
+      ...(roundedLng !== undefined && Number.isFinite(roundedLng) ? { longitude: roundedLng } : {}),
+    };
+
     if (!isAuthenticated) {
       const guestAddr: Address = {
         id: `guest-${Date.now()}`,
-        title: data.title || 'Selected location',
-        street: data.street || '',
-        building_number: data.building_number,
-        floor: data.floor,
-        apartment_number: data.apartment_number,
-        delivery_instructions: data.delivery_instructions,
-        latitude: Number(data.latitude),
-        longitude: Number(data.longitude),
+        title: cleanData.title || 'Selected location',
+        street: cleanData.street || '',
+        building_number: cleanData.building_number,
+        floor: cleanData.floor,
+        apartment_number: cleanData.apartment_number,
+        delivery_instructions: cleanData.delivery_instructions,
+        latitude: Number(cleanData.latitude),
+        longitude: Number(cleanData.longitude),
         is_default: true,
       };
       get().setActiveAddress(guestAddr);
       return { ok: true, address: guestAddr };
     }
-    const res = await orderService.createAddress(data);
+    const res = await orderService.createAddress(cleanData);
     if (res.data) {
       const next = [...get().addresses, res.data];
       get().setActiveAddress(res.data);
