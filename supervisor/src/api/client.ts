@@ -1444,10 +1444,68 @@ class SupervisorApiClient {
   async getFleetAgencyDetail(agencyId: string) {
     return this.request<{
       agency: any;
+      tracking_channel?: string;
+      kpis?: {
+        drivers_count: number;
+        online_drivers_count: number;
+        busy_drivers_count: number;
+        active_trips_count: number;
+        trips_today: number;
+        trips_week: number;
+        trips_total: number;
+        completed_total: number;
+        cod_utilization_pct: number;
+        avg_driver_rating: number;
+      };
       drivers: any[];
       available_drivers: any[];
+      active_trips?: any[];
+      recent_trips?: any[];
       settlements: any[];
+      audit_logs?: any[];
+      restaurants?: Array<{ id: string; name: string }>;
     }>(`/api/v1/supervisor/agencies/${agencyId}/`);
+  }
+
+  async createAgencyDriver(
+    agencyId: string,
+    payload: {
+      name?: string;
+      phone_number: string;
+      password?: string;
+      vehicle_type?: 'MOTORCYCLE' | 'CAR' | 'BICYCLE';
+      license_plate?: string;
+    }
+  ) {
+    return this.request<{
+      message: string;
+      driver: any;
+      credentials?: { username: string; phone_number: string; password?: string };
+    }>(`/api/v1/supervisor/agencies/${agencyId}/create-driver/`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getOwnFleetStoreDetail(storeId: string) {
+    return this.request<{
+      store: any;
+      tracking_channel?: string;
+      kpis: {
+        captains_count: number;
+        online_captains_count: number;
+        busy_captains_count: number;
+        active_orders_count: number;
+        overflow_orders_count: number;
+        orders_today: number;
+        orders_week: number;
+        delivered_total: number;
+      };
+      captains: any[];
+      active_orders: any[];
+      recent_orders: any[];
+      audit_logs: any[];
+    }>(`/api/v1/supervisor/own-fleet-stores/${storeId}/`);
   }
 
   async updateFleetAgency(agencyId: string, payload: Record<string, any>) {

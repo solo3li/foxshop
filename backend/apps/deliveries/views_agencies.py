@@ -379,6 +379,10 @@ class SupervisorFleetAgenciesView(APIView):
                 'zone_names': zones,
                 'owner_name': (owner.get_full_name() or owner.username) if owner else '',
                 'owner_phone': (getattr(owner, 'phone_number', '') or '') if owner else '',
+                'delivery_fee': float(s.delivery_fee or 0),
+                'own_fleet_customer_pricing_mode': s.own_fleet_customer_pricing_mode,
+                'own_fleet_driver_payout_mode': s.own_fleet_driver_payout_mode,
+                'own_fleet_driver_fixed_payout': float(s.own_fleet_driver_fixed_payout or 0),
                 'captains': caps,
                 'captains_count': len(caps),
                 'online_captains_count': sum(1 for c in caps if c['is_active'] and c['is_online']),
@@ -470,6 +474,10 @@ class SupervisorFleetAgencyDetailView(APIView):
     permission_classes = [IsSupervisorOrAbove]
 
     def get(self, request, agency_id):
+        from datetime import timedelta
+        from django.db.models import Q
+        from apps.deliveries.models import SupervisorActionLog
+
         agency = (
             FleetAgency.objects.filter(id=agency_id)
             .select_related('manager_user')
@@ -478,15 +486,75 @@ class SupervisorFleetAgencyDetailView(APIView):
         )
         if not agency:
             return Response({'error': 'المكتب غير موجود.'}, status=status.HTTP_404_NOT_FOUND)
-        drivers = DriverProfile.objects.filter(agency=agency).select_related('user')
+
+        drivers = list(
+            DriverProfile.objects.filter(agency=agency)
+            .select_related('user')
+            .order_by('-is_online', '-created_at')
+        )
+        driver_user_ids = [d.user_id for d in drivers]
+        telemetry_map = _fetch_redis_driver_telemetry(driver_user_ids)
+
+        active_trips_qs = (
+            DeliveryTrip.objects.filter(
+                agency=agency,
+                status__in=ACTIVE_TRIP_STATUSES,
+            )
+            .select_related('order', 'order__restaurant', 'order__delivery_address', 'order__customer', 'driver')
+            .order_by('delivery_sequence', '-accepted_at', '-offered_at')
+        )
+        active_trips_by_driver: dict[str, list[dict]] = {}
+        active_trips_flat: list[dict] = []
+        for t in active_trips_qs:
+            brief = _serialize_active_trip_brief(t)
+            active_trips_flat.append(brief)
+            if t.driver_id:
+                active_trips_by_driver.setdefault(str(t.driver_id), []).append(brief)
+
+        recent_trips_qs = (
+            DeliveryTrip.objects.filter(agency=agency)
+            .select_related('order', 'order__restaurant', 'driver')
+            .order_by('-offered_at')[:80]
+        )
+        recent_trips_data = [
+            {
+                'id': str(t.id),
+                'order_id': str(t.order_id) if t.order_id else None,
+                'order_number': t.order.order_number if t.order else '',
+                'restaurant_name': t.order.restaurant.name if (t.order and t.order.restaurant) else '',
+                'driver_id': str(t.driver_id) if t.driver_id else None,
+                'driver_name': (t.driver.get_full_name() or t.driver.username) if t.driver else '',
+                'status': t.status,
+                'status_display': t.get_status_display(),
+                'payment_method': t.order.payment_method if t.order else '',
+                'order_total': float(t.order.total_amount or 0) if t.order else 0.0,
+                'agency_payout': float(t.driver_earnings or 0),
+                'distance_km': float(t.distance_km or 0),
+                'is_settled': bool(t.is_agency_settled),
+                'offered_at': t.offered_at.isoformat() if t.offered_at else None,
+                'completed_at': t.completed_at.isoformat() if t.completed_at else None,
+            }
+            for t in recent_trips_qs
+        ]
+
+        now = timezone.now()
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        week_start = today_start - timedelta(days=7)
+        all_trips_qs = DeliveryTrip.objects.filter(agency=agency)
+        trips_today = all_trips_qs.filter(offered_at__gte=today_start).count()
+        trips_week = all_trips_qs.filter(offered_at__gte=week_start).count()
+        trips_total = all_trips_qs.count()
+        completed_total = all_trips_qs.filter(status=DeliveryTrip.Status.COMPLETED).count()
+
         available_drivers = DriverProfile.objects.filter(
             agency__isnull=True,
             own_fleet_restaurant__isnull=True,
             approval_status=DriverProfile.ApprovalStatus.APPROVED,
-        ).select_related('user')[:100]
+        ).select_related('user').order_by('-is_online', '-created_at')[:150]
+
         settlements = list(
             AgencySettlement.objects.filter(agency=agency)
-            .order_by('-created_at')[:30]
+            .order_by('-created_at')[:50]
             .values(
                 'id', 'period_label', 'trips_count', 'cod_collected',
                 'payout_due', 'adjustments', 'net_amount', 'status', 'notes', 'settled_at', 'created_at',
@@ -497,11 +565,52 @@ class SupervisorFleetAgencyDetailView(APIView):
             .order_by('name')
             .values('id', 'name')
         )
+        audit_qs = (
+            SupervisorActionLog.objects.filter(
+                Q(target_id=str(agency.id)) | Q(details__agency_id=str(agency.id))
+            )
+            .select_related('actor')
+            .order_by('-created_at')[:30]
+        )
+        audit_logs = [
+            {
+                'id': str(log.id),
+                'action_type': log.action_type,
+                'actor_name': (log.actor.get_full_name() or log.actor.username) if log.actor else 'النظام',
+                'actor_role': log.actor_role,
+                'target_name': log.target_name,
+                'details': log.details or {},
+                'created_at': log.created_at.isoformat() if log.created_at else None,
+            }
+            for log in audit_qs
+        ]
+
+        serialized_agency = _serialize_agency(agency)
+        cod_ceiling = float(serialized_agency.get('cod_ceiling') or 0)
+        cod_util = round((float(serialized_agency.get('unsettled_cod') or 0) / cod_ceiling) * 100.0, 1) if cod_ceiling > 0 else 0.0
+        avg_rating = round(sum(float(d.rating or 5.0) for d in drivers) / len(drivers), 2) if drivers else 5.0
+
         return Response({
-            'agency': _serialize_agency(agency),
-            'drivers': [_serialize_driver_brief(d) for d in drivers],
+            'agency': serialized_agency,
+            'tracking_channel': f"tracking:agency_{agency.id}",
+            'kpis': {
+                'drivers_count': len(drivers),
+                'online_drivers_count': sum(1 for d in drivers if d.user.is_active and d.is_online),
+                'busy_drivers_count': sum(1 for d in drivers if d.user.is_active and (d.is_busy or len(active_trips_by_driver.get(str(d.user_id), [])) > 0)),
+                'active_trips_count': len(active_trips_flat),
+                'trips_today': trips_today,
+                'trips_week': trips_week,
+                'trips_total': trips_total,
+                'completed_total': completed_total,
+                'cod_utilization_pct': cod_util,
+                'avg_driver_rating': avg_rating,
+            },
+            'drivers': [_serialize_driver_brief(d, telemetry_map, active_trips_by_driver) for d in drivers],
             'available_drivers': [_serialize_driver_brief(d) for d in available_drivers],
+            'active_trips': active_trips_flat,
+            'recent_trips': recent_trips_data,
             'settlements': settlements,
+            'audit_logs': audit_logs,
             'restaurants': [{'id': str(r['id']), 'name': r['name']} for r in restaurants],
         })
 
@@ -623,6 +732,256 @@ class SupervisorAgencyAssignDriverView(APIView):
         invalidate_driver_fleet_scope_cache(profile.user_id)
         log_supervisor_action(request, 'AGENCY_ASSIGN_DRIVER', 'fleet_agency', str(agency.id), agency.name, {'driver': profile.user.username})
         return Response({'message': 'تم ربط الكابتن بالمكتب بنجاح.', 'driver': _serialize_driver_brief(profile)})
+
+
+class SupervisorAgencyCreateDriverView(APIView):
+    """Supervisor / Ops Manager / Admin creates & immediately activates a new captain directly under an agency."""
+    permission_classes = [IsSupervisorOrAbove]
+
+    def post(self, request, agency_id):
+        agency = FleetAgency.objects.filter(id=agency_id).first()
+        if not agency:
+            return Response({'error': 'المكتب غير موجود.'}, status=status.HTTP_404_NOT_FOUND)
+
+        phone = normalize_digits(str(request.data.get('phone_number') or '')).strip()
+        name = str(request.data.get('name') or '').strip()
+        password = str(request.data.get('password') or '').strip()
+        vehicle_type = str(request.data.get('vehicle_type') or 'MOTORCYCLE').strip().upper()
+        if vehicle_type not in ('MOTORCYCLE', 'CAR', 'BICYCLE'):
+            vehicle_type = 'MOTORCYCLE'
+        license_plate = normalize_digits(str(request.data.get('license_plate') or '')).strip()
+
+        if not phone:
+            return Response({'error': 'يرجى إدخال رقم هاتف الكابتن.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        created_password = None
+        user = User.objects.filter(phone_number=phone).first()
+        if not user:
+            if password and len(password) < 6:
+                return Response({'error': 'كلمة المرور يجب أن لا تقل عن 6 أحرف.'}, status=status.HTTP_400_BAD_REQUEST)
+            created_password = password or get_random_string(10)
+            base_u = f"ag_{phone[-8:]}"
+            username = base_u if not User.objects.filter(username=base_u).exists() else f"ag_{agency.id.hex[:4]}_{phone[-6:]}"
+            user = User.objects.create_user(
+                username=username,
+                phone_number=phone,
+                first_name=name or 'كابتن المكتب',
+                password=created_password,
+                role=User.Roles.DRIVER,
+                is_active=True,
+            )
+        elif user.role != User.Roles.DRIVER:
+            return Response({'error': 'هذا الرقم مسجّل بدور غير كابتن ولا يمكن ربطه.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile, _ = DriverProfile.objects.get_or_create(
+            user=user,
+            defaults={
+                'vehicle_type': vehicle_type,
+                'license_plate': '' if vehicle_type == 'BICYCLE' else license_plate,
+                'approval_status': DriverProfile.ApprovalStatus.APPROVED,
+                'approved_at': timezone.now(),
+                'agency': agency,
+            },
+        )
+        if profile.own_fleet_restaurant_id:
+            return Response({'error': 'هذا الكابتن مرتبط بأسطول متجر خاص.'}, status=status.HTTP_400_BAD_REQUEST)
+        if profile.agency_id and str(profile.agency_id) != str(agency.id):
+            return Response({'error': 'هذا الكابتن مرتبط بمكتب توصيل آخر بالفعل.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile.agency = agency
+        profile.vehicle_type = vehicle_type
+        if license_plate or vehicle_type == 'BICYCLE':
+            profile.license_plate = '' if vehicle_type == 'BICYCLE' else license_plate
+        profile.approval_status = DriverProfile.ApprovalStatus.APPROVED
+        if profile.approved_at is None:
+            profile.approved_at = timezone.now()
+        profile.save()
+        if not user.is_active and not profile.is_suspended:
+            user.is_active = True
+            user.save(update_fields=['is_active'])
+        invalidate_driver_fleet_scope_cache(user.id)
+
+        log_supervisor_action(
+            request,
+            action_type='AGENCY_CREATE_DRIVER',
+            target_type='FleetAgency',
+            target_id=str(agency.id),
+            target_name=agency.name,
+            details={'agency_id': str(agency.id), 'driver_username': user.username, 'phone': phone},
+        )
+        return Response({
+            'message': f'تم إنشاء وتفعيل الكابتن وربطه بمكتب «{agency.name}» بنجاح.',
+            'driver': _serialize_driver_brief(profile),
+            'credentials': {
+                'username': user.username,
+                'phone_number': user.phone_number,
+                **({'password': created_password} if created_password else {}),
+            },
+        }, status=status.HTTP_201_CREATED)
+
+
+class SupervisorOwnFleetStoreDetailView(APIView):
+    """Full-page operational detail view for a STORE_OWN_FLEET restaurant in the Supervisor panel."""
+    permission_classes = [IsSupervisorOrAbove]
+
+    def get(self, request, store_id):
+        from datetime import timedelta
+        from django.db.models import Q
+        from apps.accounts.models import PlatformSetting
+        from apps.deliveries.models import SupervisorActionLog
+
+        store = (
+            Restaurant.objects.filter(id=store_id)
+            .select_related('owner')
+            .prefetch_related('delivery_zones')
+            .first()
+        )
+        if not store:
+            return Response({'error': 'المتجر غير موجود.'}, status=status.HTTP_404_NOT_FOUND)
+
+        captains = list(
+            DriverProfile.objects.filter(own_fleet_restaurant=store)
+            .select_related('user')
+            .order_by('-is_online', '-created_at')
+        )
+        telemetry_map = _fetch_redis_driver_telemetry([c.user_id for c in captains])
+
+        active_orders_qs = (
+            Order.objects.filter(
+                restaurant=store,
+                status__in=(
+                    Order.Status.PENDING,
+                    Order.Status.CONFIRMED,
+                    Order.Status.PREPARING,
+                    Order.Status.READY_FOR_PICKUP,
+                    Order.Status.ON_THE_WAY,
+                ),
+            )
+            .select_related('delivery_trip', 'delivery_trip__driver', 'delivery_address', 'customer')
+            .order_by('-created_at')[:50]
+        )
+        active_trips_by_driver: dict[str, list[dict]] = {}
+        active_orders_data = []
+        for o in active_orders_qs:
+            trip = getattr(o, 'delivery_trip', None)
+            has_drv = bool(trip and trip.driver_id and trip.status not in (DeliveryTrip.Status.CANCELLED, DeliveryTrip.Status.COMPLETED))
+            if has_drv:
+                active_trips_by_driver.setdefault(str(trip.driver_id), []).append(_serialize_active_trip_brief(trip))
+            addr = getattr(o, 'delivery_address', None)
+            cust = getattr(o, 'customer', None)
+            active_orders_data.append({
+                'id': str(o.id),
+                'order_number': o.order_number,
+                'status': o.status,
+                'status_display': o.get_status_display(),
+                'payment_method': o.payment_method,
+                'subtotal': float(o.subtotal or 0),
+                'delivery_fee': float(o.delivery_fee or 0),
+                'total_amount': float(o.total_amount or 0),
+                'is_platform_overflow': bool(o.is_platform_overflow),
+                'customer_name': (cust.get_full_name() or cust.username) if cust else '',
+                'delivery_address_text': getattr(addr, 'street', '') if addr else '',
+                'dropoff_lat': float(addr.latitude) if (addr and addr.latitude is not None) else None,
+                'dropoff_lng': float(addr.longitude) if (addr and addr.longitude is not None) else None,
+                'assigned_driver_id': str(trip.driver_id) if has_drv else None,
+                'assigned_driver_name': (trip.driver.get_full_name() or trip.driver.username) if has_drv else '',
+                'created_at': o.created_at.isoformat() if o.created_at else None,
+            })
+
+        recent_orders_qs = (
+            Order.objects.filter(restaurant=store)
+            .select_related('delivery_trip__driver', 'customer')
+            .order_by('-created_at')[:70]
+        )
+        recent_orders_data = []
+        for o in recent_orders_qs:
+            trip = getattr(o, 'delivery_trip', None)
+            cust = getattr(o, 'customer', None)
+            recent_orders_data.append({
+                'id': str(o.id),
+                'order_number': o.order_number,
+                'status': o.status,
+                'status_display': o.get_status_display(),
+                'payment_method': o.payment_method,
+                'subtotal': float(o.subtotal or 0),
+                'delivery_fee': float(o.delivery_fee or 0),
+                'total_amount': float(o.total_amount or 0),
+                'platform_commission_amount': float(o.platform_commission_amount or 0),
+                'is_platform_overflow': bool(o.is_platform_overflow),
+                'customer_name': (cust.get_full_name() or cust.username) if cust else '',
+                'driver_name': (trip.driver.get_full_name() or trip.driver.username) if (trip and trip.driver) else '',
+                'created_at': o.created_at.isoformat() if o.created_at else None,
+            })
+
+        now = timezone.now()
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        week_start = today_start - timedelta(days=7)
+        all_orders_qs = Order.objects.filter(restaurant=store)
+        ps = PlatformSetting.get_settings()
+        eff_comm = (
+            float(store.commission_rate)
+            if store.commission_rate is not None
+            else float(getattr(ps, 'own_fleet_commission_percent', None) or 10.0)
+        )
+
+        audit_qs = (
+            SupervisorActionLog.objects.filter(
+                Q(target_id=str(store.id)) | Q(details__restaurant_id=str(store.id))
+            )
+            .select_related('actor')
+            .order_by('-created_at')[:30]
+        )
+        audit_logs = [
+            {
+                'id': str(log.id),
+                'action_type': log.action_type,
+                'actor_name': (log.actor.get_full_name() or log.actor.username) if log.actor else 'النظام',
+                'actor_role': log.actor_role,
+                'target_name': log.target_name,
+                'details': log.details or {},
+                'created_at': log.created_at.isoformat() if log.created_at else None,
+            }
+            for log in audit_qs
+        ]
+
+        owner = store.owner
+        return Response({
+            'store': {
+                'id': str(store.id),
+                'name': store.name,
+                'is_active': bool(store.is_active),
+                'is_busy': bool(store.is_busy),
+                'delivery_mode': store.delivery_mode,
+                'delivery_mode_display': store.get_delivery_mode_display(),
+                'pending_delivery_mode': store.pending_delivery_mode or '',
+                'address_text': store.address_text or '',
+                'latitude': float(store.latitude) if store.latitude is not None else None,
+                'longitude': float(store.longitude) if store.longitude is not None else None,
+                'zone_names': [z.name for z in store.delivery_zones.all()],
+                'owner_name': (owner.get_full_name() or owner.username) if owner else '',
+                'owner_phone': (getattr(owner, 'phone_number', '') or '') if owner else '',
+                'delivery_fee': float(store.delivery_fee or 0),
+                'own_fleet_customer_pricing_mode': store.own_fleet_customer_pricing_mode,
+                'own_fleet_driver_payout_mode': store.own_fleet_driver_payout_mode,
+                'own_fleet_driver_fixed_payout': float(store.own_fleet_driver_fixed_payout or 0),
+                'effective_commission_rate': eff_comm,
+            },
+            'tracking_channel': f"tracking:store_{store.id}",
+            'kpis': {
+                'captains_count': len(captains),
+                'online_captains_count': sum(1 for c in captains if c.user.is_active and c.is_online),
+                'busy_captains_count': sum(1 for c in captains if c.user.is_active and (c.is_busy or len(active_trips_by_driver.get(str(c.user_id), [])) > 0)),
+                'active_orders_count': len(active_orders_data),
+                'overflow_orders_count': all_orders_qs.filter(is_platform_overflow=True).count(),
+                'orders_today': all_orders_qs.filter(created_at__gte=today_start).count(),
+                'orders_week': all_orders_qs.filter(created_at__gte=week_start).count(),
+                'delivered_total': all_orders_qs.filter(status=Order.Status.DELIVERED).count(),
+            },
+            'captains': [_serialize_driver_brief(c, telemetry_map, active_trips_by_driver) for c in captains],
+            'active_orders': active_orders_data,
+            'recent_orders': recent_orders_data,
+            'audit_logs': audit_logs,
+        })
 
 
 class SupervisorAgencySettleView(APIView):

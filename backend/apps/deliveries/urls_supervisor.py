@@ -28,6 +28,8 @@ from .views_agencies import (
     SupervisorFleetAgencyDetailView,
     SupervisorAgencyActionView,
     SupervisorAgencyAssignDriverView,
+    SupervisorAgencyCreateDriverView,
+    SupervisorOwnFleetStoreDetailView,
     SupervisorAgencySettleView,
     SupervisorStoreDeliveryModeView,
 )
@@ -75,7 +77,9 @@ urlpatterns = [
     path('agencies/<uuid:agency_id>/', SupervisorFleetAgencyDetailView.as_view(), name='supervisor-agency-detail'),
     path('agencies/<uuid:agency_id>/action/', SupervisorAgencyActionView.as_view(), name='supervisor-agency-action'),
     path('agencies/<uuid:agency_id>/assign-driver/', SupervisorAgencyAssignDriverView.as_view(), name='supervisor-agency-assign-driver'),
+    path('agencies/<uuid:agency_id>/create-driver/', SupervisorAgencyCreateDriverView.as_view(), name='supervisor-agency-create-driver'),
     path('agencies/<uuid:agency_id>/settle/', SupervisorAgencySettleView.as_view(), name='supervisor-agency-settle'),
+    path('own-fleet-stores/<uuid:store_id>/', SupervisorOwnFleetStoreDetailView.as_view(), name='supervisor-own-fleet-store-detail'),
     path('ops/audit-log/', SupervisorAuditLogView.as_view(), name='ops-audit-log'),
     path('ops/approvals/', SupervisorPendingApprovalsView.as_view(), name='ops-pending-approvals'),
     path('ops/approvals/<uuid:settlement_id>/', SupervisorPendingApprovalsView.as_view(), name='ops-approval-decision'),

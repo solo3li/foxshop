@@ -1,27 +1,23 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Building2,
-  Plus,
-  Users,
-  Wallet,
   CheckCircle2,
-  RefreshCw,
-  Edit3,
-  EyeOff,
-  Eye,
-  X,
-  UserPlus,
-  UserMinus,
-  Banknote,
-  History,
   Loader2,
+  Lock,
+  Phone,
+  Plus,
+  RefreshCw,
+  Search,
   Store,
   Truck,
-  Phone,
-  ShieldAlert,
-  Lock,
+  Users,
+  Wallet,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { AgencyDetailView } from './AgencyDetailView';
+import { OwnFleetStoreDetailView } from './OwnFleetStoreDetailView';
 
 interface TierRate {
   max_km: number;
@@ -52,26 +48,12 @@ interface FleetAgency {
   hide_payout_from_driver: boolean;
   is_active: boolean;
   drivers_count: number;
+  online_drivers_count?: number;
   unsettled_trips_count: number;
   unsettled_cod: number;
   unsettled_payout: number;
   unsettled_net: number;
   created_at: string;
-}
-
-interface AgencyDriver {
-  id: string;
-  user_id: string;
-  username?: string;
-  name: string;
-  phone_number: string;
-  vehicle_type: string;
-  license_plate?: string;
-  is_active?: boolean;
-  is_suspended?: boolean;
-  is_online: boolean;
-  is_busy: boolean;
-  total_delivered_orders: number;
 }
 
 interface OwnFleetStoreItem {
@@ -82,26 +64,14 @@ interface OwnFleetStoreItem {
   zone_names: string[];
   owner_name: string;
   owner_phone: string;
-  captains: AgencyDriver[];
+  delivery_fee?: number;
+  own_fleet_customer_pricing_mode?: string;
+  own_fleet_driver_payout_mode?: string;
   captains_count: number;
   online_captains_count: number;
   busy_captains_count: number;
   active_orders_count: number;
   overflow_orders_count: number;
-}
-
-interface AgencySettlement {
-  id: string;
-  period_label: string;
-  trips_count: number;
-  cod_collected: number;
-  payout_due: number;
-  adjustments: number;
-  net_amount: number;
-  status: string;
-  notes: string;
-  settled_at: string;
-  created_at: string;
 }
 
 interface PendingModeRequest {
@@ -123,52 +93,54 @@ interface Props {
 }
 
 type FleetSubTab = 'platform' | 'scoped' | 'own_fleet';
+type AgencyFilter = 'all' | 'active' | 'pending' | 'inactive' | 'cod_risk';
 
 const formatEGP = (val: number) => `${Number(val || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ج.م`;
 
 export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotify, onSelectDriver }) => {
   const allowSettle = canSettle !== undefined ? canSettle : canEdit;
+
   const [subTab, setSubTab] = useState<FleetSubTab>('platform');
   const [agencies, setAgencies] = useState<FleetAgency[]>([]);
   const [ownFleetStores, setOwnFleetStores] = useState<OwnFleetStoreItem[]>([]);
   const [pendingModeRequests, setPendingModeRequests] = useState<PendingModeRequest[]>([]);
-  const [modeDecisionBusyId, setModeDecisionBusyId] = useState<string | null>(null);
   const [restaurants, setRestaurants] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detail, setDetail] = useState<{
-    agency: FleetAgency;
-    drivers: AgencyDriver[];
-    available_drivers: AgencyDriver[];
-    settlements: AgencySettlement[];
-    restaurants?: Array<{ id: string; name: string }>;
-  } | null>(null);
 
+  // Full-page detail navigation
+  const [activeAgencyId, setActiveAgencyId] = useState<string | null>(null);
+  const [activeOwnStoreId, setActiveOwnStoreId] = useState<string | null>(null);
+  const [detailRefreshTick, setDetailRefreshTick] = useState(0);
+
+  // Directory search & filters
+  const [searchQuery, setSearchQuery] = useState('');
+  const [agencyFilter, setAgencyFilter] = useState<AgencyFilter>('all');
+  const [modeDecisionBusyId, setModeDecisionBusyId] = useState<string | null>(null);
+  const [quickActionBusyId, setQuickActionBusyId] = useState<string | null>(null);
+
+  // Create / Edit Agency modal state
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<FleetAgency | null>(null);
+  const [saving, setSaving] = useState(false);
   const [formState, setFormState] = useState({
     name: '',
     contact_person: '',
     phone: '',
-    city_area: '',
-    notes: '',
     payout_model: 'FLAT' as 'FLAT' | 'TIERED' | 'ZONE',
     fixed_payout_per_order: '22',
     cod_ceiling: '15000',
     hide_payout_from_driver: true,
     is_active: true,
     tiered_rates_text: '4:20, 8:28, 999:35',
+    scope_mode: 'ALL' as 'ALL' | 'SCOPED',
+    assigned_restaurant_ids: [] as string[],
     manager_username: '',
     manager_password: '',
     manager_phone: '',
-    scope_mode: 'ALL' as 'ALL' | 'SCOPED',
-    assigned_restaurant_ids: [] as string[],
   });
-  const [saving, setSaving] = useState(false);
-  const [actionBusy, setActionBusy] = useState(false);
 
-  const [showSettleModal, setShowSettleModal] = useState(false);
+  // Bulk Settle modal state
+  const [settleTargetAgency, setSettleTargetAgency] = useState<FleetAgency | null>(null);
   const [settleForm, setSettleForm] = useState({
     period_label: new Date().toISOString().slice(0, 10),
     adjustments: '0',
@@ -190,25 +162,9 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
     setLoading(false);
   }, [onNotify]);
 
-  const loadDetail = useCallback(async (id: string) => {
-    setDetailLoading(true);
-    const res = await api.getFleetAgencyDetail(id);
-    if (res.data) {
-      setDetail(res.data);
-      if ((res.data as any).restaurants) setRestaurants((res.data as any).restaurants);
-    } else if (res.error) {
-      onNotify(res.error, 'error');
-    }
-    setDetailLoading(false);
-  }, [onNotify]);
-
   useEffect(() => {
-    loadAgencies();
+    void loadAgencies();
   }, [loadAgencies]);
-
-  useEffect(() => {
-    if (selectedAgencyId) loadDetail(selectedAgencyId);
-  }, [selectedAgencyId, loadDetail]);
 
   const openCreate = () => {
     setEditing(null);
@@ -216,86 +172,66 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
       name: '',
       contact_person: '',
       phone: '',
-      city_area: '',
-      notes: '',
       payout_model: 'FLAT',
       fixed_payout_per_order: '22',
       cod_ceiling: '15000',
       hide_payout_from_driver: true,
       is_active: true,
       tiered_rates_text: '4:20, 8:28, 999:35',
+      scope_mode: subTab === 'scoped' ? 'SCOPED' : 'ALL',
+      assigned_restaurant_ids: [],
       manager_username: '',
       manager_password: '',
       manager_phone: '',
-      scope_mode: 'ALL',
-      assigned_restaurant_ids: [],
     });
     setShowForm(true);
   };
 
   const openEdit = (ag: FleetAgency) => {
     setEditing(ag);
-    const scopedIds = ag.assigned_restaurant_ids || (ag.assigned_restaurants || []).map((r) => r.id);
+    const tiersTxt = (ag.tiered_rates || []).map((t) => `${t.max_km}:${t.payout}`).join(', ') || '4:20, 8:28, 999:35';
+    const assignedIds = ag.assigned_restaurant_ids || (ag.assigned_restaurants || []).map((r) => r.id);
     setFormState({
       name: ag.name,
       contact_person: ag.contact_person || '',
       phone: ag.phone || '',
-      city_area: ag.city_area || '',
-      notes: ag.notes || '',
       payout_model: ag.payout_model,
-      fixed_payout_per_order: String(ag.fixed_payout_per_order),
-      cod_ceiling: String(ag.cod_ceiling),
+      fixed_payout_per_order: String(ag.fixed_payout_per_order ?? 22),
+      cod_ceiling: String(ag.cod_ceiling ?? 15000),
       hide_payout_from_driver: ag.hide_payout_from_driver,
       is_active: ag.is_active,
-      tiered_rates_text: (ag.tiered_rates || []).map((t) => `${t.max_km}:${t.payout}`).join(', '),
+      tiered_rates_text: tiersTxt,
+      scope_mode: assignedIds.length > 0 ? 'SCOPED' : 'ALL',
+      assigned_restaurant_ids: assignedIds,
       manager_username: ag.manager_username || '',
       manager_password: '',
-      manager_phone: ag.manager_phone || '',
-      scope_mode: scopedIds.length > 0 ? 'SCOPED' : 'ALL',
-      assigned_restaurant_ids: scopedIds,
+      manager_phone: ag.manager_phone || ag.phone || '',
     });
     setShowForm(true);
   };
 
-  const handleAgencyApproval = async (agencyId: string, action: 'approve' | 'reject') => {
-    let reason = '';
-    if (action === 'reject') {
-      const prompted = window.prompt('سبب رفض طلب انضمام مكتب التوصيل (سيظهر لصاحب المكتب):', '');
-      if (prompted === null) return;
-      reason = prompted.trim();
-    }
-    setActionBusy(true);
-    const res = await api.agencyAction(agencyId, action, reason);
-    setActionBusy(false);
-    if (res.error) return onNotify(res.error, 'error');
-    onNotify(res.data?.message || (action === 'approve' ? 'تم اعتماد وتفعيل المكتب.' : 'تم رفض الطلب.'), 'success');
-    await loadAgencies();
-    if (selectedAgencyId === agencyId) await loadDetail(agencyId);
-  };
-
-  const parseTiers = (text: string): TierRate[] =>
-    text
+  const parseTiers = (txt: string): TierRate[] =>
+    txt
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .map((pair) => {
         const [km, pay] = pair.split(':').map((x) => Number(x.trim()));
-        return { max_km: Number.isFinite(km) ? km : 999, payout: Number.isFinite(pay) ? pay : 20 };
-      });
+        return { max_km: Number.isFinite(km) ? km : 999, payout: Number.isFinite(pay) ? pay : 25 };
+      })
+      .sort((a, b) => a.max_km - b.max_km);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formState.name.trim()) return onNotify('يرجى إدخال اسم المكتب.', 'error');
+    if (!formState.name.trim()) return;
     setSaving(true);
     const payload: Record<string, any> = {
       name: formState.name.trim(),
       contact_person: formState.contact_person.trim(),
       phone: formState.phone.trim(),
-      city_area: formState.city_area.trim(),
-      notes: formState.notes.trim(),
       payout_model: formState.payout_model,
-      fixed_payout_per_order: Number(formState.fixed_payout_per_order) || 0,
-      cod_ceiling: Number(formState.cod_ceiling) || 0,
+      fixed_payout_per_order: Number(formState.fixed_payout_per_order || 22),
+      cod_ceiling: Number(formState.cod_ceiling || 15000),
       hide_payout_from_driver: formState.hide_payout_from_driver,
       is_active: formState.is_active,
       tiered_rates: parseTiers(formState.tiered_rates_text),
@@ -304,50 +240,51 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
     if (formState.manager_username.trim()) payload.manager_username = formState.manager_username.trim();
     if (formState.manager_password.trim()) payload.manager_password = formState.manager_password.trim();
     if (formState.manager_phone.trim()) payload.manager_phone = formState.manager_phone.trim();
-    const res = editing
-      ? await api.updateFleetAgency(editing.id, payload)
-      : await api.createFleetAgency(payload);
+
+    const res = editing ? await api.updateFleetAgency(editing.id, payload) : await api.createFleetAgency(payload);
     setSaving(false);
-    if (res.error) return onNotify(res.error, 'error');
-    onNotify(editing ? 'تم تحديث بيانات المكتب.' : 'تم إنشاء مكتب التوصيل بنجاح.', 'success');
+    if (res.error) {
+      onNotify(res.error, 'error');
+      return;
+    }
+    onNotify(res.data?.message || 'تم حفظ المكتب بنجاح', 'success');
     setShowForm(false);
     await loadAgencies();
-    if (editing && selectedAgencyId === editing.id) loadDetail(editing.id);
-  };
-
-  const handleAssignDriver = async (driverProfileId: string, action: 'assign' | 'remove') => {
-    if (!selectedAgencyId) return;
-    const res = await api.assignDriverToAgency(selectedAgencyId, driverProfileId, action);
-    if (res.error) return onNotify(res.error, 'error');
-    onNotify(action === 'assign' ? 'تم ربط الكابتن بالمكتب.' : 'تم فصل الكابتن عن المكتب.', 'success');
-    await Promise.all([loadAgencies(), loadDetail(selectedAgencyId)]);
+    setDetailRefreshTick((x) => x + 1);
   };
 
   const handleSettle = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedAgencyId) return;
+    if (!settleTargetAgency) return;
     setSettling(true);
-    const res = await api.settleFleetAgency(selectedAgencyId, {
-      period_label: settleForm.period_label,
-      adjustments: Number(settleForm.adjustments) || 0,
-      notes: settleForm.notes,
+    const res = await api.settleFleetAgency(settleTargetAgency.id, {
+      period_label: settleForm.period_label.trim() || new Date().toISOString().slice(0, 10),
+      adjustments: Number(settleForm.adjustments || 0),
+      notes: settleForm.notes.trim(),
     });
     setSettling(false);
     if (res.error) return onNotify(res.error, 'error');
-    onNotify(res.data?.message || 'تمت التسوية المجمعة بنجاح.', 'success');
-    setShowSettleModal(false);
-    await Promise.all([loadAgencies(), loadDetail(selectedAgencyId)]);
+    onNotify(res.data?.message || 'تم تنفيذ التسوية المجمّعة بنجاح', 'success');
+    setSettleTargetAgency(null);
+    setSettleForm({ period_label: new Date().toISOString().slice(0, 10), adjustments: '0', notes: '' });
+    await loadAgencies();
+    setDetailRefreshTick((x) => x + 1);
   };
 
-  const totals = agencies.reduce(
-    (acc, a) => ({
-      drivers: acc.drivers + a.drivers_count,
-      unsettledTrips: acc.unsettledTrips + a.unsettled_trips_count,
-      unsettledCod: acc.unsettledCod + a.unsettled_cod,
-      unsettledPayout: acc.unsettledPayout + a.unsettled_payout,
-    }),
-    { drivers: 0, unsettledTrips: 0, unsettledCod: 0, unsettledPayout: 0 }
-  );
+  const handleQuickAgencyApproval = async (ag: FleetAgency, action: 'approve' | 'reject') => {
+    let reason = '';
+    if (action === 'reject') {
+      const r = window.prompt(`سبب رفض طلب مكتب «${ag.name}» (اختياري):`);
+      if (r === null) return;
+      reason = r.trim();
+    }
+    setQuickActionBusyId(ag.id);
+    const res = await api.agencyAction(ag.id, action, reason);
+    setQuickActionBusyId(null);
+    if (res.error) return onNotify(res.error, 'error');
+    onNotify(res.data?.message || 'تم تنفيذ القرار بنجاح', 'success');
+    await loadAgencies();
+  };
 
   const handleDeliveryModeDecision = async (req: PendingModeRequest, action: 'approve' | 'reject') => {
     let reason = '';
@@ -364,596 +301,496 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
     await loadAgencies();
   };
 
-  const platformAgencies = agencies.filter((a) => !a.is_store_scoped);
-  const scopedAgencies = agencies.filter((a) => Boolean(a.is_store_scoped));
-  const visibleAgencies = subTab === 'scoped' ? scopedAgencies : platformAgencies;
-  const totalOwnFleetCaptains = ownFleetStores.reduce((s, st) => s + st.captains_count, 0);
+  const platformAgencies = useMemo(() => agencies.filter((a) => !a.is_store_scoped), [agencies]);
+  const scopedAgencies = useMemo(() => agencies.filter((a) => Boolean(a.is_store_scoped)), [agencies]);
 
-  return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-        <div>
-          <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-            <Building2 className="w-5 h-5 text-primary" />
-            <span>المكاتب الخارجية (3PL) والأساطيل الخاصة بالمتاجر</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            متابعة شاملة لمكاتب التوصيل العامة، المكاتب المخصصة لمتاجر محددة، والمطاعم التي تعمل بأسطولها الخاص وكباتنها الحيين.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={loadAgencies}
-            className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
-            title="تحديث"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-          {canEdit && (
+  const filteredAgencies = useMemo(() => {
+    const base = subTab === 'scoped' ? scopedAgencies : platformAgencies;
+    const q = searchQuery.trim().toLowerCase();
+    return base.filter((ag) => {
+      if (q) {
+        const hit =
+          ag.name.toLowerCase().includes(q) ||
+          (ag.contact_person || '').toLowerCase().includes(q) ||
+          (ag.phone || '').toLowerCase().includes(q) ||
+          (ag.manager_username || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      if (agencyFilter === 'active') return ag.approval_status !== 'PENDING' && ag.approval_status !== 'REJECTED' && ag.is_active;
+      if (agencyFilter === 'pending') return ag.approval_status === 'PENDING';
+      if (agencyFilter === 'inactive') return !ag.is_active || ag.approval_status === 'REJECTED';
+      if (agencyFilter === 'cod_risk') {
+        const pct = ag.cod_ceiling > 0 ? (ag.unsettled_cod / ag.cod_ceiling) * 100 : 0;
+        return pct >= 70;
+      }
+      return true;
+    });
+  }, [subTab, platformAgencies, scopedAgencies, searchQuery, agencyFilter]);
+
+  const filteredOwnStores = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return ownFleetStores;
+    return ownFleetStores.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        (s.owner_name || '').toLowerCase().includes(q) ||
+        (s.owner_phone || '').toLowerCase().includes(q) ||
+        (s.zone_names || []).some((z) => z.toLowerCase().includes(q))
+    );
+  }, [ownFleetStores, searchQuery]);
+
+  const totals = useMemo(
+    () =>
+      agencies.reduce(
+        (acc, a) => {
+          acc.drivers += a.drivers_count || 0;
+          acc.unsettledCod += a.unsettled_cod || 0;
+          acc.unsettledPayout += a.unsettled_payout || 0;
+          acc.unsettledTrips += a.unsettled_trips_count || 0;
+          return acc;
+        },
+        { drivers: 0, unsettledCod: 0, unsettledPayout: 0, unsettledTrips: 0 }
+      ),
+    [agencies]
+  );
+  const totalOwnFleetCaptains = useMemo(
+    () => ownFleetStores.reduce((sum, s) => sum + (s.captains_count || 0), 0),
+    [ownFleetStores]
+  );
+
+  // Full-Page Advanced Detail Views
+  const renderMainBody = () => {
+    if (activeAgencyId) {
+      return (
+        <AgencyDetailView
+          agencyId={activeAgencyId}
+          canEdit={canEdit}
+          canSettle={allowSettle}
+          onBack={() => {
+            setActiveAgencyId(null);
+            void loadAgencies();
+          }}
+          onEditAgency={(ag) => openEdit(ag)}
+          onOpenSettle={(ag) => setSettleTargetAgency(ag)}
+          onNotify={onNotify}
+          onSelectDriver={onSelectDriver}
+          refreshSignal={detailRefreshTick}
+        />
+      );
+    }
+
+    if (activeOwnStoreId) {
+      return (
+        <OwnFleetStoreDetailView
+          storeId={activeOwnStoreId}
+          onBack={() => {
+            setActiveOwnStoreId(null);
+            void loadAgencies();
+          }}
+          onNotify={onNotify}
+          onSelectDriver={onSelectDriver}
+        />
+      );
+    }
+
+    return (
+      <div className="space-y-5" dir="rtl">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-black text-slate-900 flex items-center gap-2">
+              <Building2 className="w-6 h-6 text-primary" />
+              <span>المكاتب الخارجية والأساطيل الخاصة</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              دليل المكاتب العامة والمخصصة والمطاعم ذات الأسطول الخاص — اضغط على أي بطاقة للدخول إلى صفحة التفاصيل والرادار الحي.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={openCreate}
-              className="px-4 py-2 rounded-xl bg-primary hover:bg-pink-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
+              onClick={() => void loadAgencies()}
+              className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
+              title="تحديث"
             >
-              <Plus className="w-4 h-4" />
-              <span>إضافة مكتب توصيل</span>
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
-          )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="px-4 py-2 rounded-xl bg-primary hover:bg-pink-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <Plus className="w-4 h-4" />
+                <span>إضافة مكتب توصيل</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Financial settlement notice for regular Supervisors */}
-      {!allowSettle && (
-        <div className="px-4 py-2.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-2">
-          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-          <span>
-            يمكنك إنشاء وتعديل المكاتب الخارجية وتسعيرها وربط المتاجر والكباتن والموافقة على طلبات تبديل الأسطول، بينما التسويات المالية المجمّعة (إغلاق العهدة) متاحة للأدمن ومدير العمليات فقط.
-          </span>
-        </div>
-      )}
+        {/* Financial settlement notice for regular Supervisors */}
+        {!allowSettle && (
+          <div className="px-4 py-2.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-2">
+            <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+            <span>
+              يمكنك إنشاء وتعديل المكاتب الخارجية وتسعيرها وربط المتاجر والكباتن والموافقة على طلبات تبديل الأسطول، بينما التسويات المالية المجمّعة متاحة للأدمن ومدير العمليات فقط.
+            </span>
+          </div>
+        )}
 
-      {/* Pending Merchant Delivery-Mode Switch Requests Banner */}
-      {pendingModeRequests.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        {/* Pending Merchant Delivery-Mode Switch Requests Banner */}
+        {pendingModeRequests.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
             <h3 className="text-xs font-black text-amber-900 flex items-center gap-2">
               <Truck className="w-4 h-4 text-amber-600" />
               <span>طلبات تبديل نظام التوصيل المعلقة من المتاجر ({pendingModeRequests.length})</span>
             </h3>
-          </div>
-          <div className="divide-y divide-amber-200/70">
-            {pendingModeRequests.map((req) => (
-              <div key={req.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div>
-                  <span className="font-black text-slate-900">{req.name}</span>
-                  <span className="mx-2 text-amber-700 font-bold">
-                    {req.current_mode === 'STORE_OWN_FLEET' ? 'أسطول خاص' : 'أسطول المنصة'} ⟵{' '}
-                    {req.pending_delivery_mode === 'STORE_OWN_FLEET' ? 'أسطول المتجر الخاص' : 'أسطول منصة ناولني'}
-                  </span>
-                  {req.note && <span className="block text-[11px] text-slate-600 mt-0.5">ملاحظة التاجر: {req.note}</span>}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={modeDecisionBusyId === req.id}
-                    onClick={() => void handleDeliveryModeDecision(req, 'approve')}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
-                  >
-                    موافقة وتفعيل
-                  </button>
-                  <button
-                    type="button"
-                    disabled={modeDecisionBusyId === req.id}
-                    onClick={() => void handleDeliveryModeDecision(req, 'reject')}
-                    className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[11px] font-black cursor-pointer disabled:opacity-50"
-                  >
-                    رفض
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 3 Operational Sub-Tabs */}
-      <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
-        <button
-          type="button"
-          onClick={() => {
-            setSubTab('platform');
-            setSelectedAgencyId(null);
-          }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
-            subTab === 'platform'
-              ? 'bg-primary text-white shadow-sm'
-              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>مكاتب المنصة العامة ({platformAgencies.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setSubTab('scoped');
-            setSelectedAgencyId(null);
-          }}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
-            subTab === 'scoped'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <Store className="w-4 h-4" />
-          <span>مكاتب مخصصة لمتاجر محددة ({scopedAgencies.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('own_fleet')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
-            subTab === 'own_fleet'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <Truck className="w-4 h-4" />
-          <span>المطاعم ذات الأسطول الخاص ({ownFleetStores.length})</span>
-        </button>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold text-slate-500">المكاتب الخارجية (عام / مخصص)</span>
-          <p className="text-2xl font-black text-slate-900 mt-1">
-            {agencies.length}{' '}
-            <span className="text-xs font-bold text-indigo-600">({scopedAgencies.length} مخصص)</span>
-          </p>
-        </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold text-slate-500">سائقو المكاتب / أساطيل المتاجر</span>
-          <p className="text-2xl font-black text-indigo-600 mt-1">
-            {totals.drivers}{' '}
-            <span className="text-xs font-bold text-emerald-600">/ {totalOwnFleetCaptains} خاص</span>
-          </p>
-        </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold text-slate-500">عهدة COD غير مسوّاة (المكاتب)</span>
-          <p className="text-xl font-black text-amber-600 mt-1">{formatEGP(totals.unsettledCod)}</p>
-        </div>
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold text-slate-500">مستحقات المكاتب ({totals.unsettledTrips} رحلة)</span>
-          <p className="text-xl font-black text-emerald-600 mt-1">{formatEGP(totals.unsettledPayout)}</p>
-        </div>
-      </div>
-
-      {/* Tab 3: Own-Fleet Restaurants Operational View */}
-      {subTab === 'own_fleet' ? (
-        <div className="space-y-4">
-          {loading ? (
-            <div className="bg-white p-12 rounded-2xl border border-slate-200 flex justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-primary" />
-            </div>
-          ) : ownFleetStores.length === 0 ? (
-            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-2">
-              <Truck className="w-10 h-10 text-slate-300 mx-auto" />
-              <p className="text-sm font-black text-slate-700">لا توجد مطاعم أو متاجر تعمل بنظام الأسطول الخاص حالياً</p>
-              <p className="text-xs text-slate-400">
-                عند تفعيل نظام «أسطول المتجر الخاص» لأي متجر سيظهر هنا تلقائياً مع كباتنه الحيين وإحصائيات الـ Overflow.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {ownFleetStores.map((st) => (
-                <div
-                  key={st.id}
-                  className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col"
-                >
-                  <div className="p-4 border-b border-slate-100 flex flex-wrap items-start justify-between gap-2 bg-slate-50/50">
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-black text-sm text-slate-900">{st.name}</h3>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            !st.is_active
-                              ? 'bg-rose-50 text-rose-700'
-                              : st.is_busy
-                                ? 'bg-amber-50 text-amber-800'
-                                : 'bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          {!st.is_active ? 'معطّل' : st.is_busy ? 'مشغول مؤقتاً' : 'نشط'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-2">
-                        {st.zone_names.length > 0 && <span>المنطقة: {st.zone_names.join('، ')}</span>}
-                        {st.owner_phone && (
-                          <a href={`tel:${st.owner_phone}`} className="inline-flex items-center gap-1 text-primary font-bold" dir="ltr">
-                            <Phone className="w-3 h-3" /> {st.owner_phone}
-                          </a>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-black">
-                        {st.online_captains_count}/{st.captains_count} متصل
-                      </span>
-                      {st.overflow_orders_count > 0 && (
-                        <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-black">
-                          Overflow: {st.overflow_orders_count}
-                        </span>
-                      )}
-                    </div>
+            <div className="divide-y divide-amber-200/70">
+              {pendingModeRequests.map((req) => (
+                <div key={req.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <span className="font-black text-slate-900">{req.name}</span>
+                    <span className="mx-2 text-amber-700 font-bold">
+                      {req.current_mode === 'STORE_OWN_FLEET' ? 'أسطول خاص' : 'أسطول المنصة'} ⟵{' '}
+                      {req.pending_delivery_mode === 'STORE_OWN_FLEET' ? 'أسطول المتجر الخاص' : 'أسطول منصة ناولني'}
+                    </span>
+                    {req.note && <span className="block text-[11px] text-slate-600 mt-0.5">ملاحظة التاجر: {req.note}</span>}
                   </div>
-
-                  <div className="p-4 flex-1 space-y-2">
-                    <div className="text-[11px] font-extrabold text-slate-600 flex items-center justify-between">
-                      <span>كباتن المتجر الخاص ({st.captains_count})</span>
-                      <span className="text-slate-400">طلبات نشطة: {st.active_orders_count}</span>
-                    </div>
-
-                    {st.captains.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-3">لم يضف المتجر كباتن خاصين بعد من لوحة التاجر.</p>
-                    ) : (
-                      <div className="divide-y divide-slate-100">
-                        {st.captains.map((cap) => (
-                          <div key={cap.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-bold text-slate-900">{cap.name}</span>
-                                {cap.is_suspended ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
-                                    <ShieldAlert className="w-3 h-3" /> موقوف
-                                  </span>
-                                ) : cap.is_busy ? (
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700">
-                                    في توصيلة
-                                  </span>
-                                ) : cap.is_online ? (
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-                                    متصل
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">
-                                    غير متصل
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-slate-400">
-                                {cap.phone_number} • {cap.total_delivered_orders} توصيلة
-                              </div>
-                            </div>
-                            {onSelectDriver && (
-                              <button
-                                type="button"
-                                onClick={() => onSelectDriver(cap.user_id)}
-                                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                              >
-                                ملف الكابتن
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={modeDecisionBusyId === req.id}
+                      onClick={() => void handleDeliveryModeDecision(req, 'approve')}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                    >
+                      موافقة وتفعيل
+                    </button>
+                    <button
+                      type="button"
+                      disabled={modeDecisionBusyId === req.id}
+                      onClick={() => void handleDeliveryModeDecision(req, 'reject')}
+                      className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[11px] font-black cursor-pointer disabled:opacity-50"
+                    >
+                      رفض
+                    </button>
                   </div>
                 </div>
               ))}
             </div>
-          )}
+          </div>
+        )}
+
+        {/* KPI Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] font-bold text-slate-500">المكاتب الخارجية (عام / مخصص)</span>
+            <p className="text-2xl font-black text-slate-900 mt-1">
+              {agencies.length}{' '}
+              <span className="text-xs font-bold text-indigo-600">({scopedAgencies.length} مخصص)</span>
+            </p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] font-bold text-slate-500">سائقو المكاتب / أساطيل المتاجر</span>
+            <p className="text-2xl font-black text-indigo-600 mt-1">
+              {totals.drivers}{' '}
+              <span className="text-xs font-bold text-emerald-600">/ {totalOwnFleetCaptains} خاص</span>
+            </p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] font-bold text-slate-500">عهدة COD غير مسوّاة (المكاتب)</span>
+            <p className="text-xl font-black text-amber-600 mt-1">{formatEGP(totals.unsettledCod)}</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] font-bold text-slate-500">مستحقات المكاتب ({totals.unsettledTrips} رحلة)</span>
+            <p className="text-xl font-black text-emerald-600 mt-1">{formatEGP(totals.unsettledPayout)}</p>
+          </div>
         </div>
-      ) : (
-      /* Main Split View (Tabs 1 & 2: Platform Agencies vs Store-Scoped Agencies) */
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* List */}
-        <div className="lg:col-span-5 space-y-3">
-          {loading ? (
-            <div className="bg-white p-10 rounded-2xl border border-slate-200 flex justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+
+        {/* 3 Operational Sub-Tabs + Search & Filter Bar */}
+        <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSubTab('platform')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
+                  subTab === 'platform' ? 'bg-primary text-white shadow-sm' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Building2 className="w-4 h-4" />
+                <span>مكاتب المنصة العامة ({platformAgencies.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab('scoped')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
+                  subTab === 'scoped' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Store className="w-4 h-4" />
+                <span>مكاتب مخصصة لمتاجر ({scopedAgencies.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab('own_fleet')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
+                  subTab === 'own_fleet' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Truck className="w-4 h-4" />
+                <span>المطاعم ذات الأسطول الخاص ({ownFleetStores.length})</span>
+              </button>
             </div>
-          ) : visibleAgencies.length === 0 ? (
-            <div className="bg-white p-10 rounded-2xl border border-slate-200 text-center space-y-2">
-              <Building2 className="w-10 h-10 text-slate-300 mx-auto" />
-              <p className="text-sm font-black text-slate-700">
-                {subTab === 'scoped' ? 'لا توجد مكاتب مخصصة لمتاجر محددة بعد' : 'لا توجد مكاتب عامة بعد'}
-              </p>
-              <p className="text-xs text-slate-400">
-                {subTab === 'scoped'
-                  ? 'يمكن للأدمن أو مدير العمليات تخصيص أي مكتب لمتاجر بعينها من إعدادات المكتب.'
-                  : 'أضف أول مكتب توصيل خارجي لربط سائقيه وإدارة تسوياته المجمّعة.'}
-              </p>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={subTab === 'own_fleet' ? 'ابحث باسم المطعم أو المنطقة...' : 'ابحث باسم المكتب أو الهاتف...'}
+                className="w-full pr-9 pl-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-primary"
+              />
             </div>
-          ) : (
-            visibleAgencies.map((ag) => {
-              const active = selectedAgencyId === ag.id;
-              return (
+          </div>
+
+          {subTab !== 'own_fleet' && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-[11px] font-extrabold">
+              {(
+                [
+                  { id: 'all', label: 'الكل' },
+                  { id: 'active', label: 'نشط' },
+                  { id: 'pending', label: 'بانتظار الاعتماد' },
+                  { id: 'inactive', label: 'موقوف / مرفوض' },
+                  { id: 'cod_risk', label: 'قريب من سقف COD (+70%)' },
+                ] as const
+              ).map((f) => (
                 <button
-                  key={ag.id}
+                  key={f.id}
                   type="button"
-                  onClick={() => setSelectedAgencyId(ag.id)}
-                  className={`w-full text-right p-4 rounded-2xl border transition-all cursor-pointer ${
-                    active ? 'bg-primary/5 border-primary ring-2 ring-primary/20' : 'bg-white border-slate-200 hover:border-slate-300'
+                  onClick={() => setAgencyFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-full border cursor-pointer ${
+                    agencyFilter === f.id
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-black text-sm text-slate-900">{ag.name}</span>
-                        {ag.approval_status === 'PENDING' ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                            بانتظار الاعتماد
-                          </span>
-                        ) : ag.approval_status === 'REJECTED' ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
-                            مرفوض
-                          </span>
-                        ) : (
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${ag.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                            {ag.is_active ? 'نشط' : 'موقوف'}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        {ag.contact_person || '—'} • {ag.phone || 'بدون هاتف'}
-                        {ag.manager_username ? ` • بوابة الشركاء: @${ag.manager_username}` : ''}
-                      </p>
-                      <p className="text-[10px] font-bold mt-1 text-indigo-600">
-                        {ag.is_store_scoped
-                          ? `نطاق مخصص (${(ag.assigned_restaurants || []).length} متجر)`
-                          : 'نطاق العمل: المنصة ككل'}
-                      </p>
-                    </div>
-                    <span className="text-[10px] font-black px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
-                      {ag.payout_model === 'FLAT'
-                        ? `ثابت ${ag.fixed_payout_per_order} ج.م`
-                        : ag.payout_model === 'TIERED'
-                        ? 'شرائح مسافة'
-                        : 'تسعير المنطقة'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-100 text-[11px]">
-                    <div>
-                      <span className="text-slate-400 block">السائقون</span>
-                      <span className="font-black text-slate-800">{ag.drivers_count}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block">COD معلّق</span>
-                      <span className="font-black text-amber-600">{formatEGP(ag.unsettled_cod)}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block">مستحق المكتب</span>
-                      <span className="font-black text-emerald-600">{formatEGP(ag.unsettled_payout)}</span>
-                    </div>
-                  </div>
+                  {f.label}
                 </button>
-              );
-            })
+              ))}
+            </div>
           )}
         </div>
 
-        {/* Detail */}
-        <div className="lg:col-span-7">
-          {!selectedAgencyId ? (
-            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center text-slate-400 text-xs font-bold">
-              اختر مكتباً من القائمة لعرض سائقيه وتنفيذ التسوية المجمّعة.
-            </div>
-          ) : detailLoading || !detail ? (
-            <div className="bg-white p-12 rounded-2xl border border-slate-200 flex justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+        {/* Cards Grid */}
+        {loading ? (
+          <div className="bg-white p-14 rounded-2xl border border-slate-200 flex justify-center">
+            <Loader2 className="w-7 h-7 animate-spin text-primary" />
+          </div>
+        ) : subTab === 'own_fleet' ? (
+          filteredOwnStores.length === 0 ? (
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-2">
+              <Truck className="w-10 h-10 text-slate-300 mx-auto" />
+              <p className="text-sm font-black text-slate-700">لا توجد مطاعم مطابقة بنظام الأسطول الخاص حالياً</p>
             </div>
           ) : (
-            <div className="space-y-4">
-              {/* Agency Header & Bulk Settle */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-black text-slate-900">{detail.agency.name}</h3>
-                    <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-500">
-                      <span className="flex items-center gap-1 font-bold">
-                        {detail.agency.hide_payout_from_driver ? (
-                          <><EyeOff className="w-3.5 h-3.5 text-amber-600" /> السعر مخفي عن السائق</>
-                        ) : (
-                          <><Eye className="w-3.5 h-3.5 text-emerald-600" /> السعر ظاهر للسائق</>
-                        )}
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {filteredOwnStores.map((st) => (
+                <div
+                  key={st.id}
+                  onClick={() => setActiveOwnStoreId(st.id)}
+                  className="bg-white rounded-2xl border border-slate-200 hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer overflow-hidden flex flex-col"
+                >
+                  <div className="p-4 border-b border-slate-100 bg-slate-50/60 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-black text-sm text-slate-900 truncate">{st.name}</h3>
+                      <span
+                        className={`shrink-0 text-[10px] font-black px-2 py-0.5 rounded-full ${
+                          !st.is_active ? 'bg-rose-50 text-rose-700' : st.is_busy ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {!st.is_active ? 'معطّل' : st.is_busy ? 'مشغول' : 'نشط'}
                       </span>
-                      <span>•</span>
-                      <span>سقف الكاش: {formatEGP(detail.agency.cod_ceiling)}</span>
-                      {detail.agency.manager_username && (
-                        <>
-                          <span>•</span>
-                          <span className="font-bold text-slate-700">حساب مدير المكتب: @{detail.agency.manager_username}</span>
-                        </>
-                      )}
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {detail.agency.is_store_scoped ? (
-                        (detail.agency.assigned_restaurants || []).map((r) => (
-                          <span key={r.id} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-                            متجر: {r.name}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          يخدم كل متاجر المنصة
+                    <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
+                      {st.zone_names.length > 0 && <span>{st.zone_names.join('، ')}</span>}
+                      {st.owner_phone && (
+                        <span className="inline-flex items-center gap-1 text-slate-600 font-bold" dir="ltr">
+                          <Phone className="w-3 h-3" /> {st.owner_phone}
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canEdit && detail.agency.approval_status === 'PENDING' && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={() => void handleAgencyApproval(detail.agency.id, 'approve')}
-                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>اعتماد وتفعيل المكتب</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={actionBusy}
-                          onClick={() => void handleAgencyApproval(detail.agency.id, 'reject')}
-                          className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-black cursor-pointer disabled:opacity-50"
-                        >
-                          رفض الطلب
-                        </button>
-                      </>
-                    )}
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => openEdit(detail.agency)}
-                        className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>تعديل</span>
-                      </button>
-                    )}
-                    {allowSettle && detail.agency.unsettled_trips_count > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowSettleModal(true)}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-sm"
-                      >
-                        <Banknote className="w-4 h-4" />
-                        <span>تسوية مجمّعة ({detail.agency.unsettled_trips_count} رحلة)</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-100 text-xs">
-                  <div>
-                    <span className="text-slate-400 block">إجمالي COD المحصّل</span>
-                    <span className="font-black text-amber-600 text-sm">{formatEGP(detail.agency.unsettled_cod)}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">مستحق المكتب</span>
-                    <span className="font-black text-emerald-600 text-sm">{formatEGP(detail.agency.unsettled_payout)}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">صافي التسوية (COD - مستحق)</span>
-                    <span className={`font-black text-sm ${detail.agency.unsettled_net >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
-                      {formatEGP(detail.agency.unsettled_net)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Drivers */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-                <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-primary" />
-                  <span>سائقو المكتب ({detail.drivers.length})</span>
-                </h4>
-                {detail.drivers.length === 0 ? (
-                  <p className="text-xs text-slate-400">لا يوجد سائقون مربوطون بهذا المكتب حالياً.</p>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {detail.drivers.map((d) => (
-                      <div key={d.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                        <div>
-                          <span className="font-black text-slate-800">{d.name}</span>
-                          <span className="text-slate-400 mr-2">{d.phone_number}</span>
-                          <span className={`mr-2 text-[10px] font-bold px-1.5 py-0.5 rounded ${d.is_online ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                            {d.is_online ? 'متصل' : 'غير متصل'}
-                          </span>
-                        </div>
-                        {canEdit && (
-                          <button
-                            type="button"
-                            onClick={() => handleAssignDriver(d.id, 'remove')}
-                            className="text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg flex items-center gap-1 font-bold cursor-pointer"
-                          >
-                            <UserMinus className="w-3.5 h-3.5" />
-                            <span>فصل</span>
-                          </button>
-                        )}
+                  <div className="p-4 flex-1 space-y-3 text-xs">
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-[10px] text-slate-400 block">الكباتن</span>
+                        <strong className="text-emerald-700">
+                          {st.online_captains_count}/{st.captains_count}
+                        </strong>
                       </div>
-                    ))}
-                  </div>
-                )}
+                      <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-[10px] text-slate-400 block">طلبات نشطة</span>
+                        <strong className="text-indigo-600">{st.active_orders_count}</strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-amber-50 border border-amber-100">
+                        <span className="text-[10px] text-amber-700 block">Overflow</span>
+                        <strong className="text-amber-800">{st.overflow_orders_count}</strong>
+                      </div>
+                    </div>
 
-                {canEdit && detail.available_drivers.length > 0 && (
-                  <div className="pt-3 border-t border-slate-100">
-                    <label className="text-[11px] font-bold text-slate-500 block mb-1.5">ربط كابتن حر بهذا المكتب:</label>
-                    <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
-                      {detail.available_drivers.slice(0, 15).map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onClick={() => handleAssignDriver(d.id, 'assign')}
-                          className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-primary/10 hover:text-primary border border-slate-200 flex items-center gap-1 cursor-pointer"
-                        >
-                          <UserPlus className="w-3 h-3" />
-                          <span>{d.name}</span>
-                        </button>
-                      ))}
+                    <div className="text-[11px] font-bold text-slate-500 flex items-center justify-between">
+                      <span>تسعير العميل:</span>
+                      <span className="text-slate-800">
+                        {st.own_fleet_customer_pricing_mode === 'FIXED'
+                          ? `ثابت (${formatEGP(st.delivery_fee || 0)})`
+                          : 'معادلة المنصة'}
+                      </span>
                     </div>
                   </div>
-                )}
-              </div>
 
-              {/* Settlement History */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-                <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                  <History className="w-4 h-4 text-emerald-600" />
-                  <span>سجل التسويات المجمّعة ({detail.settlements.length})</span>
-                </h4>
-                {detail.settlements.length === 0 ? (
-                  <p className="text-xs text-slate-400">لم تُنفَّذ أي تسويات لهذا المكتب بعد.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-right">
-                      <thead className="text-slate-400 border-b border-slate-100">
-                        <tr>
-                          <th className="py-2 font-bold">الفترة</th>
-                          <th className="py-2 font-bold">الرحلات</th>
-                          <th className="py-2 font-bold">COD</th>
-                          <th className="py-2 font-bold">المستحق</th>
-                          <th className="py-2 font-bold">الصافي</th>
-                          <th className="py-2 font-bold">الحالة</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {detail.settlements.map((s) => (
-                          <tr key={s.id}>
-                            <td className="py-2 font-bold text-slate-800">{s.period_label}</td>
-                            <td className="py-2">{s.trips_count}</td>
-                            <td className="py-2 text-amber-600 font-bold">{formatEGP(s.cod_collected)}</td>
-                            <td className="py-2 text-emerald-600 font-bold">{formatEGP(s.payout_due)}</td>
-                            <td className="py-2 font-black text-slate-900">{formatEGP(s.net_amount)}</td>
-                            <td className="py-2">
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-                                <CheckCircle2 className="w-3 h-3" /> مدفوعة
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="px-4 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs font-black text-emerald-700">
+                    <span>فتح تفاصيل الأسطول والرادار</span>
+                    <ArrowLeft className="w-4 h-4" />
                   </div>
-                )}
-              </div>
+                </div>
+              ))}
             </div>
-          )}
-        </div>
-      </div>
-      )}
+          )
+        ) : filteredAgencies.length === 0 ? (
+          <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-2">
+            <Building2 className="w-10 h-10 text-slate-300 mx-auto" />
+            <p className="text-sm font-black text-slate-700">
+              {subTab === 'scoped' ? 'لا توجد مكاتب مخصصة لمتاجر مطابقة للبحث' : 'لا توجد مكاتب عامة مطابقة للبحث'}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filteredAgencies.map((ag) => {
+              const codPct = ag.cod_ceiling > 0 ? Math.min(100, Math.round((ag.unsettled_cod / ag.cod_ceiling) * 100)) : 0;
+              const barColor = codPct >= 90 ? 'bg-rose-600' : codPct >= 70 ? 'bg-amber-500' : 'bg-emerald-500';
+              return (
+                <div
+                  key={ag.id}
+                  onClick={() => setActiveAgencyId(ag.id)}
+                  className="bg-white rounded-2xl border border-slate-200 hover:border-primary hover:shadow-md transition-all cursor-pointer overflow-hidden flex flex-col"
+                >
+                  <div className="p-4 border-b border-slate-100 bg-slate-50/50 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-black text-sm text-slate-900 truncate">{ag.name}</h3>
+                      {ag.approval_status === 'PENDING' ? (
+                        <span className="shrink-0 text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                          بانتظار الاعتماد
+                        </span>
+                      ) : ag.approval_status === 'REJECTED' ? (
+                        <span className="shrink-0 text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
+                          مرفوض
+                        </span>
+                      ) : (
+                        <span
+                          className={`shrink-0 text-[10px] font-black px-2 py-0.5 rounded-full ${
+                            ag.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {ag.is_active ? 'نشط' : 'موقوف'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {ag.contact_person || '—'} • {ag.phone || 'بدون هاتف'}
+                      {ag.manager_username ? ` • @${ag.manager_username}` : ''}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        {ag.is_store_scoped
+                          ? `مخصص لـ ${(ag.assigned_restaurants || []).length} متجر`
+                          : 'نطاق المنصة ككل'}
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                        {ag.payout_model === 'FLAT'
+                          ? `${formatEGP(ag.fixed_payout_per_order)} / طلب`
+                          : ag.payout_model_label}
+                      </span>
+                    </div>
+                  </div>
 
-      {/* Create/Edit Modal */}
+                  <div className="p-4 flex-1 space-y-3 text-xs">
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-[10px] text-slate-400 block">الكباتن</span>
+                        <strong className="text-slate-900 inline-flex items-center gap-0.5">
+                          <Users className="w-3 h-3 text-primary" /> {ag.online_drivers_count ?? 0}/{ag.drivers_count}
+                        </strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-[10px] text-slate-400 block">رحلات معلّقة</span>
+                        <strong className="text-indigo-700">{ag.unsettled_trips_count}</strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-[10px] text-slate-400 block">مستحق المكتب</span>
+                        <strong className="text-emerald-700">{Math.round(ag.unsettled_payout)} ج.م</strong>
+                      </div>
+                    </div>
+
+                    {/* COD Ceiling Progress Bar */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-slate-500">عهدة COD المعلّقة: {formatEGP(ag.unsettled_cod)}</span>
+                        <span className={codPct >= 90 ? 'text-rose-600 font-black' : 'text-slate-600'}>{codPct}%</span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${codPct}%` }} />
+                      </div>
+                    </div>
+
+                    {canEdit && ag.approval_status === 'PENDING' && (
+                      <div
+                        className="flex items-center gap-2 pt-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          disabled={quickActionBusyId === ag.id}
+                          onClick={() => void handleQuickAgencyApproval(ag, 'approve')}
+                          className="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> اعتماد فوري
+                        </button>
+                        <button
+                          type="button"
+                          disabled={quickActionBusyId === ag.id}
+                          onClick={() => void handleQuickAgencyApproval(ag, 'reject')}
+                          className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[11px] font-black cursor-pointer"
+                        >
+                          رفض
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-4 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs font-black text-primary">
+                    <span>فتح تفاصيل المكتب</span>
+                    <ArrowLeft className="w-4 h-4" />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {renderMainBody()}
+
+      {/* Create/Edit Agency Modal */}
       {showForm && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleSave} className="bg-white rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-xl" dir="rtl">
+          <form onSubmit={handleSave} className="bg-white rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-xl max-h-[92vh] overflow-y-auto" dir="rtl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-black text-slate-900">{editing ? 'تعديل مكتب التوصيل' : 'إضافة مكتب توصيل جديد'}</h3>
               <button type="button" onClick={() => setShowForm(false)} className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer">
@@ -1144,23 +981,23 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
       )}
 
       {/* Bulk Settlement Modal */}
-      {showSettleModal && detail && (
+      {settleTargetAgency && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           <form onSubmit={handleSettle} className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-xl" dir="rtl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-black text-slate-900 flex items-center gap-2">
                 <Wallet className="w-5 h-5 text-emerald-600" />
-                <span>تسوية مجمّعة — {detail.agency.name}</span>
+                <span>تسوية مجمّعة — {settleTargetAgency.name}</span>
               </h3>
-              <button type="button" onClick={() => setShowSettleModal(false)} className="p-1 text-slate-400 cursor-pointer">
+              <button type="button" onClick={() => setSettleTargetAgency(null)} className="p-1 text-slate-400 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="bg-slate-50 p-3 rounded-xl text-xs space-y-1">
-              <div className="flex justify-between"><span>عدد الرحلات:</span><strong>{detail.agency.unsettled_trips_count}</strong></div>
-              <div className="flex justify-between"><span>إجمالي COD المحصّل:</span><strong className="text-amber-600">{formatEGP(detail.agency.unsettled_cod)}</strong></div>
-              <div className="flex justify-between"><span>مستحق المكتب:</span><strong className="text-emerald-600">{formatEGP(detail.agency.unsettled_payout)}</strong></div>
-              <div className="flex justify-between border-t border-slate-200 pt-1"><span>الصافي المبدئي:</span><strong>{formatEGP(detail.agency.unsettled_net)}</strong></div>
+              <div className="flex justify-between"><span>عدد الرحلات:</span><strong>{settleTargetAgency.unsettled_trips_count}</strong></div>
+              <div className="flex justify-between"><span>إجمالي COD المحصّل:</span><strong className="text-amber-600">{formatEGP(settleTargetAgency.unsettled_cod)}</strong></div>
+              <div className="flex justify-between"><span>مستحق المكتب:</span><strong className="text-emerald-600">{formatEGP(settleTargetAgency.unsettled_payout)}</strong></div>
+              <div className="flex justify-between border-t border-slate-200 pt-1"><span>الصافي المبدئي:</span><strong>{formatEGP(settleTargetAgency.unsettled_net)}</strong></div>
             </div>
             <div className="space-y-3 text-xs">
               <div>
@@ -1192,7 +1029,7 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-              <button type="button" onClick={() => setShowSettleModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer">
+              <button type="button" onClick={() => setSettleTargetAgency(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer">
                 إلغاء
               </button>
               <button type="submit" disabled={settling} className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer disabled:opacity-50">
@@ -1202,6 +1039,6 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
           </form>
         </div>
       )}
-    </div>
+    </>
   );
 };
