@@ -281,6 +281,26 @@ def _collect_store_metrics(store_ids: list, period_start, default_comm_rate: Dec
     for oh in OperatingHours.objects.filter(restaurant_id__in=store_ids):
         hours_map.setdefault(str(oh.restaurant_id), []).append(oh)
 
+    from apps.deliveries.models import DriverProfile, FleetAgency
+    own_fleet_counts = {
+        str(r['own_fleet_restaurant_id']): int(r['cnt'] or 0)
+        for r in DriverProfile.objects.filter(own_fleet_restaurant_id__in=store_ids)
+        .values('own_fleet_restaurant_id')
+        .annotate(cnt=Count('id'))
+    }
+    assigned_agencies_map: dict[str, list[dict]] = {}
+    for ag in FleetAgency.objects.filter(
+        assigned_restaurants__id__in=store_ids,
+        approval_status=FleetAgency.ApprovalStatus.APPROVED,
+    ).prefetch_related('assigned_restaurants').distinct():
+        for ar in ag.assigned_restaurants.all():
+            if ar.id in store_ids:
+                assigned_agencies_map.setdefault(str(ar.id), []).append({
+                    'id': str(ag.id),
+                    'name': ag.name,
+                    'is_active': bool(ag.is_active),
+                })
+
     return {
         'orders': order_map,
         'returns': return_map,
@@ -289,6 +309,8 @@ def _collect_store_metrics(store_ids: list, period_start, default_comm_rate: Dec
         'invoices': invoice_map,
         'menus': menu_map,
         'hours': hours_map,
+        'own_fleet_counts': own_fleet_counts,
+        'assigned_agencies': assigned_agencies_map,
         'default_comm_rate': default_comm_rate,
     }
 
@@ -340,6 +362,8 @@ def _serialize_store_row(store: Restaurant, metrics: dict, local_dt, request) ->
         'longitude': float(store.longitude) if store.longitude is not None else None,
         'delivery_mode': store.delivery_mode,
         'delivery_mode_display': store.get_delivery_mode_display(),
+        'own_fleet_captains_count': int(metrics.get('own_fleet_counts', {}).get(sid, 0)),
+        'assigned_agencies': metrics.get('assigned_agencies', {}).get(sid, []),
         'is_active': store.is_active,
         'is_busy': store.is_busy,
         'is_open_now': _is_store_open_now(hours_list, local_dt),

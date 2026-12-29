@@ -29,6 +29,26 @@ def get_redis_client():
     except Exception:
         return None
 
+def invalidate_driver_fleet_scope_cache(driver_user_id):
+    """Clears cached agency/own-fleet routing scope for a driver after attach/detach."""
+    r = get_redis_client()
+    if r and driver_user_id:
+        try:
+            r.delete(f"driver:{driver_user_id}:fleet_scope")
+        except Exception:
+            pass
+
+
+def invalidate_driver_active_trips_cache(driver_user_id):
+    """Clears cached active trips meta so GPS broadcasts reflect assign/reassign immediately."""
+    r = get_redis_client()
+    if r and driver_user_id:
+        try:
+            r.delete(f"driver:{driver_user_id}:active_trips_meta")
+        except Exception:
+            pass
+
+
 def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0, accuracy=None):
     """Updates driver GPS in Redis Geospatial, filters jitter/spoof jumps, throttles DB write-behind, and broadcasts safely per SMART_BATCH stop."""
     import json
@@ -55,8 +75,11 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0, 
     # 1. Update Redis Geospatial & Fast In-Memory Location Cache in one pipeline
     r = get_redis_client()
     cached_trips_meta = None
+    cached_fleet_scope = None
     trips_meta_key = f"driver:{driver_user.id}:active_trips_meta"
+    fleet_scope_key = f"driver:{driver_user.id}:fleet_scope"
     pos_key = f"driver:{driver_user.id}:pos"
+    last_seen_key = f"driver:{driver_user.id}:last_seen"
     if r:
         try:
             prev_raw = r.get(pos_key)
@@ -92,10 +115,14 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0, 
                 }),
                 ex=300
             )
+            pipe.set(last_seen_key, str(now_ts), ex=604800)  # 7 days TTL for offline last-seen display
             pipe.get(trips_meta_key)
-            _, _, raw_meta = pipe.execute()
+            pipe.get(fleet_scope_key)
+            _, _, _, raw_meta, raw_scope = pipe.execute()
             if raw_meta:
                 cached_trips_meta = json.loads(raw_meta)
+            if raw_scope:
+                cached_fleet_scope = json.loads(raw_scope)
         except Exception as e:
             logger.warning(f"Redis GPS update warning: {e}")
 
@@ -162,17 +189,46 @@ def update_driver_gps(driver_user, latitude, longitude, heading=0.0, speed=0.0, 
     primary_trip = cached_trips_meta[0] if cached_trips_meta else None
 
     # Always publish to Supervisor Live Radar channel
+    radar_payload = {
+        **base_loc_data,
+        'trip_id': primary_trip['trip_id'] if primary_trip else None,
+        'order_id': primary_trip['order_id'] if primary_trip else None,
+        'trip_status': primary_trip['status'] if primary_trip else None,
+        'active_trips_count': len(cached_trips_meta),
+    }
     publish_centrifugo_event(
         channel="supervisor:radar",
         event_type="DRIVER_LOCATION",
-        data={
-            **base_loc_data,
-            'trip_id': primary_trip['trip_id'] if primary_trip else None,
-            'order_id': primary_trip['order_id'] if primary_trip else None,
-            'trip_status': primary_trip['status'] if primary_trip else None,
-            'active_trips_count': len(cached_trips_meta),
-        }
+        data=radar_payload,
     )
+
+    # Isolated Partner Fleet Radar broadcast (strictly scoped to driver's own agency or store)
+    if cached_fleet_scope is None:
+        prof = getattr(driver_user, 'driver_profile', None)
+        if prof is None:
+            prof = DriverProfile.objects.filter(user=driver_user).only('agency_id', 'own_fleet_restaurant_id').first()
+        cached_fleet_scope = {
+            'agency_id': str(prof.agency_id) if (prof and prof.agency_id) else None,
+            'own_fleet_restaurant_id': str(prof.own_fleet_restaurant_id) if (prof and prof.own_fleet_restaurant_id) else None,
+        }
+        if r:
+            try:
+                r.set(fleet_scope_key, json.dumps(cached_fleet_scope), ex=60)
+            except Exception:
+                pass
+
+    if cached_fleet_scope.get('agency_id'):
+        publish_centrifugo_event(
+            channel=f"tracking:agency_{cached_fleet_scope['agency_id']}",
+            event_type="DRIVER_LOCATION",
+            data=radar_payload,
+        )
+    if cached_fleet_scope.get('own_fleet_restaurant_id'):
+        publish_centrifugo_event(
+            channel=f"tracking:store_{cached_fleet_scope['own_fleet_restaurant_id']}",
+            event_type="DRIVER_LOCATION",
+            data=radar_payload,
+        )
 
     # Privacy-safe SMART_BATCH broadcast:
     # - Stop 0 (current active delivery stop) receives live GPS coordinates.

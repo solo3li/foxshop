@@ -21,6 +21,35 @@ export interface User {
   last_name?: string;
 }
 
+export interface FleetActiveTripBrief {
+  id: string;
+  order_id: string | null;
+  order_number: string;
+  order_status: string;
+  status: string;
+  status_display: string;
+  restaurant_id: string | null;
+  restaurant_name: string;
+  pickup_lat: number | null;
+  pickup_lng: number | null;
+  customer_name: string;
+  customer_phone: string;
+  delivery_address_text: string;
+  dropoff_lat: number | null;
+  dropoff_lng: number | null;
+  driver_id: string | null;
+  driver_name: string;
+  payment_method: string;
+  total_amount: number;
+  delivery_sequence: number;
+  pickup_sequence: number;
+  batch_id: string | null;
+  is_picked_up: boolean;
+  can_reassign_pre_pickup: boolean;
+  accepted_at: string | null;
+  offered_at: string | null;
+}
+
 export interface PartnerCaptain {
   id: string;
   user_id: string;
@@ -39,6 +68,37 @@ export interface PartnerCaptain {
   total_delivered_orders: number;
   rating?: number;
   cash_in_hand?: number;
+  latitude?: number | null;
+  longitude?: number | null;
+  heading?: number;
+  speed?: number;
+  last_seen_at?: string | null;
+  active_trips_count?: number;
+  active_trips?: FleetActiveTripBrief[];
+}
+
+export interface MerchantFleetActiveOrder {
+  id: string;
+  order_number: string;
+  status: string;
+  status_display?: string;
+  payment_method?: string;
+  total_amount: number;
+  customer_name?: string;
+  customer_phone?: string;
+  delivery_address_text?: string;
+  dropoff_lat?: number | null;
+  dropoff_lng?: number | null;
+  trip_id?: string | null;
+  trip_status?: string | null;
+  trip_status_display?: string;
+  assigned_driver_id: string | null;
+  assigned_driver_profile_id?: string | null;
+  assigned_driver_name: string;
+  delivery_sequence?: number | null;
+  batch_id?: string | null;
+  is_picked_up?: boolean;
+  created_at?: string | null;
 }
 
 export interface AgencyDashboardData {
@@ -67,7 +127,9 @@ export interface AgencyDashboardData {
     unsettled_payout: number;
     unsettled_net: number;
   };
+  tracking_channel?: string;
   captains: PartnerCaptain[];
+  active_trips?: FleetActiveTripBrief[];
   recent_trips: Array<{
     id: string;
     order_number: string;
@@ -105,18 +167,30 @@ export interface Restaurant {
   description: string;
   logo: string | null;
   cover_image: string | null;
+  whatsapp_number?: string;
   store_type?: 'RESTAURANT' | 'SUPERMARKET' | 'PHARMACY' | 'BUTCHERY_VEG' | 'FLOWERS_GIFTS' | 'GENERAL_RETAIL' | string;
   delivery_mode?: 'PLATFORM_MANAGED' | 'STORE_OWN_FLEET' | string;
+  business_kind?: string;
+  business_kind_display?: string;
   rating: number;
   rating_count: number;
   delivery_fee: number;
+  min_order_amount?: number;
+  delivery_radius_km?: number;
   estimated_prep_time_minutes: number;
+  commission_rate?: number | null;
+  tax_number?: string;
+  commercial_register?: string;
+  payout_bank_details?: string;
   currency: string;
   is_busy: boolean;
   is_active?: boolean;
   status?: 'OPEN' | 'BUSY' | 'CLOSED';
   address_text?: string;
   address?: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+  delivery_zones?: Array<{ id: string; name: string; city?: string }>;
 }
 
 export interface OperatingHour {

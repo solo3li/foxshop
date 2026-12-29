@@ -1,4 +1,6 @@
+from datetime import datetime, timezone as dt_timezone
 from decimal import Decimal
+import json
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
@@ -9,11 +11,33 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import User
 from apps.accounts.serializers import UserSerializer, normalize_digits
-from apps.deliveries.models import AgencySettlement, DeliveryTrip, DriverProfile, FleetAgency
-from apps.deliveries.views_ops import IsOpsManagerOrAdmin, log_supervisor_action
+from apps.deliveries.batching import (
+    ACTIVE_TRIP_STATUSES,
+    build_optimized_stop_sequence,
+    sync_driver_busy_flag,
+    update_batch_status_if_complete,
+)
+from apps.deliveries.models import AgencySettlement, DeliveryBatch, DeliveryTrip, DriverProfile, FleetAgency
+from apps.deliveries.services import (
+    get_redis_client,
+    invalidate_driver_active_trips_cache,
+    invalidate_driver_fleet_scope_cache,
+)
+from apps.deliveries.views_ops import IsOpsManagerOrAdmin, IsSupervisorOrAbove, log_supervisor_action
 from apps.notifications.services import publish_centrifugo_event
 from apps.orders.models import Order
 from apps.restaurants.models import Restaurant, calculate_order_pricing
+
+OWN_FLEET_MAX_ORDERS_PER_CAPTAIN = 5
+PRE_PICKUP_TRIP_STATUSES = (
+    DeliveryTrip.Status.OFFERED,
+    DeliveryTrip.Status.ACCEPTED,
+    DeliveryTrip.Status.ARRIVED_AT_STORE,
+)
+POST_PICKUP_TRIP_STATUSES = (
+    DeliveryTrip.Status.PICKED_UP,
+    DeliveryTrip.Status.ARRIVED_AT_CUSTOMER,
+)
 
 
 def _serialize_agency(agency: FleetAgency) -> dict:
@@ -68,11 +92,121 @@ def _serialize_agency(agency: FleetAgency) -> dict:
     }
 
 
-def _serialize_driver_brief(p: DriverProfile) -> dict:
+def _fetch_redis_driver_telemetry(driver_user_ids: list) -> dict[str, dict]:
+    """Batch-fetches live GPS pos + last_seen_at from Redis for a list of driver user IDs."""
+    result: dict[str, dict] = {}
+    uids = [str(uid) for uid in driver_user_ids if uid]
+    if not uids:
+        return result
+    r = get_redis_client()
+    if not r:
+        return result
+    try:
+        pipe = r.pipeline()
+        for uid in uids:
+            pipe.get(f"driver:{uid}:pos")
+            pipe.get(f"driver:{uid}:last_seen")
+        raws = pipe.execute()
+        for idx, uid in enumerate(uids):
+            pos_raw = raws[idx * 2]
+            seen_raw = raws[idx * 2 + 1]
+            info: dict = {}
+            if pos_raw:
+                try:
+                    pos = json.loads(pos_raw)
+                    info['latitude'] = float(pos['latitude'])
+                    info['longitude'] = float(pos['longitude'])
+                    info['heading'] = float(pos.get('heading') or 0.0)
+                    info['speed'] = float(pos.get('speed') or 0.0)
+                    if pos.get('timestamp'):
+                        info['last_seen_at'] = datetime.fromtimestamp(
+                            float(pos['timestamp']), tz=dt_timezone.utc
+                        ).isoformat()
+                except Exception:
+                    pass
+            if 'last_seen_at' not in info and seen_raw:
+                try:
+                    ts_val = float(seen_raw.decode() if isinstance(seen_raw, (bytes, bytearray)) else seen_raw)
+                    info['last_seen_at'] = datetime.fromtimestamp(ts_val, tz=dt_timezone.utc).isoformat()
+                except Exception:
+                    pass
+            if info:
+                result[uid] = info
+    except Exception:
+        pass
+    return result
+
+
+def _serialize_active_trip_brief(t: DeliveryTrip) -> dict:
+    o = t.order
+    rest = getattr(o, 'restaurant', None) if o else None
+    addr = getattr(o, 'delivery_address', None) if o else None
+    cust = getattr(o, 'customer', None) if o else None
+    drv = t.driver
+    is_picked_up = (
+        t.status in POST_PICKUP_TRIP_STATUSES
+        or (o is not None and o.status == Order.Status.ON_THE_WAY)
+    )
+    can_reassign_pre_pickup = (
+        t.status in PRE_PICKUP_TRIP_STATUSES
+        and o is not None
+        and o.status not in (Order.Status.ON_THE_WAY, Order.Status.DELIVERED, Order.Status.CANCELLED)
+    )
+    addr_text = ''
+    if addr:
+        parts = [
+            getattr(addr, 'title', '') or '',
+            getattr(addr, 'address_line', '') or getattr(addr, 'street', '') or '',
+        ]
+        addr_text = ' - '.join([p for p in parts if p]).strip()
+    return {
+        'id': str(t.id),
+        'order_id': str(o.id) if o else None,
+        'order_number': o.order_number if o else '',
+        'order_status': o.status if o else '',
+        'status': t.status,
+        'status_display': t.get_status_display(),
+        'restaurant_id': str(rest.id) if rest else None,
+        'restaurant_name': rest.name if rest else '',
+        'pickup_lat': float(rest.latitude) if (rest and rest.latitude is not None) else None,
+        'pickup_lng': float(rest.longitude) if (rest and rest.longitude is not None) else None,
+        'customer_name': (cust.get_full_name() or cust.username) if cust else '',
+        'customer_phone': (getattr(cust, 'phone_number', '') or '') if cust else '',
+        'delivery_address_text': addr_text,
+        'dropoff_lat': float(addr.latitude) if (addr and addr.latitude is not None) else None,
+        'dropoff_lng': float(addr.longitude) if (addr and addr.longitude is not None) else None,
+        'driver_id': str(drv.id) if drv else None,
+        'driver_name': (drv.get_full_name() or drv.username) if drv else '',
+        'payment_method': o.payment_method if o else '',
+        'total_amount': float(o.total_amount or 0) if o else 0.0,
+        'delivery_sequence': int(t.delivery_sequence or 1),
+        'pickup_sequence': int(t.pickup_sequence or 1),
+        'batch_id': str(t.batch_id) if t.batch_id else None,
+        'is_picked_up': bool(is_picked_up),
+        'can_reassign_pre_pickup': bool(can_reassign_pre_pickup),
+        'accepted_at': t.accepted_at.isoformat() if t.accepted_at else None,
+        'offered_at': t.offered_at.isoformat() if t.offered_at else None,
+    }
+
+
+def _serialize_driver_brief(
+    p: DriverProfile,
+    telemetry_map: dict | None = None,
+    active_trips_map: dict | None = None,
+) -> dict:
     u = p.user
+    uid = str(u.id)
+    tel = (telemetry_map or {}).get(uid, {})
+    lat = tel.get('latitude')
+    lng = tel.get('longitude')
+    if lat is None and p.current_latitude is not None:
+        lat = float(p.current_latitude)
+    if lng is None and p.current_longitude is not None:
+        lng = float(p.current_longitude)
+    trips_list = (active_trips_map or {}).get(uid, [])
     return {
         'id': str(p.id),
-        'user_id': str(u.id),
+        'user_id': uid,
         'username': u.username,
         'name': f"{u.first_name or ''} {u.last_name or ''}".strip() or u.username,
         'phone_number': getattr(u, 'phone_number', '') or '',
@@ -84,12 +218,19 @@ def _serialize_driver_brief(p: DriverProfile) -> dict:
         'is_suspended': bool(p.is_suspended),
         'suspension_type': p.suspension_type,
         'is_online': bool(p.is_online),
-        'is_busy': bool(p.is_busy),
+        'is_busy': bool(p.is_busy) or len(trips_list) > 0,
         'total_delivered_orders': p.total_delivered_orders,
         'rating': float(p.rating or 5.0),
         'cash_in_hand': float(p.cash_in_hand or 0.0),
         'agency_id': str(p.agency_id) if p.agency_id else None,
         'own_fleet_restaurant_id': str(p.own_fleet_restaurant_id) if p.own_fleet_restaurant_id else None,
+        'latitude': lat,
+        'longitude': lng,
+        'heading': float(tel.get('heading') or 0.0),
+        'speed': float(tel.get('speed') or 0.0),
+        'last_seen_at': tel.get('last_seen_at'),
+        'active_trips_count': len(trips_list),
+        'active_trips': trips_list,
     }
 
 
@@ -155,8 +296,12 @@ def _sync_agency_manager_account(agency: FleetAgency, data: dict) -> tuple[User 
 # ── Ops Manager / Admin Exclusive Agency Contracting & Bulk Settlements ──
 
 class SupervisorFleetAgenciesView(APIView):
-    """Restricted strictly to Admin & Ops Manager — regular Supervisors are isolated from external 3PL contracting."""
-    permission_classes = [IsOpsManagerOrAdmin]
+    """
+    GET: Accessible by all Supervisors + Ops Manager + Admin for operational visibility
+         (General 3PL Agencies, Store-Scoped Agencies, and Store Own-Fleet restaurants + captains).
+    POST: Restricted strictly to Admin & Ops Manager (contracting & pricing).
+    """
+    permission_classes = [IsSupervisorOrAbove]
 
     def get(self, request):
         agencies = (
@@ -170,12 +315,90 @@ class SupervisorFleetAgenciesView(APIView):
             .order_by('name')
             .values('id', 'name')
         )
+
+        # Own-fleet stores + their live captains + overflow order stats
+        own_stores = list(
+            Restaurant.objects.filter(
+                approval_status=Restaurant.ApprovalStatus.APPROVED,
+                delivery_mode=Restaurant.DeliveryMode.STORE_OWN_FLEET,
+            )
+            .select_related('owner')
+            .prefetch_related('delivery_zones')
+            .order_by('name')
+        )
+        own_store_ids = [s.id for s in own_stores]
+        captains_by_store: dict[str, list[dict]] = {}
+        if own_store_ids:
+            for cap in (
+                DriverProfile.objects.filter(own_fleet_restaurant_id__in=own_store_ids)
+                .select_related('user')
+                .order_by('-is_online', '-created_at')
+            ):
+                captains_by_store.setdefault(str(cap.own_fleet_restaurant_id), []).append(
+                    _serialize_driver_brief(cap)
+                )
+
+        overflow_counts: dict[str, int] = {}
+        active_counts: dict[str, int] = {}
+        if own_store_ids:
+            from django.db.models import Count, Q
+            for row in (
+                Order.objects.filter(restaurant_id__in=own_store_ids)
+                .values('restaurant_id')
+                .annotate(
+                    overflow_cnt=Count('id', filter=Q(is_platform_overflow=True)),
+                    active_cnt=Count(
+                        'id',
+                        filter=Q(
+                            status__in=[
+                                Order.Status.PENDING,
+                                Order.Status.CONFIRMED,
+                                Order.Status.PREPARING,
+                                Order.Status.READY_FOR_PICKUP,
+                                Order.Status.ON_THE_WAY,
+                            ]
+                        ),
+                    ),
+                )
+            ):
+                sid = str(row['restaurant_id'])
+                overflow_counts[sid] = int(row['overflow_cnt'] or 0)
+                active_counts[sid] = int(row['active_cnt'] or 0)
+
+        own_fleet_stores_data = []
+        for s in own_stores:
+            sid = str(s.id)
+            caps = captains_by_store.get(sid, [])
+            zones = [z.name for z in s.delivery_zones.all()]
+            owner = s.owner
+            own_fleet_stores_data.append({
+                'id': sid,
+                'name': s.name,
+                'is_active': bool(s.is_active),
+                'is_busy': bool(s.is_busy),
+                'zone_names': zones,
+                'owner_name': (owner.get_full_name() or owner.username) if owner else '',
+                'owner_phone': (getattr(owner, 'phone_number', '') or '') if owner else '',
+                'captains': caps,
+                'captains_count': len(caps),
+                'online_captains_count': sum(1 for c in caps if c['is_active'] and c['is_online']),
+                'busy_captains_count': sum(1 for c in caps if c['is_active'] and c['is_busy']),
+                'active_orders_count': active_counts.get(sid, 0),
+                'overflow_orders_count': overflow_counts.get(sid, 0),
+            })
+
         return Response({
             'agencies': [_serialize_agency(a) for a in agencies],
+            'own_fleet_stores': own_fleet_stores_data,
             'restaurants': [{'id': str(r['id']), 'name': r['name']} for r in restaurants],
         })
 
     def post(self, request):
+        if not IsOpsManagerOrAdmin().has_permission(request, self):
+            return Response(
+                {'error': 'إنشاء مكاتب التوصيل والتعاقد متاح للأدمن ومدير العمليات فقط.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         name = (request.data.get('name') or '').strip()
         if not name:
             return Response({'error': 'يرجى إدخال اسم المكتب.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -226,7 +449,7 @@ class SupervisorFleetAgenciesView(APIView):
 
 
 class SupervisorFleetAgencyDetailView(APIView):
-    permission_classes = [IsOpsManagerOrAdmin]
+    permission_classes = [IsSupervisorOrAbove]
 
     def get(self, request, agency_id):
         agency = (
@@ -265,6 +488,11 @@ class SupervisorFleetAgencyDetailView(APIView):
         })
 
     def patch(self, request, agency_id):
+        if not IsOpsManagerOrAdmin().has_permission(request, self):
+            return Response(
+                {'error': 'تعديل إعدادات وتسعير المكتب متاح للأدمن ومدير العمليات فقط.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         agency = FleetAgency.objects.filter(id=agency_id).select_related('manager_user').first()
         if not agency:
             return Response({'error': 'المكتب غير موجود.'}, status=status.HTTP_404_NOT_FOUND)
@@ -373,11 +601,13 @@ class SupervisorAgencyAssignDriverView(APIView):
             if profile.agency_id == agency.id:
                 profile.agency = None
                 profile.save(update_fields=['agency'])
+                invalidate_driver_fleet_scope_cache(profile.user_id)
             return Response({'message': 'تم فصل الكابتن عن المكتب.'})
         if profile.own_fleet_restaurant_id:
             return Response({'error': 'هذا الكابتن مرتبط بأسطول متجر خاص.'}, status=status.HTTP_400_BAD_REQUEST)
         profile.agency = agency
         profile.save(update_fields=['agency'])
+        invalidate_driver_fleet_scope_cache(profile.user_id)
         log_supervisor_action(request, 'AGENCY_ASSIGN_DRIVER', 'fleet_agency', str(agency.id), agency.name, {'driver': profile.user.username})
         return Response({'message': 'تم ربط الكابتن بالمكتب بنجاح.', 'driver': _serialize_driver_brief(profile)})
 
@@ -578,7 +808,7 @@ def _get_manager_agency(user):
 
 
 class AgencyPortalDashboardView(APIView):
-    """Strictly isolated read-only contract + live captains + trips + settlements for the logged-in AGENCY_MANAGER."""
+    """Strictly isolated contract + live radar captains + active/recent trips + settlements for the logged-in AGENCY_MANAGER."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
@@ -586,7 +816,30 @@ class AgencyPortalDashboardView(APIView):
         if not agency:
             return Response({'error': 'لا يوجد مكتب توصيل مفعّل مرتبط بحسابك.'}, status=status.HTTP_403_FORBIDDEN)
 
-        captains = DriverProfile.objects.filter(agency=agency).select_related('user').order_by('-is_online', '-created_at')
+        captains = list(
+            DriverProfile.objects.filter(agency=agency)
+            .select_related('user')
+            .order_by('-is_online', '-created_at')
+        )
+        captain_user_ids = [c.user_id for c in captains]
+        telemetry_map = _fetch_redis_driver_telemetry(captain_user_ids)
+
+        active_trips_qs = (
+            DeliveryTrip.objects.filter(
+                agency=agency,
+                status__in=ACTIVE_TRIP_STATUSES,
+            )
+            .select_related('order', 'order__restaurant', 'order__delivery_address', 'order__customer', 'driver')
+            .order_by('delivery_sequence', '-accepted_at', '-offered_at')
+        )
+        active_trips_by_driver: dict[str, list[dict]] = {}
+        active_trips_flat: list[dict] = []
+        for t in active_trips_qs:
+            brief = _serialize_active_trip_brief(t)
+            active_trips_flat.append(brief)
+            if t.driver_id:
+                active_trips_by_driver.setdefault(str(t.driver_id), []).append(brief)
+
         recent_trips = (
             DeliveryTrip.objects.filter(agency=agency)
             .select_related('order', 'order__restaurant', 'driver')
@@ -620,9 +873,152 @@ class AgencyPortalDashboardView(APIView):
         )
         return Response({
             'agency': _serialize_agency(agency),
-            'captains': [_serialize_driver_brief(c) for c in captains],
+            'tracking_channel': f"tracking:agency_{agency.id}",
+            'captains': [_serialize_driver_brief(c, telemetry_map, active_trips_by_driver) for c in captains],
+            'active_trips': active_trips_flat,
             'recent_trips': trips_data,
             'settlements': settlements,
+        })
+
+
+class AgencyPortalReassignTripView(APIView):
+    """
+    Agency Manager internally reassigns an active trip belonging strictly to THEIR agency
+    to another active captain in the SAME agency — strictly BEFORE pickup (ACCEPTED / ARRIVED_AT_STORE / OFFERED).
+    Logs an audit record and notifies Supervisor + old & new captains.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, trip_id):
+        agency = _get_manager_agency(request.user)
+        if not agency:
+            return Response({'error': 'لا يوجد مكتب توصيل مفعّل مرتبط بحسابك.'}, status=status.HTTP_403_FORBIDDEN)
+
+        target_profile_id = request.data.get('driver_profile_id')
+        reason = str(request.data.get('reason') or '').strip()[:255]
+        if not target_profile_id:
+            return Response({'error': 'يرجى اختيار الكابتن البديل من مكتبك.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        target_profile = (
+            DriverProfile.objects.filter(
+                id=target_profile_id,
+                agency=agency,
+                user__is_active=True,
+            )
+            .select_related('user')
+            .first()
+        )
+        if not target_profile:
+            return Response({'error': 'الكابتن البديل غير موجود أو غير مفعّل في مكتبك.'}, status=status.HTTP_404_NOT_FOUND)
+        if target_profile.is_suspended:
+            return Response({'error': 'لا يمكن إسناد الرحلة لكابتن موقوف.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            trip = (
+                DeliveryTrip.objects.select_for_update(of=('self',))
+                .select_related('order', 'order__restaurant', 'driver', 'batch')
+                .filter(id=trip_id, agency=agency)
+                .first()
+            )
+            if not trip:
+                return Response({'error': 'الرحلة غير موجودة أو لا تخص مكتبك.'}, status=status.HTTP_404_NOT_FOUND)
+
+            order = trip.order
+            if not order or order.status in (Order.Status.DELIVERED, Order.Status.CANCELLED):
+                return Response({'error': 'لا يمكن تبديل الكابتن لطلب مكتمل أو ملغى.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            # Strict Pre-Pickup guard
+            if trip.status not in PRE_PICKUP_TRIP_STATUSES or order.status == Order.Status.ON_THE_WAY:
+                return Response(
+                    {'error': 'لا يمكن تبديل الكابتن بعد استلام الطلب من المتجر — يرجى التواصل مع المشرف للتدخل.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            old_driver = trip.driver
+            if old_driver and old_driver.id == target_profile.user_id:
+                return Response({'error': 'الرحلة مسندة بالفعل لهذا الكابتن.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            old_batch_id = trip.batch_id
+            trip.driver = target_profile.user
+            trip.status = DeliveryTrip.Status.ACCEPTED
+            trip.accepted_at = timezone.now()
+            trip.batch = None
+            trip.pickup_sequence = 1
+            trip.delivery_sequence = 1
+            trip.save(update_fields=['driver', 'status', 'accepted_at', 'batch', 'pickup_sequence', 'delivery_sequence'])
+
+            if old_batch_id:
+                update_batch_status_if_complete(old_batch_id)
+            if old_driver:
+                sync_driver_busy_flag(old_driver)
+            sync_driver_busy_flag(target_profile.user)
+
+        if old_driver:
+            invalidate_driver_active_trips_cache(old_driver.id)
+        invalidate_driver_active_trips_cache(target_profile.user_id)
+
+        new_driver_name = target_profile.user.get_full_name() or target_profile.user.username
+        old_driver_name = (old_driver.get_full_name() or old_driver.username) if old_driver else ''
+
+        log_supervisor_action(
+            request,
+            action_type='AGENCY_REASSIGN_TRIP',
+            target_type='DeliveryTrip',
+            target_id=str(trip.id),
+            target_name=f"#{order.order_number}",
+            details={
+                'agency_id': str(agency.id),
+                'agency_name': agency.name,
+                'order_id': str(order.id),
+                'order_number': order.order_number,
+                'old_driver_id': str(old_driver.id) if old_driver else None,
+                'old_driver_name': old_driver_name,
+                'new_driver_id': str(target_profile.user_id),
+                'new_driver_name': new_driver_name,
+                'reason': reason,
+            },
+        )
+
+        # Notify old driver, new driver, order, merchant, agency radar, and supervisor
+        if old_driver:
+            re_payload = {
+                'trip_id': str(trip.id),
+                'order_id': str(order.id),
+                'order_number': order.order_number,
+                'message': f"قام مدير مكتب «{agency.name}» بنقل الطلب #{order.order_number} لكابتن آخر.",
+            }
+            publish_centrifugo_event(f"orders:driver_{old_driver.id}", "TRIP_REASSIGNED", re_payload)
+            publish_centrifugo_event(f"driver_{old_driver.id}", "TRIP_REASSIGNED", re_payload)
+
+        new_payload = {
+            'trip_id': str(trip.id),
+            'order_id': str(order.id),
+            'order_number': order.order_number,
+            'restaurant_name': order.restaurant.name if order.restaurant else '',
+            'message': f"أسند مدير مكتب «{agency.name}» الطلب #{order.order_number} إليك.",
+        }
+        publish_centrifugo_event(f"orders:driver_{target_profile.user_id}", "NEW_ASSIGNED_TRIP", new_payload)
+        publish_centrifugo_event(f"driver_{target_profile.user_id}", "assigned_trip", new_payload)
+
+        assign_notice = {
+            'trip_id': str(trip.id),
+            'order_id': str(order.id),
+            'order_number': order.order_number,
+            'driver_id': str(target_profile.user_id),
+            'driver_name': new_driver_name,
+            'agency_id': str(agency.id),
+            'agency_name': agency.name,
+            'reassigned_by_agency': True,
+        }
+        publish_centrifugo_event(f"orders:order_{order.id}", "DRIVER_ASSIGNED", assign_notice)
+        if order.restaurant and order.restaurant.owner_id:
+            publish_centrifugo_event(f"orders:merchant_{order.restaurant.owner_id}", "DRIVER_ASSIGNED", assign_notice)
+        publish_centrifugo_event("supervisor:operations", "AGENCY_TRIP_REASSIGNED", assign_notice)
+        publish_centrifugo_event(f"tracking:agency_{agency.id}", "FLEET_TRIP_UPDATED", assign_notice)
+
+        return Response({
+            'message': f"تم تبديل الكابتن للطلب #{order.order_number} إلى «{new_driver_name}» وإشعار المشرف بنجاح.",
+            'trip': _serialize_active_trip_brief(trip),
         })
 
 
@@ -695,6 +1091,7 @@ class AgencyPortalCaptainsView(APIView):
         if not user.is_active and not profile.is_suspended:
             user.is_active = True
             user.save(update_fields=['is_active'])
+        invalidate_driver_fleet_scope_cache(user.id)
 
         return Response({
             'message': 'تم إضافة وتفعيل الكابتن في مكتبك فوراً — يمكنه تسجيل الدخول في تطبيق الكابتن الآن.',
@@ -756,6 +1153,7 @@ class AgencyPortalCaptainDetailView(APIView):
         profile.agency = None
         profile.is_online = False
         profile.save(update_fields=['agency', 'is_online'])
+        invalidate_driver_fleet_scope_cache(profile.user_id)
         return Response({'message': 'تم فصل الكابتن عن مكتبك بنجاح.'})
 
 
@@ -834,41 +1232,100 @@ class MerchantRequestPlatformDriverView(APIView):
 
 
 class MerchantStoreCaptainsView(APIView):
-    """Manage Store Captains (live tracking + OTP riders tied strictly to a STORE_OWN_FLEET store)."""
+    """Manage Store Captains (live tracking radar + multi-order SMART_BATCH dispatch tied strictly to STORE_OWN_FLEET)."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
         restaurant = Restaurant.objects.filter(owner=request.user).first()
         if not restaurant:
             return Response({'error': 'لا يوجد متجر مرتبط بحسابك.'}, status=status.HTTP_404_NOT_FOUND)
-        captains = DriverProfile.objects.filter(own_fleet_restaurant=restaurant).select_related('user').order_by('-is_online', '-created_at')
+        captains = list(
+            DriverProfile.objects.filter(own_fleet_restaurant=restaurant)
+            .select_related('user')
+            .order_by('-is_online', '-created_at')
+        )
+        captain_user_ids = [c.user_id for c in captains]
+        profile_by_user_id = {str(c.user_id): str(c.id) for c in captains}
+        telemetry_map = _fetch_redis_driver_telemetry(captain_user_ids)
+
         active_orders = list(
             Order.objects.filter(
                 restaurant=restaurant,
                 is_platform_overflow=False,
-                status__in=(Order.Status.CONFIRMED, Order.Status.PREPARING, Order.Status.READY_FOR_PICKUP, Order.Status.ON_THE_WAY),
+                status__in=(
+                    Order.Status.CONFIRMED,
+                    Order.Status.PREPARING,
+                    Order.Status.READY_FOR_PICKUP,
+                    Order.Status.ON_THE_WAY,
+                ),
             )
-            .select_related('delivery_trip__driver')
-            .order_by('-created_at')[:30]
+            .select_related('delivery_trip', 'delivery_trip__driver', 'delivery_address', 'customer')
+            .order_by('-created_at')[:50]
         )
-        orders_brief = [
-            {
+
+        active_trips_by_driver: dict[str, list[dict]] = {}
+        orders_brief = []
+        for o in active_orders:
+            trip = getattr(o, 'delivery_trip', None)
+            has_driver = bool(
+                trip
+                and trip.driver_id
+                and trip.status not in (DeliveryTrip.Status.CANCELLED, DeliveryTrip.Status.COMPLETED)
+            )
+            if has_driver:
+                t_brief = _serialize_active_trip_brief(trip)
+                active_trips_by_driver.setdefault(str(trip.driver_id), []).append(t_brief)
+
+            addr = getattr(o, 'delivery_address', None)
+            cust = getattr(o, 'customer', None)
+            addr_text = ''
+            if addr:
+                parts = [
+                    getattr(addr, 'title', '') or '',
+                    getattr(addr, 'address_line', '') or getattr(addr, 'street', '') or '',
+                ]
+                addr_text = ' - '.join([p for p in parts if p]).strip()
+            is_picked_up = bool(
+                (trip and trip.status in POST_PICKUP_TRIP_STATUSES)
+                or o.status == Order.Status.ON_THE_WAY
+            )
+            orders_brief.append({
                 'id': str(o.id),
                 'order_number': o.order_number,
                 'status': o.status,
+                'status_display': o.get_status_display(),
+                'payment_method': o.payment_method,
                 'total_amount': float(o.total_amount or 0),
-                'assigned_driver_id': str(o.delivery_trip.driver_id) if (hasattr(o, 'delivery_trip') and o.delivery_trip and o.delivery_trip.driver_id) else None,
+                'customer_name': (cust.get_full_name() or cust.username) if cust else '',
+                'customer_phone': (getattr(cust, 'phone_number', '') or '') if cust else '',
+                'delivery_address_text': addr_text,
+                'dropoff_lat': float(addr.latitude) if (addr and addr.latitude is not None) else None,
+                'dropoff_lng': float(addr.longitude) if (addr and addr.longitude is not None) else None,
+                'trip_id': str(trip.id) if (trip and has_driver) else None,
+                'trip_status': trip.status if (trip and has_driver) else None,
+                'trip_status_display': trip.get_status_display() if (trip and has_driver) else '',
+                'assigned_driver_id': str(trip.driver_id) if has_driver else None,
+                'assigned_driver_profile_id': profile_by_user_id.get(str(trip.driver_id)) if has_driver else None,
                 'assigned_driver_name': (
-                    (o.delivery_trip.driver.get_full_name() or o.delivery_trip.driver.username)
-                    if (hasattr(o, 'delivery_trip') and o.delivery_trip and o.delivery_trip.driver)
-                    else ''
+                    (trip.driver.get_full_name() or trip.driver.username) if has_driver else ''
                 ),
-            }
-            for o in active_orders
-        ]
+                'delivery_sequence': int(trip.delivery_sequence or 1) if has_driver else None,
+                'batch_id': str(trip.batch_id) if (has_driver and trip.batch_id) else None,
+                'is_picked_up': is_picked_up,
+                'created_at': o.created_at.isoformat() if o.created_at else None,
+            })
+
         return Response({
             'delivery_mode': restaurant.delivery_mode,
-            'captains': [_serialize_driver_brief(c) for c in captains],
+            'max_orders_per_captain': OWN_FLEET_MAX_ORDERS_PER_CAPTAIN,
+            'tracking_channel': f"tracking:store_{restaurant.id}",
+            'store': {
+                'id': str(restaurant.id),
+                'name': restaurant.name,
+                'latitude': float(restaurant.latitude) if restaurant.latitude is not None else None,
+                'longitude': float(restaurant.longitude) if restaurant.longitude is not None else None,
+            },
+            'captains': [_serialize_driver_brief(c, telemetry_map, active_trips_by_driver) for c in captains],
             'active_orders': orders_brief,
         })
 
@@ -929,6 +1386,7 @@ class MerchantStoreCaptainsView(APIView):
         if not user.is_active and not profile.is_suspended:
             user.is_active = True
             user.save(update_fields=['is_active'])
+        invalidate_driver_fleet_scope_cache(user.id)
         return Response({
             'message': 'تم ربط وتفعيل كابتن المتجر بنجاح — يمكنه الدخول لتطبيق الكابتن الآن.',
             'captain': _serialize_driver_brief(profile),
@@ -989,56 +1447,431 @@ class MerchantStoreCaptainDetailView(APIView):
         profile.own_fleet_restaurant = None
         profile.is_online = False
         profile.save(update_fields=['own_fleet_restaurant', 'is_online'])
+        invalidate_driver_fleet_scope_cache(profile.user_id)
         return Response({'message': 'تم فصل الكابتن عن أسطول متجرك.'})
 
 
+def _sync_own_fleet_driver_state(driver_user):
+    """Recalculates busy flag & optimizes remaining SMART_BATCH stop sequence for a store captain."""
+    if not driver_user:
+        return
+    remaining = list(
+        DeliveryTrip.objects.filter(
+            driver=driver_user,
+            status__in=ACTIVE_TRIP_STATUSES,
+        )
+        .select_related('order', 'order__restaurant', 'order__delivery_address', 'batch')
+        .order_by('delivery_sequence', 'accepted_at', 'offered_at')
+    )
+    if len(remaining) >= 2:
+        seq = build_optimized_stop_sequence([t.order for t in remaining if t.order])
+        seq_map = {str(item['order'].id): item for item in seq}
+        for t in remaining:
+            s = seq_map.get(str(t.order_id))
+            if s:
+                t.pickup_sequence = s['pickup_sequence']
+                t.delivery_sequence = s['delivery_sequence']
+                t.save(update_fields=['pickup_sequence', 'delivery_sequence'])
+    elif len(remaining) == 1:
+        t0 = remaining[0]
+        if t0.delivery_sequence != 1 or t0.pickup_sequence != 1:
+            t0.pickup_sequence = 1
+            t0.delivery_sequence = 1
+            t0.save(update_fields=['pickup_sequence', 'delivery_sequence'])
+
+    prof = getattr(driver_user, 'driver_profile', None)
+    if prof is not None:
+        should_be_busy = len(remaining) > 0
+        if prof.is_busy != should_be_busy:
+            prof.is_busy = should_be_busy
+            prof.save(update_fields=['is_busy'])
+    invalidate_driver_active_trips_cache(driver_user.id)
+
+
+def _assign_own_fleet_orders(request, restaurant, order_ids: list, driver_profile_id, force_after_pickup: bool = False, reason: str = ''):
+    """
+    Core handler for single or multi-order (SMART_BATCH up to 5) assignment & reassignment
+    for STORE_OWN_FLEET merchants. Supports post-pickup reassignment with explicit confirmation.
+    """
+    if not restaurant or restaurant.delivery_mode != Restaurant.DeliveryMode.STORE_OWN_FLEET:
+        return Response({'error': 'هذه الميزة متاحة فقط لمتاجر الأسطول الخاص.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    clean_ids = []
+    for oid in (order_ids or []):
+        s = str(oid or '').strip()
+        if s and s not in clean_ids:
+            clean_ids.append(s)
+    if not clean_ids:
+        return Response({'error': 'يرجى تحديد طلب واحد على الأقل.'}, status=status.HTTP_400_BAD_REQUEST)
+    if len(clean_ids) > OWN_FLEET_MAX_ORDERS_PER_CAPTAIN:
+        return Response(
+            {'error': f'الحد الأقصى للتحميل في المرة الواحدة هو {OWN_FLEET_MAX_ORDERS_PER_CAPTAIN} طلبات.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    profile = (
+        DriverProfile.objects.filter(
+            id=driver_profile_id,
+            own_fleet_restaurant=restaurant,
+            user__is_active=True,
+        )
+        .select_related('user')
+        .first()
+    )
+    if not profile:
+        return Response({'error': 'الكابتن غير موجود أو غير مفعّل في أسطول متجرك.'}, status=status.HTTP_404_NOT_FOUND)
+    if profile.is_suspended:
+        return Response({'error': 'لا يمكن إسناد الطلبات لكابتن موقوف.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    displaced_notices: list[tuple[User, Order, DeliveryTrip]] = []
+    assigned_trips: list[DeliveryTrip] = []
+    old_batch_ids: set = set()
+    affected_old_drivers: dict[str, User] = {}
+    had_reassignment = False
+    had_after_pickup = False
+
+    with transaction.atomic():
+        orders = list(
+            Order.objects.select_for_update(of=('self',))
+            .select_related('restaurant', 'delivery_address', 'delivery_trip', 'delivery_trip__driver')
+            .filter(id__in=clean_ids, restaurant=restaurant, is_platform_overflow=False)
+        )
+        if len(orders) != len(clean_ids):
+            return Response(
+                {'error': 'بعض الطلبات المحددة غير موجودة أو محوّلة بالفعل لأسطول ناولني.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        picked_up_requiring_confirm = []
+        for o in orders:
+            if o.status in (Order.Status.DELIVERED, Order.Status.CANCELLED):
+                return Response(
+                    {'error': f'لا يمكن إسناد أو تبديل الطلب #{o.order_number} لأنه مكتمل أو ملغى.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            existing_trip = getattr(o, 'delivery_trip', None)
+            is_different_driver = bool(
+                existing_trip
+                and existing_trip.driver_id
+                and existing_trip.driver_id != profile.user_id
+                and existing_trip.status not in (DeliveryTrip.Status.CANCELLED, DeliveryTrip.Status.COMPLETED)
+            )
+            is_picked_up = bool(
+                (existing_trip and existing_trip.status in POST_PICKUP_TRIP_STATUSES)
+                or o.status == Order.Status.ON_THE_WAY
+            )
+            if is_different_driver and is_picked_up:
+                picked_up_requiring_confirm.append({
+                    'id': str(o.id),
+                    'order_number': o.order_number,
+                    'current_driver_name': (
+                        existing_trip.driver.get_full_name() or existing_trip.driver.username
+                        if existing_trip and existing_trip.driver else ''
+                    ),
+                })
+
+        if picked_up_requiring_confirm and not force_after_pickup:
+            return Response(
+                {
+                    'error': 'بعض الطلبات تم استلامها بالفعل وفي الطريق (ON_THE_WAY) — يرجى تأكيد التبديل يدوياً.',
+                    'requires_confirmation': True,
+                    'picked_up_orders': picked_up_requiring_confirm,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        # Enforce max 5 active orders per own-fleet captain (excluding orders already on this captain)
+        existing_target_trips = list(
+            DeliveryTrip.objects.filter(
+                driver=profile.user,
+                status__in=ACTIVE_TRIP_STATUSES,
+            )
+            .exclude(order_id__in=[o.id for o in orders])
+            .select_related('order', 'order__restaurant', 'order__delivery_address', 'batch')
+        )
+        projected_total = len(existing_target_trips) + len(orders)
+        if projected_total > OWN_FLEET_MAX_ORDERS_PER_CAPTAIN:
+            return Response(
+                {
+                    'error': f'الحد الأقصى لكابتن المتجر هو {OWN_FLEET_MAX_ORDERS_PER_CAPTAIN} طلبات نشطة معاً (يحمل حالياً {len(existing_target_trips)}).',
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        batch_obj = None
+        if projected_total >= 2:
+            for et in existing_target_trips:
+                if et.batch_id and et.batch and et.batch.status == DeliveryBatch.Status.ACTIVE:
+                    batch_obj = et.batch
+                    break
+            if batch_obj is None:
+                batch_obj = DeliveryBatch.objects.create(
+                    driver=profile.user,
+                    status=DeliveryBatch.Status.ACTIVE,
+                    created_by=request.user,
+                    is_manual=True,
+                )
+            for et in existing_target_trips:
+                if et.batch_id != batch_obj.id:
+                    et.batch = batch_obj
+                    et.save(update_fields=['batch'])
+
+        for o in orders:
+            existing_trip = getattr(o, 'delivery_trip', None)
+            old_driver = None
+            was_picked_up = False
+            if existing_trip:
+                if existing_trip.driver_id and existing_trip.driver_id != profile.user_id:
+                    old_driver = existing_trip.driver
+                    had_reassignment = True
+                    affected_old_drivers[str(old_driver.id)] = old_driver
+                if existing_trip.batch_id and (batch_obj is None or existing_trip.batch_id != batch_obj.id):
+                    old_batch_ids.add(existing_trip.batch_id)
+                was_picked_up = (
+                    existing_trip.status in POST_PICKUP_TRIP_STATUSES
+                    or o.status == Order.Status.ON_THE_WAY
+                )
+                if was_picked_up and old_driver:
+                    had_after_pickup = True
+
+            next_status = (
+                DeliveryTrip.Status.PICKED_UP
+                if (was_picked_up and force_after_pickup)
+                else DeliveryTrip.Status.ACCEPTED
+            )
+            trip, _ = DeliveryTrip.objects.update_or_create(
+                order=o,
+                defaults={
+                    'driver': profile.user,
+                    'status': next_status,
+                    'driver_earnings': Decimal('0.00'),
+                    'accepted_at': timezone.now(),
+                    'batch': batch_obj,
+                },
+            )
+            assigned_trips.append(trip)
+            if old_driver:
+                displaced_notices.append((old_driver, o, trip))
+
+        # Optimize SMART_BATCH stop sequence for target driver
+        all_target_trips = existing_target_trips + assigned_trips
+        if len(all_target_trips) >= 2:
+            seq = build_optimized_stop_sequence([t.order for t in all_target_trips if t.order])
+            seq_map = {str(item['order'].id): item for item in seq}
+            for t in all_target_trips:
+                s = seq_map.get(str(t.order_id))
+                if s:
+                    t.pickup_sequence = s['pickup_sequence']
+                    t.delivery_sequence = s['delivery_sequence']
+                    t.save(update_fields=['pickup_sequence', 'delivery_sequence'])
+        elif len(all_target_trips) == 1:
+            t0 = all_target_trips[0]
+            t0.pickup_sequence = 1
+            t0.delivery_sequence = 1
+            t0.save(update_fields=['pickup_sequence', 'delivery_sequence'])
+
+        for bid in old_batch_ids:
+            update_batch_status_if_complete(bid)
+
+        profile.is_busy = True
+        profile.save(update_fields=['is_busy'])
+
+    # Post-commit sync + notifications + audit
+    for old_drv in affected_old_drivers.values():
+        _sync_own_fleet_driver_state(old_drv)
+    invalidate_driver_active_trips_cache(profile.user_id)
+
+    driver_name = profile.user.get_full_name() or profile.user.username
+
+    if had_reassignment or had_after_pickup:
+        log_supervisor_action(
+            request,
+            action_type='MERCHANT_OWN_FLEET_REASSIGN',
+            target_type='Restaurant',
+            target_id=str(restaurant.id),
+            target_name=restaurant.name,
+            details={
+                'order_ids': [str(o.id) for o in orders],
+                'order_numbers': [o.order_number for o in orders],
+                'new_driver_id': str(profile.user_id),
+                'new_driver_name': driver_name,
+                'after_pickup': had_after_pickup,
+                'reason': reason,
+                'batch_id': str(batch_obj.id) if batch_obj else None,
+            },
+        )
+
+    for old_drv, o, _ in displaced_notices:
+        re_payload = {
+            'order_id': str(o.id),
+            'order_number': o.order_number,
+            'message': f'قام متجر «{restaurant.name}» بنقل الطلب #{o.order_number} لكابتن آخر.',
+        }
+        publish_centrifugo_event(f'orders:driver_{old_drv.id}', 'TRIP_REASSIGNED', re_payload)
+        publish_centrifugo_event(f'driver_{old_drv.id}', 'TRIP_REASSIGNED', re_payload)
+
+    for t in assigned_trips:
+        o = t.order
+        assign_payload = {
+            'trip_id': str(t.id),
+            'order_id': str(o.id),
+            'order_number': o.order_number,
+            'driver_id': str(profile.user_id),
+            'driver_name': driver_name,
+            'delivery_sequence': t.delivery_sequence,
+            'batch_id': str(batch_obj.id) if batch_obj else None,
+            'message': f'تم إسناد طلب متجرك #{o.order_number} إليك.',
+        }
+        publish_centrifugo_event(f'orders:driver_{profile.user_id}', 'NEW_ASSIGNED_TRIP', assign_payload)
+        publish_centrifugo_event(f'driver_{profile.user_id}', 'assigned_trip', assign_payload)
+        publish_centrifugo_event(f'orders:order_{o.id}', 'DRIVER_ASSIGNED', assign_payload)
+
+    publish_centrifugo_event(f'tracking:store_{restaurant.id}', 'FLEET_DISPATCH_UPDATED', {
+        'restaurant_id': str(restaurant.id),
+        'driver_id': str(profile.user_id),
+        'order_ids': [str(o.id) for o in orders],
+        'batch_id': str(batch_obj.id) if batch_obj else None,
+    })
+
+    if len(orders) == 1:
+        msg = f'تم إسناد الطلب #{orders[0].order_number} إلى الكابتن {driver_name}.'
+    else:
+        msg = f'تم تجميع وإسناد {len(orders)} طلبات إلى الكابتن {driver_name} مع ترتيب المسار تلقائياً.'
+    return Response({
+        'message': msg,
+        'trip_id': str(assigned_trips[0].id),
+        'trip_ids': [str(t.id) for t in assigned_trips],
+        'batch_id': str(batch_obj.id) if batch_obj else None,
+        'total_active_on_captain': len(all_target_trips),
+        'warning': 'تنبيه: الكابتن يحمل أكثر من 3 طلبات حالياً.' if len(all_target_trips) > 3 else None,
+    })
+
+
 class MerchantAssignOwnCaptainView(APIView):
-    """Assigns a STORE_OWN_FLEET order directly to one of the restaurant's own captains."""
+    """Assigns or reassigns a single STORE_OWN_FLEET order to one of the restaurant's own captains."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, id):
+        restaurant = Restaurant.objects.filter(owner=request.user).first()
+        return _assign_own_fleet_orders(
+            request=request,
+            restaurant=restaurant,
+            order_ids=[id],
+            driver_profile_id=request.data.get('driver_profile_id'),
+            force_after_pickup=bool(request.data.get('force_after_pickup', False)),
+            reason=str(request.data.get('reason') or '').strip()[:255],
+        )
+
+
+class MerchantBatchAssignOwnFleetView(APIView):
+    """Multi-Order SMART_BATCH assign/reassign (up to 5 orders) for STORE_OWN_FLEET restaurants."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        restaurant = Restaurant.objects.filter(owner=request.user).first()
+        order_ids = request.data.get('order_ids') or []
+        if not isinstance(order_ids, list):
+            return Response({'error': 'order_ids يجب أن يكون قائمة طلبات.'}, status=status.HTTP_400_BAD_REQUEST)
+        return _assign_own_fleet_orders(
+            request=request,
+            restaurant=restaurant,
+            order_ids=order_ids,
+            driver_profile_id=request.data.get('driver_profile_id'),
+            force_after_pickup=bool(request.data.get('force_after_pickup', False)),
+            reason=str(request.data.get('reason') or '').strip()[:255],
+        )
+
+
+class MerchantUnassignOwnCaptainView(APIView):
+    """Unassigns an own-fleet order from its captain (with post-pickup confirmation guard)."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, id):
         restaurant = Restaurant.objects.filter(owner=request.user).first()
         if not restaurant or restaurant.delivery_mode != Restaurant.DeliveryMode.STORE_OWN_FLEET:
             return Response({'error': 'هذه الميزة متاحة فقط لمتاجر الأسطول الخاص.'}, status=status.HTTP_400_BAD_REQUEST)
-        driver_profile_id = request.data.get('driver_profile_id')
-        profile = DriverProfile.objects.filter(
-            id=driver_profile_id,
-            own_fleet_restaurant=restaurant,
-            user__is_active=True,
-        ).select_related('user').first()
-        if not profile:
-            return Response({'error': 'الكابتن غير موجود أو غير مفعّل في أسطول متجرك.'}, status=status.HTTP_404_NOT_FOUND)
+
+        force_after_pickup = bool(request.data.get('force_after_pickup', False))
+        reason = str(request.data.get('reason') or '').strip()[:255]
 
         with transaction.atomic():
             order = (
                 Order.objects.select_for_update(of=('self',))
+                .select_related('delivery_trip', 'delivery_trip__driver')
                 .filter(id=id, restaurant=restaurant, is_platform_overflow=False)
                 .first()
             )
             if not order:
-                return Response({'error': 'الطلب غير موجود أو محول لأسطول المنصة.'}, status=status.HTTP_404_NOT_FOUND)
+                return Response({'error': 'الطلب غير موجود أو محول لأسطول ناولني.'}, status=status.HTTP_404_NOT_FOUND)
             if order.status in (Order.Status.DELIVERED, Order.Status.CANCELLED):
-                return Response({'error': 'لا يمكن إسناد طلب مكتمل أو ملغى.'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({'error': 'لا يمكن سحب طلب مكتمل أو ملغى.'}, status=status.HTTP_400_BAD_REQUEST)
 
-            trip, _ = DeliveryTrip.objects.update_or_create(
-                order=order,
-                defaults={
-                    'driver': profile.user,
-                    'status': DeliveryTrip.Status.ACCEPTED,
-                    'driver_earnings': Decimal('0.00'),
-                    'accepted_at': timezone.now(),
-                },
+            trip = getattr(order, 'delivery_trip', None)
+            if not trip or not trip.driver_id:
+                return Response({'error': 'هذا الطلب غير مسند لأي كابتن حالياً.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            is_picked_up = (
+                trip.status in POST_PICKUP_TRIP_STATUSES
+                or order.status == Order.Status.ON_THE_WAY
             )
-            profile.is_busy = True
-            profile.save(update_fields=['is_busy'])
+            if is_picked_up and not force_after_pickup:
+                return Response(
+                    {
+                        'error': 'الكابتن استلم الطلب بالفعل (ON_THE_WAY) — يرجى تأكيد السحب يدوياً.',
+                        'requires_confirmation': True,
+                        'order_number': order.order_number,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
 
-        publish_centrifugo_event(f'orders:driver_{profile.user_id}', 'TRIP_ASSIGNED', {
-            'trip_id': str(trip.id),
+            old_driver = trip.driver
+            old_batch_id = trip.batch_id
+            trip.driver = None
+            trip.batch = None
+            trip.status = DeliveryTrip.Status.MANUAL_DISPATCH_REQUIRED
+            trip.accepted_at = None
+            trip.picked_up_at = None
+            trip.pickup_sequence = 1
+            trip.delivery_sequence = 1
+            trip.save(update_fields=[
+                'driver', 'batch', 'status', 'accepted_at', 'picked_up_at', 'pickup_sequence', 'delivery_sequence'
+            ])
+
+            if is_picked_up and order.status == Order.Status.ON_THE_WAY:
+                order.status = Order.Status.READY_FOR_PICKUP
+                order.save(update_fields=['status', 'updated_at'])
+
+            if old_batch_id:
+                update_batch_status_if_complete(old_batch_id)
+
+        _sync_own_fleet_driver_state(old_driver)
+
+        log_supervisor_action(
+            request,
+            action_type='MERCHANT_OWN_FLEET_UNASSIGN',
+            target_type='Order',
+            target_id=str(order.id),
+            target_name=f"#{order.order_number}",
+            details={
+                'restaurant_id': str(restaurant.id),
+                'old_driver_id': str(old_driver.id),
+                'old_driver_name': old_driver.get_full_name() or old_driver.username,
+                'after_pickup': is_picked_up,
+                'reason': reason,
+            },
+        )
+
+        un_payload = {
             'order_id': str(order.id),
             'order_number': order.order_number,
-            'message': f'تم إسناد طلب متجرك #{order.order_number} إليك.',
+            'message': f'قام متجر «{restaurant.name}» بسحب الطلب #{order.order_number} من قائمتك.',
+        }
+        publish_centrifugo_event(f'orders:driver_{old_driver.id}', 'TRIP_UNASSIGNED', un_payload)
+        publish_centrifugo_event(f'driver_{old_driver.id}', 'TRIP_UNASSIGNED', un_payload)
+        publish_centrifugo_event(f'tracking:store_{restaurant.id}', 'FLEET_DISPATCH_UPDATED', {
+            'restaurant_id': str(restaurant.id),
+            'order_id': str(order.id),
+            'unassigned': True,
         })
-        return Response({
-            'message': f'تم إسناد الطلب #{order.order_number} إلى الكابتن {profile.user.get_full_name() or profile.user.username}.',
-            'trip_id': str(trip.id),
-        })
+
+        return Response({'message': f'تم سحب الطلب #{order.order_number} وإعادته لقائمة الانتظار بنجاح.'})

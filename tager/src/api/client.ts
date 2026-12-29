@@ -318,11 +318,37 @@ class ApiClient {
     );
   }
 
-  async updateRestaurantSettings(restaurantId: string, data: { store_type?: string; delivery_mode?: string }) {
+  async updateRestaurantSettings(
+    restaurantId: string,
+    data: FormData | Record<string, unknown>
+  ) {
+    const body = data instanceof FormData ? data : JSON.stringify(data);
     return this.request<Restaurant>(`/api/v1/merchant/restaurants/${restaurantId}/`, {
       method: 'PATCH',
-      body: JSON.stringify(data),
+      body,
     });
+  }
+
+  async detectCoverageZone(lat: number, lng: number) {
+    return this.request<{
+      in_zone?: boolean;
+      covered?: boolean;
+      zone?: { id: string; name: string; city?: string } | null;
+      zones?: Array<{ id: string; name: string; city?: string; center_lat?: number; center_lng?: number }>;
+    }>(`/api/v1/customer/zones/detect/?lat=${lat}&lng=${lng}`);
+  }
+
+  async getCoverageZones() {
+    return this.request<
+      Array<{
+        id: string;
+        name: string;
+        city?: string;
+        center_lat?: number;
+        center_lng?: number;
+        coordinates?: [number, number][];
+      }>
+    >('/api/v1/customer/zones/');
   }
 
   // --- Operating Hours ---
@@ -918,19 +944,33 @@ class ApiClient {
     });
   }
 
+  async reassignAgencyTrip(tripId: string, driverProfileId: string, reason?: string) {
+    return this.request<{
+      message: string;
+      trip: import('../types').FleetActiveTripBrief;
+    }>(`/api/v1/agency/trips/${tripId}/reassign/`, {
+      method: 'POST',
+      body: JSON.stringify({
+        driver_profile_id: driverProfileId,
+        reason: reason || '',
+      }),
+    });
+  }
+
   // --- Merchant Own-Fleet Management ---
   async getMerchantFleet() {
     return this.request<{
       delivery_mode: string;
-      captains: import('../types').PartnerCaptain[];
-      active_orders: Array<{
+      max_orders_per_captain?: number;
+      tracking_channel?: string;
+      store?: {
         id: string;
-        order_number: string;
-        status: string;
-        total_amount: number;
-        assigned_driver_id: string | null;
-        assigned_driver_name: string;
-      }>;
+        name: string;
+        latitude: number | null;
+        longitude: number | null;
+      };
+      captains: import('../types').PartnerCaptain[];
+      active_orders: import('../types').MerchantFleetActiveOrder[];
     }>('/api/v1/merchant/orders/store-captains/');
   }
 
@@ -976,12 +1016,58 @@ class ApiClient {
     });
   }
 
-  async assignOrderToOwnCaptain(orderId: string, driverProfileId: string) {
-    return this.request<{ message: string; trip_id: string }>(
-      `/api/v1/merchant/orders/${orderId}/assign-own-captain/`,
+  async assignOrderToOwnCaptain(
+    orderId: string,
+    driverProfileId: string,
+    opts?: { force_after_pickup?: boolean; reason?: string }
+  ) {
+    return this.request<{
+      message: string;
+      trip_id: string;
+      batch_id?: string | null;
+      total_active_on_captain?: number;
+      warning?: string | null;
+    }>(`/api/v1/merchant/orders/${orderId}/assign-own-captain/`, {
+      method: 'POST',
+      body: JSON.stringify({
+        driver_profile_id: driverProfileId,
+        force_after_pickup: Boolean(opts?.force_after_pickup),
+        reason: opts?.reason || '',
+      }),
+    });
+  }
+
+  async batchAssignOwnFleetOrders(payload: {
+    order_ids: string[];
+    driver_profile_id: string;
+    force_after_pickup?: boolean;
+    reason?: string;
+  }) {
+    return this.request<{
+      message: string;
+      trip_id: string;
+      trip_ids: string[];
+      batch_id?: string | null;
+      total_active_on_captain?: number;
+      warning?: string | null;
+    }>('/api/v1/merchant/orders/assign-own-fleet/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async unassignOwnFleetOrder(
+    orderId: string,
+    opts?: { force_after_pickup?: boolean; reason?: string }
+  ) {
+    return this.request<{ message: string }>(
+      `/api/v1/merchant/orders/${orderId}/unassign-own-captain/`,
       {
         method: 'POST',
-        body: JSON.stringify({ driver_profile_id: driverProfileId }),
+        body: JSON.stringify({
+          force_after_pickup: Boolean(opts?.force_after_pickup),
+          reason: opts?.reason || '',
+        }),
       }
     );
   }

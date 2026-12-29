@@ -32,7 +32,7 @@ from .models import (
     haversine_distance_km,
 )
 from .serializers import (
-    RestaurantListSerializer, RestaurantDetailSerializer,
+    RestaurantListSerializer, RestaurantDetailSerializer, MerchantRestaurantSerializer,
     OperatingHoursSerializer, SearchProductSerializer,
     HomeProductCardSerializer,
     StoreSectorSerializer, DeliveryZoneSerializer,
@@ -641,7 +641,7 @@ class CustomerRestaurantDetailView(generics.RetrieveAPIView):
 
 
 class MerchantRestaurantViewSet(viewsets.ModelViewSet):
-    serializer_class = RestaurantDetailSerializer
+    serializer_class = MerchantRestaurantSerializer
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
@@ -657,9 +657,203 @@ class MerchantRestaurantViewSet(viewsets.ModelViewSet):
         inst = serializer.save(owner=self.request.user)
         invalidate_search_cache(restaurant_id=inst.id)
 
-    def perform_update(self, serializer):
+    def update(self, request, *args, **kwargs):
+        from decimal import Decimal, InvalidOperation
+        from apps.deliveries.views_ops import log_supervisor_action
+        from apps.notifications.services import publish_centrifugo_event
+
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        is_admin = bool(request.user.is_staff or request.user.role == 'ADMIN')
+
+        orig = {
+            'name': instance.name,
+            'description': instance.description,
+            'whatsapp_number': instance.whatsapp_number,
+            'address_text': instance.address_text,
+            'latitude': float(instance.latitude) if instance.latitude is not None else None,
+            'longitude': float(instance.longitude) if instance.longitude is not None else None,
+            'store_type': instance.store_type,
+            'delivery_mode': instance.delivery_mode,
+            'estimated_prep_time_minutes': instance.estimated_prep_time_minutes,
+            'delivery_fee': float(instance.delivery_fee or 0),
+            'min_order_amount': float(instance.min_order_amount or 0),
+            'delivery_radius_km': float(instance.delivery_radius_km or 10.0),
+            'payout_bank_details': instance.payout_bank_details or '',
+            'commercial_register': instance.commercial_register or '',
+            'tax_number': instance.tax_number or '',
+            'logo': instance.logo.name if instance.logo else '',
+            'cover_image': instance.cover_image.name if instance.cover_image else '',
+        }
+
+        raw_data = {}
+        for k in request.data.keys():
+            if k in ('clear_logo', 'clear_cover_image'):
+                continue
+            raw_data[k] = request.data.get(k)
+
+        clear_logo = str(request.data.get('clear_logo') or '').lower() in ('true', '1', 'yes')
+        clear_cover = str(request.data.get('clear_cover_image') or '').lower() in ('true', '1', 'yes')
+
+        if 'estimated_prep_time_minutes' in raw_data and raw_data['estimated_prep_time_minutes'] not in ('', None):
+            try:
+                prep_val = int(raw_data['estimated_prep_time_minutes'])
+                if prep_val < 5 or prep_val > 180:
+                    return Response(
+                        {'error': 'وقت التحضير يجب أن يكون بين 5 و 180 دقيقة.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                raw_data['estimated_prep_time_minutes'] = prep_val
+            except (TypeError, ValueError):
+                return Response({'error': 'قيمة وقت التحضير غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Enforce A3: Platform-managed stores cannot override delivery_fee / min_order_amount / delivery_radius_km
+        effective_mode = str(raw_data.get('delivery_mode') or instance.delivery_mode)
+        if not is_admin and effective_mode != Restaurant.DeliveryMode.STORE_OWN_FLEET:
+            raw_data.pop('delivery_fee', None)
+            raw_data.pop('min_order_amount', None)
+            raw_data.pop('delivery_radius_km', None)
+        else:
+            if 'delivery_fee' in raw_data and raw_data['delivery_fee'] not in ('', None):
+                try:
+                    df = Decimal(str(raw_data['delivery_fee']))
+                    if df < 0 or df > Decimal('500'):
+                        return Response({'error': 'رسوم التوصيل يجب أن تكون بين 0 و 500 ج.م.'}, status=status.HTTP_400_BAD_REQUEST)
+                except (InvalidOperation, TypeError, ValueError):
+                    return Response({'error': 'قيمة رسوم التوصيل غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+            if 'min_order_amount' in raw_data and raw_data['min_order_amount'] not in ('', None):
+                try:
+                    mo = Decimal(str(raw_data['min_order_amount']))
+                    if mo < 0 or mo > Decimal('10000'):
+                        return Response({'error': 'الحد الأدنى للطلب غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+                except (InvalidOperation, TypeError, ValueError):
+                    return Response({'error': 'قيمة الحد الأدنى للطلب غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+            if 'delivery_radius_km' in raw_data and raw_data['delivery_radius_km'] not in ('', None):
+                try:
+                    rad = float(raw_data['delivery_radius_km'])
+                    if rad < 1.0 or rad > 50.0:
+                        return Response({'error': 'نطاق التوصيل يجب أن يكون بين 1 و 50 كم.'}, status=status.HTTP_400_BAD_REQUEST)
+                except (TypeError, ValueError):
+                    return Response({'error': 'قيمة نطاق التوصيل غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Enforce A1: GPS coordinate change must stay inside an active DeliveryZone
+        lat_sent = 'latitude' in raw_data and raw_data['latitude'] not in ('', None)
+        lng_sent = 'longitude' in raw_data and raw_data['longitude'] not in ('', None)
+        matched_zones = None
+        location_changed = False
+        if lat_sent or lng_sent:
+            try:
+                new_lat = float(raw_data.get('latitude', instance.latitude))
+                new_lng = float(raw_data.get('longitude', instance.longitude))
+            except (TypeError, ValueError):
+                return Response({'error': 'إحداثيات الموقع غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+            raw_data['latitude'] = f"{new_lat:.6f}"
+            raw_data['longitude'] = f"{new_lng:.6f}"
+            if (
+                orig['latitude'] is None
+                or orig['longitude'] is None
+                or abs(new_lat - orig['latitude']) > 0.00005
+                or abs(new_lng - orig['longitude']) > 0.00005
+            ):
+                location_changed = True
+                active_zones = list(DeliveryZone.objects.filter(is_active=True))
+                if active_zones and not is_admin:
+                    matched_zones = [z for z in active_zones if z.contains_point(new_lat, new_lng)]
+                    if not matched_zones:
+                        return Response(
+                            {
+                                'error': 'الموقع المحدد خارج مناطق التغطية المفعّلة حالياً — يرجى وضع الدبوس داخل إحدى مناطق التغطية.',
+                                'code': 'OUTSIDE_COVERAGE_ZONE',
+                            },
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                elif active_zones:
+                    matched_zones = [z for z in active_zones if z.contains_point(new_lat, new_lng)]
+
+        serializer = self.get_serializer(instance, data=raw_data, partial=partial)
+        serializer.is_valid(raise_exception=True)
         inst = serializer.save()
+
+        extra_update_fields = []
+        if clear_logo and 'logo' not in raw_data:
+            inst.logo = None
+            inst.logo_blurhash = ''
+            extra_update_fields.extend(['logo', 'logo_blurhash'])
+        if clear_cover and 'cover_image' not in raw_data:
+            inst.cover_image = None
+            inst.cover_blurhash = ''
+            extra_update_fields.extend(['cover_image', 'cover_blurhash'])
+        if extra_update_fields:
+            inst.save(update_fields=extra_update_fields)
+
+        if matched_zones is not None and len(matched_zones) > 0:
+            inst.delivery_zones.set(matched_zones)
+
         invalidate_search_cache(restaurant_id=inst.id)
+
+        changes = {}
+        if inst.name != orig['name']:
+            changes['name'] = {'from': orig['name'], 'to': inst.name}
+        if location_changed:
+            changes['location'] = {
+                'from': [orig['latitude'], orig['longitude']],
+                'to': [float(inst.latitude), float(inst.longitude)],
+            }
+        if (inst.payout_bank_details or '') != orig['payout_bank_details']:
+            changes['payout_bank_details'] = {
+                'from': orig['payout_bank_details'],
+                'to': inst.payout_bank_details or '',
+            }
+        if (inst.commercial_register or '') != orig['commercial_register']:
+            changes['commercial_register'] = {'from': orig['commercial_register'], 'to': inst.commercial_register or ''}
+        if (inst.tax_number or '') != orig['tax_number']:
+            changes['tax_number'] = {'from': orig['tax_number'], 'to': inst.tax_number or ''}
+        if inst.store_type != orig['store_type']:
+            changes['store_type'] = {'from': orig['store_type'], 'to': inst.store_type}
+        if inst.delivery_mode != orig['delivery_mode']:
+            changes['delivery_mode'] = {'from': orig['delivery_mode'], 'to': inst.delivery_mode}
+        if inst.estimated_prep_time_minutes != orig['estimated_prep_time_minutes']:
+            changes['estimated_prep_time_minutes'] = {
+                'from': orig['estimated_prep_time_minutes'],
+                'to': inst.estimated_prep_time_minutes,
+            }
+        if (inst.logo.name if inst.logo else '') != orig['logo']:
+            changes['logo'] = 'updated' if inst.logo else 'removed'
+        if (inst.cover_image.name if inst.cover_image else '') != orig['cover_image']:
+            changes['cover_image'] = 'updated' if inst.cover_image else 'removed'
+
+        if changes:
+            log_supervisor_action(
+                request,
+                action_type='MERCHANT_STORE_SETTINGS_UPDATED',
+                target_type='Restaurant',
+                target_id=str(inst.id),
+                target_name=inst.name,
+                details={'changes': changes},
+            )
+            sensitive_keys = [k for k in ('name', 'location', 'payout_bank_details', 'delivery_mode') if k in changes]
+            if sensitive_keys:
+                labels = {
+                    'name': 'اسم المتجر',
+                    'location': 'موقع المتجر على الخريطة',
+                    'payout_bank_details': 'بيانات التحويل البنكي / InstaPay',
+                    'delivery_mode': 'نظام التوصيل',
+                }
+                changed_ar = '، '.join(labels[k] for k in sensitive_keys)
+                publish_centrifugo_event(
+                    'supervisor:operations',
+                    'MERCHANT_SETTINGS_CHANGED',
+                    {
+                        'restaurant_id': str(inst.id),
+                        'restaurant_name': inst.name,
+                        'sensitive_fields': sensitive_keys,
+                        'changes': changes,
+                        'message': f'قام التاجر بتحديث ({changed_ar}) لمتجر «{inst.name}».',
+                    },
+                )
+
+        out = self.get_serializer(inst).data
+        return Response(out, status=status.HTTP_200_OK)
 
     def perform_destroy(self, instance):
         rid = instance.id

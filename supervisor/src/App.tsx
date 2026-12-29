@@ -410,7 +410,7 @@ export function App() {
     { id: 'stores', label: 'المتاجر والإحصائيات', icon: Store },
     { id: 'users', label: 'مستخدمو المنصة', icon: Users },
     { id: 'reviews', label: 'التقييمات والتعليقات', icon: MessageSquare },
-    ...(isOpsManager ? [{ id: 'agencies' as TabId, label: 'تعاقدات وتسوية المكاتب (3PL)', icon: Building2 }] : []),
+    { id: 'agencies', label: 'المكاتب والأساطيل الخاصة', icon: Building2 },
     { id: 'pricing', label: 'المناطق والتسعير', icon: Sliders },
     { id: 'map_settings', label: 'إعدادات الخرائط', icon: MapIcon },
     { id: 'coupons', label: 'الكوبونات والعروض', icon: Ticket },
@@ -605,7 +605,13 @@ export function App() {
             {activeTab === 'pricing' && <ZonePricingManager onNotify={notify} canEdit={isOpsManager} />}
             {activeTab === 'users' && <UsersDirectoryPage onNotify={notify} />}
             {activeTab === 'reviews' && <ReviewsModerationPage onNotify={notify} />}
-            {activeTab === 'agencies' && isOpsManager && <FleetAgenciesPage canEdit={isOpsManager} onNotify={notify} />}
+            {activeTab === 'agencies' && (
+              <FleetAgenciesPage
+                canEdit={isOpsManager}
+                onNotify={notify}
+                onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'drivers' })}
+              />
+            )}
             {activeTab === 'map_settings' && <MapSettingsPage onNotify={notify} />}
             {activeTab === 'coupons' && <CouponsManagement onNotify={notify} />}
             {activeTab === 'notifications' && <PushNotificationsPanel onNotify={notify} />}

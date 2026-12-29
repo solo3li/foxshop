@@ -629,9 +629,29 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1">
-                              <Truck className="w-3.5 h-3.5 text-slate-400" />
-                              <span>{st.delivery_mode_display}</span>
+                            <div className="text-[11px] text-slate-600 mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] border ${
+                                  st.delivery_mode === 'STORE_OWN_FLEET'
+                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                                }`}
+                              >
+                                <Truck className="w-3 h-3" />
+                                <span>
+                                  {st.delivery_mode === 'STORE_OWN_FLEET'
+                                    ? `أسطول خاص (${st.own_fleet_captains_count ?? 0} كابتن)`
+                                    : st.delivery_mode_display}
+                                </span>
+                              </span>
+                              {(st.assigned_agencies || []).map((ag) => (
+                                <span
+                                  key={ag.id}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[10px]"
+                                >
+                                  مكتب خارجي: {ag.name}
+                                </span>
+                              ))}
                             </div>
                             <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
                               <Clock className="w-3 h-3" />

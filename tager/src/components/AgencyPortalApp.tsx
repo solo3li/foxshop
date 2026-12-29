@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   Bike,
   Building2,
   Car,
@@ -10,8 +11,12 @@ import {
   KeyRound,
   LayoutDashboard,
   Loader2,
+  Lock,
   LogOut,
+  MapPin,
+  Package,
   Power,
+  Radar,
   RefreshCw,
   ShieldAlert,
   Store,
@@ -22,11 +27,13 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api/client';
+import { centrifugo } from '../api/centrifugo';
 import { useAuthStore } from '../store/authStore';
-import type { AgencyDashboardData, PartnerCaptain } from '../types';
+import type { AgencyDashboardData, FleetActiveTripBrief, PartnerCaptain } from '../types';
+import { FleetLiveMap, formatRelativeSeen } from './FleetLiveMap';
 import { SupportCenter } from './SupportCenter';
 
-type AgencyTab = 'overview' | 'captains' | 'trips' | 'support';
+type AgencyTab = 'overview' | 'radar' | 'captains' | 'trips' | 'support';
 
 const fmt = (n: number) => `${Number(n || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ج.م`;
 
@@ -37,6 +44,11 @@ export const AgencyPortalApp: React.FC = () => {
   const [tab, setTab] = useState<AgencyTab>('overview');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<AgencyDashboardData | null>(null);
+  const [isRealtimeLive, setIsRealtimeLive] = useState(false);
+
+  const [selectedCaptainUserId, setSelectedCaptainUserId] = useState<string | null>(null);
+  const [reassignTargetByTrip, setReassignTargetByTrip] = useState<Record<string, string>>({});
+  const [reassigningTripId, setReassigningTripId] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -51,20 +63,84 @@ export const AgencyPortalApp: React.FC = () => {
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
+  const loadDashboard = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     const res = await api.getAgencyDashboard();
     if (res.data) {
       setData(res.data);
-    } else if (res.error) {
+    } else if (res.error && !silent) {
       toast.error(res.error);
     }
-    setLoading(false);
+    if (!silent) setLoading(false);
   }, []);
 
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  // Isolated Real-Time Centrifugo subscription (tracking:agency_<id>)
+  const trackingChannel = data?.tracking_channel;
+  useEffect(() => {
+    if (!trackingChannel) return;
+    centrifugo.connect();
+    setIsRealtimeLive(true);
+
+    const unsub = centrifugo.subscribe(trackingChannel, (msg: any) => {
+      if (!msg) return;
+      const evType = msg.type || msg.event;
+      const payload = msg.data || msg;
+
+      if (evType === 'DRIVER_LOCATION' && payload?.driver_id) {
+        const drvId = String(payload.driver_id);
+        const lat = Number(payload.latitude);
+        const lng = Number(payload.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        const tsIso = payload.timestamp
+          ? new Date(Number(payload.timestamp) * 1000).toISOString()
+          : new Date().toISOString();
+
+        setData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            captains: prev.captains.map((c) =>
+              c.user_id === drvId
+                ? {
+                    ...c,
+                    latitude: lat,
+                    longitude: lng,
+                    heading: Number(payload.heading ?? c.heading ?? 0),
+                    speed: Number(payload.speed ?? c.speed ?? 0),
+                    last_seen_at: tsIso,
+                    is_online: true,
+                    active_trips_count:
+                      typeof payload.active_trips_count === 'number'
+                        ? payload.active_trips_count
+                        : c.active_trips_count,
+                  }
+                : c
+            ),
+          };
+        });
+      } else if (evType === 'FLEET_TRIP_UPDATED') {
+        void loadDashboard(true);
+      }
+    });
+
+    return () => {
+      unsub();
+      setIsRealtimeLive(false);
+    };
+  }, [trackingChannel, loadDashboard]);
+
+  // Gentle fallback polling while viewing live radar
+  useEffect(() => {
+    if (tab !== 'radar') return;
+    const timer = window.setInterval(() => {
+      void loadDashboard(true);
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [tab, loadDashboard]);
 
   const handleAddCaptain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,7 +193,41 @@ export const AgencyPortalApp: React.FC = () => {
     void loadDashboard();
   };
 
+  const handleReassignTrip = async (trip: FleetActiveTripBrief) => {
+    const targetProfileId = reassignTargetByTrip[trip.id];
+    if (!targetProfileId) return toast.error('اختر الكابتن البديل من مكتبك أولاً.');
+    const reason = window.prompt('سبب تبديل الكابتن (اختياري — يُحفظ في سجل العمليات):') || '';
+    setReassigningTripId(trip.id);
+    const res = await api.reassignAgencyTrip(trip.id, targetProfileId, reason.trim());
+    setReassigningTripId(null);
+    if (res.error) return toast.error(res.error);
+    toast.success(res.data?.message || 'تم تبديل الكابتن بنجاح');
+    setReassignTargetByTrip((p) => ({ ...p, [trip.id]: '' }));
+    void loadDashboard(true);
+  };
+
   const agency = data?.agency;
+  const activeTrips = data?.active_trips || [];
+  const activeCaptains = useMemo(
+    () => (data?.captains || []).filter((c) => c.is_active && !c.is_suspended),
+    [data?.captains]
+  );
+
+  const radarOrderPins = useMemo(
+    () =>
+      activeTrips.map((t) => ({
+        id: t.id,
+        order_number: t.order_number,
+        customer_name: t.customer_name,
+        delivery_address_text: t.delivery_address_text,
+        dropoff_lat: t.dropoff_lat,
+        dropoff_lng: t.dropoff_lng,
+        assigned_driver_name: t.driver_name,
+        is_picked_up: t.is_picked_up,
+        delivery_sequence: t.delivery_sequence,
+      })),
+    [activeTrips]
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col text-slate-800" dir="rtl">
@@ -169,6 +279,11 @@ export const AgencyPortalApp: React.FC = () => {
         {(
           [
             { id: 'overview', label: 'نظرة عامة والتعاقد', icon: LayoutDashboard },
+            {
+              id: 'radar',
+              label: `المتابعة الحية (الرادار)${activeTrips.length > 0 ? ` • ${activeTrips.length}` : ''}`,
+              icon: Radar,
+            },
             { id: 'captains', label: `كباتن المكتب (${data?.captains.length ?? 0})`, icon: Users },
             { id: 'trips', label: 'الرحلات والتسويات', icon: History },
             { id: 'support', label: 'الدعم الفني', icon: Headphones },
@@ -195,7 +310,7 @@ export const AgencyPortalApp: React.FC = () => {
       </nav>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
         {loading && !data ? (
           <div className="p-16 flex justify-center">
             <Loader2 className="w-7 h-7 animate-spin text-primary" />
@@ -205,6 +320,161 @@ export const AgencyPortalApp: React.FC = () => {
         ) : !data || !agency ? (
           <div className="p-12 bg-white rounded-2xl border border-slate-200 text-center text-sm font-bold text-slate-500">
             تعذر تحميل بيانات مكتب التوصيل.
+          </div>
+        ) : tab === 'radar' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Live Radar Map */}
+            <div className="lg:col-span-8 space-y-3">
+              <FleetLiveMap
+                captains={data.captains}
+                orderPins={radarOrderPins}
+                selectedCaptainUserId={selectedCaptainUserId}
+                onSelectCaptain={(c) => setSelectedCaptainUserId(c ? c.user_id : null)}
+                isRealtimeConnected={isRealtimeLive}
+                heightClass="h-[440px] lg:h-[580px]"
+              />
+            </div>
+
+            {/* Right Sidebar: Active Trips (Pre-Pickup Internal Reassign) + Quick Captain Focus */}
+            <div className="lg:col-span-4 space-y-4">
+              {/* Active Trips & Pre-Pickup Reassign */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                  <h2 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                    <Package className="w-4 h-4 text-primary" />
+                    <span>الرحلات الجارية الآن ({activeTrips.length})</span>
+                  </h2>
+                  <span className="text-[10px] font-bold text-slate-400">تبديل داخلي قبل الاستلام</span>
+                </div>
+
+                {activeTrips.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-400 font-bold">
+                    لا توجد رحلات نشطة لكباتن مكتبك حالياً.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto">
+                    {activeTrips.map((trip) => {
+                      const otherCaptains = activeCaptains.filter((c) => c.user_id !== trip.driver_id);
+                      return (
+                        <div key={trip.id} className="p-3.5 space-y-2 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-black text-slate-900">#{trip.order_number}</div>
+                              <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
+                                <Store className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{trip.restaurant_name}</span>
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                trip.is_picked_up
+                                  ? 'bg-blue-50 text-blue-700'
+                                  : 'bg-amber-50 text-amber-800'
+                              }`}
+                            >
+                              {trip.status_display}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between text-[11px] text-slate-600">
+                            <button
+                              type="button"
+                              onClick={() => trip.driver_id && setSelectedCaptainUserId(trip.driver_id)}
+                              className="font-bold text-indigo-700 hover:underline flex items-center gap-1 cursor-pointer"
+                            >
+                              <MapPin className="w-3 h-3" />
+                              <span>الكابتن: {trip.driver_name || 'غير محدد'}</span>
+                            </button>
+                            <span className="font-extrabold text-slate-800">{fmt(trip.total_amount)}</span>
+                          </div>
+
+                          {trip.can_reassign_pre_pickup ? (
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <select
+                                value={reassignTargetByTrip[trip.id] || ''}
+                                onChange={(e) =>
+                                  setReassignTargetByTrip((p) => ({ ...p, [trip.id]: e.target.value }))
+                                }
+                                className="flex-1 min-w-0 px-2 py-1.5 rounded-xl border border-slate-200 bg-white text-[11px] font-bold"
+                              >
+                                <option value="">تبديل إلى كابتن آخر بالمكتب...</option>
+                                {otherCaptains.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name} ({c.is_online ? (c.is_busy ? 'مشغول' : 'متاح') : 'غير متصل'})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={reassigningTripId === trip.id || !reassignTargetByTrip[trip.id]}
+                                onClick={() => void handleReassignTrip(trip)}
+                                className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 shrink-0"
+                              >
+                                <ArrowLeftRight className="w-3 h-3" />
+                                <span>تبديل</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-100 text-[10px] font-bold text-slate-500">
+                              <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>تم استلام الطلب — التبديل بعد الاستلام يتم عبر المشرف فقط</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Captain Radar Roster */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-100 font-black text-xs text-slate-900">
+                  كباتن المكتب على الرادار ({data.captains.length})
+                </div>
+                <div className="divide-y divide-slate-100 max-h-[260px] overflow-y-auto">
+                  {data.captains.map((c) => {
+                    const isSelected = selectedCaptainUserId === c.user_id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setSelectedCaptainUserId(c.user_id)}
+                        className={`w-full text-right px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs transition cursor-pointer ${
+                          isSelected ? 'bg-pink-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                              !c.is_online
+                                ? 'bg-slate-400'
+                                : c.is_busy || (c.active_trips_count || 0) > 0
+                                  ? 'bg-blue-600'
+                                  : 'bg-emerald-500'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate">{c.name}</div>
+                            <div className="text-[10px] text-slate-400 truncate">
+                              {formatRelativeSeen(c.last_seen_at)}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="shrink-0 flex items-center gap-1.5">
+                          {(c.active_trips_count || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-black">
+                              {c.active_trips_count} طلب
+                            </span>
+                          )}
+                          <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
         ) : tab === 'overview' ? (
           <div className="space-y-5">
@@ -246,6 +516,26 @@ export const AgencyPortalApp: React.FC = () => {
               </div>
             </div>
 
+            {/* Quick CTA to Live Radar */}
+            <div className="bg-gradient-to-l from-slate-900 to-indigo-950 text-white p-5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-black flex items-center gap-2">
+                  <Radar className="w-4 h-4 text-emerald-400" />
+                  <span>لوحة المتابعة الحية لكباتن مكتبك</span>
+                </div>
+                <p className="text-xs text-slate-300 mt-1">
+                  تابع مواقع كباتنك لحظياً على الخريطة، راقب الرحلات الجارية ({activeTrips.length})، وبدّل الكابتن داخلياً قبل الاستلام عند الحاجة.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('radar')}
+                className="px-4 py-2 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-xs font-black cursor-pointer"
+              >
+                فتح الرادار الحي
+              </button>
+            </div>
+
             {/* Read-only Contract Terms & Store Scope */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -282,7 +572,7 @@ export const AgencyPortalApp: React.FC = () => {
           </div>
         ) : tab === 'captains' ? (
           <div className="space-y-5">
-            {/* Add Captain Form (Immediate Activation under Agency Responsibility) */}
+            {/* Add Captain Form */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
               <div>
                 <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
@@ -411,11 +701,23 @@ export const AgencyPortalApp: React.FC = () => {
                           </div>
                           <div className="text-slate-500 mt-0.5">
                             {c.phone_number}
-                            {c.license_plate ? ` • لوحة: ${c.license_plate}` : ''} • {c.total_delivered_orders} رحلة مكتملة
+                            {c.license_plate ? ` • لوحة: ${c.license_plate}` : ''} • {c.total_delivered_orders} رحلة مكتملة • {formatRelativeSeen(c.last_seen_at)}
                           </div>
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCaptainUserId(c.user_id);
+                            setTab('radar');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="عرض موقع الكابتن على الرادار"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          <span>الخريطة</span>
+                        </button>
                         <button
                           type="button"
                           disabled={busyId === c.id || c.is_suspended}
@@ -489,7 +791,11 @@ export const AgencyPortalApp: React.FC = () => {
                           <td className="py-2.5 px-4 font-bold">{fmt(t.order_total)}</td>
                           <td className="py-2.5 px-4 font-black text-emerald-700">{fmt(t.agency_payout)}</td>
                           <td className="py-2.5 px-4">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${t.is_settled ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                t.is_settled ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                              }`}
+                            >
                               {t.is_settled ? 'مسوّاة' : t.status_display}
                             </span>
                           </td>

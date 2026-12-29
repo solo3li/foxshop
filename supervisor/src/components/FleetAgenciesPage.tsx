@@ -15,6 +15,11 @@ import {
   Banknote,
   History,
   Loader2,
+  Store,
+  Truck,
+  Phone,
+  ShieldAlert,
+  Lock,
 } from 'lucide-react';
 import { api } from '../api/client';
 
@@ -57,12 +62,32 @@ interface FleetAgency {
 interface AgencyDriver {
   id: string;
   user_id: string;
+  username?: string;
   name: string;
   phone_number: string;
   vehicle_type: string;
+  license_plate?: string;
+  is_active?: boolean;
+  is_suspended?: boolean;
   is_online: boolean;
   is_busy: boolean;
   total_delivered_orders: number;
+}
+
+interface OwnFleetStoreItem {
+  id: string;
+  name: string;
+  is_active: boolean;
+  is_busy: boolean;
+  zone_names: string[];
+  owner_name: string;
+  owner_phone: string;
+  captains: AgencyDriver[];
+  captains_count: number;
+  online_captains_count: number;
+  busy_captains_count: number;
+  active_orders_count: number;
+  overflow_orders_count: number;
 }
 
 interface AgencySettlement {
@@ -82,12 +107,17 @@ interface AgencySettlement {
 interface Props {
   canEdit: boolean;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  onSelectDriver?: (driverId: string) => void;
 }
+
+type FleetSubTab = 'platform' | 'scoped' | 'own_fleet';
 
 const formatEGP = (val: number) => `${Number(val || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ج.م`;
 
-export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
+export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify, onSelectDriver }) => {
+  const [subTab, setSubTab] = useState<FleetSubTab>('platform');
   const [agencies, setAgencies] = useState<FleetAgency[]>([]);
+  const [ownFleetStores, setOwnFleetStores] = useState<OwnFleetStoreItem[]>([]);
   const [restaurants, setRestaurants] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
@@ -136,6 +166,7 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
     const res = await api.getFleetAgencies();
     if (res.data?.agencies) {
       setAgencies(res.data.agencies);
+      setOwnFleetStores(res.data.own_fleet_stores || []);
       if (res.data.restaurants) setRestaurants(res.data.restaurants);
     } else if (res.error) {
       onNotify(res.error, 'error');
@@ -302,6 +333,11 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
     { drivers: 0, unsettledTrips: 0, unsettledCod: 0, unsettledPayout: 0 }
   );
 
+  const platformAgencies = agencies.filter((a) => !a.is_store_scoped);
+  const scopedAgencies = agencies.filter((a) => Boolean(a.is_store_scoped));
+  const visibleAgencies = subTab === 'scoped' ? scopedAgencies : platformAgencies;
+  const totalOwnFleetCaptains = ownFleetStores.reduce((s, st) => s + st.captains_count, 0);
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -309,10 +345,10 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
         <div>
           <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
             <Building2 className="w-5 h-5 text-primary" />
-            <span>مكاتب وشركات التوصيل الخارجية (3PL)</span>
+            <span>المكاتب الخارجية (3PL) والأساطيل الخاصة بالمتاجر</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            تسعير مرن لكل مكتب (ثابت / شرائح / منطقة)، إخفاء السعر عن السائق، وتسوية مالية مجمّعة على حساب المكتب فقط لمنع الازدواج المالي.
+            متابعة شاملة لمكاتب التوصيل العامة، المكاتب المخصصة لمتاجر محددة، والمطاعم التي تعمل بأسطولها الخاص وكباتنها الحيين.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -337,18 +373,82 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
         </div>
       </div>
 
+      {/* Read-only operational mode notice for regular Supervisors */}
+      {!canEdit && (
+        <div className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-2">
+          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+          <span>
+            وضع المتابعة التشغيلية للمشرف — يمكنك عرض جميع المكاتب، المتاجر المرتبطة بها، وكباتن الأساطيل الخاصة وفتح ملفات الكباتن، بينما التعاقد والتسعير والتسويات المالية متاحة للأدمن ومدير العمليات فقط.
+          </span>
+        </div>
+      )}
+
+      {/* 3 Operational Sub-Tabs */}
+      <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab('platform');
+            setSelectedAgencyId(null);
+          }}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+            subTab === 'platform'
+              ? 'bg-primary text-white shadow-sm'
+              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <Building2 className="w-4 h-4" />
+          <span>مكاتب المنصة العامة ({platformAgencies.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab('scoped');
+            setSelectedAgencyId(null);
+          }}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+            subTab === 'scoped'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <Store className="w-4 h-4" />
+          <span>مكاتب مخصصة لمتاجر محددة ({scopedAgencies.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('own_fleet')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+            subTab === 'own_fleet'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <Truck className="w-4 h-4" />
+          <span>المطاعم ذات الأسطول الخاص ({ownFleetStores.length})</span>
+        </button>
+      </div>
+
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold text-slate-500">المكاتب المسجّلة</span>
-          <p className="text-2xl font-black text-slate-900 mt-1">{agencies.length}</p>
+          <span className="text-[11px] font-bold text-slate-500">المكاتب الخارجية (عام / مخصص)</span>
+          <p className="text-2xl font-black text-slate-900 mt-1">
+            {agencies.length}{' '}
+            <span className="text-xs font-bold text-indigo-600">({scopedAgencies.length} مخصص)</span>
+          </p>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold text-slate-500">إجمالي السائقين</span>
-          <p className="text-2xl font-black text-indigo-600 mt-1">{totals.drivers}</p>
+          <span className="text-[11px] font-bold text-slate-500">سائقو المكاتب / أساطيل المتاجر</span>
+          <p className="text-2xl font-black text-indigo-600 mt-1">
+            {totals.drivers}{' '}
+            <span className="text-xs font-bold text-emerald-600">/ {totalOwnFleetCaptains} خاص</span>
+          </p>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <span className="text-[11px] font-bold text-slate-500">عهدة COD غير مسوّاة</span>
+          <span className="text-[11px] font-bold text-slate-500">عهدة COD غير مسوّاة (المكاتب)</span>
           <p className="text-xl font-black text-amber-600 mt-1">{formatEGP(totals.unsettledCod)}</p>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
@@ -357,7 +457,124 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
         </div>
       </div>
 
-      {/* Main Split View */}
+      {/* Tab 3: Own-Fleet Restaurants Operational View */}
+      {subTab === 'own_fleet' ? (
+        <div className="space-y-4">
+          {loading ? (
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 flex justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+            </div>
+          ) : ownFleetStores.length === 0 ? (
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-2">
+              <Truck className="w-10 h-10 text-slate-300 mx-auto" />
+              <p className="text-sm font-black text-slate-700">لا توجد مطاعم أو متاجر تعمل بنظام الأسطول الخاص حالياً</p>
+              <p className="text-xs text-slate-400">
+                عند تفعيل نظام «أسطول المتجر الخاص» لأي متجر سيظهر هنا تلقائياً مع كباتنه الحيين وإحصائيات الـ Overflow.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {ownFleetStores.map((st) => (
+                <div
+                  key={st.id}
+                  className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col"
+                >
+                  <div className="p-4 border-b border-slate-100 flex flex-wrap items-start justify-between gap-2 bg-slate-50/50">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-black text-sm text-slate-900">{st.name}</h3>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            !st.is_active
+                              ? 'bg-rose-50 text-rose-700'
+                              : st.is_busy
+                                ? 'bg-amber-50 text-amber-800'
+                                : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {!st.is_active ? 'معطّل' : st.is_busy ? 'مشغول مؤقتاً' : 'نشط'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-2">
+                        {st.zone_names.length > 0 && <span>المنطقة: {st.zone_names.join('، ')}</span>}
+                        {st.owner_phone && (
+                          <a href={`tel:${st.owner_phone}`} className="inline-flex items-center gap-1 text-primary font-bold" dir="ltr">
+                            <Phone className="w-3 h-3" /> {st.owner_phone}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-black">
+                        {st.online_captains_count}/{st.captains_count} متصل
+                      </span>
+                      {st.overflow_orders_count > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-black">
+                          Overflow: {st.overflow_orders_count}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-4 flex-1 space-y-2">
+                    <div className="text-[11px] font-extrabold text-slate-600 flex items-center justify-between">
+                      <span>كباتن المتجر الخاص ({st.captains_count})</span>
+                      <span className="text-slate-400">طلبات نشطة: {st.active_orders_count}</span>
+                    </div>
+
+                    {st.captains.length === 0 ? (
+                      <p className="text-xs text-slate-400 py-3">لم يضف المتجر كباتن خاصين بعد من لوحة التاجر.</p>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {st.captains.map((cap) => (
+                          <div key={cap.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-900">{cap.name}</span>
+                                {cap.is_suspended ? (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
+                                    <ShieldAlert className="w-3 h-3" /> موقوف
+                                  </span>
+                                ) : cap.is_busy ? (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700">
+                                    في توصيلة
+                                  </span>
+                                ) : cap.is_online ? (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                                    متصل
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">
+                                    غير متصل
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {cap.phone_number} • {cap.total_delivered_orders} توصيلة
+                              </div>
+                            </div>
+                            {onSelectDriver && (
+                              <button
+                                type="button"
+                                onClick={() => onSelectDriver(cap.user_id)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                              >
+                                ملف الكابتن
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+      /* Main Split View (Tabs 1 & 2: Platform Agencies vs Store-Scoped Agencies) */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* List */}
         <div className="lg:col-span-5 space-y-3">
@@ -365,14 +582,20 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
             <div className="bg-white p-10 rounded-2xl border border-slate-200 flex justify-center">
               <Loader2 className="w-6 h-6 animate-spin text-primary" />
             </div>
-          ) : agencies.length === 0 ? (
+          ) : visibleAgencies.length === 0 ? (
             <div className="bg-white p-10 rounded-2xl border border-slate-200 text-center space-y-2">
               <Building2 className="w-10 h-10 text-slate-300 mx-auto" />
-              <p className="text-sm font-black text-slate-700">لا توجد مكاتب توصيل بعد</p>
-              <p className="text-xs text-slate-400">أضف أول مكتب توصيل خارجي لربط سائقيه وإدارة تسوياته المجمّعة.</p>
+              <p className="text-sm font-black text-slate-700">
+                {subTab === 'scoped' ? 'لا توجد مكاتب مخصصة لمتاجر محددة بعد' : 'لا توجد مكاتب عامة بعد'}
+              </p>
+              <p className="text-xs text-slate-400">
+                {subTab === 'scoped'
+                  ? 'يمكن للأدمن أو مدير العمليات تخصيص أي مكتب لمتاجر بعينها من إعدادات المكتب.'
+                  : 'أضف أول مكتب توصيل خارجي لربط سائقيه وإدارة تسوياته المجمّعة.'}
+              </p>
             </div>
           ) : (
-            agencies.map((ag) => {
+            visibleAgencies.map((ag) => {
               const active = selectedAgencyId === ag.id;
               return (
                 <button
@@ -650,6 +873,7 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify }) => {
           )}
         </div>
       </div>
+      )}
 
       {/* Create/Edit Modal */}
       {showForm && (

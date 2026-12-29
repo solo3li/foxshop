@@ -249,6 +249,32 @@ class RestaurantDetailSerializer(serializers.ModelSerializer):
         self._ensure_offer_stats(obj)
         return int(getattr(obj, 'computed_max_discount_percent', 0) or 0)
 
+
+class MerchantRestaurantSerializer(serializers.ModelSerializer):
+    """Dedicated merchant settings serializer exposing private legal/payout fields & writable delivery_fee."""
+    currency = serializers.CharField(source='currency_id', read_only=True)
+    operating_hours = OperatingHoursSerializer(many=True, read_only=True)
+    delivery_zones = DeliveryZoneSerializer(many=True, read_only=True)
+    business_kind_display = serializers.CharField(source='get_business_kind_display', read_only=True)
+
+    class Meta:
+        model = Restaurant
+        fields = [
+            'id', 'name', 'slug', 'description', 'logo', 'logo_blurhash', 'cover_image', 'cover_blurhash',
+            'whatsapp_number', 'store_type', 'delivery_mode', 'business_kind', 'business_kind_display',
+            'approval_status', 'rejection_reason',
+            'address_text', 'latitude', 'longitude', 'delivery_radius_km',
+            'currency', 'min_order_amount', 'delivery_fee', 'estimated_prep_time_minutes',
+            'commission_rate', 'tax_number', 'commercial_register', 'payout_bank_details',
+            'rating', 'rating_count', 'is_active', 'is_busy', 'operating_hours', 'delivery_zones',
+        ]
+        read_only_fields = [
+            'id', 'slug', 'logo_blurhash', 'cover_blurhash', 'currency',
+            'business_kind', 'business_kind_display', 'commission_rate',
+            'rating', 'rating_count', 'approval_status', 'rejection_reason',
+            'operating_hours', 'delivery_zones',
+        ]
+
     def _get_coords(self):
         request = self.context.get('request')
         if request:
