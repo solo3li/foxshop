@@ -18,9 +18,27 @@ def _q2(value) -> Decimal:
     return Decimal(str(value or '0.00')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
 
+def _order_billable_gross(order: Order) -> Decimal:
+    """
+    For STORE_OWN_FLEET (non-overflow) orders, platform net commission applies on
+    total customer bill (subtotal + delivery_fee) and zero delivery cost hits platform.
+    For PLATFORM_MANAGED / overflow orders, merchant gross & commission apply on subtotal.
+    """
+    sub = Decimal(str(order.subtotal or 0))
+    rest = getattr(order, 'restaurant', None)
+    is_own_fleet_direct = (
+        rest is not None
+        and getattr(rest, 'delivery_mode', None) == Restaurant.DeliveryMode.STORE_OWN_FLEET
+        and not bool(getattr(order, 'is_platform_overflow', False))
+    )
+    if is_own_fleet_direct:
+        return _q2(sub + Decimal(str(order.delivery_fee or 0)))
+    return _q2(sub)
+
+
 def recalculate_vendor_invoice(invoice: VendorInvoice) -> VendorInvoice:
     """Recompute all invoice totals from linked delivered orders, returns, and manual adjustments."""
-    orders_qs = Order.objects.filter(vendor_invoice=invoice)
+    orders_qs = Order.objects.filter(vendor_invoice=invoice).select_related('restaurant')
     orders_list = list(orders_qs)
 
     cod_orders = [o for o in orders_list if o.payment_method == Order.PaymentMethod.COD]
@@ -28,8 +46,8 @@ def recalculate_vendor_invoice(invoice: VendorInvoice) -> VendorInvoice:
         o for o in orders_list if o.payment_method in (Order.PaymentMethod.CARD, Order.PaymentMethod.WALLET)
     ]
 
-    cod_gross = _q2(sum((Decimal(str(o.subtotal or 0)) for o in cod_orders), Decimal('0.00')))
-    online_gross = _q2(sum((Decimal(str(o.subtotal or 0)) for o in online_orders), Decimal('0.00')))
+    cod_gross = _q2(sum((_order_billable_gross(o) for o in cod_orders), Decimal('0.00')))
+    online_gross = _q2(sum((_order_billable_gross(o) for o in online_orders), Decimal('0.00')))
     total_gross = _q2(cod_gross + online_gross)
 
     comm_rate = Decimal(str(invoice.commission_rate or '0.00'))
@@ -38,7 +56,7 @@ def recalculate_vendor_invoice(invoice: VendorInvoice) -> VendorInvoice:
     already_deducted = Decimal('0.00')
     for o in orders_list:
         if getattr(o, 'is_commission_deducted', False):
-            already_deducted += _q2(Decimal(str(o.subtotal or 0)) * (comm_rate / Decimal('100.00')))
+            already_deducted += _q2(_order_billable_gross(o) * (comm_rate / Decimal('100.00')))
     already_deducted = min(total_comm, _q2(already_deducted))
 
     net_comm = _q2(max(Decimal('0.00'), total_comm - already_deducted))
@@ -145,6 +163,7 @@ def generate_vendor_invoices(
 
     platform_setting = PlatformSetting.get_settings()
     default_comm = Decimal(str(platform_setting.platform_commission_percent or '15.00'))
+    default_own_fleet_comm = Decimal(str(getattr(platform_setting, 'own_fleet_commission_percent', None) or '10.00'))
     default_vat = Decimal(str(getattr(platform_setting, 'commission_vat_percent', '0.00') or '0.00'))
 
     restaurants_qs = Restaurant.objects.all()
@@ -176,6 +195,8 @@ def generate_vendor_invoices(
             comm_rate = _q2(commission_rate_override)
         elif rest.commission_rate is not None:
             comm_rate = _q2(rest.commission_rate)
+        elif rest.delivery_mode == Restaurant.DeliveryMode.STORE_OWN_FLEET:
+            comm_rate = _q2(default_own_fleet_comm)
         else:
             comm_rate = _q2(default_comm)
 

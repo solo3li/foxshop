@@ -499,16 +499,22 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     logout: () => {
-      unregisterTagerWebPush();
-      api.logout();
-      set({
-        token: null,
-        user: null,
-        restaurant: null,
-        isAuthenticated: false,
-        isLoading: false,
-        error: null,
-      });
+      if ((useAuthStore as any)._loggingOut) return;
+      (useAuthStore as any)._loggingOut = true;
+      try {
+        unregisterTagerWebPush();
+        api.logout();
+        set({
+          token: null,
+          user: null,
+          restaurant: null,
+          isAuthenticated: false,
+          isLoading: false,
+          error: null,
+        });
+      } finally {
+        (useAuthStore as any)._loggingOut = false;
+      }
     },
   };
 });

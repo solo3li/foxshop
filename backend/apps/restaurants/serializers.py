@@ -256,24 +256,45 @@ class MerchantRestaurantSerializer(serializers.ModelSerializer):
     operating_hours = OperatingHoursSerializer(many=True, read_only=True)
     delivery_zones = DeliveryZoneSerializer(many=True, read_only=True)
     business_kind_display = serializers.CharField(source='get_business_kind_display', read_only=True)
+    zone_customer_min_delivery_fee = serializers.SerializerMethodField()
+    zone_min_order_amount = serializers.SerializerMethodField()
 
     class Meta:
         model = Restaurant
         fields = [
             'id', 'name', 'slug', 'description', 'logo', 'logo_blurhash', 'cover_image', 'cover_blurhash',
-            'whatsapp_number', 'store_type', 'delivery_mode', 'business_kind', 'business_kind_display',
+            'whatsapp_number', 'store_type', 'delivery_mode',
+            'pending_delivery_mode', 'delivery_mode_request_note', 'delivery_mode_requested_at', 'delivery_mode_rejection_reason',
+            'own_fleet_customer_pricing_mode', 'own_fleet_driver_payout_mode', 'own_fleet_driver_fixed_payout',
+            'business_kind', 'business_kind_display',
             'approval_status', 'rejection_reason',
             'address_text', 'latitude', 'longitude', 'delivery_radius_km',
             'currency', 'min_order_amount', 'delivery_fee', 'estimated_prep_time_minutes',
+            'zone_customer_min_delivery_fee', 'zone_min_order_amount',
             'commission_rate', 'tax_number', 'commercial_register', 'payout_bank_details',
             'rating', 'rating_count', 'is_active', 'is_busy', 'operating_hours', 'delivery_zones',
         ]
         read_only_fields = [
             'id', 'slug', 'logo_blurhash', 'cover_blurhash', 'currency',
+            'pending_delivery_mode', 'delivery_mode_request_note', 'delivery_mode_requested_at', 'delivery_mode_rejection_reason',
             'business_kind', 'business_kind_display', 'commission_rate',
             'rating', 'rating_count', 'approval_status', 'rejection_reason',
             'operating_hours', 'delivery_zones',
         ]
+
+    def _first_active_zone(self, obj):
+        if hasattr(obj, '_prefetched_objects_cache') and 'delivery_zones' in obj._prefetched_objects_cache:
+            zones = [z for z in obj.delivery_zones.all() if z.is_active]
+            return zones[0] if zones else None
+        return obj.delivery_zones.filter(is_active=True).first()
+
+    def get_zone_customer_min_delivery_fee(self, obj):
+        z = self._first_active_zone(obj)
+        return float(z.customer_min_delivery_fee) if (z and z.customer_min_delivery_fee is not None) else 0.0
+
+    def get_zone_min_order_amount(self, obj):
+        z = self._first_active_zone(obj)
+        return float(z.min_order_amount) if (z and z.min_order_amount is not None) else 0.0
 
     def _get_coords(self):
         request = self.context.get('request')

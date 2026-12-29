@@ -607,7 +607,8 @@ export function App() {
             {activeTab === 'reviews' && <ReviewsModerationPage onNotify={notify} />}
             {activeTab === 'agencies' && (
               <FleetAgenciesPage
-                canEdit={isOpsManager}
+                canEdit={true}
+                canSettle={isOpsManager}
                 onNotify={notify}
                 onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'drivers' })}
               />

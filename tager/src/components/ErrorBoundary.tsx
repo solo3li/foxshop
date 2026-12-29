@@ -23,6 +23,22 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('[ErrorBoundary] Caught uncaught error in Tager dashboard:', error, errorInfo);
+    const msg = String(error?.message || '');
+    const isChunkErr =
+      error?.name === 'ChunkLoadError' ||
+      /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg);
+    if (isChunkErr && typeof window !== 'undefined') {
+      try {
+        const key = 'tager_chunk_reload_ts';
+        const last = Number(sessionStorage.getItem(key) || 0);
+        if (Date.now() - last > 15_000) {
+          sessionStorage.setItem(key, String(Date.now()));
+          window.location.reload();
+        }
+      } catch {
+        window.location.reload();
+      }
+    }
   }
 
   public handleRetry = () => {

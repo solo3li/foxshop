@@ -170,6 +170,15 @@ export interface Restaurant {
   whatsapp_number?: string;
   store_type?: 'RESTAURANT' | 'SUPERMARKET' | 'PHARMACY' | 'BUTCHERY_VEG' | 'FLOWERS_GIFTS' | 'GENERAL_RETAIL' | string;
   delivery_mode?: 'PLATFORM_MANAGED' | 'STORE_OWN_FLEET' | string;
+  pending_delivery_mode?: '' | 'PLATFORM_MANAGED' | 'STORE_OWN_FLEET' | string;
+  delivery_mode_request_note?: string;
+  delivery_mode_requested_at?: string | null;
+  delivery_mode_rejection_reason?: string;
+  own_fleet_customer_pricing_mode?: 'PLATFORM_FORMULA' | 'FIXED' | string;
+  own_fleet_driver_payout_mode?: 'SAME_AS_CUSTOMER' | 'FIXED' | 'PLATFORM_FORMULA' | string;
+  own_fleet_driver_fixed_payout?: number;
+  zone_customer_min_delivery_fee?: number;
+  zone_min_order_amount?: number;
   business_kind?: string;
   business_kind_display?: string;
   rating: number;

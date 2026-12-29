@@ -288,9 +288,6 @@ class ApiClient {
       }
     }
     this.setToken(null);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('auth:unauthorized'));
-    }
   }
 
   async getProfile() {
@@ -329,26 +326,52 @@ class ApiClient {
     });
   }
 
+  async requestDeliveryModeChange(
+    restaurantId: string,
+    payload: { target_mode?: 'PLATFORM_MANAGED' | 'STORE_OWN_FLEET'; note?: string; cancel?: boolean }
+  ) {
+    return this.request<{ message: string; restaurant: Restaurant }>(
+      `/api/v1/merchant/restaurants/${restaurantId}/request-delivery-mode-change/`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
   async detectCoverageZone(lat: number, lng: number) {
     return this.request<{
+      matched_zone?: {
+        id: string;
+        name: string;
+        city?: string;
+        center?: { latitude: number; longitude: number };
+        polygon_coordinates?: [number, number][];
+      } | null;
       in_zone?: boolean;
       covered?: boolean;
       zone?: { id: string; name: string; city?: string } | null;
-      zones?: Array<{ id: string; name: string; city?: string; center_lat?: number; center_lng?: number }>;
+      zones?: Array<{
+        id: string;
+        name: string;
+        city?: string;
+        center?: { latitude: number; longitude: number };
+        polygon_coordinates?: [number, number][];
+      }>;
     }>(`/api/v1/customer/zones/detect/?lat=${lat}&lng=${lng}`);
   }
 
   async getCoverageZones() {
-    return this.request<
-      Array<{
+    return this.request<{
+      matched_zone?: any;
+      zones?: Array<{
         id: string;
         name: string;
         city?: string;
-        center_lat?: number;
-        center_lng?: number;
-        coordinates?: [number, number][];
-      }>
-    >('/api/v1/customer/zones/');
+        center?: { latitude: number; longitude: number };
+        polygon_coordinates?: [number, number][];
+      }>;
+    }>('/api/v1/customer/zones/');
   }
 
   // --- Operating Hours ---

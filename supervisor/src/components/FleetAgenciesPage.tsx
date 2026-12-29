@@ -104,8 +104,20 @@ interface AgencySettlement {
   created_at: string;
 }
 
+interface PendingModeRequest {
+  id: string;
+  name: string;
+  current_mode: string;
+  pending_delivery_mode: string;
+  note?: string;
+  requested_at?: string | null;
+  owner_name?: string;
+  owner_phone?: string;
+}
+
 interface Props {
   canEdit: boolean;
+  canSettle?: boolean;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   onSelectDriver?: (driverId: string) => void;
 }
@@ -114,10 +126,13 @@ type FleetSubTab = 'platform' | 'scoped' | 'own_fleet';
 
 const formatEGP = (val: number) => `${Number(val || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ج.م`;
 
-export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify, onSelectDriver }) => {
+export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotify, onSelectDriver }) => {
+  const allowSettle = canSettle !== undefined ? canSettle : canEdit;
   const [subTab, setSubTab] = useState<FleetSubTab>('platform');
   const [agencies, setAgencies] = useState<FleetAgency[]>([]);
   const [ownFleetStores, setOwnFleetStores] = useState<OwnFleetStoreItem[]>([]);
+  const [pendingModeRequests, setPendingModeRequests] = useState<PendingModeRequest[]>([]);
+  const [modeDecisionBusyId, setModeDecisionBusyId] = useState<string | null>(null);
   const [restaurants, setRestaurants] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
@@ -167,6 +182,7 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify, onSelect
     if (res.data?.agencies) {
       setAgencies(res.data.agencies);
       setOwnFleetStores(res.data.own_fleet_stores || []);
+      setPendingModeRequests(res.data.pending_delivery_mode_requests || []);
       if (res.data.restaurants) setRestaurants(res.data.restaurants);
     } else if (res.error) {
       onNotify(res.error, 'error');
@@ -333,6 +349,21 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify, onSelect
     { drivers: 0, unsettledTrips: 0, unsettledCod: 0, unsettledPayout: 0 }
   );
 
+  const handleDeliveryModeDecision = async (req: PendingModeRequest, action: 'approve' | 'reject') => {
+    let reason = '';
+    if (action === 'reject') {
+      const r = window.prompt(`سبب رفض طلب تحويل «${req.name}» (اختياري):`);
+      if (r === null) return;
+      reason = r.trim();
+    }
+    setModeDecisionBusyId(req.id);
+    const res = await api.decideStoreDeliveryMode(req.id, { action, reason });
+    setModeDecisionBusyId(null);
+    if (res.error) return onNotify(res.error, 'error');
+    onNotify(res.data?.message || 'تم تنفيذ القرار بنجاح', 'success');
+    await loadAgencies();
+  };
+
   const platformAgencies = agencies.filter((a) => !a.is_store_scoped);
   const scopedAgencies = agencies.filter((a) => Boolean(a.is_store_scoped));
   const visibleAgencies = subTab === 'scoped' ? scopedAgencies : platformAgencies;
@@ -373,13 +404,57 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify, onSelect
         </div>
       </div>
 
-      {/* Read-only operational mode notice for regular Supervisors */}
-      {!canEdit && (
-        <div className="px-4 py-3 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-2">
+      {/* Financial settlement notice for regular Supervisors */}
+      {!allowSettle && (
+        <div className="px-4 py-2.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-2">
           <Lock className="w-4 h-4 text-slate-500 shrink-0" />
           <span>
-            وضع المتابعة التشغيلية للمشرف — يمكنك عرض جميع المكاتب، المتاجر المرتبطة بها، وكباتن الأساطيل الخاصة وفتح ملفات الكباتن، بينما التعاقد والتسعير والتسويات المالية متاحة للأدمن ومدير العمليات فقط.
+            يمكنك إنشاء وتعديل المكاتب الخارجية وتسعيرها وربط المتاجر والكباتن والموافقة على طلبات تبديل الأسطول، بينما التسويات المالية المجمّعة (إغلاق العهدة) متاحة للأدمن ومدير العمليات فقط.
           </span>
+        </div>
+      )}
+
+      {/* Pending Merchant Delivery-Mode Switch Requests Banner */}
+      {pendingModeRequests.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-black text-amber-900 flex items-center gap-2">
+              <Truck className="w-4 h-4 text-amber-600" />
+              <span>طلبات تبديل نظام التوصيل المعلقة من المتاجر ({pendingModeRequests.length})</span>
+            </h3>
+          </div>
+          <div className="divide-y divide-amber-200/70">
+            {pendingModeRequests.map((req) => (
+              <div key={req.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <span className="font-black text-slate-900">{req.name}</span>
+                  <span className="mx-2 text-amber-700 font-bold">
+                    {req.current_mode === 'STORE_OWN_FLEET' ? 'أسطول خاص' : 'أسطول المنصة'} ⟵{' '}
+                    {req.pending_delivery_mode === 'STORE_OWN_FLEET' ? 'أسطول المتجر الخاص' : 'أسطول منصة ناولني'}
+                  </span>
+                  {req.note && <span className="block text-[11px] text-slate-600 mt-0.5">ملاحظة التاجر: {req.note}</span>}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={modeDecisionBusyId === req.id}
+                    onClick={() => void handleDeliveryModeDecision(req, 'approve')}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                  >
+                    موافقة وتفعيل
+                  </button>
+                  <button
+                    type="button"
+                    disabled={modeDecisionBusyId === req.id}
+                    onClick={() => void handleDeliveryModeDecision(req, 'reject')}
+                    className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[11px] font-black cursor-pointer disabled:opacity-50"
+                  >
+                    رفض
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -743,7 +818,7 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, onNotify, onSelect
                         <span>تعديل</span>
                       </button>
                     )}
-                    {canEdit && detail.agency.unsettled_trips_count > 0 && (
+                    {allowSettle && detail.agency.unsettled_trips_count > 0 && (
                       <button
                         type="button"
                         onClick={() => setShowSettleModal(true)}

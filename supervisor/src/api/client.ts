@@ -1407,8 +1407,24 @@ class SupervisorApiClient {
     return this.request<{
       agencies: any[];
       own_fleet_stores?: any[];
+      pending_delivery_mode_requests?: any[];
       restaurants?: Array<{ id: string; name: string }>;
     }>('/api/v1/supervisor/agencies/');
+  }
+
+  async decideStoreDeliveryMode(
+    storeId: string,
+    payload: { action: 'approve' | 'reject' | 'set'; delivery_mode?: string; reason?: string }
+  ) {
+    return this.request<{
+      message: string;
+      delivery_mode: string;
+      delivery_mode_display: string;
+      pending_delivery_mode: string;
+    }>(`/api/v1/supervisor/stores/${storeId}/delivery-mode/`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   async agencyAction(agencyId: string, action: 'approve' | 'reject', reason?: string) {

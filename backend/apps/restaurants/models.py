@@ -458,17 +458,32 @@ def calculate_order_pricing(
         service_fee = raw_service_fee
     service_fee = service_fee.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
-    # Store-managed fleet: no platform driver payout, assistant payout, or delivery subsidy
+    # Store-managed fleet: zero platform delivery cost/subsidy; commission applies on total bill (subtotal + delivery_fee)
     zone_min_order = Decimal(str(matched_zone.min_order_amount)) if matched_zone else Decimal('0.00')
     zone_min_order = max(Decimal('0.00'), zone_min_order).quantize(Decimal('0.01'))
-    min_order_remaining = max(Decimal('0.00'), zone_min_order - subtotal).quantize(Decimal('0.01'))
-    below_min_order = bool(zone_min_order > Decimal('0.00') and subtotal < zone_min_order)
+    store_min_order = Decimal(str(getattr(restaurant, 'min_order_amount', None) or '0.00'))
+    effective_min_order = max(zone_min_order, store_min_order).quantize(Decimal('0.01'))
+    min_order_remaining = max(Decimal('0.00'), effective_min_order - subtotal).quantize(Decimal('0.01'))
+    below_min_order = bool(effective_min_order > Decimal('0.00') and subtotal < effective_min_order)
 
     if getattr(restaurant, 'delivery_mode', None) == Restaurant.DeliveryMode.STORE_OWN_FLEET:
+        min_cust_fee = Decimal(str(matched_zone.customer_min_delivery_fee)) if matched_zone else Decimal('0.00')
+        cust_pricing_mode = getattr(restaurant, 'own_fleet_customer_pricing_mode', 'PLATFORM_FORMULA') or 'PLATFORM_FORMULA'
+        if cust_pricing_mode == Restaurant.OwnFleetCustomerPricingMode.FIXED:
+            store_fixed_fee = Decimal(str(restaurant.delivery_fee or '0.00')).quantize(Decimal('0.01'))
+            own_customer_fee = max(min_cust_fee, store_fixed_fee).quantize(Decimal('0.01'))
+        else:
+            # Platform formula without subsidy, floored at customer_min_delivery_fee
+            own_customer_fee = max(min_cust_fee, raw_customer_fee).quantize(Decimal('0.01'))
+
+        # Net platform commission applies on total customer bill (subtotal + delivery_fee)
+        commission_base = subtotal + own_customer_fee
+        own_commission = (commission_base * comm_rate / Decimal('100.00')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
         return {
             **fee_info,
-            'delivery_fee': raw_customer_fee,
-            'original_delivery_fee': raw_customer_fee,
+            'delivery_fee': own_customer_fee,
+            'original_delivery_fee': own_customer_fee,
             'delivery_savings': Decimal('0.00'),
             'service_fee': service_fee,
             'heavy_order_fee': Decimal('0.00'),
@@ -476,10 +491,10 @@ def calculate_order_pricing(
             'expected_assistant_payout': Decimal('0.00'),
             'driver_payout': Decimal('0.00'),
             'delivery_subsidy': Decimal('0.00'),
-            'estimated_commission': estimated_commission,
+            'estimated_commission': own_commission,
             'commission_rate': comm_rate,
             'platform_coupon_discount': platform_coupon_discount,
-            'min_order_amount': zone_min_order,
+            'min_order_amount': effective_min_order,
             'min_order_remaining': min_order_remaining,
             'below_min_order': below_min_order,
             'zone_name': matched_zone.name if matched_zone else '',
@@ -696,6 +711,15 @@ class Restaurant(models.Model):
         PLATFORM_MANAGED = 'PLATFORM_MANAGED', 'أسطول المنصة'
         STORE_OWN_FLEET = 'STORE_OWN_FLEET', 'أسطول المتجر الخاص'
 
+    class OwnFleetCustomerPricingMode(models.TextChoices):
+        PLATFORM_FORMULA = 'PLATFORM_FORMULA', 'معادلة المنصة (بدون دعم)'
+        FIXED = 'FIXED', 'سعر توصيل ثابت للمتجر'
+
+    class OwnFleetDriverPayoutMode(models.TextChoices):
+        SAME_AS_CUSTOMER = 'SAME_AS_CUSTOMER', 'نفس رسوم التوصيل للعميل'
+        FIXED = 'FIXED', 'مبلغ ثابت للكابتن'
+        PLATFORM_FORMULA = 'PLATFORM_FORMULA', 'معادلة أجر الطيارين بالمنصة'
+
     class BusinessKind(models.TextChoices):
         COMMERCIAL_STORE = 'COMMERCIAL_STORE', 'محل / متجر تجاري'
         HOME_BASED = 'HOME_BASED', 'مشروع منزلي (عمل من البيت)'
@@ -809,6 +833,48 @@ class Restaurant(models.Model):
         choices=DeliveryMode.choices,
         default=DeliveryMode.PLATFORM_MANAGED,
         verbose_name="نظام التوصيل"
+    )
+    pending_delivery_mode = models.CharField(
+        max_length=50,
+        choices=DeliveryMode.choices,
+        blank=True,
+        default='',
+        verbose_name="طلب تبديل نظام التوصيل المعلق",
+    )
+    delivery_mode_request_note = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name="ملاحظة طلب تبديل نظام التوصيل",
+    )
+    delivery_mode_requested_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="تاريخ طلب تبديل نظام التوصيل",
+    )
+    delivery_mode_rejection_reason = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name="سبب رفض طلب تبديل الأسطول",
+    )
+    own_fleet_customer_pricing_mode = models.CharField(
+        max_length=30,
+        choices=OwnFleetCustomerPricingMode.choices,
+        default=OwnFleetCustomerPricingMode.PLATFORM_FORMULA,
+        verbose_name="تسعير التوصيل للعميل (للأسطول الخاص)",
+    )
+    own_fleet_driver_payout_mode = models.CharField(
+        max_length=30,
+        choices=OwnFleetDriverPayoutMode.choices,
+        default=OwnFleetDriverPayoutMode.SAME_AS_CUSTOMER,
+        verbose_name="تسعير أجر كابتن المتجر الداخلي",
+    )
+    own_fleet_driver_fixed_payout = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal('20.00'),
+        verbose_name="أجر كابتن المتجر الثابت (ج.م)",
     )
     slug = models.SlugField(max_length=255, unique=True, blank=True)
     description = models.TextField(blank=True, verbose_name="وصف المتجر")

@@ -58,11 +58,20 @@ export const SettingsPage: React.FC = () => {
 
   // Operations & Fleet state
   const [storeType, setStoreType] = useState<string>(restaurant?.store_type || 'RESTAURANT');
-  const [deliveryMode, setDeliveryMode] = useState<string>(restaurant?.delivery_mode || 'PLATFORM_MANAGED');
   const [prepTime, setPrepTime] = useState<string>(String(restaurant?.estimated_prep_time_minutes || 25));
-  const [deliveryFee, setDeliveryFee] = useState<string>(String(restaurant?.delivery_fee ?? 15));
+  const [deliveryFee, setDeliveryFee] = useState<string>(String(restaurant?.delivery_fee ?? 25));
   const [minOrderAmount, setMinOrderAmount] = useState<string>(String(restaurant?.min_order_amount ?? 0));
   const [deliveryRadiusKm, setDeliveryRadiusKm] = useState<string>(String(restaurant?.delivery_radius_km ?? 10));
+  const [ownCustomerPricingMode, setOwnCustomerPricingMode] = useState<string>(
+    restaurant?.own_fleet_customer_pricing_mode || 'PLATFORM_FORMULA'
+  );
+  const [ownDriverPayoutMode, setOwnDriverPayoutMode] = useState<string>(
+    restaurant?.own_fleet_driver_payout_mode || 'SAME_AS_CUSTOMER'
+  );
+  const [ownDriverFixedPayout, setOwnDriverFixedPayout] = useState<string>(
+    String(restaurant?.own_fleet_driver_fixed_payout ?? 20)
+  );
+  const [requestingModeSwitch, setRequestingModeSwitch] = useState(false);
 
   // Financial & Legal state
   const [payoutBankDetails, setPayoutBankDetails] = useState(restaurant?.payout_bank_details || '');
@@ -108,15 +117,26 @@ export const SettingsPage: React.FC = () => {
       if (Number.isFinite(lngN)) setLongitude(lngN);
     }
     setStoreType(restaurant.store_type || 'RESTAURANT');
-    setDeliveryMode(restaurant.delivery_mode || 'PLATFORM_MANAGED');
     setPrepTime(String(restaurant.estimated_prep_time_minutes || 25));
-    setDeliveryFee(String(restaurant.delivery_fee ?? 15));
+    setDeliveryFee(String(restaurant.delivery_fee ?? 25));
     setMinOrderAmount(String(restaurant.min_order_amount ?? 0));
     setDeliveryRadiusKm(String(restaurant.delivery_radius_km ?? 10));
+    setOwnCustomerPricingMode(restaurant.own_fleet_customer_pricing_mode || 'PLATFORM_FORMULA');
+    setOwnDriverPayoutMode(restaurant.own_fleet_driver_payout_mode || 'SAME_AS_CUSTOMER');
+    setOwnDriverFixedPayout(String(restaurant.own_fleet_driver_fixed_payout ?? 20));
     setPayoutBankDetails(restaurant.payout_bank_details || '');
     setCommercialRegister(restaurant.commercial_register || '');
     setTaxNumber(restaurant.tax_number || '');
-  }, [restaurant?.id, restaurant?.name, restaurant?.payout_bank_details, restaurant?.whatsapp_number, restaurant?.delivery_mode]);
+  }, [
+    restaurant?.id,
+    restaurant?.name,
+    restaurant?.payout_bank_details,
+    restaurant?.whatsapp_number,
+    restaurant?.delivery_mode,
+    restaurant?.pending_delivery_mode,
+    restaurant?.own_fleet_customer_pricing_mode,
+    restaurant?.own_fleet_driver_payout_mode,
+  ]);
 
   // Clean up object URLs on unmount
   useEffect(() => {
@@ -207,6 +227,17 @@ export const SettingsPage: React.FC = () => {
       return toast.error('وقت التحضير يجب أن يكون بين 5 و 180 دقيقة.');
     }
 
+    const activeDeliveryMode = restaurant.delivery_mode || 'PLATFORM_MANAGED';
+    const zoneFeeFloor = Number(restaurant.zone_customer_min_delivery_fee || 0);
+    if (
+      activeDeliveryMode === 'STORE_OWN_FLEET' &&
+      ownCustomerPricingMode === 'FIXED' &&
+      (Number(deliveryFee) || 0) < zoneFeeFloor
+    ) {
+      setSection('operations');
+      return toast.error(`رسوم التوصيل الثابتة يجب أن لا تقل عن الحد الأدنى للمنصة (${zoneFeeFloor} ج.م).`);
+    }
+
     const fd = new FormData();
     fd.append('name', name.trim());
     fd.append('description', description.trim());
@@ -215,14 +246,16 @@ export const SettingsPage: React.FC = () => {
     fd.append('latitude', latitude.toFixed(6));
     fd.append('longitude', longitude.toFixed(6));
     fd.append('store_type', storeType);
-    fd.append('delivery_mode', deliveryMode);
     fd.append('estimated_prep_time_minutes', String(Math.round(prepNum)));
     fd.append('payout_bank_details', payoutBankDetails.trim());
     fd.append('commercial_register', commercialRegister.trim());
     fd.append('tax_number', taxNumber.trim());
 
-    if (deliveryMode === 'STORE_OWN_FLEET') {
-      fd.append('delivery_fee', String(Math.max(0, Number(deliveryFee) || 0)));
+    if (activeDeliveryMode === 'STORE_OWN_FLEET') {
+      fd.append('own_fleet_customer_pricing_mode', ownCustomerPricingMode);
+      fd.append('own_fleet_driver_payout_mode', ownDriverPayoutMode);
+      fd.append('own_fleet_driver_fixed_payout', String(Math.max(0, Number(ownDriverFixedPayout) || 0)));
+      fd.append('delivery_fee', String(Math.max(zoneFeeFloor, Number(deliveryFee) || 0)));
       fd.append('min_order_amount', String(Math.max(0, Number(minOrderAmount) || 0)));
       fd.append('delivery_radius_km', String(Math.min(50, Math.max(1, Number(deliveryRadiusKm) || 10))));
     }
@@ -380,7 +413,7 @@ export const SettingsPage: React.FC = () => {
                 <span>{storeTypesList.find((s) => s.id === storeType)?.label || storeType}</span>
                 <span>•</span>
                 <span className="text-indigo-700">
-                  {deliveryMode === 'STORE_OWN_FLEET' ? 'أسطول المتجر الخاص' : 'أسطول ناولني'}
+                  {restaurant.delivery_mode === 'STORE_OWN_FLEET' ? 'أسطول المتجر الخاص' : 'أسطول ناولني'}
                 </span>
               </div>
             </div>
@@ -670,10 +703,10 @@ export const SettingsPage: React.FC = () => {
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
             <h4 className="font-black text-sm text-slate-800 flex items-center gap-2">
               <Clock size={18} className="text-primary" />
-              <span>وقت التحضير وإعدادات التسعير</span>
+              <span>وقت التحضير وتسعير التوصيل</span>
             </h4>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="space-y-1.5">
                 <label className="font-extrabold text-slate-700 block">متوسط وقت التحضير (دقيقة)</label>
                 <input
@@ -688,41 +721,21 @@ export const SettingsPage: React.FC = () => {
 
               <div className="space-y-1.5">
                 <label className="font-extrabold text-slate-700 flex items-center gap-1">
-                  <span>رسوم التوصيل (ج.م)</span>
-                  {deliveryMode !== 'STORE_OWN_FLEET' && <Lock className="w-3 h-3 text-slate-400" />}
+                  <span>الحد الأدنى للسلة (المنطقة)</span>
+                  <Lock className="w-3 h-3 text-slate-400" />
                 </label>
                 <input
-                  type="number"
-                  min={0}
-                  max={500}
-                  step="0.5"
-                  value={deliveryFee}
-                  disabled={deliveryMode !== 'STORE_OWN_FLEET'}
-                  onChange={(e) => setDeliveryFee(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-bold disabled:bg-slate-50 disabled:text-slate-400"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="font-extrabold text-slate-700 flex items-center gap-1">
-                  <span>الحد الأدنى للطلب (ج.م)</span>
-                  {deliveryMode !== 'STORE_OWN_FLEET' && <Lock className="w-3 h-3 text-slate-400" />}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={10000}
-                  value={minOrderAmount}
-                  disabled={deliveryMode !== 'STORE_OWN_FLEET'}
-                  onChange={(e) => setMinOrderAmount(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-bold disabled:bg-slate-50 disabled:text-slate-400"
+                  type="text"
+                  disabled
+                  value={`${Math.max(Number(restaurant.zone_min_order_amount || 0), Number(minOrderAmount || 0))} ج.م`}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-bold bg-slate-50 text-slate-500"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label className="font-extrabold text-slate-700 flex items-center gap-1">
                   <span>نطاق التوصيل (كم)</span>
-                  {deliveryMode !== 'STORE_OWN_FLEET' && <Lock className="w-3 h-3 text-slate-400" />}
+                  {restaurant.delivery_mode !== 'STORE_OWN_FLEET' && <Lock className="w-3 h-3 text-slate-400" />}
                 </label>
                 <input
                   type="number"
@@ -730,18 +743,122 @@ export const SettingsPage: React.FC = () => {
                   max={50}
                   step="0.5"
                   value={deliveryRadiusKm}
-                  disabled={deliveryMode !== 'STORE_OWN_FLEET'}
+                  disabled={restaurant.delivery_mode !== 'STORE_OWN_FLEET'}
                   onChange={(e) => setDeliveryRadiusKm(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-bold disabled:bg-slate-50 disabled:text-slate-400"
                 />
               </div>
             </div>
 
-            {deliveryMode !== 'STORE_OWN_FLEET' && (
+            {restaurant.delivery_mode === 'STORE_OWN_FLEET' ? (
+              <div className="pt-3 border-t border-slate-100 space-y-4 text-xs">
+                {/* 1. Customer Delivery Fee Pricing */}
+                <div className="p-4 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-3">
+                  <div className="font-black text-indigo-950">
+                    1) تسعير رسوم التوصيل الظاهرة للعميل (بحد أدنى {Number(restaurant.zone_customer_min_delivery_fee || 0)} ج.م)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setOwnCustomerPricingMode('PLATFORM_FORMULA')}
+                      className={`p-3 rounded-xl border text-right cursor-pointer ${
+                        ownCustomerPricingMode === 'PLATFORM_FORMULA'
+                          ? 'bg-white border-indigo-600 ring-2 ring-indigo-200'
+                          : 'bg-white/60 border-slate-200'
+                      }`}
+                    >
+                      <div className="font-black text-slate-900">معادلة المنصة (بدون دعم)</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        تُحسب حسب المسافة بمعادلة المنطقة وبحد أدنى {Number(restaurant.zone_customer_min_delivery_fee || 0)} ج.م.
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOwnCustomerPricingMode('FIXED')}
+                      className={`p-3 rounded-xl border text-right cursor-pointer ${
+                        ownCustomerPricingMode === 'FIXED'
+                          ? 'bg-white border-indigo-600 ring-2 ring-indigo-200'
+                          : 'bg-white/60 border-slate-200'
+                      }`}
+                    >
+                      <div className="font-black text-slate-900">سعر توصيل ثابت للمتجر</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        تحدد مبلغاً ثابتاً لا يقل عن {Number(restaurant.zone_customer_min_delivery_fee || 0)} ج.م لكل طلب.
+                      </div>
+                    </button>
+                  </div>
+                  {ownCustomerPricingMode === 'FIXED' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <label className="font-bold text-slate-700">مبلغ التوصيل الثابت للعميل (ج.م):</label>
+                      <input
+                        type="number"
+                        min={Number(restaurant.zone_customer_min_delivery_fee || 0)}
+                        max={500}
+                        step="0.5"
+                        value={deliveryFee}
+                        onChange={(e) => setDeliveryFee(e.target.value)}
+                        className="w-32 px-3 py-2 rounded-xl border border-indigo-300 bg-white font-black"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Internal Store Captain Payout Pricing */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="font-black text-slate-900">
+                    2) تسعير أجر طياري متجرك الخاص (داخلي لتقاريرك — لا يُحسب على المنصة)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'SAME_AS_CUSTOMER', label: 'نفس رسوم التوصيل للعميل', desc: 'يأخذ الطيار نفس رسوم التوصيل.' },
+                        { id: 'FIXED', label: 'سعر ثابت لكل طلب', desc: 'مبلغ ثابت تحدده لطياريك.' },
+                        { id: 'PLATFORM_FORMULA', label: 'معادلة أجر طياري المنصة', desc: 'تُحسب تلقائياً حسب المسافة.' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setOwnDriverPayoutMode(opt.id)}
+                        className={`p-3 rounded-xl border text-right cursor-pointer ${
+                          ownDriverPayoutMode === opt.id
+                            ? 'bg-white border-primary ring-2 ring-primary/20'
+                            : 'bg-white/60 border-slate-200'
+                        }`}
+                      >
+                        <div className="font-black text-slate-900">{opt.label}</div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">{opt.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                  {ownDriverPayoutMode === 'FIXED' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <label className="font-bold text-slate-700">أجر الطيار الثابت للطلب (ج.م):</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        step="0.5"
+                        value={ownDriverFixedPayout}
+                        onChange={(e) => setOwnDriverFixedPayout(e.target.value)}
+                        className="w-32 px-3 py-2 rounded-xl border border-slate-300 bg-white font-black"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    نظام المحاسبة للأسطول الخاص: تُحتسب عمولة المنصة الصافية كنسبة ثابتة على إجمالي الفاتورة (المنتجات + رسوم التوصيل)، بدون أي تكلفة أو دعم توصيل على المنصة، مع الالتزام بالحد الأدنى للسلة في المنطقة ({Number(restaurant.zone_min_order_amount || 150)} ج.م).
+                  </span>
+                </div>
+              </div>
+            ) : (
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-600 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-primary shrink-0" />
                 <span>
-                  بما أن متجرك يعمل بأسطول منصة ناولني، تُدار رسوم التوصيل والحد الأدنى تلقائياً وفق تسعيرة المنطقة (حالياً: {formatEGP(restaurant.delivery_fee)}). عند التحويل لـ «أسطول المتجر الخاص» يمكنك ضبطها لمتجرك مباشرة.
+                  بما أن متجرك يعمل بأسطول منصة ناولني، تُدار رسوم التوصيل والحد الأدنى تلقائياً وفق تسعيرة المنطقة (حالياً: {formatEGP(restaurant.delivery_fee)}).
                 </span>
               </div>
             )}
@@ -790,71 +907,136 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Delivery Mode Selection */}
+          {/* Delivery Mode Approval-Gated Section */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
-            <div>
-              <h4 className="font-black text-sm text-slate-800 flex items-center gap-2">
-                <Truck size={18} className="text-indigo-600" />
-                <span>نموذج التوصيل والأسطول</span>
-              </h4>
-              <p className="text-xs text-slate-500 mt-0.5">
-                اختر بين كباتن منصة ناولني أو أسطول متجرك الخاص (مع إمكانية التحويل لأسطول ناولني وقت الذروة).
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-black text-sm text-slate-800 flex items-center gap-2">
+                  <Truck size={18} className="text-indigo-600" />
+                  <span>نموذج التوصيل والأسطول (يتطلب موافقة الإدارة للتبديل)</span>
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  التبديل بين «كباتن منصة ناولني» و«أسطول المتجر الخاص» يتم بعد موافقة الأدمن أو السوبرفايزر لضمان دقة المحاسبة والتشغيل.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-black">
+                النظام الحالي: {restaurant.delivery_mode === 'STORE_OWN_FLEET' ? 'أسطول المتجر الخاص' : 'كباتن منصة ناولني'}
+              </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {(
-                [
-                  {
-                    id: 'PLATFORM_MANAGED',
-                    label: 'كباتن منصة ناولني',
-                    icon: Bike,
-                    desc: 'إسناد وتوجيه آلي لكباتن المنصة عبر الرادار المباشر ومتابعة كاملة من مشرفي العمليات.',
-                    badge: 'توصيل المنصة الموصى به',
-                    badgeColor: 'bg-primary/10 text-primary border-primary/20',
-                  },
-                  {
-                    id: 'STORE_OWN_FLEET',
-                    label: 'أسطول المتجر الخاص',
-                    icon: Truck,
-                    desc: 'إدارة وتوزيع طلباتك على كباتنك الخاصين مع خريطة متابعة حية وتجميع حتى 5 طلبات + زر Overflow.',
-                    badge: 'أسطول خاص',
-                    badgeColor: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-                  },
-                ] as const
-              ).map((dm) => {
-                const IconComp = dm.icon;
-                const isSelected = deliveryMode === dm.id;
-                return (
-                  <button
-                    key={dm.id}
-                    type="button"
-                    onClick={() => setDeliveryMode(dm.id)}
-                    className={`p-4 rounded-xl border text-right transition-all flex flex-col justify-between gap-3 cursor-pointer ${
-                      isSelected
-                        ? 'bg-indigo-50/50 border-indigo-500 ring-2 ring-indigo-200 shadow-sm'
-                        : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
+
+            {restaurant.pending_delivery_mode ? (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="space-y-0.5">
+                  <div className="font-black text-amber-900">
+                    طلبك للتحويل إلى «{restaurant.pending_delivery_mode === 'STORE_OWN_FLEET' ? 'أسطول المتجر الخاص' : 'كباتن منصة ناولني'}» قيد مراجعة الإدارة الآن
+                  </div>
+                  {restaurant.delivery_mode_request_note && (
+                    <div className="text-[11px] text-amber-800">ملاحظتك: {restaurant.delivery_mode_request_note}</div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={requestingModeSwitch}
+                  onClick={async () => {
+                    setRequestingModeSwitch(true);
+                    const r = await api.requestDeliveryModeChange(restaurant.id, { cancel: true });
+                    setRequestingModeSwitch(false);
+                    if (r.error) toast.error(r.error);
+                    else if (r.data?.restaurant) {
+                      updateRestaurantInfo(r.data.restaurant);
+                      toast.success('تم إلغاء طلب تبديل نظام التوصيل');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 cursor-pointer disabled:opacity-50"
+                >
+                  إلغاء الطلب
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {restaurant.delivery_mode_rejection_reason && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">
+                    آخر طلب تبديل تم رفضه: {restaurant.delivery_mode_rejection_reason}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(
+                    [
+                      {
+                        id: 'PLATFORM_MANAGED' as const,
+                        label: 'كباتن منصة ناولني',
+                        icon: Bike,
+                        desc: 'إسناد وتوجيه آلي لكباتن المنصة عبر الرادار المباشر ومتابعة كاملة من مشرفي العمليات.',
+                      },
+                      {
+                        id: 'STORE_OWN_FLEET' as const,
+                        label: 'أسطول المتجر الخاص',
+                        icon: Truck,
+                        desc: 'إدارة وتوزيع طلباتك على كباتنك الخاصين مع خريطة متابعة حية وتجميع حتى 5 طلبات + زر Overflow.',
+                      },
+                    ]
+                  ).map((dm) => {
+                    const IconComp = dm.icon;
+                    const isCurrent = (restaurant.delivery_mode || 'PLATFORM_MANAGED') === dm.id;
+                    return (
                       <div
-                        className={`p-2.5 rounded-xl shrink-0 ${
-                          isSelected ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'
+                        key={dm.id}
+                        className={`p-4 rounded-xl border text-right flex flex-col justify-between gap-3 ${
+                          isCurrent
+                            ? 'bg-indigo-50/50 border-indigo-500 ring-2 ring-indigo-200 shadow-sm'
+                            : 'bg-slate-50 border-slate-200'
                         }`}
                       >
-                        <IconComp size={20} />
+                        <div className="flex items-start gap-3">
+                          <div
+                            className={`p-2.5 rounded-xl shrink-0 ${
+                              isCurrent ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'
+                            }`}
+                          >
+                            <IconComp size={20} />
+                          </div>
+                          <div>
+                            <span className="font-extrabold text-xs text-slate-900 block">{dm.label}</span>
+                            <span className="text-[11px] text-slate-500 block mt-1 leading-relaxed">{dm.desc}</span>
+                          </div>
+                        </div>
+                        {isCurrent ? (
+                          <span className="inline-flex items-center gap-1 self-start text-[10px] font-black px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <CheckCircle2 className="w-3 h-3" /> مفعّل حالياً
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={requestingModeSwitch}
+                            onClick={async () => {
+                              const note = window.prompt(
+                                `أدخل سبباً أو ملاحظة لطلب التحويل إلى «${dm.label}» (اختياري):`
+                              );
+                              if (note === null) return;
+                              setRequestingModeSwitch(true);
+                              const r = await api.requestDeliveryModeChange(restaurant.id, {
+                                target_mode: dm.id,
+                                note: note.trim(),
+                              });
+                              setRequestingModeSwitch(false);
+                              if (r.error) toast.error(r.error);
+                              else if (r.data?.restaurant) {
+                                updateRestaurantInfo(r.data.restaurant);
+                                toast.success(r.data.message);
+                              }
+                            }}
+                            className="self-start px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer disabled:opacity-50"
+                          >
+                            {requestingModeSwitch ? 'جاري الإرسال...' : `طلب التحويل إلى ${dm.label}`}
+                          </button>
+                        )}
                       </div>
-                      <div>
-                        <span className="font-extrabold text-xs text-slate-900 block">{dm.label}</span>
-                        <span className="text-[11px] text-slate-500 block mt-1 leading-relaxed">{dm.desc}</span>
-                      </div>
-                    </div>
-                    <span className={`inline-block self-start text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${dm.badgeColor}`}>
-                      {dm.badge}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -29,6 +29,7 @@ from .views_agencies import (
     SupervisorAgencyActionView,
     SupervisorAgencyAssignDriverView,
     SupervisorAgencySettleView,
+    SupervisorStoreDeliveryModeView,
 )
 from .views_ops import (
     SupervisorTeamView,
@@ -118,6 +119,7 @@ urlpatterns += [
     path('store-applications/', SupervisorStoreApplicationsView.as_view(), name='supervisor-store-applications'),
     path('stores/<uuid:store_id>/', SupervisorStoreDetailView.as_view(), name='supervisor-store-detail'),
     path('stores/<uuid:store_id>/action/', SupervisorStoreActionView.as_view(), name='supervisor-store-action'),
+    path('stores/<uuid:store_id>/delivery-mode/', SupervisorStoreDeliveryModeView.as_view(), name='supervisor-store-delivery-mode'),
     path('pricing/zones/', SupervisorZonePricingView.as_view(), name='supervisor-zone-pricing'),
     path('pricing/zones/<uuid:zone_id>/', SupervisorZoneDetailActionView.as_view(), name='supervisor-zone-pricing-detail'),
     path('pricing/zones/<uuid:zone_id>/sync-stores/', SupervisorZoneSyncStoresView.as_view(), name='supervisor-zone-sync-stores'),

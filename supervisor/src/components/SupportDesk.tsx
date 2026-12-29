@@ -22,6 +22,7 @@ import {
   ArrowRight,
   Handshake,
   Camera,
+  ChevronDown,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, normalizeMediaUrl } from '../api/client';
@@ -226,6 +227,11 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
   const [recordedDuration, setRecordedDuration] = useState(0);
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const [unreadBelowCount, setUnreadBelowCount] = useState(0);
+  const isNearBottomRef = useRef(true);
+  const prevMsgCountRef = useRef(0);
+  const prevTicketIdRef = useRef<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -392,11 +398,49 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
     };
   }, [activeTicket?.id]);
 
+  const scrollChatToBottom = (smooth = true) => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    isNearBottomRef.current = true;
+    setShowScrollDown(false);
+    setUnreadBelowCount(0);
+  };
+
+  const handleChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distFromBottom < 96;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollDown(!nearBottom);
+    if (nearBottom) setUnreadBelowCount(0);
+  };
+
   useEffect(() => {
-    if (chatScrollRef.current) {
-      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    const msgs = activeTicket?.messages || [];
+    const ticketId = activeTicket?.id || null;
+    const ticketChanged = ticketId !== prevTicketIdRef.current;
+    const prevCount = prevMsgCountRef.current;
+    prevTicketIdRef.current = ticketId;
+    prevMsgCountRef.current = msgs.length;
+
+    if (!chatScrollRef.current) return;
+    if (ticketChanged) {
+      scrollChatToBottom(false);
+      return;
     }
-  }, [activeTicket?.messages?.length]);
+    if (msgs.length > prevCount) {
+      const lastMsg = msgs[msgs.length - 1];
+      const sentByMe = lastMsg && (lastMsg.sender === currentUser?.id || lastMsg.sender_role === 'ADMIN');
+      if (isNearBottomRef.current || sentByMe) {
+        scrollChatToBottom(true);
+      } else {
+        setUnreadBelowCount((c) => c + (msgs.length - prevCount));
+        setShowScrollDown(true);
+      }
+    }
+  }, [activeTicket?.id, activeTicket?.messages?.length, currentUser?.id]);
 
   const clearAudioPreview = () => {
     if (previewAudioRef.current) {
@@ -1029,39 +1073,56 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
             )}
 
             {/* Messages */}
-            <div ref={chatScrollRef} className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3 bg-slate-50/40">
-              {(activeTicket.messages || []).map((msg) => {
-                const isMine = msg.sender === currentUser?.id || msg.sender_role === 'ADMIN';
-                return (
-                  <div key={msg.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-                    <div
-                      className={`max-w-[88%] sm:max-w-[78%] min-w-0 break-words rounded-2xl px-3.5 py-2.5 shadow-sm ${
-                        isMine
-                          ? 'bg-primary text-white rounded-br-sm'
-                          : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
-                      }`}
-                    >
-                      <p className={`text-[11px] font-bold mb-1 ${isMine ? 'text-white/90' : 'text-primary'}`}>
-                        {msg.sender_name} ({msg.sender_role === 'ADMIN' || msg.sender_role === 'SUPERVISOR' ? 'الدعم' : msg.sender_role === 'DRIVER' ? 'كابتن' : msg.sender_role === 'MERCHANT' ? 'تاجر' : 'عميل'})
-                      </p>
-                      {msg.message_text && msg.message_text !== VOICE_LABEL && !msg.message_text.startsWith(VOICE_LABEL) && (
-                        <p className="text-xs leading-relaxed whitespace-pre-wrap">{msg.message_text}</p>
-                      )}
-                      {msg.attachment && (
-                        <MediaAttachment attachment={msg.attachment} type={msg.attachment_type} isMine={isMine} />
-                      )}
-                      <div className={`text-[10px] mt-1 flex flex-wrap items-center justify-between gap-2 ${isMine ? 'text-white/75' : 'text-slate-400'}`}>
-                        <span>{new Date(msg.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
-                        {msg.seen_by_name && msg.seen_at && (
-                          <span className="font-bold">
-                            شوهد: {msg.seen_by_name} ({new Date(msg.seen_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })})
-                          </span>
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              <div
+                ref={chatScrollRef}
+                onScroll={handleChatScroll}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 bg-slate-50/40"
+              >
+                {(activeTicket.messages || []).map((msg) => {
+                  const isMine = msg.sender === currentUser?.id || msg.sender_role === 'ADMIN';
+                  return (
+                    <div key={msg.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                      <div
+                        className={`max-w-[88%] sm:max-w-[78%] min-w-0 break-words rounded-2xl px-3.5 py-2.5 shadow-sm ${
+                          isMine
+                            ? 'bg-primary text-white rounded-br-sm'
+                            : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
+                        }`}
+                      >
+                        <p className={`text-[11px] font-bold mb-1 ${isMine ? 'text-white/90' : 'text-primary'}`}>
+                          {msg.sender_name} ({msg.sender_role === 'ADMIN' || msg.sender_role === 'SUPERVISOR' ? 'الدعم' : msg.sender_role === 'DRIVER' ? 'كابتن' : msg.sender_role === 'MERCHANT' ? 'تاجر' : msg.sender_role === 'AGENCY_MANAGER' ? 'مدير مكتب' : 'عميل'})
+                        </p>
+                        {msg.message_text && msg.message_text !== VOICE_LABEL && !msg.message_text.startsWith(VOICE_LABEL) && (
+                          <p className="text-xs leading-relaxed whitespace-pre-wrap">{msg.message_text}</p>
                         )}
+                        {msg.attachment && (
+                          <MediaAttachment attachment={msg.attachment} type={msg.attachment_type} isMine={isMine} />
+                        )}
+                        <div className={`text-[10px] mt-1 flex flex-wrap items-center justify-between gap-2 ${isMine ? 'text-white/75' : 'text-slate-400'}`}>
+                          <span>{new Date(msg.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+                          {msg.seen_by_name && msg.seen_at && (
+                            <span className="font-bold">
+                              شوهد: {msg.seen_by_name} ({new Date(msg.seen_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })})
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+
+              {showScrollDown && (
+                <button
+                  type="button"
+                  onClick={() => scrollChatToBottom(true)}
+                  className="absolute bottom-3 left-4 z-10 px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-slate-900 text-white text-[11px] font-extrabold shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span>{unreadBelowCount > 0 ? `${unreadBelowCount} رسالة جديدة` : 'النزول لآخر رسالة'}</span>
+                </button>
+              )}
             </div>
 
             {/* File input */}

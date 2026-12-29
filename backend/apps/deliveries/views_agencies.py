@@ -387,18 +387,36 @@ class SupervisorFleetAgenciesView(APIView):
                 'overflow_orders_count': overflow_counts.get(sid, 0),
             })
 
+        pending_mode_requests = list(
+            Restaurant.objects.filter(
+                approval_status=Restaurant.ApprovalStatus.APPROVED,
+            )
+            .exclude(pending_delivery_mode='')
+            .select_related('owner')
+            .order_by('-delivery_mode_requested_at')
+        )
+        pending_mode_data = [
+            {
+                'id': str(s.id),
+                'name': s.name,
+                'current_mode': s.delivery_mode,
+                'pending_delivery_mode': s.pending_delivery_mode,
+                'note': s.delivery_mode_request_note or '',
+                'requested_at': s.delivery_mode_requested_at.isoformat() if s.delivery_mode_requested_at else None,
+                'owner_name': (s.owner.get_full_name() or s.owner.username) if s.owner else '',
+                'owner_phone': (getattr(s.owner, 'phone_number', '') or '') if s.owner else '',
+            }
+            for s in pending_mode_requests
+        ]
+
         return Response({
             'agencies': [_serialize_agency(a) for a in agencies],
             'own_fleet_stores': own_fleet_stores_data,
+            'pending_delivery_mode_requests': pending_mode_data,
             'restaurants': [{'id': str(r['id']), 'name': r['name']} for r in restaurants],
         })
 
     def post(self, request):
-        if not IsOpsManagerOrAdmin().has_permission(request, self):
-            return Response(
-                {'error': 'إنشاء مكاتب التوصيل والتعاقد متاح للأدمن ومدير العمليات فقط.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
         name = (request.data.get('name') or '').strip()
         if not name:
             return Response({'error': 'يرجى إدخال اسم المكتب.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -488,11 +506,6 @@ class SupervisorFleetAgencyDetailView(APIView):
         })
 
     def patch(self, request, agency_id):
-        if not IsOpsManagerOrAdmin().has_permission(request, self):
-            return Response(
-                {'error': 'تعديل إعدادات وتسعير المكتب متاح للأدمن ومدير العمليات فقط.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
         agency = FleetAgency.objects.filter(id=agency_id).select_related('manager_user').first()
         if not agency:
             return Response({'error': 'المكتب غير موجود.'}, status=status.HTTP_404_NOT_FOUND)
@@ -534,8 +547,8 @@ class SupervisorFleetAgencyDetailView(APIView):
 
 
 class SupervisorAgencyActionView(APIView):
-    """Approve or reject a pending self-registered FleetAgency application."""
-    permission_classes = [IsOpsManagerOrAdmin]
+    """Approve or reject a pending self-registered FleetAgency application (Supervisor / Ops Manager / Admin)."""
+    permission_classes = [IsSupervisorOrAbove]
 
     def post(self, request, agency_id):
         agency = FleetAgency.objects.filter(id=agency_id).select_related('manager_user').first()
@@ -586,7 +599,7 @@ class SupervisorAgencyActionView(APIView):
 
 
 class SupervisorAgencyAssignDriverView(APIView):
-    permission_classes = [IsOpsManagerOrAdmin]
+    permission_classes = [IsSupervisorOrAbove]
 
     def post(self, request, agency_id):
         agency = FleetAgency.objects.filter(id=agency_id).first()
@@ -683,6 +696,107 @@ class SupervisorAgencySettleView(APIView):
 
 
 # ── Self-Service Agency Onboarding (from Tager Partner Portal) ──
+
+class SupervisorStoreDeliveryModeView(APIView):
+    """
+    Supervisor / Ops Manager / Admin approves or rejects a merchant's pending delivery_mode switch
+    request, or directly switches a store between PLATFORM_MANAGED and STORE_OWN_FLEET.
+    """
+    permission_classes = [IsSupervisorOrAbove]
+
+    def post(self, request, store_id):
+        from django.core.cache import cache
+        from apps.restaurants.views import invalidate_search_cache
+
+        store = Restaurant.objects.filter(id=store_id).select_related('owner').first()
+        if not store:
+            return Response({'error': 'المتجر غير موجود.'}, status=status.HTTP_404_NOT_FOUND)
+
+        action_type = str(request.data.get('action') or '').strip().lower()
+        reason = str(request.data.get('reason') or '').strip()[:255]
+        old_mode = store.delivery_mode
+
+        if action_type == 'approve':
+            if not store.pending_delivery_mode:
+                return Response({'error': 'لا يوجد طلب تبديل معلق لهذا المتجر.'}, status=status.HTTP_400_BAD_REQUEST)
+            new_mode = store.pending_delivery_mode
+            store.delivery_mode = new_mode
+            store.pending_delivery_mode = ''
+            store.delivery_mode_request_note = ''
+            store.delivery_mode_requested_at = None
+            store.delivery_mode_rejection_reason = ''
+            store.save(update_fields=[
+                'delivery_mode', 'pending_delivery_mode', 'delivery_mode_request_note',
+                'delivery_mode_requested_at', 'delivery_mode_rejection_reason',
+            ])
+            msg = f"تمت الموافقة على تحويل متجر «{store.name}» إلى {store.get_delivery_mode_display()}."
+        elif action_type == 'reject':
+            if not store.pending_delivery_mode:
+                return Response({'error': 'لا يوجد طلب تبديل معلق لرفضه.'}, status=status.HTTP_400_BAD_REQUEST)
+            rejected_target = store.pending_delivery_mode
+            store.pending_delivery_mode = ''
+            store.delivery_mode_request_note = ''
+            store.delivery_mode_requested_at = None
+            store.delivery_mode_rejection_reason = reason or 'تم رفض الطلب من الإدارة.'
+            store.save(update_fields=[
+                'pending_delivery_mode', 'delivery_mode_request_note',
+                'delivery_mode_requested_at', 'delivery_mode_rejection_reason',
+            ])
+            new_mode = old_mode
+            msg = f"تم رفض طلب تحويل متجر «{store.name}» ({rejected_target})."
+        elif action_type == 'set':
+            target_mode = str(request.data.get('delivery_mode') or '').strip().upper()
+            if target_mode not in dict(Restaurant.DeliveryMode.choices):
+                return Response({'error': 'نظام التوصيل غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+            new_mode = target_mode
+            store.delivery_mode = target_mode
+            store.pending_delivery_mode = ''
+            store.delivery_mode_request_note = ''
+            store.delivery_mode_requested_at = None
+            store.delivery_mode_rejection_reason = ''
+            store.save(update_fields=[
+                'delivery_mode', 'pending_delivery_mode', 'delivery_mode_request_note',
+                'delivery_mode_requested_at', 'delivery_mode_rejection_reason',
+            ])
+            msg = f"تم تحديث نظام التوصيل لمتجر «{store.name}» إلى {store.get_delivery_mode_display()}."
+        else:
+            return Response({'error': 'إجراء غير صالح (approve / reject / set).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        invalidate_search_cache(restaurant_id=store.id)
+        cache.delete('supervisor_stores:ver')
+
+        log_supervisor_action(
+            request,
+            action_type='SUPERVISOR_DELIVERY_MODE_DECISION',
+            target_type='Restaurant',
+            target_id=str(store.id),
+            target_name=store.name,
+            details={'action': action_type, 'from_mode': old_mode, 'to_mode': new_mode, 'reason': reason},
+        )
+        if store.owner_id:
+            publish_centrifugo_event(
+                f"orders:merchant_{store.owner_id}",
+                "DELIVERY_MODE_DECISION",
+                {
+                    'restaurant_id': str(store.id),
+                    'action': action_type,
+                    'delivery_mode': store.delivery_mode,
+                    'rejection_reason': store.delivery_mode_rejection_reason,
+                    'message': msg,
+                },
+            )
+        publish_centrifugo_event(
+            "supervisor:operations",
+            "STORE_DELIVERY_MODE_UPDATED",
+            {'restaurant_id': str(store.id), 'delivery_mode': store.delivery_mode, 'action': action_type},
+        )
+        return Response({
+            'message': msg,
+            'delivery_mode': store.delivery_mode,
+            'delivery_mode_display': store.get_delivery_mode_display(),
+            'pending_delivery_mode': store.pending_delivery_mode,
+        })
+
 
 class AgencyRegisterView(APIView):
     """Self-service registration for a 3PL Fleet Agency from Tager registration page (enters PENDING approval)."""
@@ -1317,6 +1431,9 @@ class MerchantStoreCaptainsView(APIView):
 
         return Response({
             'delivery_mode': restaurant.delivery_mode,
+            'own_fleet_customer_pricing_mode': restaurant.own_fleet_customer_pricing_mode,
+            'own_fleet_driver_payout_mode': restaurant.own_fleet_driver_payout_mode,
+            'own_fleet_driver_fixed_payout': float(restaurant.own_fleet_driver_fixed_payout or 0),
             'max_orders_per_captain': OWN_FLEET_MAX_ORDERS_PER_CAPTAIN,
             'tracking_channel': f"tracking:store_{restaurant.id}",
             'store': {

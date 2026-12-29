@@ -742,6 +742,9 @@ export interface SupervisorStoreItem {
   longitude?: number | null;
   delivery_mode: 'PLATFORM_MANAGED' | 'STORE_OWN_FLEET' | string;
   delivery_mode_display: string;
+  pending_delivery_mode?: string;
+  delivery_mode_request_note?: string;
+  delivery_mode_requested_at?: string | null;
   own_fleet_captains_count?: number;
   assigned_agencies?: Array<{ id: string; name: string; is_active?: boolean }>;
   is_active: boolean;

@@ -18,7 +18,8 @@ import {
   Tag,
   AlertTriangle,
   Flame,
-  LifeBuoy
+  LifeBuoy,
+  ChevronDown
 } from 'lucide-react';
 import { useSupportStore } from '../store/supportStore';
 import { toast } from 'sonner';
@@ -133,6 +134,30 @@ export const SupportCenter: React.FC = () => {
   const recordingTimerRef = useRef<any>(null);
 
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
+  const prevMsgCountRef = useRef(0);
+  const prevTicketIdRef = useRef<string | null>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const [unreadBelowCount, setUnreadBelowCount] = useState(0);
+
+  const scrollChatToBottom = (smooth = true) => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    isNearBottomRef.current = true;
+    setShowScrollDown(false);
+    setUnreadBelowCount(0);
+  };
+
+  const handleChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distFromBottom < 96;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollDown(!nearBottom);
+    if (nearBottom) setUnreadBelowCount(0);
+  };
 
   useEffect(() => {
     fetchTickets();
@@ -185,12 +210,35 @@ export const SupportCenter: React.FC = () => {
     return () => unsubscribe();
   }, [activeTicket?.id, user?.id]);
 
-  // Auto-scroll chat to bottom on new messages
+  // Smart auto-scroll: jump on ticket switch or when already near bottom; otherwise show floating button
   useEffect(() => {
-    if (chatScrollRef.current) {
-      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    const msgs = activeTicket?.messages || [];
+    const ticketId = activeTicket?.id || null;
+    const ticketChanged = ticketId !== prevTicketIdRef.current;
+    const prevCount = prevMsgCountRef.current;
+    prevTicketIdRef.current = ticketId;
+    prevMsgCountRef.current = msgs.length;
+
+    if (!chatScrollRef.current) return;
+    if (ticketChanged) {
+      scrollChatToBottom(false);
+      return;
     }
-  }, [activeTicket?.messages]);
+    if (msgs.length > prevCount) {
+      const lastMsg = msgs[msgs.length - 1];
+      const sentByMe =
+        lastMsg &&
+        (lastMsg.sender === user?.id ||
+          lastMsg.sender_role === 'MERCHANT' ||
+          lastMsg.sender_role === 'AGENCY_MANAGER');
+      if (isNearBottomRef.current || sentByMe) {
+        scrollChatToBottom(true);
+      } else {
+        setUnreadBelowCount((c) => c + (msgs.length - prevCount));
+        setShowScrollDown(true);
+      }
+    }
+  }, [activeTicket?.id, activeTicket?.messages?.length, user?.id]);
 
   // Handle Send Message
   const handleSendMessage = async (e?: React.FormEvent) => {
@@ -347,7 +395,7 @@ export const SupportCenter: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden p-4 md:p-6 space-y-4">
+    <div className="flex flex-col h-[calc(100dvh-9.5rem)] md:h-[calc(100dvh-5.5rem)] min-h-[480px] overflow-hidden p-3 md:p-5 space-y-3">
       {/* Top Header & Fast Help Channels */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0">
         <div>
@@ -377,7 +425,7 @@ export const SupportCenter: React.FC = () => {
       <div className="flex-1 flex bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-h-0">
         {/* Right Column: Ticket List */}
         <div className={`
-          w-full md:w-80 lg:w-96 border-l border-slate-200 flex flex-col shrink-0 bg-slate-50/50
+          w-full md:w-80 lg:w-96 border-l border-slate-200 flex flex-col shrink-0 bg-slate-50/50 min-h-0 h-full
           ${activeTicket ? 'hidden md:flex' : 'flex'}
         `}>
           {/* List Header & Filters */}
@@ -479,7 +527,7 @@ export const SupportCenter: React.FC = () => {
 
         {/* Left Column: Chat Room & Ticket Details */}
         <div className={`
-          flex-1 flex-col h-full bg-white
+          flex-1 flex-col min-h-0 min-w-0 h-full bg-white
           ${activeTicket ? 'flex' : 'hidden md:flex'}
         `}>
           {activeTicket ? (
@@ -524,55 +572,75 @@ export const SupportCenter: React.FC = () => {
               </div>
 
               {/* Chat Message Timeline */}
-              <div 
-                ref={chatScrollRef}
-                className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/30"
-              >
-                {activeTicket.messages && activeTicket.messages.length > 0 ? (
-                  activeTicket.messages.map((msg) => {
-                    const isMerchant = msg.sender_role === 'MERCHANT' || (msg.sender_name || '').toLowerCase().includes('merchant');
-                    const hasAudio = msg.attachment_type === 'audio' || (msg.attachment && (msg.attachment.includes('voice_') || msg.attachment.match(/\.(webm|weba|mp3|ogg|wav|m4a)$/i)));
-                    const isVoiceNoteOnly = hasAudio && (msg.message_text || '').includes('تسجيل صوتي');
+              <div className="relative flex-1 min-h-0 flex flex-col">
+                <div
+                  ref={chatScrollRef}
+                  onScroll={handleChatScroll}
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4 bg-slate-50/30"
+                >
+                  {activeTicket.messages && activeTicket.messages.length > 0 ? (
+                    activeTicket.messages.map((msg) => {
+                      const isMerchant =
+                        msg.sender === user?.id ||
+                        msg.sender_role === 'MERCHANT' ||
+                        msg.sender_role === 'AGENCY_MANAGER' ||
+                        (msg.sender_name || '').toLowerCase().includes('merchant');
+                      const selfLabel = user?.role === 'AGENCY_MANAGER' ? 'أنت (مدير المكتب)' : 'أنت (التاجر)';
+                      const hasAudio = msg.attachment_type === 'audio' || (msg.attachment && (msg.attachment.includes('voice_') || msg.attachment.match(/\.(webm|weba|mp3|ogg|wav|m4a)$/i)));
+                      const isVoiceNoteOnly = hasAudio && (msg.message_text || '').includes('تسجيل صوتي');
 
-                    return (
-                      <div
-                        key={msg.id}
-                        className={`flex flex-col ${isMerchant ? 'items-start' : 'items-end'}`}
-                      >
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mb-1 px-1">
-                          <span className="font-bold">{isMerchant ? 'أنت (التاجر)' : (msg.sender_name || 'خدمة العملاء')}</span>
-                          <span>•</span>
-                          <span>{formatTimeOnlyEG(msg.created_at)}</span>
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`flex flex-col ${isMerchant ? 'items-start' : 'items-end'}`}
+                        >
+                          <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mb-1 px-1">
+                            <span className="font-bold">{isMerchant ? selfLabel : (msg.sender_name || 'خدمة العملاء')}</span>
+                            <span>•</span>
+                            <span>{formatTimeOnlyEG(msg.created_at)}</span>
+                          </div>
+
+                          <div className={`
+                            max-w-[85%] sm:max-w-[75%] rounded-2xl p-3.5 text-xs shadow-sm
+                            ${hasAudio || msg.attachment ? 'min-w-[280px] sm:min-w-[320px]' : ''}
+                            ${isMerchant 
+                              ? 'bg-primary text-white rounded-tr-none' 
+                              : 'bg-white border border-slate-200 text-slate-800 rounded-tl-none'}
+                          `}>
+                            {/* Message Text */}
+                            {(!isVoiceNoteOnly || !hasAudio) && (
+                              <p className="leading-relaxed whitespace-pre-wrap">{msg.message_text}</p>
+                            )}
+
+                            {/* Media Attachments Preview */}
+                            {msg.attachment && (
+                              <MediaAttachmentView 
+                                attachment={msg.attachment} 
+                                type={msg.attachment_type} 
+                                isMerchant={isMerchant} 
+                              />
+                            )}
+                          </div>
                         </div>
+                      );
+                    })
+                  ) : (
+                    <div className="py-20 text-center text-slate-400 text-xs font-bold">
+                      لا توجد رسائل بعد في هذه التذكرة.
+                    </div>
+                  )}
+                </div>
 
-                        <div className={`
-                          max-w-[85%] sm:max-w-[75%] rounded-2xl p-3.5 text-xs shadow-sm
-                          ${hasAudio || msg.attachment ? 'min-w-[280px] sm:min-w-[320px]' : ''}
-                          ${isMerchant 
-                            ? 'bg-primary text-white rounded-tr-none' 
-                            : 'bg-white border border-slate-200 text-slate-800 rounded-tl-none'}
-                        `}>
-                          {/* Message Text */}
-                          {(!isVoiceNoteOnly || !hasAudio) && (
-                            <p className="leading-relaxed whitespace-pre-wrap">{msg.message_text}</p>
-                          )}
-
-                          {/* Media Attachments Preview */}
-                          {msg.attachment && (
-                            <MediaAttachmentView 
-                              attachment={msg.attachment} 
-                              type={msg.attachment_type} 
-                              isMerchant={isMerchant} 
-                            />
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="py-20 text-center text-slate-400 text-xs font-bold">
-                    لا توجد رسائل بعد في هذه التذكرة.
-                  </div>
+                {/* Floating Scroll-to-Bottom Button */}
+                {showScrollDown && (
+                  <button
+                    type="button"
+                    onClick={() => scrollChatToBottom(true)}
+                    className="absolute bottom-3 left-4 z-10 px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-slate-900 text-white text-[11px] font-extrabold shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <ChevronDown size={14} />
+                    <span>{unreadBelowCount > 0 ? `${unreadBelowCount} رسالة جديدة` : 'النزول لآخر رسالة'}</span>
+                  </button>
                 )}
               </div>
 

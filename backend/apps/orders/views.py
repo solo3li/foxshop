@@ -641,7 +641,9 @@ class MerchantUpdateOrderStatusView(APIView):
                         comm_rate = Decimal(str(order.restaurant.commission_rate))
                     else:
                         comm_rate = Decimal(str(getattr(platform_setting, 'own_fleet_commission_percent', None) or Decimal('10.00')))
-                    comm_amount = round(order.subtotal * (comm_rate / Decimal('100.0')), 2)
+                    # Net platform commission on STORE_OWN_FLEET applies on total customer bill (subtotal + delivery_fee)
+                    billable_base = Decimal(str(order.subtotal or 0)) + Decimal(str(order.delivery_fee or 0))
+                    comm_amount = round(billable_base * (comm_rate / Decimal('100.0')), 2)
 
                     merchant_user = order.restaurant.owner
                     currency_code = order.restaurant.currency_id or 'EGP'

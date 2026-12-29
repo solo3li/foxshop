@@ -1,4 +1,5 @@
 from rest_framework import generics, viewsets, permissions, status, parsers
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db.models import Q, prefetch_related_objects
@@ -707,18 +708,60 @@ class MerchantRestaurantViewSet(viewsets.ModelViewSet):
             except (TypeError, ValueError):
                 return Response({'error': 'قيمة وقت التحضير غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Enforce A3: Platform-managed stores cannot override delivery_fee / min_order_amount / delivery_radius_km
+        # Enforce Approval Workflow: Non-admin merchant CANNOT directly switch delivery_mode
+        if not is_admin and 'delivery_mode' in raw_data:
+            requested_mode = str(raw_data.get('delivery_mode') or '').strip()
+            if requested_mode and requested_mode != instance.delivery_mode:
+                return Response(
+                    {
+                        'error': 'تبديل نظام التوصيل بين أسطول المنصة والأسطول الخاص يتطلب موافقة الأدمن أو السوبرفايزر أولاً — استخدم زر «طلب تبديل نظام التوصيل».',
+                        'code': 'DELIVERY_MODE_APPROVAL_REQUIRED',
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            raw_data.pop('delivery_mode', None)
+
+        # Enforce A3 & Own-Fleet Pricing Rules
         effective_mode = str(raw_data.get('delivery_mode') or instance.delivery_mode)
         if not is_admin and effective_mode != Restaurant.DeliveryMode.STORE_OWN_FLEET:
             raw_data.pop('delivery_fee', None)
             raw_data.pop('min_order_amount', None)
             raw_data.pop('delivery_radius_km', None)
+            raw_data.pop('own_fleet_customer_pricing_mode', None)
+            raw_data.pop('own_fleet_driver_payout_mode', None)
+            raw_data.pop('own_fleet_driver_fixed_payout', None)
         else:
+            first_zone = instance.delivery_zones.filter(is_active=True).first()
+            zone_fee_floor = Decimal(str(first_zone.customer_min_delivery_fee)) if first_zone else Decimal('0.00')
+            next_cust_pricing_mode = str(
+                raw_data.get('own_fleet_customer_pricing_mode') or instance.own_fleet_customer_pricing_mode or 'PLATFORM_FORMULA'
+            ).upper()
+            if 'own_fleet_customer_pricing_mode' in raw_data:
+                if next_cust_pricing_mode not in dict(Restaurant.OwnFleetCustomerPricingMode.choices):
+                    return Response({'error': 'خيار تسعير توصيل العميل غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+                raw_data['own_fleet_customer_pricing_mode'] = next_cust_pricing_mode
+            if 'own_fleet_driver_payout_mode' in raw_data:
+                drv_mode = str(raw_data.get('own_fleet_driver_payout_mode') or '').upper()
+                if drv_mode not in dict(Restaurant.OwnFleetDriverPayoutMode.choices):
+                    return Response({'error': 'خيار تسعير أجر كابتن المتجر غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+                raw_data['own_fleet_driver_payout_mode'] = drv_mode
+            if 'own_fleet_driver_fixed_payout' in raw_data and raw_data['own_fleet_driver_fixed_payout'] not in ('', None):
+                try:
+                    fp = Decimal(str(raw_data['own_fleet_driver_fixed_payout']))
+                    if fp < 0 or fp > Decimal('500'):
+                        return Response({'error': 'أجر الكابتن الثابت يجب أن يكون بين 0 و 500 ج.م.'}, status=status.HTTP_400_BAD_REQUEST)
+                except (InvalidOperation, TypeError, ValueError):
+                    return Response({'error': 'قيمة أجر الكابتن الثابت غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
             if 'delivery_fee' in raw_data and raw_data['delivery_fee'] not in ('', None):
                 try:
                     df = Decimal(str(raw_data['delivery_fee']))
                     if df < 0 or df > Decimal('500'):
                         return Response({'error': 'رسوم التوصيل يجب أن تكون بين 0 و 500 ج.م.'}, status=status.HTTP_400_BAD_REQUEST)
+                    if not is_admin and next_cust_pricing_mode == Restaurant.OwnFleetCustomerPricingMode.FIXED and df < zone_fee_floor:
+                        return Response(
+                            {'error': f'رسوم التوصيل الثابتة يجب أن لا تقل عن الحد الأدنى لرسوم المنصة في منطقتك ({zone_fee_floor:.0f} ج.م).'},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
                 except (InvalidOperation, TypeError, ValueError):
                     return Response({'error': 'قيمة رسوم التوصيل غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
             if 'min_order_amount' in raw_data and raw_data['min_order_amount'] not in ('', None):
@@ -854,6 +897,64 @@ class MerchantRestaurantViewSet(viewsets.ModelViewSet):
 
         out = self.get_serializer(inst).data
         return Response(out, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='request-delivery-mode-change')
+    def request_delivery_mode_change(self, request, pk=None):
+        """Merchant requests switching between PLATFORM_MANAGED and STORE_OWN_FLEET (requires Supervisor/Admin approval)."""
+        from apps.deliveries.views_ops import log_supervisor_action
+        from apps.notifications.services import publish_centrifugo_event
+
+        instance = self.get_object()
+        if bool(request.data.get('cancel')):
+            instance.pending_delivery_mode = ''
+            instance.delivery_mode_request_note = ''
+            instance.delivery_mode_requested_at = None
+            instance.save(update_fields=['pending_delivery_mode', 'delivery_mode_request_note', 'delivery_mode_requested_at'])
+            return Response({'message': 'تم إلغاء طلب تبديل نظام التوصيل.', 'restaurant': self.get_serializer(instance).data})
+
+        target_mode = str(request.data.get('target_mode') or '').strip().upper()
+        note = str(request.data.get('note') or '').strip()[:255]
+        if target_mode not in dict(Restaurant.DeliveryMode.choices):
+            return Response({'error': 'نظام التوصيل المطلوب غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+        if target_mode == instance.delivery_mode:
+            return Response({'error': 'متجرك يعمل بالفعل على هذا النظام.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        instance.pending_delivery_mode = target_mode
+        instance.delivery_mode_request_note = note
+        instance.delivery_mode_requested_at = timezone.now()
+        instance.delivery_mode_rejection_reason = ''
+        instance.save(update_fields=[
+            'pending_delivery_mode',
+            'delivery_mode_request_note',
+            'delivery_mode_requested_at',
+            'delivery_mode_rejection_reason',
+        ])
+
+        mode_label = 'أسطول المتجر الخاص' if target_mode == Restaurant.DeliveryMode.STORE_OWN_FLEET else 'أسطول منصة ناولني'
+        log_supervisor_action(
+            request,
+            action_type='MERCHANT_DELIVERY_MODE_REQUESTED',
+            target_type='Restaurant',
+            target_id=str(instance.id),
+            target_name=instance.name,
+            details={'current_mode': instance.delivery_mode, 'requested_mode': target_mode, 'note': note},
+        )
+        publish_centrifugo_event(
+            'supervisor:operations',
+            'DELIVERY_MODE_CHANGE_REQUESTED',
+            {
+                'restaurant_id': str(instance.id),
+                'restaurant_name': instance.name,
+                'current_mode': instance.delivery_mode,
+                'requested_mode': target_mode,
+                'note': note,
+                'message': f'طلب متجر «{instance.name}» التحويل إلى {mode_label} وبانتظار موافقة الإدارة.',
+            },
+        )
+        return Response({
+            'message': f'تم إرسال طلب التحويل إلى «{mode_label}» بنجاح — سيتم التفعيل فور موافقة الأدمن أو السوبرفايزر.',
+            'restaurant': self.get_serializer(instance).data,
+        })
 
     def perform_destroy(self, instance):
         rid = instance.id

@@ -652,6 +652,45 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
                                   مكتب خارجي: {ag.name}
                                 </span>
                               ))}
+                              {st.pending_delivery_mode && (
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[10px]">
+                                  <span>
+                                    طلب تحويل إلى: {st.pending_delivery_mode === 'STORE_OWN_FLEET' ? 'أسطول خاص' : 'أسطول المنصة'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={async (e) => {
+                                      e.stopPropagation();
+                                      const r = await api.decideStoreDeliveryMode(st.id, { action: 'approve' });
+                                      if (r.error) onNotify(r.error, 'error');
+                                      else {
+                                        onNotify(r.data?.message || 'تمت الموافقة على تبديل الأسطول', 'success');
+                                        void refreshAfterMutation(st.id);
+                                      }
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                                  >
+                                    موافقة
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async (e) => {
+                                      e.stopPropagation();
+                                      const reason = window.prompt('سبب الرفض (اختياري):');
+                                      if (reason === null) return;
+                                      const r = await api.decideStoreDeliveryMode(st.id, { action: 'reject', reason });
+                                      if (r.error) onNotify(r.error, 'error');
+                                      else {
+                                        onNotify(r.data?.message || 'تم رفض الطلب', 'success');
+                                        void refreshAfterMutation(st.id);
+                                      }
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                                  >
+                                    رفض
+                                  </button>
+                                </span>
+                              )}
                             </div>
                             <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
                               <Clock className="w-3 h-3" />

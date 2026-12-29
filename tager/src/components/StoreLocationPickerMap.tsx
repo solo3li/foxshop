@@ -12,12 +12,24 @@ import {
 } from 'lucide-react';
 import { api, API_BASE_URL } from '../api/client';
 
+interface CoverageZoneItem {
+  id: string;
+  name: string;
+  city?: string;
+  center?: { latitude: number; longitude: number } | null;
+  polygon_coordinates?: [number, number][];
+}
+
 interface StoreLocationPickerMapProps {
   latitude: number;
   longitude: number;
   onChange: (lat: number, lng: number, detectedAddress?: string) => void;
   onZoneValidityChange?: (isValid: boolean, zoneName: string | null) => void;
 }
+
+const ZONES_SOURCE_ID = 'nawlny-coverage-zones';
+const ZONES_FILL_LAYER_ID = 'nawlny-coverage-zones-fill';
+const ZONES_LINE_LAYER_ID = 'nawlny-coverage-zones-line';
 
 let rtlDone = false;
 function ensureRtl() {
@@ -36,6 +48,81 @@ function ensureRtl() {
   }
 }
 
+function buildZonesGeoJson(zones: CoverageZoneItem[]): {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: { id: string; name: string };
+    geometry: { type: 'Polygon'; coordinates: [number, number][][] };
+  }>;
+} {
+  const features: Array<{
+    type: 'Feature';
+    properties: { id: string; name: string };
+    geometry: { type: 'Polygon'; coordinates: [number, number][][] };
+  }> = [];
+  for (const z of zones) {
+    const raw = z.polygon_coordinates;
+    if (!Array.isArray(raw) || raw.length < 3) continue;
+    // Backend stores [lat, lng]; GeoJSON requires [lng, lat] closed ring
+    const ring: [number, number][] = raw
+      .filter((pt) => Array.isArray(pt) && pt.length >= 2)
+      .map((pt) => [Number(pt[1]), Number(pt[0])]);
+    if (ring.length < 3) continue;
+    const first = ring[0];
+    const last = ring[ring.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) {
+      ring.push([first[0], first[1]]);
+    }
+    features.push({
+      type: 'Feature',
+      properties: { id: z.id, name: z.name },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [ring],
+      },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+function syncZonesLayer(map: maplibregl.Map, zones: CoverageZoneItem[]) {
+  if (!map.isStyleLoaded()) return;
+  const geojson = buildZonesGeoJson(zones);
+  const existing = map.getSource(ZONES_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+  if (existing) {
+    existing.setData(geojson);
+    return;
+  }
+  try {
+    map.addSource(ZONES_SOURCE_ID, {
+      type: 'geojson',
+      data: geojson,
+    });
+    map.addLayer({
+      id: ZONES_FILL_LAYER_ID,
+      type: 'fill',
+      source: ZONES_SOURCE_ID,
+      paint: {
+        'fill-color': '#10b981',
+        'fill-opacity': 0.13,
+      },
+    });
+    map.addLayer({
+      id: ZONES_LINE_LAYER_ID,
+      type: 'line',
+      source: ZONES_SOURCE_ID,
+      paint: {
+        'line-color': '#059669',
+        'line-width': 2,
+        'line-dasharray': [3, 2],
+      },
+    });
+  } catch {
+    // Ignore transient style-load race
+  }
+}
+
 export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
   latitude,
   longitude,
@@ -44,6 +131,7 @@ export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const zonesRef = useRef<CoverageZoneItem[]>([]);
   const onChangeRef = useRef(onChange);
   const onZoneValidityRef = useRef(onZoneValidityChange);
   onChangeRef.current = onChange;
@@ -54,30 +142,41 @@ export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
   const [inZone, setInZone] = useState<boolean>(true);
   const [locating, setLocating] = useState(false);
   const [geocoding, setGeocoding] = useState(false);
-  const [zones, setZones] = useState<
-    Array<{ id: string; name: string; center_lat?: number; center_lng?: number }>
-  >([]);
+  const [zones, setZones] = useState<CoverageZoneItem[]>([]);
+
+  const applyZonesList = (list: CoverageZoneItem[]) => {
+    if (!Array.isArray(list) || list.length === 0) return;
+    zonesRef.current = list;
+    setZones(list);
+    if (mapRef.current) {
+      syncZonesLayer(mapRef.current, list);
+    }
+  };
 
   const checkZone = async (lat: number, lng: number) => {
     setCheckingZone(true);
     const res = await api.detectCoverageZone(lat, lng);
     setCheckingZone(false);
     if (res.data) {
-      const z = res.data.zone || null;
-      const covered = Boolean(z || res.data.in_zone || res.data.covered);
+      const matched = res.data.matched_zone || res.data.zone || null;
+      const covered = Boolean(matched || res.data.in_zone || res.data.covered);
       setInZone(covered);
-      setZoneName(z?.name || null);
-      onZoneValidityRef.current?.(covered, z?.name || null);
+      setZoneName(matched?.name || null);
+      onZoneValidityRef.current?.(covered, matched?.name || null);
+      if (Array.isArray(res.data.zones) && res.data.zones.length > 0 && zonesRef.current.length === 0) {
+        applyZonesList(res.data.zones);
+      }
     }
   };
 
   useEffect(() => {
     api.getCoverageZones().then((res) => {
-      if (Array.isArray(res.data)) {
-        setZones(res.data);
-      } else if (res.data && Array.isArray((res.data as any).zones)) {
-        setZones((res.data as any).zones);
-      }
+      const list = Array.isArray(res.data)
+        ? (res.data as CoverageZoneItem[])
+        : Array.isArray(res.data?.zones)
+          ? res.data.zones
+          : [];
+      if (list.length > 0) applyZonesList(list);
     });
   }, []);
 
@@ -92,11 +191,19 @@ export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
       container: containerRef.current,
       style: `${apiBase}/api/v1/auth/map-style/light.json?app=supervisor&v=1`,
       center: [startLng, startLat],
-      zoom: 15,
+      zoom: 14.5,
       attributionControl: false,
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-left');
+
+    const renderZones = () => {
+      if (zonesRef.current.length > 0) {
+        syncZonesLayer(map, zonesRef.current);
+      }
+    };
+    map.on('load', renderZones);
+    map.on('styledata', renderZones);
 
     let fellBack = false;
     map.on('error', () => {
@@ -128,7 +235,7 @@ export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
       if (moveTimer) window.clearTimeout(moveTimer);
       moveTimer = window.setTimeout(() => {
         void checkZone(nextLat, nextLng);
-      }, 280);
+      }, 260);
     });
 
     mapRef.current = map;
@@ -142,7 +249,7 @@ export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
   }, []);
 
   const jumpTo = (lat: number, lng: number) => {
-    mapRef.current?.flyTo({ center: [lng, lat], zoom: 15, duration: 500 });
+    mapRef.current?.flyTo({ center: [lng, lat], zoom: 14.5, duration: 500 });
   };
 
   const handleLocateMe = () => {
@@ -188,12 +295,16 @@ export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span className="font-bold text-slate-500">انتقال سريع لمنطقة تغطية:</span>
           {zones.map((z) =>
-            typeof z.center_lat === 'number' && typeof z.center_lng === 'number' ? (
+            z.center && typeof z.center.latitude === 'number' && typeof z.center.longitude === 'number' ? (
               <button
                 key={z.id}
                 type="button"
-                onClick={() => jumpTo(z.center_lat!, z.center_lng!)}
-                className="px-2.5 py-1 rounded-full bg-pink-50 hover:bg-pink-100 text-primary border border-pink-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                onClick={() => jumpTo(z.center!.latitude, z.center!.longitude)}
+                className={`px-2.5 py-1 rounded-full border font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                  zoneName === z.name
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-pink-50 hover:bg-pink-100 text-primary border-pink-200'
+                }`}
               >
                 <MapPin className="w-3 h-3" />
                 <span>{z.name}</span>
@@ -210,7 +321,11 @@ export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
         {/* Fixed Center Pin */}
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
           <div className="-mt-9 flex flex-col items-center">
-            <div className="w-10 h-10 rounded-full bg-primary text-white border-4 border-white shadow-xl flex items-center justify-center">
+            <div
+              className={`w-10 h-10 rounded-full text-white border-4 border-white shadow-xl flex items-center justify-center transition-colors ${
+                inZone ? 'bg-primary' : 'bg-rose-600'
+              }`}
+            >
               <MapPin className="w-5 h-5" />
             </div>
             <div className="w-2.5 h-2.5 rounded-full bg-slate-900/35 blur-[1px] mt-0.5" />
@@ -267,13 +382,13 @@ export const StoreLocationPickerMap: React.FC<StoreLocationPickerMapProps> = ({
           <>
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
-              الموقع ضمن منطقة التغطية المفعّلة{zoneName ? `: ${zoneName}` : ''} — حرّك الخريطة لوضع الدبوس على باب المتجر بدقة.
+              الموقع ضمن منطقة التغطية المفعّلة{zoneName ? `: ${zoneName}` : ''} — المنطقة المظلّلة بالأخضر توضّح حدود التغطية.
             </span>
           </>
         ) : (
           <>
             <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>هذا الموقع خارج مناطق التغطية المفعّلة حالياً — يرجى تحريك الدبوس داخل إحدى مناطق التغطية للحفظ.</span>
+            <span>هذا الموقع خارج مناطق التغطية المفعّلة حالياً — يرجى تحريك الدبوس داخل إحدى المناطق المظلّلة بالأخضر للحفظ.</span>
           </>
         )}
       </div>
