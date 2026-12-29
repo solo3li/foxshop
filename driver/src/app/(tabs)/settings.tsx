@@ -73,9 +73,27 @@ function PendingDriverSettingsScreen() {
   const user = useAuthStore((s) => s.user);
   const driverProfile = useAuthStore((s) => s.driverProfile);
   const approvalStatus = useAuthStore((s) => s.approvalStatus);
+  const isSuspended = useAuthStore((s) => s.isSuspended);
+  const suspensionType = useAuthStore((s) => s.suspensionType);
   const logout = useAuthStore((s) => s.logout);
 
-  const isRejected = approvalStatus === 'REJECTED';
+  const isRejected = !isSuspended && approvalStatus === 'REJECTED';
+  const statusColor = isSuspended
+    ? suspensionType === 'TEMPORARY'
+      ? colors.warning
+      : colors.danger
+    : isRejected
+      ? colors.danger
+      : colors.primary;
+  const statusLabel = isSuspended
+    ? suspensionType === 'PERMANENT'
+      ? 'معطّل نهائياً'
+      : suspensionType === 'TEMPORARY'
+        ? 'موقوف مؤقتاً'
+        : 'موقوف عن العمل'
+    : isRejected
+      ? 'مرفوض'
+      : 'قيد المراجعة';
   const rawVehicle = driverProfile?.vehicle_type;
   const vehicleLabel = (rawVehicle && VEHICLE_LABELS[rawVehicle]) || rawVehicle || 'دراجة نارية';
   const licensePlate = driverProfile?.license_plate || '';
@@ -134,16 +152,16 @@ function PendingDriverSettingsScreen() {
               <View
                 style={[
                   styles.badge,
-                  { backgroundColor: isRejected ? `${colors.danger}18` : `${colors.primary}15` },
+                  { backgroundColor: `${statusColor}16` },
                 ]}
               >
                 <Text
                   style={[
                     styles.badgeText,
-                    { color: isRejected ? colors.danger : colors.primary, fontFamily: Fonts.bold },
+                    { color: statusColor, fontFamily: Fonts.bold },
                   ]}
                 >
-                  {isRejected ? 'مرفوض' : 'قيد المراجعة'}
+                  {statusLabel}
                 </Text>
               </View>
               <Text style={[styles.driverFullName, { color: colors.text, fontFamily: Fonts.bold }]}>
@@ -184,7 +202,7 @@ function PendingDriverSettingsScreen() {
               <ChevronLeft size={18} color={colors.textSecondary} />
               <View style={styles.settingItemRight}>
                 <Text style={[styles.settingItemLabel, { color: colors.text, fontFamily: Fonts.bold }]}>
-                  متابعة حالة طلب الانضمام
+                  {isSuspended ? 'حالة الإيقاف والمدة المتبقية' : 'متابعة حالة طلب الانضمام'}
                 </Text>
                 <View style={[styles.iconCircle, { backgroundColor: colors.primaryLight }]}>
                   <Clock size={18} color={colors.primary} />

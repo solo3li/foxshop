@@ -90,6 +90,29 @@ export default function RootLayout() {
       const stopFcmFallback = startFcmForegroundOfferFallback(() => {
         useTripStore.getState().fetchCurrentTrip();
       });
+      const unsubStatusEvents = centrifugo.subscribe(`orders:driver_${userId}`, (data) => {
+        if (data?.event === 'DRIVER_SUSPENDED') {
+          void presentLocalDriverStatusNotification(
+            data?.suspension_type === 'PERMANENT'
+              ? 'تم تعطيل حساب الكابتن نهائياً'
+              : 'تم إيقاف حسابك عن العمل',
+            data?.message || 'تم إيقاف حسابك عن العمل من قِبل الإدارة.'
+          );
+          void useAuthStore.getState().setSuspended({
+            suspensionType: data?.suspension_type || 'INDEFINITE',
+            suspendedUntil: data?.suspended_until || null,
+            reason: data?.suspension_reason || '',
+            pendingToken: data?.pending_token || null,
+          }).then(() => {
+            router.replace('/(tabs)');
+          });
+        } else if (data?.event === 'DRIVER_SUSPENSION_SCHEDULED') {
+          void presentLocalDriverStatusNotification(
+            'تنبيه إداري بخصوص حسابك',
+            data?.message || 'سيتم إيقاف حسابك تلقائياً فور إنهاء الطلب الحالي.'
+          );
+        }
+      });
       const appStateSub = AppState.addEventListener('change', (nextState) => {
         if (nextState === 'active') {
           centrifugo.connect(userId);
@@ -100,6 +123,7 @@ export default function RootLayout() {
       return () => {
         stopRealtimeListener();
         stopFcmFallback();
+        unsubStatusEvents();
         appStateSub.remove();
       };
     } else if (isPendingApproval && userId) {
@@ -109,10 +133,12 @@ export default function RootLayout() {
       centrifugo.connect(userId, pendingToken || undefined);
       const channel = `orders:driver_${userId}`;
       const unsub = centrifugo.subscribe(channel, (data) => {
-        if (data?.event === 'DRIVER_APPROVED') {
+        if (data?.event === 'DRIVER_APPROVED' || data?.event === 'DRIVER_UNSUSPENDED') {
           void presentLocalDriverStatusNotification(
-            'تم قبول وتفعيل حساب الكابتن',
-            data?.message || 'تهانينا! تم اعتماد حسابك ويمكنك الآن بدء العمل واستقبال الطلبات.'
+            data?.event === 'DRIVER_UNSUSPENDED'
+              ? 'تم رفع الإيقاف وإعادة تفعيل حسابك'
+              : 'تم قبول وتفعيل حساب الكابتن',
+            data?.message || 'تهانينا! حسابك الآن مفعّل ويمكنك بدء العمل واستقبال الطلبات.'
           );
           void useAuthStore.getState().setApproved().then(() => {
             const state = useAuthStore.getState();
@@ -121,6 +147,13 @@ export default function RootLayout() {
             } else if (!state.isPendingApproval) {
               router.replace('/auth/login');
             }
+          });
+        } else if (data?.event === 'DRIVER_SUSPENDED') {
+          void useAuthStore.getState().setSuspended({
+            suspensionType: data?.suspension_type || 'INDEFINITE',
+            suspendedUntil: data?.suspended_until || null,
+            reason: data?.suspension_reason || '',
+            pendingToken: data?.pending_token || pendingToken || null,
           });
         } else if (data?.event === 'DRIVER_REJECTED') {
           void presentLocalDriverStatusNotification(

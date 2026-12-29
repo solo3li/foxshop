@@ -533,6 +533,11 @@ class DriverVerifyOTPAndCompleteView(APIView):
                 data={'status': Order.Status.DELIVERED}
             )
             _invalidate_driver_analytics(request.user.id)
+            try:
+                from apps.deliveries.suspension_service import apply_pending_suspension_if_idle
+                apply_pending_suspension_if_idle(request.user)
+            except Exception:
+                pass
             return Response({'message': 'تم إثبات التسليم بالصورة وإكمال الطلب بنجاح', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
 
         if not pod_photo or not (hasattr(pod_photo, 'read') or hasattr(pod_photo, 'name')):
@@ -557,6 +562,11 @@ class DriverVerifyOTPAndCompleteView(APIView):
             data={'status': Order.Status.DELIVERED}
         )
         _invalidate_driver_analytics(request.user.id)
+        try:
+            from apps.deliveries.suspension_service import apply_pending_suspension_if_idle
+            apply_pending_suspension_if_idle(request.user)
+        except Exception:
+            pass
 
         return Response({'message': 'تم إثبات التسليم بالصورة ورمز التحقق وإكمال الطلب بنجاح', 'trip': DeliveryTripDetailSerializer(trip, context={'request': request}).data})
 

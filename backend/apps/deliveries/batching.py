@@ -143,6 +143,12 @@ def sync_driver_busy_flag(driver_user, exclude_trip_id=None):
     if profile.is_busy != should_be_busy:
         profile.is_busy = should_be_busy
         profile.save(update_fields=['is_busy'])
+    if active_count == 0 and getattr(profile, 'pending_suspension', False):
+        try:
+            from apps.deliveries.suspension_service import apply_pending_suspension_if_idle
+            apply_pending_suspension_if_idle(driver_user)
+        except Exception:
+            pass
     return active_count, should_be_busy
 
 

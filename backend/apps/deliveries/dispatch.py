@@ -79,6 +79,10 @@ def find_candidate_drivers(order, radius_km=5.0, limit=3, exclude_user_ids=None,
 
     now = timezone.now()
     candidates = DriverProfile.objects.filter(
+        user__is_active=True,
+        approval_status=DriverProfile.ApprovalStatus.APPROVED,
+        suspension_type=DriverProfile.SuspensionType.NONE,
+        pending_suspension=False,
         is_online=True,
         cash_in_hand__lte=max_cod
     ).filter(

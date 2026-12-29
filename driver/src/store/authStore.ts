@@ -17,6 +17,8 @@ export interface DriverUser {
   avatar?: string | null;
 }
 
+export type DriverSuspensionType = 'NONE' | 'TEMPORARY' | 'INDEFINITE' | 'PERMANENT';
+
 export interface DriverProfileData {
   vehicle_type?: string;
   license_plate?: string;
@@ -26,6 +28,10 @@ export interface DriverProfileData {
   personal_photo?: string | null;
   approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED';
   rejection_reason?: string;
+  suspension_type?: DriverSuspensionType;
+  suspended_until?: string | null;
+  suspension_reason?: string;
+  pending_suspension?: boolean;
   submitted_docs?: {
     personal_photo?: boolean;
     id_document_front?: boolean;
@@ -82,6 +88,10 @@ interface AuthState {
   pendingToken: string | null;
   approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
   rejectionReason: string | null;
+  isSuspended: boolean;
+  suspensionType: DriverSuspensionType;
+  suspendedUntil: string | null;
+  suspensionReason: string | null;
   isAuthenticated: boolean;
   isPendingApproval: boolean;
   isInitialized: boolean;
@@ -93,9 +103,15 @@ interface AuthState {
   resubmitDocuments: (
     payload: ResubmitDriverDocumentsPayload
   ) => Promise<{ success: boolean; message?: string; error?: string }>;
-  checkApprovalStatus: () => Promise<'ACTIVE' | 'PENDING' | 'REJECTED' | 'NEEDS_LOGIN'>;
+  checkApprovalStatus: () => Promise<'ACTIVE' | 'PENDING' | 'REJECTED' | 'SUSPENDED' | 'NEEDS_LOGIN'>;
   setApproved: () => Promise<void>;
   setRejected: (reason?: string) => Promise<void>;
+  setSuspended: (info: {
+    suspensionType?: DriverSuspensionType;
+    suspendedUntil?: string | null;
+    reason?: string;
+    pendingToken?: string | null;
+  }) => Promise<void>;
   updateProfile: (formData: FormData) => Promise<{ success: boolean; error?: string }>;
   logout: (options?: { skipRemote?: boolean }) => Promise<void>;
   requestAccountDeletion: (reason?: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
@@ -108,6 +124,9 @@ const PENDING_FLAG_KEY = 'foxshop_driver_pending_approval';
 const PENDING_TOKEN_KEY = 'foxshop_driver_pending_token';
 const APPROVAL_STATUS_KEY = 'foxshop_driver_approval_status';
 const REJECTION_REASON_KEY = 'foxshop_driver_rejection_reason';
+const SUSPENSION_TYPE_KEY = 'foxshop_driver_suspension_type';
+const SUSPENDED_UNTIL_KEY = 'foxshop_driver_suspended_until';
+const SUSPENSION_REASON_KEY = 'foxshop_driver_suspension_reason';
 const DRIVER_PROFILE_KEY = 'foxshop_driver_profile';
 
 async function clearPendingStorage() {
@@ -117,6 +136,9 @@ async function clearPendingStorage() {
     storage.removeItem(PENDING_TOKEN_KEY),
     storage.removeItem(APPROVAL_STATUS_KEY),
     storage.removeItem(REJECTION_REASON_KEY),
+    storage.removeItem(SUSPENSION_TYPE_KEY),
+    storage.removeItem(SUSPENDED_UNTIL_KEY),
+    storage.removeItem(SUSPENSION_REASON_KEY),
   ]);
 }
 
@@ -133,6 +155,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
     pendingToken: null,
     approvalStatus: null,
     rejectionReason: null,
+    isSuspended: false,
+    suspensionType: 'NONE',
+    suspendedUntil: null,
+    suspensionReason: null,
     isAuthenticated: false,
     isPendingApproval: false,
     isInitialized: false,
@@ -145,7 +171,15 @@ export const useAuthStore = create<AuthState>((set, get) => {
       const outcome = await get().checkApprovalStatus();
       if (outcome === 'NEEDS_LOGIN') {
         await clearPendingStorage();
-        set({ isPendingApproval: false, approvalStatus: 'APPROVED', pendingToken: null });
+        set({
+          isPendingApproval: false,
+          isSuspended: false,
+          suspensionType: 'NONE',
+          suspendedUntil: null,
+          suspensionReason: null,
+          approvalStatus: 'APPROVED',
+          pendingToken: null,
+        });
       }
     },
 
@@ -155,12 +189,64 @@ export const useAuthStore = create<AuthState>((set, get) => {
         storage.setItem(PENDING_FLAG_KEY, '1'),
         storage.setItem(APPROVAL_STATUS_KEY, 'REJECTED'),
         storage.setItem(REJECTION_REASON_KEY, clean),
+        storage.removeItem(SUSPENSION_TYPE_KEY),
+        storage.removeItem(SUSPENDED_UNTIL_KEY),
+        storage.removeItem(SUSPENSION_REASON_KEY),
       ]);
       set({
         isPendingApproval: true,
         isAuthenticated: false,
+        isSuspended: false,
+        suspensionType: 'NONE',
+        suspendedUntil: null,
+        suspensionReason: null,
         approvalStatus: 'REJECTED',
         rejectionReason: clean,
+      });
+    },
+
+    setSuspended: async (info) => {
+      const sType: DriverSuspensionType =
+        info.suspensionType && info.suspensionType !== 'NONE'
+          ? info.suspensionType
+          : 'INDEFINITE';
+      const sUntil = info.suspendedUntil || null;
+      const sReason = (info.reason || '').trim();
+      const nextPendingToken =
+        info.pendingToken !== undefined
+          ? info.pendingToken || get().pendingToken
+          : get().pendingToken;
+
+      api.setCachedToken(null);
+      if (nextPendingToken) {
+        api.setCachedPendingToken(nextPendingToken);
+      }
+
+      await Promise.allSettled([
+        clearOfferCredentials(),
+        stopBackgroundLocationTracking(),
+        storage.removeItem('foxshop_driver_access_token'),
+        storage.removeItem('foxshop_driver_refresh_token'),
+        storage.setItem(PENDING_FLAG_KEY, '1'),
+        storage.setItem(APPROVAL_STATUS_KEY, 'APPROVED'),
+        storage.setItem(SUSPENSION_TYPE_KEY, sType),
+        sUntil ? storage.setItem(SUSPENDED_UNTIL_KEY, sUntil) : storage.removeItem(SUSPENDED_UNTIL_KEY),
+        storage.setItem(SUSPENSION_REASON_KEY, sReason),
+        ...(nextPendingToken ? [storage.setItem(PENDING_TOKEN_KEY, nextPendingToken)] : []),
+      ]);
+
+      set({
+        token: null,
+        refreshToken: null,
+        pendingToken: nextPendingToken || null,
+        approvalStatus: 'APPROVED',
+        rejectionReason: null,
+        isSuspended: true,
+        suspensionType: sType,
+        suspendedUntil: sUntil,
+        suspensionReason: sReason || null,
+        isPendingApproval: true,
+        isAuthenticated: false,
       });
     },
 
@@ -195,6 +281,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
         is_active: boolean;
         approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED';
         rejection_reason?: string;
+        is_suspended?: boolean;
+        suspension_type?: DriverSuspensionType;
+        suspended_until?: string | null;
+        suspension_reason?: string;
         access?: string;
         refresh?: string;
         user?: DriverUser;
@@ -204,7 +294,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
         ...(pendingToken ? { headers: { 'X-Pending-Token': pendingToken } } : {}),
       });
 
-      if (!res.data) return 'PENDING';
+      if (!res.data) return get().isSuspended ? 'SUSPENDED' : 'PENDING';
 
       if (res.data.driver_profile || res.data.user) {
         const nextUser = res.data.user || user;
@@ -222,6 +312,16 @@ export const useAuthStore = create<AuthState>((set, get) => {
       if (res.data.approval_status === 'REJECTED') {
         await get().setRejected(res.data.rejection_reason || '');
         return 'REJECTED';
+      }
+
+      if (res.data.is_suspended || (!res.data.is_active && res.data.approval_status === 'APPROVED')) {
+        await get().setSuspended({
+          suspensionType: res.data.suspension_type || 'INDEFINITE',
+          suspendedUntil: res.data.suspended_until || null,
+          reason: res.data.suspension_reason || '',
+          pendingToken: pendingToken || null,
+        });
+        return 'SUSPENDED';
       }
 
       if (res.data.is_active) {
@@ -242,6 +342,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
             pendingToken: null,
             approvalStatus: 'APPROVED',
             rejectionReason: null,
+            isSuspended: false,
+            suspensionType: 'NONE',
+            suspendedUntil: null,
+            suspensionReason: null,
             isPendingApproval: false,
             isAuthenticated: true,
           });
@@ -261,13 +365,24 @@ export const useAuthStore = create<AuthState>((set, get) => {
       if (res.error || !res.data) {
         const errData = res.errorData;
         if (
-          (errData?.code === 'DRIVER_PENDING_APPROVAL' || errData?.code === 'DRIVER_REJECTED') &&
+          (errData?.code === 'DRIVER_PENDING_APPROVAL' ||
+            errData?.code === 'DRIVER_REJECTED' ||
+            errData?.code === 'DRIVER_SUSPENDED') &&
           errData?.user
         ) {
-          const nextStatus: 'PENDING' | 'REJECTED' =
-            errData.code === 'DRIVER_REJECTED' ? 'REJECTED' : 'PENDING';
+          const isSusp = errData.code === 'DRIVER_SUSPENDED';
+          const nextStatus: 'PENDING' | 'REJECTED' | 'APPROVED' = isSusp
+            ? 'APPROVED'
+            : errData.code === 'DRIVER_REJECTED'
+              ? 'REJECTED'
+              : 'PENDING';
           const nextPendingToken = errData.pending_token || null;
           const nextReason = errData.rejection_reason || '';
+          const nextSuspType: DriverSuspensionType = isSusp
+            ? errData.suspension_type || 'INDEFINITE'
+            : 'NONE';
+          const nextSuspUntil: string | null = isSusp ? errData.suspended_until || null : null;
+          const nextSuspReason: string = isSusp ? errData.suspension_reason || '' : '';
           const nextProfile: DriverProfileData | null = errData.driver_profile || null;
           api.setCachedToken(null);
           api.setCachedPendingToken(nextPendingToken);
@@ -277,6 +392,15 @@ export const useAuthStore = create<AuthState>((set, get) => {
             storage.setItem(PENDING_FLAG_KEY, '1'),
             storage.setItem(APPROVAL_STATUS_KEY, nextStatus),
             storage.setItem(REJECTION_REASON_KEY, nextReason),
+            isSusp
+              ? storage.setItem(SUSPENSION_TYPE_KEY, nextSuspType)
+              : storage.removeItem(SUSPENSION_TYPE_KEY),
+            nextSuspUntil
+              ? storage.setItem(SUSPENDED_UNTIL_KEY, nextSuspUntil)
+              : storage.removeItem(SUSPENDED_UNTIL_KEY),
+            isSusp
+              ? storage.setItem(SUSPENSION_REASON_KEY, nextSuspReason)
+              : storage.removeItem(SUSPENSION_REASON_KEY),
             ...(nextPendingToken ? [storage.setItem(PENDING_TOKEN_KEY, nextPendingToken)] : []),
           ]);
           set({
@@ -285,12 +409,16 @@ export const useAuthStore = create<AuthState>((set, get) => {
             pendingToken: nextPendingToken,
             approvalStatus: nextStatus,
             rejectionReason: nextReason || null,
+            isSuspended: isSusp,
+            suspensionType: nextSuspType,
+            suspendedUntil: nextSuspUntil,
+            suspensionReason: nextSuspReason || null,
             isPendingApproval: true,
             isAuthenticated: false,
             isLoading: false,
             error: null,
           });
-          if (nextPendingToken && nextStatus === 'PENDING') {
+          if (nextPendingToken && (nextStatus === 'PENDING' || isSusp)) {
             void import('../services/pushOfferService').then(({ registerDriverPushToken }) =>
               registerDriverPushToken(nextPendingToken)
             );
@@ -556,6 +684,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
         pendingToken: null,
         approvalStatus: null,
         rejectionReason: null,
+        isSuspended: false,
+        suspensionType: 'NONE',
+        suspendedUntil: null,
+        suspensionReason: null,
         isAuthenticated: false,
         isPendingApproval: false,
         error: null,
@@ -591,6 +723,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
           pendingToken,
           savedApprovalStatus,
           savedRejectionReason,
+          savedSuspensionType,
+          savedSuspendedUntil,
+          savedSuspensionReason,
         ] = await Promise.all([
           storage.getItem('foxshop_driver_access_token'),
           storage.getItem('foxshop_driver_refresh_token'),
@@ -600,6 +735,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
           storage.getItem(PENDING_TOKEN_KEY),
           storage.getItem(APPROVAL_STATUS_KEY),
           storage.getItem(REJECTION_REASON_KEY),
+          storage.getItem(SUSPENSION_TYPE_KEY),
+          storage.getItem(SUSPENDED_UNTIL_KEY),
+          storage.getItem(SUSPENSION_REASON_KEY),
           useSoundStore.getState().loadSoundSettings(),
         ]);
 
@@ -625,6 +763,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
             pendingToken: null,
             approvalStatus: 'APPROVED',
             rejectionReason: null,
+            isSuspended: false,
+            suspensionType: 'NONE',
+            suspendedUntil: null,
+            suspensionReason: null,
             isAuthenticated: true,
             isPendingApproval: false,
             isInitialized: true,
@@ -633,12 +775,18 @@ export const useAuthStore = create<AuthState>((set, get) => {
           get().fetchProfile();
         } else if (storedUser && pendingFlag === '1') {
           const user = JSON.parse(storedUser);
+          const sType = (savedSuspensionType as DriverSuspensionType) || 'NONE';
+          const isSusp = sType !== 'NONE';
           set({
             user,
             driverProfile: parsedProfile,
             pendingToken: pendingToken || null,
-            approvalStatus: (savedApprovalStatus as 'PENDING' | 'REJECTED') || 'PENDING',
+            approvalStatus: (savedApprovalStatus as 'PENDING' | 'REJECTED' | 'APPROVED') || (isSusp ? 'APPROVED' : 'PENDING'),
             rejectionReason: savedRejectionReason || null,
+            isSuspended: isSusp,
+            suspensionType: sType,
+            suspendedUntil: savedSuspendedUntil || null,
+            suspensionReason: savedSuspensionReason || null,
             isPendingApproval: true,
             isAuthenticated: false,
             isInitialized: true,

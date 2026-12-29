@@ -344,7 +344,7 @@ export function App() {
 
   const handleDriverAction = async (
     driver_id: string,
-    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'suspend' | 'unsuspend' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => {
     const res = await api.driverAction(driver_id, action, reason);
@@ -642,6 +642,7 @@ export function App() {
             {activeTab === 'drivers' && (
               <DriversRoster
                 stats={stats}
+                isOpsManager={isOpsManager}
                 onDriverAction={handleDriverAction}
                 onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'drivers' })}
               />

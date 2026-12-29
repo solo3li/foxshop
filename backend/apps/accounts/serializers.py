@@ -438,11 +438,21 @@ class LoginSerializer(serializers.Serializer):
             else:
                 if user.role == User.Roles.DRIVER:
                     from .pending_tokens import make_driver_pending_token, serialize_pending_driver_profile
+                    from apps.deliveries.suspension_service import auto_lift_expired_suspension
 
                     profile = getattr(user, 'driver_profile', None)
+                    if profile and auto_lift_expired_suspension(profile):
+                        user.refresh_from_db()
+                        if user.is_active:
+                            return user
+
                     approval_status = getattr(profile, 'approval_status', 'PENDING') or 'PENDING'
                     rejection_reason = (getattr(profile, 'rejection_reason', '') or '').strip()
+                    suspension_type = getattr(profile, 'suspension_type', 'NONE') or 'NONE'
+                    suspension_reason = (getattr(profile, 'suspension_reason', '') or '').strip()
+                    suspended_until = getattr(profile, 'suspended_until', None)
                     profile_summary = serialize_pending_driver_profile(profile, request=self.context.get('request'))
+
                     if approval_status == 'REJECTED':
                         msg = (
                             f"تم رفض طلب انضمام الكابتن: {rejection_reason}"
@@ -471,9 +481,26 @@ class LoginSerializer(serializers.Serializer):
                             'user': UserSerializer(user, context=self.context).data,
                             'driver_profile': profile_summary,
                         })
-                    raise serializers.ValidationError(
-                        "تم تعطيل حساب الكابتن من قِبل الإدارة، يرجى التواصل مع الدعم الفني."
-                    )
+                    # Approved driver who is suspended (TEMPORARY / INDEFINITE / PERMANENT) or deactivated
+                    effective_susp = suspension_type if suspension_type != 'NONE' else 'INDEFINITE'
+                    if effective_susp == 'PERMANENT':
+                        msg = f"تم تعطيل حساب الكابتن نهائياً: {suspension_reason}" if suspension_reason else "تم تعطيل حساب الكابتن نهائياً من قِبل الإدارة."
+                    elif effective_susp == 'TEMPORARY':
+                        msg = f"حسابك موقوف مؤقتاً عن العمل: {suspension_reason}" if suspension_reason else "حسابك موقوف مؤقتاً عن العمل من قِبل الإدارة."
+                    else:
+                        msg = f"حسابك موقوف عن العمل حالياً: {suspension_reason}" if suspension_reason else "تم إيقاف حساب الكابتن عن العمل من قِبل الإدارة، يمكنك التواصل مع الدعم الفني."
+                    raise PendingAccountDeletionError({
+                        'code': 'DRIVER_SUSPENDED',
+                        'error': msg,
+                        'detail': msg,
+                        'approval_status': 'APPROVED',
+                        'suspension_type': effective_susp,
+                        'suspended_until': suspended_until.isoformat() if suspended_until else None,
+                        'suspension_reason': suspension_reason,
+                        'pending_token': make_driver_pending_token(user.id),
+                        'user': UserSerializer(user, context=self.context).data,
+                        'driver_profile': profile_summary,
+                    })
                 if user.role == User.Roles.MERCHANT:
                     from .pending_tokens import make_merchant_pending_token
                     from apps.restaurants.models import Restaurant

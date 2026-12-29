@@ -257,6 +257,7 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
     'cache-control',
     'pragma',
     'expires',
+    'x-pending-token',
 ]
 
 # Redis Cache with graceful fallback

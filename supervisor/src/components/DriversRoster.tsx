@@ -25,23 +25,31 @@ import { api } from '../api/client';
 import type { DriverRosterItem, FleetStats } from '../types';
 import { formatEGP, formatVehicleType } from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
+import { SuspendDriverModal, type SuspendDriverTarget } from './SuspendDriverModal';
 
 interface DriversRosterProps {
   stats?: FleetStats | null;
+  isOpsManager?: boolean;
   onDriverAction: (
     driver_id: string,
-    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'suspend' | 'unsuspend' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => Promise<{ success: boolean; message: string }>;
   onSelectDriver?: (driverId: string) => void;
 }
 
-export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAction, onSelectDriver }) => {
+export const DriversRoster: React.FC<DriversRosterProps> = ({
+  stats,
+  isOpsManager = false,
+  onDriverAction,
+  onSelectDriver,
+}) => {
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [loadingDriverId, setLoadingDriverId] = useState<string | null>(null);
+  const [suspendTarget, setSuspendTarget] = useState<SuspendDriverTarget | null>(null);
   const [rejectReason, setRejectReason] = useState<string>('');
   const [confirmState, setConfirmState] = useState<{
     driver: DriverRosterItem;
@@ -79,7 +87,7 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
 
   const executeAction = async (
     driverId: string,
-    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'suspend' | 'unsuspend' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => {
     setLoadingDriverId(driverId);
@@ -245,6 +253,19 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
             >
               <span className="w-2 h-2 rounded-full bg-orange-500" />
               <span>تصفية عهد</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter('suspended')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                statusFilter === 'suspended'
+                  ? 'bg-amber-600 text-white shadow-sm'
+                  : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+              }`}
+            >
+              <ShieldAlert className={`w-3.5 h-3.5 ${statusFilter === 'suspended' ? 'text-white' : 'text-amber-600'}`} />
+              <span>الموقوفون</span>
             </button>
 
             <button
@@ -432,7 +453,33 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
 
                       <td className="py-4 px-4">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {driver.is_shift_locked ? (
+                          {driver.is_suspended ? (
+                            <span
+                              title={driver.suspension_reason || ''}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-bold ${
+                                driver.suspension_type === 'TEMPORARY'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : driver.suspension_type === 'PERMANENT'
+                                    ? 'bg-red-600 text-white border-red-600'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
+                            >
+                              <ShieldAlert className="w-3 h-3" />
+                              {driver.suspension_type === 'PERMANENT'
+                                ? 'معطّل نهائياً'
+                                : driver.suspension_type === 'TEMPORARY'
+                                  ? 'موقوف مؤقتاً'
+                                  : 'موقوف عن العمل'}
+                            </span>
+                          ) : driver.pending_suspension ? (
+                            <span
+                              title={driver.pending_suspension_reason || ''}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold"
+                            >
+                              <Clock className="w-3 h-3" />
+                              إيقاف مجدول بعد الرحلة
+                            </span>
+                          ) : driver.is_shift_locked ? (
                             <span
                               title={driver.shift_lock_reason || 'مقفول من المشرف لباقي اليوم'}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold"
@@ -462,7 +509,19 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                             </span>
                           )}
 
-                          {driver.is_shift_locked ? (
+                          {driver.is_suspended || driver.pending_suspension ? (
+                            (driver.suspension_type !== 'PERMANENT' || isOpsManager) && (
+                              <button
+                                type="button"
+                                onClick={() => void executeAction(driver.id, 'unsuspend')}
+                                disabled={isRowLoading}
+                                className="p-1.5 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition"
+                                title={driver.pending_suspension ? 'إلغاء الإيقاف المجدول' : 'رفع الإيقاف وإعادة التفعيل'}
+                              >
+                                <Unlock className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          ) : driver.is_shift_locked ? (
                             <button
                               type="button"
                               onClick={() => requestAction(driver, 'unlock_shift')}
@@ -487,19 +546,14 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                               >
                                 <Power className="w-3.5 h-3.5" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => requestAction(driver, 'lock_shift_today')}
-                                disabled={isRowLoading}
-                                className="p-1.5 rounded-lg border bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100 transition"
-                                title="قفل الشفت لباقي اليوم"
-                              >
-                                <Lock className="w-3.5 h-3.5" />
-                              </button>
                             </>
                           )}
                         </div>
-                        {driver.is_shift_locked && driver.shift_lock_reason ? (
+                        {driver.is_suspended && driver.suspension_reason ? (
+                          <div className="text-[10px] text-rose-600 mt-1 truncate max-w-[200px]">
+                            السبب: {driver.suspension_reason}
+                          </div>
+                        ) : driver.is_shift_locked && driver.shift_lock_reason ? (
                           <div className="text-[10px] text-rose-600 mt-1 truncate max-w-[200px]">
                             السبب: {driver.shift_lock_reason}
                           </div>
@@ -543,14 +597,39 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
                               <span>ملف الكابتن</span>
                             </button>
                           )}
-                          {driver.is_active ? (
+                          {driver.is_suspended || driver.pending_suspension ? (
+                            (driver.suspension_type !== 'PERMANENT' || isOpsManager) ? (
+                              <button
+                                type="button"
+                                onClick={() => void executeAction(driver.id, 'unsuspend')}
+                                disabled={isRowLoading}
+                                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition disabled:opacity-50 inline-flex items-center gap-1"
+                              >
+                                <Unlock className="w-3.5 h-3.5" />
+                                <span>{driver.pending_suspension ? 'إلغاء الإيقاف' : 'رفع الإيقاف'}</span>
+                              </button>
+                            ) : (
+                              <span className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-red-50 text-red-700 border border-red-200">
+                                حظر دائم (للأدمن)
+                              </span>
+                            )
+                          ) : driver.is_active ? (
                             <button
                               type="button"
-                              onClick={() => requestAction(driver, 'toggle_approve')}
+                              onClick={() =>
+                                setSuspendTarget({
+                                  id: driver.id,
+                                  name: driver.name,
+                                  username: driver.username,
+                                  is_busy: driver.is_busy,
+                                  work_mode: driver.work_mode,
+                                })
+                              }
                               disabled={isRowLoading}
-                              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 transition disabled:opacity-50"
+                              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 transition disabled:opacity-50 inline-flex items-center gap-1"
                             >
-                              {isRowLoading ? 'جاري التحديث...' : 'تعطيل الحساب'}
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                              <span>إيقاف / تعطيل</span>
                             </button>
                           ) : (
                             <>
@@ -609,6 +688,16 @@ export const DriversRoster: React.FC<DriversRosterProps> = ({ stats, onDriverAct
           </table>
         </div>
       </div>
+
+      <SuspendDriverModal
+        driver={suspendTarget}
+        isOpsManager={isOpsManager}
+        onClose={() => setSuspendTarget(null)}
+        onSuccess={(msg) => {
+          toast.success(msg);
+          queryClient.invalidateQueries({ queryKey: ['supervisor', 'drivers'] });
+        }}
+      />
 
       <ConfirmDialog
         isOpen={confirmState !== null}

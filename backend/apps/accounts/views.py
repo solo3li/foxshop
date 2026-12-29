@@ -928,17 +928,33 @@ class DriverCheckStatusView(APIView):
             return Response({'error': 'لم يتم العثور على حساب السائق'}, status=status.HTTP_404_NOT_FOUND)
 
         profile = getattr(user, 'driver_profile', None)
+        if profile is not None:
+            from apps.deliveries.suspension_service import auto_lift_expired_suspension
+            if auto_lift_expired_suspension(profile):
+                user.refresh_from_db()
+                profile.refresh_from_db()
+
         approval_status = getattr(profile, 'approval_status', 'APPROVED' if user.is_active else 'PENDING')
         rejection_reason = (getattr(profile, 'rejection_reason', '') or '').strip()
+        suspension_type = getattr(profile, 'suspension_type', 'NONE') or 'NONE'
+        suspension_reason = (getattr(profile, 'suspension_reason', '') or '').strip()
+        suspended_until = getattr(profile, 'suspended_until', None)
+        is_suspended = bool(profile and profile.is_suspended) or (not user.is_active and approval_status == 'APPROVED')
+        effective_susp = suspension_type if suspension_type != 'NONE' else ('INDEFINITE' if is_suspended else 'NONE')
 
-        if user.is_active:
+        if user.is_active and not is_suspended:
             msg = 'تم تفعيل واعتماد الحساب بنجاح'
             status_label = 'ACTIVE'
         elif approval_status == 'REJECTED':
             msg = f"تم رفض طلب الانضمام: {rejection_reason}" if rejection_reason else 'تم رفض طلب الانضمام من الإدارة'
             status_label = 'REJECTED'
-        elif approval_status == 'APPROVED':
-            msg = 'تم تعطيل الحساب من الإدارة'
+        elif is_suspended:
+            if effective_susp == 'PERMANENT':
+                msg = f"تم تعطيل الحساب نهائياً: {suspension_reason}" if suspension_reason else 'تم تعطيل الحساب نهائياً من الإدارة'
+            elif effective_susp == 'TEMPORARY':
+                msg = f"الحساب موقوف مؤقتاً: {suspension_reason}" if suspension_reason else 'الحساب موقوف مؤقتاً عن العمل'
+            else:
+                msg = f"الحساب موقوف عن العمل: {suspension_reason}" if suspension_reason else 'تم إيقاف الحساب عن العمل من الإدارة'
             status_label = 'SUSPENDED'
         else:
             msg = 'الحساب لا يزال قيد المراجعة والتدقيق'
@@ -950,6 +966,11 @@ class DriverCheckStatusView(APIView):
             'is_active': user.is_active,
             'approval_status': approval_status,
             'rejection_reason': rejection_reason,
+            'is_suspended': is_suspended,
+            'suspension_type': effective_susp,
+            'suspended_until': suspended_until.isoformat() if suspended_until else None,
+            'suspension_reason': suspension_reason,
+            'pending_suspension': bool(getattr(profile, 'pending_suspension', False)),
             'status': status_label,
             'message': msg,
         }
@@ -963,6 +984,7 @@ class DriverCheckStatusView(APIView):
             token_user is not None
             and str(token_user.id) == str(user.id)
             and user.is_active
+            and not is_suspended
             and approval_status == 'APPROVED'
             and getattr(user, 'scheduled_deletion_at', None) is None
         ):

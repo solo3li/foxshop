@@ -145,6 +145,15 @@ export interface DriverRadarItem {
   is_shift_locked?: boolean;
   shift_locked_until?: string | null;
   shift_lock_reason?: string;
+  is_suspended?: boolean;
+  suspension_type?: 'NONE' | 'TEMPORARY' | 'INDEFINITE' | 'PERMANENT' | string;
+  suspended_until?: string | null;
+  suspension_reason?: string;
+  suspended_at?: string | null;
+  pending_suspension?: boolean;
+  pending_suspension_type?: 'NONE' | 'TEMPORARY' | 'INDEFINITE' | 'PERMANENT' | string;
+  pending_suspension_until?: string | null;
+  pending_suspension_reason?: string;
   work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
   active_role?: 'LEADER' | 'ASSISTANT' | null;
   assistant_trip?: {
@@ -413,6 +422,15 @@ export interface DriverRosterItem {
   is_shift_locked?: boolean;
   shift_locked_until?: string | null;
   shift_lock_reason?: string;
+  is_suspended?: boolean;
+  suspension_type?: 'NONE' | 'TEMPORARY' | 'INDEFINITE' | 'PERMANENT' | string;
+  suspended_until?: string | null;
+  suspension_reason?: string;
+  suspended_at?: string | null;
+  pending_suspension?: boolean;
+  pending_suspension_type?: 'NONE' | 'TEMPORARY' | 'INDEFINITE' | 'PERMANENT' | string;
+  pending_suspension_until?: string | null;
+  pending_suspension_reason?: string;
   work_mode?: 'DELIVERING_ORDER' | 'RETURNING_ORDER' | 'SETTLING_CUSTODY' | 'AVAILABLE' | 'OFFLINE' | string;
   active_role?: 'LEADER' | 'ASSISTANT' | null;
   assistant_trip?: {
@@ -1019,6 +1037,15 @@ export interface SupervisorDriverDetailResponse {
     is_shift_locked?: boolean;
     shift_locked_until?: string | null;
     shift_lock_reason?: string;
+    is_suspended?: boolean;
+    suspension_type?: 'NONE' | 'TEMPORARY' | 'INDEFINITE' | 'PERMANENT' | string;
+    suspended_until?: string | null;
+    suspension_reason?: string;
+    suspended_at?: string | null;
+    pending_suspension?: boolean;
+    pending_suspension_type?: 'NONE' | 'TEMPORARY' | 'INDEFINITE' | 'PERMANENT' | string;
+    pending_suspension_until?: string | null;
+    pending_suspension_reason?: string;
     work_mode: string;
     active_return_order_number?: string | null;
     vehicle_type: string;

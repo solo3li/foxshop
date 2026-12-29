@@ -35,6 +35,7 @@ import {
 import { api, normalizeMediaUrl } from '../api/client';
 import type { SupervisorDriverDetailResponse } from '../types';
 import { formatDateEG, formatEGP, formatPaymentMethodAr, formatVehicleType } from '../utils/format';
+import { SuspendDriverModal } from './SuspendDriverModal';
 
 interface DriverProfilePageProps {
   driverId: string;
@@ -44,7 +45,7 @@ interface DriverProfilePageProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   onDriverAction: (
     driver_id: string,
-    action: 'approve' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'deactivate' | 'suspend' | 'unsuspend' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => Promise<{ success: boolean; message: string }>;
   onSettleCash: (
@@ -110,6 +111,7 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
   const [deleteReason, setDeleteReason] = useState('');
   const [showLockShiftModal, setShowLockShiftModal] = useState(false);
   const [lockShiftReason, setLockShiftReason] = useState('');
+  const [showSuspendModal, setShowSuspendModal] = useState(false);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -133,7 +135,7 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
   }, [loadDetail]);
 
   const handleAction = async (
-    action: 'approve' | 'toggle_approve' | 'toggle_online' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'suspend' | 'unsuspend' | 'toggle_approve' | 'toggle_online' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) => {
     if (!data) return;
@@ -312,7 +314,36 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
                     ? 'في رحلة تصفية عهد'
                     : 'غير متصل'}
                 </span>
-                {driver.is_shift_locked && (
+                {driver.is_suspended && (
+                  <span
+                    title={driver.suspension_reason || ''}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold ${
+                      driver.suspension_type === 'TEMPORARY'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : driver.suspension_type === 'PERMANENT'
+                          ? 'bg-red-600 text-white border-red-600'
+                          : 'bg-rose-50 text-rose-700 border-rose-200'
+                    }`}
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    {driver.suspension_type === 'PERMANENT'
+                      ? 'معطّل نهائياً'
+                      : driver.suspension_type === 'TEMPORARY'
+                        ? `موقوف مؤقتاً${driver.suspended_until ? ` حتى ${formatDateEG(driver.suspended_until)}` : ''}`
+                        : 'موقوف عن العمل'}
+                    {driver.suspension_reason ? `: ${driver.suspension_reason}` : ''}
+                  </span>
+                )}
+                {!driver.is_suspended && driver.pending_suspension && (
+                  <span
+                    title={driver.pending_suspension_reason || ''}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-extrabold"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    إيقاف مجدول فور انتهاء الرحلة الحالية
+                  </span>
+                )}
+                {driver.is_shift_locked && !driver.is_suspended && (
                   <span
                     title={driver.shift_lock_reason || ''}
                     className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold"
@@ -356,59 +387,74 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
 
           {/* Quick Operational Controls */}
           <div className="flex flex-wrap items-center gap-2">
-            {driver.is_shift_locked ? (
-              <button
-                type="button"
-                disabled={actionBusy}
-                onClick={() => handleAction('unlock_shift')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700 text-xs font-extrabold transition"
-              >
-                <Unlock className="w-4 h-4" />
-                <span>فك قفل الشفت</span>
-              </button>
+            {driver.is_suspended || driver.pending_suspension ? (
+              (driver.suspension_type !== 'PERMANENT' || isOpsManager) ? (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => handleAction('unsuspend')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700 text-xs font-extrabold transition"
+                >
+                  <Unlock className="w-4 h-4" />
+                  <span>{driver.pending_suspension ? 'إلغاء الإيقاف المجدول' : 'رفع الإيقاف وتفعيل الحساب'}</span>
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border bg-red-50 border-red-200 text-red-700 text-xs font-extrabold">
+                  <Lock className="w-4 h-4" />
+                  <span>حظر نهائي (يُرفع من الأدمن فقط)</span>
+                </span>
+              )
             ) : (
               <>
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => handleAction('toggle_online')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition ${
-                    driver.is_online
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                      : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  <Power className="w-4 h-4" />
-                  <span>{driver.is_online ? 'إيقاف الوردية' : 'تفعيل أونلاين'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => {
-                    setLockShiftReason('');
-                    setShowLockShiftModal(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-extrabold transition"
-                >
-                  <Lock className="w-4 h-4" />
-                  <span>قفل الشفت لباقي اليوم</span>
-                </button>
+                {driver.is_shift_locked ? (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleAction('unlock_shift')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700 text-xs font-extrabold transition"
+                  >
+                    <Unlock className="w-4 h-4" />
+                    <span>فك قفل الشفت</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleAction('toggle_online')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition ${
+                      driver.is_online
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                        : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Power className="w-4 h-4" />
+                    <span>{driver.is_online ? 'إيقاف الوردية' : 'تفعيل أونلاين'}</span>
+                  </button>
+                )}
+
+                {driver.is_active ? (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setShowSuspendModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-600 hover:text-white text-xs font-extrabold transition"
+                  >
+                    <ShieldAlert className="w-4 h-4" />
+                    <span>إيقاف / تعطيل الحساب</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => handleAction('approve')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700 text-xs font-bold transition"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>اعتماد وتفعيل</span>
+                  </button>
+                )}
               </>
             )}
-
-            <button
-              type="button"
-              disabled={actionBusy}
-              onClick={() => handleAction(driver.is_active ? 'toggle_approve' : 'approve')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition ${
-                driver.is_active
-                  ? 'bg-white border-rose-200 text-rose-700 hover:bg-rose-50'
-                  : 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4" />
-              <span>{driver.is_active ? 'تعطيل الحساب' : 'اعتماد وتفعيل'}</span>
-            </button>
 
             <button
               type="button"
@@ -1383,6 +1429,26 @@ export const DriverProfilePage: React.FC<DriverProfilePageProps> = ({
           </form>
         </div>
       )}
+
+      <SuspendDriverModal
+        driver={
+          showSuspendModal
+            ? {
+                id: driver.id,
+                name: driver.name,
+                username: driver.username,
+                is_busy: driver.is_busy,
+                work_mode: driver.work_mode,
+              }
+            : null
+        }
+        isOpsManager={isOpsManager}
+        onClose={() => setShowSuspendModal(false)}
+        onSuccess={(msg) => {
+          onNotify(msg, 'success');
+          void loadDetail();
+        }}
+      />
 
       {/* POD / Receipt Image Lightbox */}
       {lightboxImage && (

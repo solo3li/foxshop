@@ -334,6 +334,11 @@ class CustomerConfirmReturnHandoverView(APIView):
             "RETURN_UPDATED",
             {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
         )
+        try:
+            from apps.deliveries.suspension_service import apply_pending_suspension_if_idle
+            apply_pending_suspension_if_idle(request.user)
+        except Exception:
+            pass
         return Response({
             'message': 'تم تأكيد تسليم المرتجع للكابتن بنجاح',
             'return': OrderReturnSerializer(ret, context={'request': request}).data,
@@ -401,6 +406,11 @@ class DriverReturnAcceptView(APIView):
             "RETURN_UPDATED",
             {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
         )
+        try:
+            from apps.deliveries.suspension_service import apply_pending_suspension_if_idle
+            apply_pending_suspension_if_idle(request.user)
+        except Exception:
+            pass
         return Response({
             'message': 'تم قبول رحلة الإرجاع بنجاح',
             'return': OrderReturnSerializer(ret, context={'request': request}).data,
@@ -432,6 +442,11 @@ class DriverReturnRejectView(APIView):
             "RETURN_UPDATED",
             {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
         )
+        try:
+            from apps.deliveries.suspension_service import apply_pending_suspension_if_idle
+            apply_pending_suspension_if_idle(request.user)
+        except Exception:
+            pass
         return Response({'message': 'تم رفض عرض الإرجاع وإعادته للمشرف'})
 
 
@@ -583,6 +598,11 @@ class DriverReturnCompleteStoreView(APIView):
             "RETURN_UPDATED",
             {'order_id': str(ret.order_id), 'return_id': str(ret.id), 'status': ret.status},
         )
+        try:
+            from apps.deliveries.suspension_service import apply_pending_suspension_if_idle
+            apply_pending_suspension_if_idle(request.user)
+        except Exception:
+            pass
         return Response({
             'message': 'تم تسليم المرتجع للمتجر ورد المبلغ لمحفظة العميل بنجاح',
             'return': OrderReturnSerializer(ret, context={'request': request}).data,

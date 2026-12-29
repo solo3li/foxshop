@@ -571,6 +571,15 @@ class SupervisorDriverRadarView(APIView):
                 'is_shift_locked': p.is_shift_locked,
                 'shift_locked_until': p.shift_locked_until.isoformat() if p.shift_locked_until else None,
                 'shift_lock_reason': p.shift_lock_reason or '',
+                'is_suspended': bool(p.is_suspended) or (not p.user.is_active and p.approval_status == DriverProfile.ApprovalStatus.APPROVED),
+                'suspension_type': p.suspension_type if p.suspension_type != DriverProfile.SuspensionType.NONE else ('INDEFINITE' if (not p.user.is_active and p.approval_status == DriverProfile.ApprovalStatus.APPROVED) else 'NONE'),
+                'suspended_until': p.suspended_until.isoformat() if p.suspended_until else None,
+                'suspension_reason': p.suspension_reason or '',
+                'suspended_at': p.suspended_at.isoformat() if p.suspended_at else None,
+                'pending_suspension': bool(p.pending_suspension),
+                'pending_suspension_type': p.pending_suspension_type or 'NONE',
+                'pending_suspension_until': p.pending_suspension_until.isoformat() if p.pending_suspension_until else None,
+                'pending_suspension_reason': p.pending_suspension_reason or '',
                 'work_mode': work_mode,
                 'active_role': active_role,
                 'assistant_trip': assistant_trip_info,
@@ -1709,6 +1718,15 @@ class SupervisorDriversRosterView(APIView):
                 approval_status=DriverProfile.ApprovalStatus.APPROVED,
                 user__scheduled_deletion_at__isnull=False,
             )
+        elif status_filter == 'suspended':
+            qs = qs.filter(
+                approval_status=DriverProfile.ApprovalStatus.APPROVED,
+                user__scheduled_deletion_at__isnull=True,
+            ).filter(
+                Q(user__is_active=False)
+                | ~Q(suspension_type=DriverProfile.SuspensionType.NONE)
+                | Q(pending_suspension=True)
+            )
         else:
             # 'all' or 'returning': Driver Roster shows approved drivers only; onboarding lives in Applications section
             qs = qs.filter(approval_status=DriverProfile.ApprovalStatus.APPROVED)
@@ -1760,8 +1778,18 @@ class SupervisorDriversRosterView(APIView):
                     if formatted:
                         default_address_by_user[addr.user_id] = formatted
 
+        from apps.deliveries.suspension_service import auto_lift_expired_suspension
+
         results = []
         for p in driver_profiles:
+            if (
+                p.suspension_type == DriverProfile.SuspensionType.TEMPORARY
+                and p.suspended_until
+                and p.suspended_until <= timezone.now()
+            ):
+                if auto_lift_expired_suspension(p):
+                    p.refresh_from_db()
+                    p.user.refresh_from_db()
             cash = float(p.cash_in_hand or 0.0)
             ret = active_returns_by_driver.get(p.user_id)
             has_trip = p.user_id in active_trips_driver_ids
@@ -1808,6 +1836,15 @@ class SupervisorDriversRosterView(APIView):
                 'is_shift_locked': p.is_shift_locked,
                 'shift_locked_until': p.shift_locked_until.isoformat() if p.shift_locked_until else None,
                 'shift_lock_reason': p.shift_lock_reason or '',
+                'is_suspended': bool(p.is_suspended) or (not p.user.is_active and p.approval_status == DriverProfile.ApprovalStatus.APPROVED),
+                'suspension_type': p.suspension_type if p.suspension_type != DriverProfile.SuspensionType.NONE else ('INDEFINITE' if (not p.user.is_active and p.approval_status == DriverProfile.ApprovalStatus.APPROVED) else 'NONE'),
+                'suspended_until': p.suspended_until.isoformat() if p.suspended_until else None,
+                'suspension_reason': p.suspension_reason or '',
+                'suspended_at': p.suspended_at.isoformat() if p.suspended_at else None,
+                'pending_suspension': bool(p.pending_suspension),
+                'pending_suspension_type': p.pending_suspension_type or 'NONE',
+                'pending_suspension_until': p.pending_suspension_until.isoformat() if p.pending_suspension_until else None,
+                'pending_suspension_reason': p.pending_suspension_reason or '',
                 'work_mode': work_mode,
                 'active_return_order_number': ret.order.order_number if (ret and ret.order) else None,
                 'vehicle_type': p.vehicle_type,
@@ -1854,11 +1891,186 @@ class SupervisorDriverActionView(APIView):
         user = profile.user
         driver_name = user.get_full_name() or user.username
 
+        if action_type == 'suspend':
+            from datetime import timedelta
+            from zoneinfo import ZoneInfo
+            from django.utils.dateparse import parse_datetime
+            from apps.deliveries.suspension_service import schedule_or_apply_suspension
+
+            susp_type = str(request.data.get('suspension_type') or 'INDEFINITE').strip().upper()
+            if susp_type not in ('TEMPORARY', 'INDEFINITE', 'PERMANENT'):
+                return Response({'error': 'نوع الإيقاف غير صالح (TEMPORARY / INDEFINITE / PERMANENT)'}, status=status.HTTP_400_BAD_REQUEST)
+
+            is_admin_or_ops = bool(
+                request.user.is_superuser
+                or request.user.is_staff
+                or getattr(request.user, 'role', '') in ('ADMIN', 'OPS_MANAGER')
+            )
+            if susp_type == 'PERMANENT' and not is_admin_or_ops:
+                return Response(
+                    {'error': 'التعطيل النهائي (الحظر الدائم) متاح للأدمن ومدير العمليات فقط؛ يمكنك تنفيذ إيقاف مؤقت أو مفتوح.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            reason = str(request.data.get('reason') or '').strip()[:255]
+            if not reason:
+                return Response({'error': 'يرجى كتابة أو اختيار سبب الإيقاف.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            until_dt = None
+            if susp_type == 'TEMPORARY':
+                preset = str(request.data.get('duration_preset') or '').strip().upper()
+                raw_until = str(request.data.get('suspended_until') or '').strip()
+                raw_hours = request.data.get('duration_hours')
+                now_utc = timezone.now()
+
+                if preset == 'REST_OF_TODAY':
+                    cairo_tz = ZoneInfo('Africa/Cairo')
+                    now_cairo = timezone.localtime(now_utc, cairo_tz)
+                    until_dt = now_cairo.replace(hour=23, minute=59, second=59, microsecond=0).astimezone(ZoneInfo('UTC'))
+                elif preset == '12H':
+                    until_dt = now_utc + timedelta(hours=12)
+                elif preset == '24H':
+                    until_dt = now_utc + timedelta(hours=24)
+                elif preset == '3D':
+                    until_dt = now_utc + timedelta(days=3)
+                elif preset == '7D':
+                    until_dt = now_utc + timedelta(days=7)
+                elif preset == '30D':
+                    until_dt = now_utc + timedelta(days=30)
+                elif raw_until:
+                    parsed = parse_datetime(raw_until)
+                    if parsed is None:
+                        return Response({'error': 'صيغة تاريخ انتهاء الإيقاف غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+                    if timezone.is_naive(parsed):
+                        parsed = timezone.make_aware(parsed, ZoneInfo('Africa/Cairo'))
+                    until_dt = parsed.astimezone(ZoneInfo('UTC'))
+                elif raw_hours is not None:
+                    try:
+                        hrs = float(raw_hours)
+                        if hrs <= 0 or hrs > 8760:
+                            raise ValueError()
+                        until_dt = now_utc + timedelta(hours=hrs)
+                    except (TypeError, ValueError):
+                        return Response({'error': 'عدد الساعات غير صالح.'}, status=status.HTTP_400_BAD_REQUEST)
+                else:
+                    return Response({'error': 'يرجى تحديد مدة أو تاريخ انتهاء الإيقاف المؤقت.'}, status=status.HTTP_400_BAD_REQUEST)
+
+                if until_dt <= now_utc:
+                    return Response({'error': 'تاريخ انتهاء الإيقاف يجب أن يكون في المستقبل.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            res = schedule_or_apply_suspension(
+                profile,
+                suspension_type=susp_type,
+                reason=reason,
+                until=until_dt,
+                actor=request.user,
+            )
+            log_action = (
+                SupervisorActionLog.ActionType.DRIVER_BANNED
+                if susp_type == 'PERMANENT'
+                else SupervisorActionLog.ActionType.DRIVER_SUSPENDED
+            )
+            log_supervisor_action(
+                request,
+                log_action,
+                target_type='DriverProfile',
+                target_id=profile.id,
+                target_name=driver_name,
+                details={
+                    'suspension_type': susp_type,
+                    'suspended_until': res['suspended_until'],
+                    'reason': reason,
+                    'deferred': res['deferred'],
+                },
+            )
+            if res['deferred']:
+                msg = f"الكابتن ({driver_name}) في رحلة نشطة حالياً — تم جدولة الإيقاف ليُطبَّق تلقائياً فور تسليم الطلب الحالي."
+            elif susp_type == 'PERMANENT':
+                msg = f"تم تعطيل حساب الكابتن ({driver_name}) نهائياً."
+            elif susp_type == 'TEMPORARY':
+                msg = f"تم إيقاف حساب الكابتن ({driver_name}) مؤقتاً عن العمل."
+            else:
+                msg = f"تم إيقاف حساب الكابتن ({driver_name}) عن العمل لحين المراجعة."
+
+            return Response({
+                'message': msg,
+                'driver_id': str(user.id),
+                'is_active': user.is_active,
+                'deferred': res['deferred'],
+                'is_suspended': not res['deferred'],
+                'pending_suspension': res['deferred'],
+                'suspension_type': susp_type,
+                'suspended_until': res['suspended_until'],
+                'suspension_reason': reason,
+            })
+
+        if action_type == 'unsuspend':
+            from apps.deliveries.suspension_service import lift_suspension
+
+            is_admin_or_ops = bool(
+                request.user.is_superuser
+                or request.user.is_staff
+                or getattr(request.user, 'role', '') in ('ADMIN', 'OPS_MANAGER')
+            )
+            is_perm_ban = (
+                profile.suspension_type == DriverProfile.SuspensionType.PERMANENT
+                or profile.pending_suspension_type == DriverProfile.SuspensionType.PERMANENT
+            )
+            if is_perm_ban and not is_admin_or_ops:
+                return Response(
+                    {'error': 'فك التعطيل النهائي (الحظر الدائم) متاح للأدمن ومدير العمليات فقط.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            lift_suspension(profile, actor=request.user)
+            log_supervisor_action(
+                request,
+                SupervisorActionLog.ActionType.DRIVER_UNSUSPENDED,
+                target_type='DriverProfile',
+                target_id=profile.id,
+                target_name=driver_name,
+            )
+            return Response({
+                'message': f"تم رفع الإيقاف وإعادة تفعيل حساب الكابتن ({driver_name}) بنجاح.",
+                'driver_id': str(user.id),
+                'is_active': True,
+                'is_suspended': False,
+                'pending_suspension': False,
+                'suspension_type': 'NONE',
+                'suspended_until': None,
+            })
+
         if action_type in ['approve', 'toggle_approve', 'deactivate']:
+            if action_type == 'deactivate':
+                from apps.deliveries.suspension_service import schedule_or_apply_suspension
+                reason = str(request.data.get('reason') or 'تم إيقاف الحساب من قِبل الإدارة').strip()[:255]
+                res = schedule_or_apply_suspension(profile, 'INDEFINITE', reason=reason, actor=request.user)
+                log_supervisor_action(
+                    request,
+                    SupervisorActionLog.ActionType.DRIVER_DEACTIVATED,
+                    target_type='DriverProfile',
+                    target_id=profile.id,
+                    target_name=driver_name,
+                    details={'deferred': res['deferred'], 'reason': reason},
+                )
+                msg = (
+                    f"تم جدولة إيقاف الكابتن ({driver_name}) فور انتهاء رحلته الحالية."
+                    if res['deferred']
+                    else f"تم إيقاف حساب الكابتن ({driver_name}) عن العمل"
+                )
+                return Response({
+                    'message': msg,
+                    'driver_id': str(user.id),
+                    'is_active': user.is_active,
+                    'approval_status': profile.approval_status,
+                    'deferred': res['deferred'],
+                    'is_suspended': not res['deferred'],
+                    'pending_suspension': res['deferred'],
+                    'suspension_type': 'INDEFINITE',
+                })
+
             if action_type == 'toggle_approve':
                 user.is_active = not user.is_active
-            elif action_type == 'deactivate':
-                user.is_active = False
             else:
                 user.is_active = True
             user.save(update_fields=['is_active'])
@@ -1866,9 +2078,23 @@ class SupervisorDriverActionView(APIView):
             if user.is_active:
                 profile.approval_status = DriverProfile.ApprovalStatus.APPROVED
                 profile.rejection_reason = ''
+                profile.suspension_type = DriverProfile.SuspensionType.NONE
+                profile.suspended_until = None
+                profile.suspension_reason = ''
+                profile.suspended_at = None
+                profile.suspended_by = None
+                profile.pending_suspension = False
+                profile.pending_suspension_type = DriverProfile.SuspensionType.NONE
+                profile.pending_suspension_until = None
+                profile.pending_suspension_reason = ''
+                profile.pending_suspension_by = None
                 if profile.approved_at is None:
                     profile.approved_at = timezone.now()
-                profile.save(update_fields=['approval_status', 'rejection_reason', 'approved_at'])
+                profile.save(update_fields=[
+                    'approval_status', 'rejection_reason', 'approved_at',
+                    'suspension_type', 'suspended_until', 'suspension_reason', 'suspended_at', 'suspended_by',
+                    'pending_suspension', 'pending_suspension_type', 'pending_suspension_until', 'pending_suspension_reason', 'pending_suspension_by',
+                ])
                 notify_driver_approved(user)
                 publish_centrifugo_event('supervisor:operations', 'DRIVER_APPROVED', {
                     'driver_id': str(user.id),

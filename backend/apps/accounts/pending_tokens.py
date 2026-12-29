@@ -114,6 +114,10 @@ def serialize_pending_driver_profile(profile, request=None) -> dict | None:
         'national_id_masked': nid_masked,
         'approval_status': getattr(profile, 'approval_status', 'PENDING') or 'PENDING',
         'rejection_reason': (getattr(profile, 'rejection_reason', '') or '').strip(),
+        'suspension_type': getattr(profile, 'suspension_type', 'NONE') or 'NONE',
+        'suspended_until': profile.suspended_until.isoformat() if getattr(profile, 'suspended_until', None) else None,
+        'suspension_reason': (getattr(profile, 'suspension_reason', '') or '').strip(),
+        'pending_suspension': bool(getattr(profile, 'pending_suspension', False)),
         'personal_photo': _safe_photo_url(getattr(profile, 'personal_photo', None)),
         'submitted_docs': {
             'personal_photo': bool(getattr(profile, 'personal_photo', None)),

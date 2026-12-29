@@ -484,10 +484,10 @@ class SupervisorApiClient {
     return this.request<{ count: number; drivers: DriverRosterItem[] }>(`/api/v1/supervisor/drivers/${qs}`);
   }
 
-  // Driver Action (Approve, Reject, Deactivate, Toggle Online, Toggle Busy, Schedule Delete 30d, Cancel Delete)
+  // Driver Action (Approve, Reject, Deactivate, Suspend, Unsuspend, Toggle Online, Toggle Busy, Schedule Delete 30d, Cancel Delete)
   async driverAction(
     driver_id: string,
-    action: 'approve' | 'reject' | 'deactivate' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
+    action: 'approve' | 'reject' | 'deactivate' | 'suspend' | 'unsuspend' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
     reason?: string
   ) {
     return this.request<{
@@ -496,6 +496,11 @@ class SupervisorApiClient {
       is_active?: boolean;
       approval_status?: string;
       rejection_reason?: string;
+      is_suspended?: boolean;
+      pending_suspension?: boolean;
+      deferred?: boolean;
+      suspension_type?: string;
+      suspended_until?: string | null;
       is_online?: boolean;
       is_busy?: boolean;
       deleted?: boolean;
@@ -505,6 +510,32 @@ class SupervisorApiClient {
     }>(`/api/v1/supervisor/drivers/${driver_id}/action/`, {
       method: 'POST',
       body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
+    });
+  }
+
+  async suspendDriver(
+    driver_id: string,
+    payload: {
+      suspension_type: 'TEMPORARY' | 'INDEFINITE' | 'PERMANENT';
+      reason: string;
+      duration_preset?: string;
+      suspended_until?: string;
+      duration_hours?: number;
+    }
+  ) {
+    return this.request<{
+      message: string;
+      driver_id: string;
+      is_active?: boolean;
+      deferred?: boolean;
+      is_suspended?: boolean;
+      pending_suspension?: boolean;
+      suspension_type?: string;
+      suspended_until?: string | null;
+      suspension_reason?: string;
+    }>(`/api/v1/supervisor/drivers/${driver_id}/action/`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'suspend', ...payload }),
     });
   }
 

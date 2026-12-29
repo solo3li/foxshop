@@ -206,6 +206,12 @@ class DriverProfile(models.Model):
         APPROVED = 'APPROVED', 'معتمد ومفعل'
         REJECTED = 'REJECTED', 'مرفوض'
 
+    class SuspensionType(models.TextChoices):
+        NONE = 'NONE', 'نشط (غير موقوف)'
+        TEMPORARY = 'TEMPORARY', 'إيقاف مؤقت لمدة محددة'
+        INDEFINITE = 'INDEFINITE', 'إيقاف مفتوح عن العمل'
+        PERMANENT = 'PERMANENT', 'تعطيل نهائي (حظر دائم)'
+
     class IdDocumentType(models.TextChoices):
         NATIONAL_ID = 'NATIONAL_ID', 'بطاقة الرقم القومي'
         PASSPORT = 'PASSPORT', 'جواز سفر'
@@ -252,9 +258,56 @@ class DriverProfile(models.Model):
         verbose_name="المشرف الذي قفل الوردية",
     )
 
+    # Account suspension / ban fields (Temporary, Indefinite, Permanent)
+    suspension_type = models.CharField(
+        max_length=20,
+        choices=SuspensionType.choices,
+        default=SuspensionType.NONE,
+        db_index=True,
+        verbose_name="نوع الإيقاف / التعطيل",
+    )
+    suspended_until = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="موقوف حتى")
+    suspension_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب الإيقاف / التعطيل")
+    suspended_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الإيقاف")
+    suspended_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='suspended_driver_profiles',
+        verbose_name="المسؤول الذي أوقف الحساب",
+    )
+
+    # Deferred suspension (applied automatically right after the driver finishes active trip/return)
+    pending_suspension = models.BooleanField(default=False, db_index=True, verbose_name="إيقاف مؤجل بعد إنهاء الرحلة")
+    pending_suspension_type = models.CharField(
+        max_length=20,
+        choices=SuspensionType.choices,
+        default=SuspensionType.NONE,
+        verbose_name="نوع الإيقاف المؤجل",
+    )
+    pending_suspension_until = models.DateTimeField(null=True, blank=True, verbose_name="نهاية الإيقاف المؤجل")
+    pending_suspension_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب الإيقاف المؤجل")
+    pending_suspension_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='pending_suspended_driver_profiles',
+        verbose_name="المسؤول الذي جدوَل الإيقاف",
+    )
+
     @property
     def is_shift_locked(self):
         return bool(self.shift_locked_until and self.shift_locked_until > timezone.now())
+
+    @property
+    def is_suspended(self):
+        if self.suspension_type == self.SuspensionType.NONE:
+            return False
+        if self.suspension_type == self.SuspensionType.TEMPORARY:
+            return bool(self.suspended_until and self.suspended_until > timezone.now())
+        return True
     
     current_latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     current_longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
@@ -699,6 +752,9 @@ class SupervisorActionLog(models.Model):
         MANUAL_DISPATCH = 'MANUAL_DISPATCH', 'إسناد طلب يدوي'
         DRIVER_APPROVED = 'DRIVER_APPROVED', 'قبول وتفعيل كابتن'
         DRIVER_REJECTED = 'DRIVER_REJECTED', 'رفض طلب انضمام كابتن'
+        DRIVER_SUSPENDED = 'DRIVER_SUSPENDED', 'إيقاف كابتن عن العمل'
+        DRIVER_UNSUSPENDED = 'DRIVER_UNSUSPENDED', 'رفع الإيقاف وإعادة تفعيل كابتن'
+        DRIVER_BANNED = 'DRIVER_BANNED', 'تعطيل نهائي (حظر دائم) لكابتن'
         DRIVER_DEACTIVATED = 'DRIVER_DEACTIVATED', 'إلغاء تفعيل كابتن'
         DRIVER_DELETION_SCHEDULED = 'DRIVER_DELETION_SCHEDULED', 'اعتماد وجدولة حذف كابتن بعد 30 يوماً'
         DRIVER_DELETION_CANCELLED = 'DRIVER_DELETION_CANCELLED', 'إلغاء جدولة حذف كابتن'

@@ -24,8 +24,14 @@ class IsApprovedDriver(permissions.BasePermission):
             profile = getattr(user, 'driver_profile', None)
             if profile is None:
                 from apps.deliveries.models import DriverProfile
-                profile = DriverProfile.objects.filter(user=user).only('approval_status').first()
+                profile = DriverProfile.objects.filter(user=user).first()
             if profile is None:
                 return False
-            return getattr(profile, 'approval_status', 'PENDING') == 'APPROVED'
+            if getattr(profile, 'approval_status', 'PENDING') != 'APPROVED':
+                return False
+            from apps.deliveries.suspension_service import auto_lift_expired_suspension
+            auto_lift_expired_suspension(profile)
+            if getattr(profile, 'is_suspended', False):
+                return False
+            return True
         return True

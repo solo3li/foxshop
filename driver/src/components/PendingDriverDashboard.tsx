@@ -20,16 +20,20 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Image as ExpoImage } from 'expo-image';
 import {
+  AlertTriangle,
+  Ban,
   Bike,
   Car,
   Check,
   ChevronLeft,
   ClipboardList,
+  Clock,
   Headphones,
   Lock,
   Radio,
   RefreshCw,
   Settings,
+  ShieldAlert,
   Upload,
   User,
   Wallet,
@@ -59,6 +63,35 @@ function formatRelativeCheck(ts: number | null, now: number): string {
   return `منذ ${mins} دقائق`;
 }
 
+function formatCountdownParts(targetIso: string | null, nowMs: number) {
+  if (!targetIso) return null;
+  const targetMs = new Date(targetIso).getTime();
+  if (Number.isNaN(targetMs)) return null;
+  const diffSec = Math.max(0, Math.floor((targetMs - nowMs) / 1000));
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  return { expired: diffSec <= 0, days, hours, mins, secs };
+}
+
+function formatArabicDateTime(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return d.toLocaleString('ar-EG', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return d.toLocaleString();
+  }
+}
+
 export function PendingDriverDashboard() {
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
@@ -69,6 +102,10 @@ export function PendingDriverDashboard() {
   const driverProfile = useAuthStore((s) => s.driverProfile);
   const approvalStatus = useAuthStore((s) => s.approvalStatus);
   const rejectionReason = useAuthStore((s) => s.rejectionReason);
+  const isSuspended = useAuthStore((s) => s.isSuspended);
+  const suspensionType = useAuthStore((s) => s.suspensionType);
+  const suspendedUntil = useAuthStore((s) => s.suspendedUntil);
+  const suspensionReason = useAuthStore((s) => s.suspensionReason);
   const checkApprovalStatus = useAuthStore((s) => s.checkApprovalStatus);
   const logout = useAuthStore((s) => s.logout);
 
@@ -76,12 +113,17 @@ export function PendingDriverDashboard() {
   const [checkNote, setCheckNote] = useState<string | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<number>(() => Date.now());
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [autoUnlockTriggered, setAutoUnlockTriggered] = useState(false);
 
-  const isRejected = approvalStatus === 'REJECTED';
+  const isRejected = !isSuspended && approvalStatus === 'REJECTED';
+  const isTemporarySusp = isSuspended && suspensionType === 'TEMPORARY';
+  const isPermanentBan = isSuspended && suspensionType === 'PERMANENT';
+  const isIndefiniteSusp = isSuspended && !isTemporarySusp && !isPermanentBan;
+  const countdown = isTemporarySusp ? formatCountdownParts(suspendedUntil, nowTick) : null;
 
   const pulse = useSharedValue(1);
   useEffect(() => {
-    if (isRejected) {
+    if (isRejected || isPermanentBan) {
       pulse.value = 1;
       return;
     }
@@ -93,13 +135,27 @@ export function PendingDriverDashboard() {
       -1,
       false
     );
-  }, [isRejected, pulse]);
+  }, [isRejected, isPermanentBan, pulse]);
   const pulseStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
 
+  // Tick every 1s during temporary suspension countdown; every 15s otherwise
   useEffect(() => {
-    const id = setInterval(() => setNowTick(Date.now()), 15000);
+    const stepMs = isTemporarySusp ? 1000 : 15000;
+    const id = setInterval(() => setNowTick(Date.now()), stepMs);
     return () => clearInterval(id);
-  }, []);
+  }, [isTemporarySusp]);
+
+  // Auto-unlock check the moment a temporary suspension countdown reaches 00:00
+  useEffect(() => {
+    if (isTemporarySusp && countdown?.expired && !autoUnlockTriggered) {
+      setAutoUnlockTriggered(true);
+      void checkApprovalStatus().then((outcome) => {
+        if (outcome === 'ACTIVE') {
+          router.replace('/(tabs)');
+        }
+      });
+    }
+  }, [isTemporarySusp, countdown?.expired, autoUnlockTriggered, checkApprovalStatus, router]);
 
   const handleManualCheck = useCallback(async () => {
     if (isChecking) return;
@@ -121,12 +177,42 @@ export function PendingDriverDashboard() {
       router.replace('/auth/login');
       return;
     }
-    if (outcome === 'REJECTED') {
+    if (outcome === 'SUSPENDED') {
+      setCheckNote('لا يزال الحساب موقوفاً عن العمل حالياً.');
+    } else if (outcome === 'REJECTED') {
       setCheckNote('تم تحديث الحالة: يرجى مراجعة سبب الرفض وتعديل المستندات.');
     } else {
       setCheckNote('لا يزال طلبك قيد المراجعة — سيتم تفعيل التطبيق تلقائياً فور الموافقة.');
     }
   }, [isChecking, checkApprovalStatus, logout, router]);
+
+  const statusToneColor = isPermanentBan
+    ? colors.danger
+    : isTemporarySusp
+      ? colors.warning
+      : isIndefiniteSusp || isRejected
+        ? colors.danger
+        : colors.primary;
+
+  const statusPillLabel = isPermanentBan
+    ? 'معطّل نهائياً'
+    : isTemporarySusp
+      ? 'موقوف مؤقتاً'
+      : isIndefiniteSusp
+        ? 'موقوف عن العمل'
+        : isRejected
+          ? 'مرفوض'
+          : 'قيد المراجعة';
+
+  const brandSubLabel = isPermanentBan
+    ? 'تم تعطيل الحساب نهائياً'
+    : isTemporarySusp
+      ? 'حسابك موقوف مؤقتاً عن العمل'
+      : isIndefiniteSusp
+        ? 'حسابك موقوف عن العمل لحين المراجعة'
+        : isRejected
+          ? 'الحساب بحاجة لتحديث المستندات'
+          : 'حسابك قيد المراجعة';
 
   const fullName =
     `${user?.first_name || ''} ${user?.last_name || ''}`.trim() ||
@@ -158,10 +244,10 @@ export function PendingDriverDashboard() {
             <Text
               style={[
                 styles.brandSub,
-                { color: isRejected ? colors.danger : colors.primary },
+                { color: statusToneColor },
               ]}
             >
-              {isRejected ? 'الحساب بحاجة لتحديث المستندات' : 'حسابك قيد المراجعة'}
+              {brandSubLabel}
             </Text>
           </View>
         </View>
@@ -230,24 +316,24 @@ export function PendingDriverDashboard() {
                 style={[
                   styles.statusPill,
                   {
-                    backgroundColor: isRejected ? `${colors.danger}14` : `${colors.primary}12`,
+                    backgroundColor: `${statusToneColor}16`,
                   },
                 ]}
               >
                 <Animated.View
                   style={[
                     styles.statusDot,
-                    { backgroundColor: isRejected ? colors.danger : colors.primary },
+                    { backgroundColor: statusToneColor },
                     pulseStyle,
                   ]}
                 />
                 <Text
                   style={[
                     styles.statusPillText,
-                    { color: isRejected ? colors.danger : colors.primary },
+                    { color: statusToneColor },
                   ]}
                 >
-                  {isRejected ? 'مرفوض' : 'قيد المراجعة'}
+                  {statusPillLabel}
                 </Text>
               </View>
             </View>
@@ -279,7 +365,142 @@ export function PendingDriverDashboard() {
             </View>
           </View>
 
-          {/* Status Hero + 3-Step Review Timeline */}
+          {/* Main Status Card: SUSPENDED vs PENDING/REJECTED */}
+          {isSuspended ? (
+            <View
+              style={[
+                styles.card,
+                Shadows.soft,
+                { backgroundColor: colors.card, borderColor: `${statusToneColor}35` },
+              ]}
+            >
+              <View style={styles.suspHeroRow}>
+                <View style={[styles.suspIconWrap, { backgroundColor: `${statusToneColor}16` }]}>
+                  {isPermanentBan ? (
+                    <Ban size={24} color={statusToneColor} />
+                  ) : isTemporarySusp ? (
+                    <Clock size={24} color={statusToneColor} />
+                  ) : (
+                    <ShieldAlert size={24} color={statusToneColor} />
+                  )}
+                </View>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={[styles.sectionHeading, { color: colors.text }]}>
+                    {isPermanentBan
+                      ? 'تم تعطيل حسابك نهائياً'
+                      : isTemporarySusp
+                        ? 'حسابك موقوف مؤقتاً عن العمل'
+                        : 'حسابك موقوف عن العمل حالياً'}
+                  </Text>
+                  <Text style={[styles.sectionSub, { color: colors.textSecondary }]}>
+                    {isPermanentBan
+                      ? 'تم إيقاف الحساب بشكل دائم من قِبل الإدارة ولا يمكن استقبال طلبات جديدة. يمكنك التواصل مع الدعم لتصفية أي مستحقات أو عهد.'
+                      : isTemporarySusp
+                        ? 'لا يمكنك استقبال طلبات جديدة خلال فترة الإيقاف، وسيعود حسابك للعمل تلقائياً فور انتهاء المدة أدناه.'
+                        : 'تم تعليق نشاط حسابك مؤقتاً لحين مراجعة الإدارة. يمكنك تقديم تظلم أو الاستفسار عبر مركز الدعم الفني.'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Temporary Suspension Live Countdown */}
+              {isTemporarySusp && countdown && (
+                <View
+                  style={[
+                    styles.countdownCard,
+                    { backgroundColor: `${colors.warning}10`, borderColor: `${colors.warning}30` },
+                  ]}
+                >
+                  <Text style={[styles.countdownLabel, { color: colors.warning }]}>
+                    {countdown.expired ? 'انتهت مدة الإيقاف — جاري إعادة التفعيل...' : 'الوقت المتبقي للعودة التلقائية للعمل'}
+                  </Text>
+                  <View style={styles.countdownGrid}>
+                    {[
+                      { val: countdown.days, label: 'يوم' },
+                      { val: countdown.hours, label: 'ساعة' },
+                      { val: countdown.mins, label: 'دقيقة' },
+                      { val: countdown.secs, label: 'ثانية' },
+                    ].map((unit) => (
+                      <View
+                        key={unit.label}
+                        style={[styles.countdownCell, { backgroundColor: colors.card, borderColor: colors.borderLight }]}
+                      >
+                        <Text style={[styles.countdownNum, { color: colors.text }]}>
+                          {String(unit.val).padStart(2, '0')}
+                        </Text>
+                        <Text style={[styles.countdownUnit, { color: colors.textSecondary }]}>
+                          {unit.label}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                  {suspendedUntil ? (
+                    <Text style={[styles.countdownUntil, { color: colors.textSecondary }]}>
+                      موعد التفعيل التلقائي: {formatArabicDateTime(suspendedUntil)}
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+
+              {/* Suspension Reason Box */}
+              <View
+                style={[
+                  styles.rejectionBox,
+                  {
+                    backgroundColor: `${statusToneColor}0E`,
+                    borderColor: `${statusToneColor}2E`,
+                  },
+                ]}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <AlertTriangle size={15} color={statusToneColor} />
+                  <Text style={[styles.rejectionTitle, { color: statusToneColor }]}>
+                    {isPermanentBan ? 'سبب التعطيل النهائي' : 'سبب الإيقاف من الإدارة'}
+                  </Text>
+                </View>
+                <Text style={[styles.rejectionText, { color: colors.text }]}>
+                  {suspensionReason || 'قرار إداري — يرجى التواصل مع مركز الدعم الفني لمزيد من التفاصيل.'}
+                </Text>
+              </View>
+
+              {/* Appeal / Support Primary CTA */}
+              <TouchableOpacity
+                onPress={() => router.push('/support' as any)}
+                activeOpacity={0.85}
+                style={[styles.resubmitBtn, { backgroundColor: colors.primary }]}
+              >
+                <Headphones size={17} color="#FFFFFF" />
+                <Text style={styles.resubmitBtnText}>
+                  {isPermanentBan ? 'التواصل مع الدعم الفني / تصفية العهدة' : 'تقديم تظلم / التواصل مع الدعم الفني'}
+                </Text>
+              </TouchableOpacity>
+
+              {!isPermanentBan && (
+                <View style={[styles.syncRow, { borderTopColor: colors.borderLight }]}>
+                  <Text style={[styles.syncMeta, { color: colors.textSecondary }]}>
+                    آخر تحديث: {formatRelativeCheck(lastCheckedAt, nowTick)}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={handleManualCheck}
+                    disabled={isChecking}
+                    activeOpacity={0.7}
+                    style={[styles.syncBtn, { backgroundColor: colors.surface }]}
+                  >
+                    {isChecking ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <RefreshCw size={13} color={colors.primary} />
+                    )}
+                    <Text style={[styles.syncBtnText, { color: colors.primary }]}>
+                      {isChecking ? 'جاري التحقق...' : 'تحديث الحالة'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {checkNote ? (
+                <Text style={[styles.checkNote, { color: colors.textSecondary }]}>{checkNote}</Text>
+              ) : null}
+            </View>
+          ) : (
           <View
             style={[
               styles.card,
@@ -438,6 +659,7 @@ export function PendingDriverDashboard() {
               <Text style={[styles.checkNote, { color: colors.textSecondary }]}>{checkNote}</Text>
             ) : null}
           </View>
+          )}
 
           {/* Locked Operational Modules Preview */}
           <View style={styles.lockedSection}>
@@ -919,5 +1141,54 @@ const styles = StyleSheet.create({
   rowDivider: {
     height: StyleSheet.hairlineWidth,
     marginHorizontal: 16,
+  },
+  suspHeroRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  suspIconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  countdownCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+    marginTop: 4,
+  },
+  countdownLabel: {
+    fontSize: 12.5,
+    fontFamily: Fonts.extraBold,
+    textAlign: 'center',
+  },
+  countdownGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  countdownCell: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 10,
+    alignItems: 'center',
+    gap: 2,
+  },
+  countdownNum: {
+    fontSize: 18,
+    fontFamily: Fonts.extraBold,
+  },
+  countdownUnit: {
+    fontSize: 10.5,
+    fontFamily: Fonts.medium,
+  },
+  countdownUntil: {
+    fontSize: 11.5,
+    fontFamily: Fonts.medium,
+    textAlign: 'center',
   },
 });

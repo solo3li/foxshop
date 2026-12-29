@@ -38,6 +38,20 @@ def _approve_driver_profile_from_admin(profile: DriverProfile) -> bool:
     if profile.rejection_reason:
         profile.rejection_reason = ''
         update_fields.append('rejection_reason')
+    if profile.suspension_type != DriverProfile.SuspensionType.NONE:
+        profile.suspension_type = DriverProfile.SuspensionType.NONE
+        profile.suspended_until = None
+        profile.suspension_reason = ''
+        profile.suspended_at = None
+        profile.suspended_by = None
+        update_fields.extend(['suspension_type', 'suspended_until', 'suspension_reason', 'suspended_at', 'suspended_by'])
+    if profile.pending_suspension:
+        profile.pending_suspension = False
+        profile.pending_suspension_type = DriverProfile.SuspensionType.NONE
+        profile.pending_suspension_until = None
+        profile.pending_suspension_reason = ''
+        profile.pending_suspension_by = None
+        update_fields.extend(['pending_suspension', 'pending_suspension_type', 'pending_suspension_until', 'pending_suspension_reason', 'pending_suspension_by'])
     if profile.approved_at is None:
         profile.approved_at = timezone.now()
         update_fields.append('approved_at')

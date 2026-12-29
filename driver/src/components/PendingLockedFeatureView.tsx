@@ -19,7 +19,11 @@ export function PendingLockedFeatureView({
   const router = useRouter();
   const colors = useThemeStore((s) => s.colors);
   const approvalStatus = useAuthStore((s) => s.approvalStatus);
-  const isRejected = approvalStatus === 'REJECTED';
+  const isSuspended = useAuthStore((s) => s.isSuspended);
+  const suspensionType = useAuthStore((s) => s.suspensionType);
+  const isRejected = !isSuspended && approvalStatus === 'REJECTED';
+  const isPermanentBan = isSuspended && suspensionType === 'PERMANENT';
+  const isTempSusp = isSuspended && suspensionType === 'TEMPORARY';
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
@@ -52,14 +56,36 @@ export function PendingLockedFeatureView({
           <View
             style={[
               styles.lockCircle,
-              { backgroundColor: isRejected ? `${colors.danger}14` : colors.primaryLight },
+              {
+                backgroundColor:
+                  isRejected || (isSuspended && !isTempSusp)
+                    ? `${colors.danger}14`
+                    : isTempSusp
+                      ? `${colors.warning}16`
+                      : colors.primaryLight,
+              },
             ]}
           >
-            <Lock size={28} color={isRejected ? colors.danger : colors.primary} />
+            <Lock
+              size={28}
+              color={
+                isRejected || (isSuspended && !isTempSusp)
+                  ? colors.danger
+                  : isTempSusp
+                    ? colors.warning
+                    : colors.primary
+              }
+            />
           </View>
 
           <Text style={[styles.title, { color: colors.text }]}>
-            {isRejected ? 'القسم مقفول — الحساب بحاجة لتحديث المستندات' : 'القسم مقفول حتى اعتماد الحساب'}
+            {isPermanentBan
+              ? 'القسم مقفول — الحساب معطّل نهائياً'
+              : isSuspended
+                ? 'القسم مقفول — الحساب موقوف عن العمل حالياً'
+                : isRejected
+                  ? 'القسم مقفول — الحساب بحاجة لتحديث المستندات'
+                  : 'القسم مقفول حتى اعتماد الحساب'}
           </Text>
 
           <Text style={[styles.desc, { color: colors.textSecondary }]}>{description}</Text>

@@ -90,6 +90,7 @@ export interface DriverMapProps {
   hasActiveTrip?: boolean;
   isTripCardOpen?: boolean;
   onToggleTripCard?: () => void;
+  onRequestLiveGps?: () => void;
   bottomOffset?: number;
 }
 
@@ -221,6 +222,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
   decodedRouteCoords: decodedRouteCoordsProp,
   routeProgress: routeProgressProp,
   hasActiveTrip = false,
+  onRequestLiveGps,
   bottomOffset = 24,
 }) => {
   // Atomic Zustand selectors
@@ -1195,6 +1197,9 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     setCameraMode(nextMode);
     setCameraToggleSeq((s) => s + 1);
     followDriverRef.current = nextMode === 'driving';
+    if (nextMode === 'driving' && onRequestLiveGps) {
+      onRequestLiveGps();
+    }
 
     if (Platform.OS === 'web') {
       const L = (window as any).L;
@@ -1212,7 +1217,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
         `window.__setCameraMode && window.__setCameraMode('${nextMode}', ${dLat}, ${dLng}, ${JSON.stringify(allTripPoints)}); true;`
       );
     }
-  }, [hasActiveTrip, cameraMode, dLat, dLng, allTripPoints]);
+  }, [hasActiveTrip, cameraMode, dLat, dLng, allTripPoints, onRequestLiveGps]);
 
   const handleNativeUserPan = useCallback(() => {
     setCameraMode('free');

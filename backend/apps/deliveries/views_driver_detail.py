@@ -113,6 +113,10 @@ class SupervisorDriverDetailView(APIView):
             return Response({'error': 'الكابتن غير موجود'}, status=status.HTTP_404_NOT_FOUND)
 
         user = profile.user
+        from apps.deliveries.suspension_service import auto_lift_expired_suspension
+        if auto_lift_expired_suspension(profile):
+            user.refresh_from_db()
+            profile.refresh_from_db()
         days_label, period_start = _parse_days(request.query_params.get('days'))
         trip_status = str(request.query_params.get('trip_status', 'ALL') or 'ALL').strip().upper()
 
@@ -411,6 +415,15 @@ class SupervisorDriverDetailView(APIView):
                 'is_shift_locked': profile.is_shift_locked,
                 'shift_locked_until': profile.shift_locked_until.isoformat() if profile.shift_locked_until else None,
                 'shift_lock_reason': profile.shift_lock_reason or '',
+                'is_suspended': bool(profile.is_suspended) or (not user.is_active and profile.approval_status == DriverProfile.ApprovalStatus.APPROVED),
+                'suspension_type': profile.suspension_type if profile.suspension_type != DriverProfile.SuspensionType.NONE else ('INDEFINITE' if (not user.is_active and profile.approval_status == DriverProfile.ApprovalStatus.APPROVED) else 'NONE'),
+                'suspended_until': profile.suspended_until.isoformat() if profile.suspended_until else None,
+                'suspension_reason': profile.suspension_reason or '',
+                'suspended_at': profile.suspended_at.isoformat() if profile.suspended_at else None,
+                'pending_suspension': bool(profile.pending_suspension),
+                'pending_suspension_type': profile.pending_suspension_type or 'NONE',
+                'pending_suspension_until': profile.pending_suspension_until.isoformat() if profile.pending_suspension_until else None,
+                'pending_suspension_reason': profile.pending_suspension_reason or '',
                 'work_mode': work_mode,
                 'active_return_order_number': (
                     active_return.order.order_number if (active_return and active_return.order) else None

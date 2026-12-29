@@ -598,6 +598,94 @@ def notify_driver_rejected(driver_user, reason=''):
     return True
 
 
+def notify_driver_suspended(driver_user, suspension_type='INDEFINITE', reason='', suspended_until=None, pending_token=''):
+    """Notifies driver in DB + real-time Centrifugo + push that their account was suspended or banned."""
+    from apps.notifications.models import Notification
+
+    clean_reason = str(reason or '').strip()
+    until_iso = suspended_until.isoformat() if suspended_until else None
+
+    if suspension_type == 'PERMANENT':
+        title = 'تم تعطيل حساب الكابتن نهائياً'
+        body = f'تم تعطيل حسابك نهائياً: {clean_reason}' if clean_reason else 'تم تعطيل حسابك نهائياً من قِبل الإدارة.'
+    elif suspension_type == 'TEMPORARY':
+        title = 'تم إيقاف حسابك مؤقتاً عن العمل'
+        body = f'تم إيقاف حسابك مؤقتاً عن العمل: {clean_reason}' if clean_reason else 'تم إيقاف حسابك مؤقتاً عن العمل؛ يمكنك مراجعة المدة المتبقية داخل التطبيق.'
+    else:
+        title = 'تم إيقاف حسابك عن العمل مؤقتاً'
+        body = f'تم إيقاف حسابك عن العمل لحين المراجعة: {clean_reason}' if clean_reason else 'تم إيقاف حسابك عن العمل لحين مراجعة الإدارة.'
+
+    channel = f'orders:driver_{driver_user.id}'
+    data = {
+        'driver_id': str(driver_user.id),
+        'username': driver_user.username,
+        'suspension_type': suspension_type,
+        'suspended_until': until_iso,
+        'suspension_reason': clean_reason,
+        'pending_token': pending_token or '',
+        'message': body,
+        'is_active': False,
+    }
+    Notification.objects.create(
+        user=driver_user,
+        title=title,
+        message=body,
+        notification_type=Notification.NotificationType.SYSTEM,
+        data={'event': 'DRIVER_SUSPENDED', 'suspension_type': suspension_type, 'reason': clean_reason, 'suspended_until': until_iso},
+    )
+    publish_centrifugo_event(channel, 'DRIVER_SUSPENDED', data)
+    send_fcm_push_notification_async(
+        user_id=driver_user.id,
+        title=title,
+        body=body,
+        data={'event': 'DRIVER_SUSPENDED', 'suspension_type': suspension_type, 'reason': clean_reason},
+        channel_id='orders_urgent_v2',
+        priority='high',
+    )
+    return True
+
+
+def notify_driver_unsuspended(driver_user, auto=False, pending_cancelled=False):
+    """Notifies driver that suspension has been lifted (manually or automatically upon expiry)."""
+    from apps.notifications.models import Notification
+
+    if pending_cancelled:
+        title = 'تم إلغاء الإيقاف المجدول لحسابك'
+        body = 'تم إلغاء قرار الإيقاف المجدول؛ يمكنك مواصلة العمل بشكل طبيعي.'
+    elif auto:
+        title = 'انتهت مدة الإيقاف وعاد حسابك للعمل'
+        body = 'انتهت فترة الإيقاف المؤقت وعاد حسابك مفعّلاً لاستقبال الطلبات الآن.'
+    else:
+        title = 'تم رفع الإيقاف وإعادة تفعيل حسابك'
+        body = 'تمت إعادة تفعيل حسابك من الإدارة؛ يمكنك الآن بدء العمل واستقبال الطلبات.'
+
+    channel = f'orders:driver_{driver_user.id}'
+    data = {
+        'driver_id': str(driver_user.id),
+        'username': driver_user.username,
+        'suspension_type': 'NONE',
+        'is_active': True,
+        'message': body,
+    }
+    Notification.objects.create(
+        user=driver_user,
+        title=title,
+        message=body,
+        notification_type=Notification.NotificationType.SYSTEM,
+        data={'event': 'DRIVER_UNSUSPENDED', 'url': '/(tabs)'},
+    )
+    publish_centrifugo_event(channel, 'DRIVER_UNSUSPENDED', data)
+    send_fcm_push_notification_async(
+        user_id=driver_user.id,
+        title=title,
+        body=body,
+        data={'event': 'DRIVER_UNSUSPENDED', 'url': '/(tabs)'},
+        channel_id='offers_urgent_v2',
+        priority='high',
+    )
+    return True
+
+
 def notify_supervisors_new_store_application(restaurant, owner):
     """Alerts supervisors in real time + via push when a store or home business applies."""
     from django.core.cache import cache

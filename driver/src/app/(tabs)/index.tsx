@@ -75,6 +75,7 @@ function ActiveDriverHomeScreen() {
   const shiftLockedUntil = useShiftStore((s) => s.shiftLockedUntil);
   const shiftLockReason = useShiftStore((s) => s.shiftLockReason);
   const updateLocation = useShiftStore((s) => s.updateLocation);
+  const setLocationDirectly = useShiftStore((s) => s.setLocationDirectly);
   const syncStatus = useShiftStore((s) => s.syncStatus);
   const lastLatitude = useShiftStore((s) => s.lastLatitude);
   const lastLongitude = useShiftStore((s) => s.lastLongitude);
@@ -294,6 +295,59 @@ function ActiveDriverHomeScreen() {
 
     return () => clearInterval(interval);
   }, [isOnline, activeTrip, incomingOffer, fetchCurrentTrip, fetchReturns]);
+
+  const requestLiveGps = useCallback(() => {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && !window.isSecureContext) return;
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const { latitude, longitude, heading, speed } = pos.coords;
+            const h =
+              typeof heading === 'number' && !isNaN(heading) && heading >= 0
+                ? heading
+                : lastHeadingRef.current || 0;
+            if (isOnline) {
+              void updateLocation(latitude, longitude, h, speed ?? 0);
+            } else {
+              setLocationDirectly(latitude, longitude, h);
+            }
+          },
+          () => {},
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
+        );
+      }
+      return;
+    }
+
+    void (async () => {
+      try {
+        const { status: permStatus } = await Location.requestForegroundPermissionsAsync();
+        if (permStatus !== 'granted') return;
+        const loc = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        });
+        const h =
+          typeof loc.coords.heading === 'number' && !isNaN(loc.coords.heading) && loc.coords.heading >= 0
+            ? loc.coords.heading
+            : lastHeadingRef.current || 0;
+        if (isOnline) {
+          void updateLocation(loc.coords.latitude, loc.coords.longitude, h, loc.coords.speed ?? 0);
+        } else {
+          setLocationDirectly(loc.coords.latitude, loc.coords.longitude, h);
+        }
+      } catch {
+        // Ignore transient GPS errors
+      }
+    })();
+  }, [isOnline, updateLocation, setLocationDirectly]);
+
+  // Acquire the driver's real current GPS position immediately on mount (even while offline)
+  // so the map opens on the driver's actual location instead of a hardcoded default.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    requestLiveGps();
+  }, [isAuthenticated, requestLiveGps]);
 
   // Adaptive foreground GPS tracker with strict unmount cancellation
   useEffect(() => {
@@ -1090,6 +1144,7 @@ function ActiveDriverHomeScreen() {
           <>
             <DriverMap
               driverLocation={resolvedDriverLoc}
+              onRequestLiveGps={requestLiveGps}
               destinationLocation={mapDestinationLocation}
               destinationName={
                 isSettlementMode && settlementRoute?.stops[0]?.restaurant_name
