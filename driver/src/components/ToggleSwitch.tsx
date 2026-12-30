@@ -17,6 +17,8 @@ const THUMB_SIZE = 27;
 const THUMB_STRETCH = 5;
 const PADDING = 2;
 const TRAVEL = TRACK_WIDTH - THUMB_SIZE - PADDING * 2;
+const HALF_TRAVEL = TRAVEL / 2;
+const HALF_STRETCH = THUMB_STRETCH / 2;
 
 export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   value,
@@ -54,17 +56,19 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
     outputRange: [THUMB_SIZE, THUMB_SIZE + THUMB_STRETCH],
   });
 
+  // Symmetrical center-based physical translateX (immune to RTL left/right style swapping on Web & Native):
+  // OFF = left edge (+2px), ON = right edge (-2px); while pressed, thumb stretches inward from its anchored edge.
   const translateX = Animated.add(
     anim.interpolate({
       inputRange: [0, 1],
-      outputRange: [0, TRAVEL],
+      outputRange: [-HALF_TRAVEL, HALF_TRAVEL],
     }),
     Animated.multiply(
-      anim,
-      pressAnim.interpolate({
+      anim.interpolate({
         inputRange: [0, 1],
-        outputRange: [0, -THUMB_STRETCH],
-      })
+        outputRange: [HALF_STRETCH, -HALF_STRETCH],
+      }),
+      pressAnim
     )
   );
 
@@ -120,12 +124,11 @@ const styles = StyleSheet.create({
     width: TRACK_WIDTH,
     height: TRACK_HEIGHT,
     borderRadius: TRACK_HEIGHT / 2,
+    justifyContent: 'center',
+    alignItems: 'center',
     overflow: 'visible',
   },
   thumb: {
-    position: 'absolute',
-    top: PADDING,
-    left: PADDING,
     height: THUMB_SIZE,
     borderRadius: THUMB_SIZE / 2,
     backgroundColor: '#FFFFFF',

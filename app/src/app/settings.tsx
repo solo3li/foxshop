@@ -567,9 +567,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#FCE7F3',
     justifyContent: 'center',
     alignItems: 'center',
+    flexShrink: 0,
   },
   settingTextContainer: {
     flex: 1,
+    minWidth: 0,
   },
   settingTitle: {
     fontSize: 14,
