@@ -5,11 +5,11 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 from django.utils.crypto import get_random_string
-from rest_framework import permissions, status
+from rest_framework import parsers, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import User
+from apps.accounts.models import PlatformSetting, User
 from apps.accounts.serializers import UserSerializer, normalize_digits
 from apps.deliveries.batching import (
     ACTIVE_TRIP_STATUSES,
@@ -23,7 +23,12 @@ from apps.deliveries.services import (
     invalidate_driver_active_trips_cache,
     invalidate_driver_fleet_scope_cache,
 )
-from apps.deliveries.views_ops import IsOpsManagerOrAdmin, IsSupervisorOrAbove, log_supervisor_action
+from apps.deliveries.views_ops import (
+    IsOpsManagerOrAdmin,
+    IsSupervisorOrAbove,
+    _build_receipt_url,
+    log_supervisor_action,
+)
 from apps.notifications.services import publish_centrifugo_event
 from apps.orders.models import Order
 from apps.restaurants.models import Restaurant, calculate_order_pricing
@@ -40,17 +45,89 @@ POST_PICKUP_TRIP_STATUSES = (
 )
 
 
+OPEN_AGENCY_SETTLEMENT_STATUSES = (
+    AgencySettlement.Status.ISSUED,
+    AgencySettlement.Status.PENDING,
+    AgencySettlement.Status.UNDER_REVIEW,
+)
+
+
+def _platform_finance_info() -> dict:
+    s = PlatformSetting.get_settings()
+    return {
+        'platform_legal_name': getattr(s, 'platform_legal_name', '') or 'ناولني لخدمات التوصيل',
+        'platform_tax_number': getattr(s, 'platform_tax_number', '') or '',
+        'platform_bank_name': getattr(s, 'platform_bank_name', '') or '',
+        'platform_bank_account': getattr(s, 'platform_bank_account', '') or '',
+        'platform_instapay_name': getattr(s, 'platform_instapay_name', '') or '',
+        'platform_instapay_phone': getattr(s, 'platform_instapay_phone', '') or '',
+        'platform_instapay_address': getattr(s, 'platform_instapay_address', '') or '',
+    }
+
+
+def _validate_agency_payment_proof(payment_method: str, reference: str, receipt_file) -> tuple[str, str | None]:
+    """Rule A4: Receipt image OR reference is MANDATORY for INSTAPAY / BANK_TRANSFER, optional for CASH."""
+    pm = str(payment_method or '').strip().upper()
+    valid_methods = dict(AgencySettlement.PaymentMethod.choices)
+    if pm not in valid_methods:
+        return pm, 'يرجى اختيار طريقة التحويل / السداد (إنستاباي، تحويل بنكي، أو كاش).'
+    if pm in (AgencySettlement.PaymentMethod.INSTAPAY, AgencySettlement.PaymentMethod.BANK_TRANSFER):
+        if not receipt_file and not str(reference or '').strip():
+            return pm, 'في حالة التحويل البنكي أو إنستاباي، يجب إرفاق صورة الإيصال أو إدخال الرقم المرجعي للتحويل.'
+    return pm, None
+
+
+def _serialize_agency_settlement(s: AgencySettlement, request=None) -> dict:
+    agency = s.agency
+    net_val = float(s.net_amount or 0)
+    return {
+        'id': str(s.id),
+        'invoice_number': s.invoice_number or f"AG-INV-{str(s.id)[:6].upper()}",
+        'agency_id': str(s.agency_id),
+        'agency_name': agency.name if agency else '',
+        'agency_phone': agency.phone if agency else '',
+        'agency_payout_account': s.agency_payout_account or (agency.payout_bank_details if agency else '') or '',
+        'period_label': s.period_label or '',
+        'trips_count': int(s.trips_count or 0),
+        'cod_collected': float(s.cod_collected or 0),
+        'payout_due': float(s.payout_due or 0),
+        'adjustments': float(s.adjustments or 0),
+        'net_amount': net_val,
+        'abs_net_amount': abs(net_val),
+        'direction': s.direction,
+        'direction_display': s.get_direction_display(),
+        'status': s.status,
+        'status_display': s.get_status_display(),
+        'payment_method_used': s.payment_method_used or '',
+        'payment_method_display': s.get_payment_method_used_display() if s.payment_method_used else '',
+        'payment_reference': s.payment_reference or '',
+        'payment_receipt_url': _build_receipt_url(s.payment_receipt, request=request),
+        'initiated_by_agency': bool(s.initiated_by_agency),
+        'submitted_at': s.submitted_at.isoformat() if s.submitted_at else None,
+        'rejection_reason': s.rejection_reason or '',
+        'notes': s.notes or '',
+        'settled_by_name': (s.settled_by.get_full_name() or s.settled_by.username) if s.settled_by else '',
+        'reviewed_by_name': (s.reviewed_by.get_full_name() or s.reviewed_by.username) if s.reviewed_by else '',
+        'settled_at': s.settled_at.isoformat() if s.settled_at else None,
+        'created_at': s.created_at.isoformat() if s.created_at else None,
+    }
+
+
 def _serialize_agency(agency: FleetAgency) -> dict:
     unsettled_qs = DeliveryTrip.objects.filter(
         agency=agency,
         status=DeliveryTrip.Status.COMPLETED,
         is_agency_settled=False,
+        agency_settlement__isnull=True,
     ).select_related('order')
     unsettled_trips_count = unsettled_qs.count()
     unsettled_payout = unsettled_qs.aggregate(s=Sum('driver_earnings'))['s'] or Decimal('0.00')
     unsettled_cod = unsettled_qs.filter(
         order__payment_method=Order.PaymentMethod.COD
     ).aggregate(s=Sum('order__total_amount'))['s'] or Decimal('0.00')
+
+    open_settlement_count = agency.settlements.filter(status__in=OPEN_AGENCY_SETTLEMENT_STATUSES).count()
+    pending_review_count = agency.settlements.filter(status=AgencySettlement.Status.UNDER_REVIEW).count()
 
     mgr = agency.manager_user
     assigned = list(
@@ -65,6 +142,7 @@ def _serialize_agency(agency: FleetAgency) -> dict:
         'phone': agency.phone,
         'city_area': agency.city_area or '',
         'notes': agency.notes or '',
+        'payout_bank_details': agency.payout_bank_details or '',
         'approval_status': agency.approval_status,
         'rejection_reason': agency.rejection_reason or '',
         'approved_at': agency.approved_at.isoformat() if agency.approved_at else None,
@@ -88,6 +166,8 @@ def _serialize_agency(agency: FleetAgency) -> dict:
         'unsettled_cod': float(unsettled_cod),
         'unsettled_payout': float(unsettled_payout),
         'unsettled_net': float(Decimal(str(unsettled_cod)) - Decimal(str(unsettled_payout))),
+        'open_settlement_count': open_settlement_count,
+        'pending_review_count': pending_review_count,
         'created_at': agency.created_at,
     }
 
@@ -552,14 +632,12 @@ class SupervisorFleetAgencyDetailView(APIView):
             approval_status=DriverProfile.ApprovalStatus.APPROVED,
         ).select_related('user').order_by('-is_online', '-created_at')[:150]
 
-        settlements = list(
+        settlements_qs = (
             AgencySettlement.objects.filter(agency=agency)
+            .select_related('agency', 'settled_by', 'reviewed_by')
             .order_by('-created_at')[:50]
-            .values(
-                'id', 'period_label', 'trips_count', 'cod_collected',
-                'payout_due', 'adjustments', 'net_amount', 'status', 'notes', 'settled_at', 'created_at',
-            )
         )
+        settlements = [_serialize_agency_settlement(s, request=request) for s in settlements_qs]
         restaurants = list(
             Restaurant.objects.filter(approval_status=Restaurant.ApprovalStatus.APPROVED)
             .order_by('name')
@@ -610,6 +688,7 @@ class SupervisorFleetAgencyDetailView(APIView):
             'active_trips': active_trips_flat,
             'recent_trips': recent_trips_data,
             'settlements': settlements,
+            'platform_finance': _platform_finance_info(),
             'audit_logs': audit_logs,
             'restaurants': [{'id': str(r['id']), 'name': r['name']} for r in restaurants],
         })
@@ -620,7 +699,7 @@ class SupervisorFleetAgencyDetailView(APIView):
             return Response({'error': 'المكتب غير موجود.'}, status=status.HTTP_404_NOT_FOUND)
 
         with transaction.atomic():
-            for f in ('name', 'contact_person', 'phone', 'city_area', 'notes'):
+            for f in ('name', 'contact_person', 'phone', 'city_area', 'notes', 'payout_bank_details'):
                 if f in request.data:
                     setattr(agency, f, (request.data.get(f) or '').strip())
             if 'payout_model' in request.data and str(request.data['payout_model']).upper() in dict(FleetAgency.PayoutModel.choices):
@@ -984,9 +1063,94 @@ class SupervisorOwnFleetStoreDetailView(APIView):
         })
 
 
+class SupervisorAgencySettlementsListView(APIView):
+    """
+    Read-only global directory of all 3PL Agency Settlement Invoices & Withdrawal Requests.
+    Accessible to Supervisors (read-only), Ops Managers, and Admins (full approval/rejection power).
+    """
+    permission_classes = [IsSupervisorOrAbove]
+
+    def get(self, request):
+        from django.db.models import Q
+
+        qs = (
+            AgencySettlement.objects.all()
+            .select_related('agency', 'settled_by', 'reviewed_by')
+            .order_by('-created_at')
+        )
+        status_filter = str(request.query_params.get('status') or '').strip().upper()
+        direction_filter = str(request.query_params.get('direction') or '').strip().upper()
+        agency_id = str(request.query_params.get('agency_id') or '').strip()
+        search = str(request.query_params.get('search') or '').strip()
+
+        all_rows = list(qs)
+        kpis = {
+            'pending_review_count': 0,
+            'pending_withdrawals_count': 0,
+            'pending_withdrawals_total': 0.0,
+            'pending_cod_reviews_count': 0,
+            'pending_cod_reviews_total': 0.0,
+            'issued_count': 0,
+            'issued_total': 0.0,
+            'paid_count': 0,
+            'paid_payout_total': 0.0,
+            'paid_cod_total': 0.0,
+        }
+        for row in all_rows:
+            abs_net = float(abs(row.net_amount or 0))
+            if row.status == AgencySettlement.Status.UNDER_REVIEW:
+                kpis['pending_review_count'] += 1
+                if row.direction == AgencySettlement.Direction.PAYABLE_TO_AGENCY:
+                    kpis['pending_withdrawals_count'] += 1
+                    kpis['pending_withdrawals_total'] = round(kpis['pending_withdrawals_total'] + abs_net, 2)
+                elif row.direction == AgencySettlement.Direction.DUE_FROM_AGENCY:
+                    kpis['pending_cod_reviews_count'] += 1
+                    kpis['pending_cod_reviews_total'] = round(kpis['pending_cod_reviews_total'] + abs_net, 2)
+            elif row.status == AgencySettlement.Status.ISSUED:
+                kpis['issued_count'] += 1
+                kpis['issued_total'] = round(kpis['issued_total'] + abs_net, 2)
+            elif row.status == AgencySettlement.Status.PAID:
+                kpis['paid_count'] += 1
+                kpis['paid_payout_total'] = round(kpis['paid_payout_total'] + float(row.payout_due or 0), 2)
+                kpis['paid_cod_total'] = round(kpis['paid_cod_total'] + float(row.cod_collected or 0), 2)
+
+        filtered = qs
+        if status_filter and status_filter != 'ALL':
+            filtered = filtered.filter(status=status_filter)
+        if direction_filter and direction_filter != 'ALL':
+            filtered = filtered.filter(direction=direction_filter)
+        if agency_id:
+            filtered = filtered.filter(agency_id=agency_id)
+        if search:
+            filtered = filtered.filter(
+                Q(invoice_number__icontains=search)
+                | Q(agency__name__icontains=search)
+                | Q(payment_reference__icontains=search)
+                | Q(period_label__icontains=search)
+            )
+
+        user = request.user
+        can_manage = bool(
+            user.is_superuser or getattr(user, 'role', '') in ('ADMIN', 'OPS_MANAGER')
+        )
+        return Response({
+            'settlements': [_serialize_agency_settlement(s, request=request) for s in filtered[:150]],
+            'kpis': kpis,
+            'platform_finance': _platform_finance_info(),
+            'can_manage_settlements': can_manage,
+        })
+
+
 class SupervisorAgencySettleView(APIView):
-    """Atomic bulk settlement for all unsettled completed trips of a FleetAgency."""
+    """
+    Atomic single-batch official invoice issuance or direct settlement for all completed unsettled trips of a FleetAgency.
+    Strictly Admin & Ops Manager only (403 for regular Supervisor).
+    Supports:
+      - mode='issue': Creates ISSUED invoice & locks trips until agency submits receipt & Admin approves.
+      - mode='paid' (default): Creates PAID invoice with Rule A4 payment proof & marks trips is_agency_settled=True.
+    """
     permission_classes = [IsOpsManagerOrAdmin]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def post(self, request, agency_id):
         agency = FleetAgency.objects.filter(id=agency_id).first()
@@ -996,17 +1160,37 @@ class SupervisorAgencySettleView(APIView):
             adjustments = Decimal(str(request.data.get('adjustments', '0.00')))
         except Exception:
             return Response({'error': 'قيمة التسويات غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        mode = str(request.data.get('mode') or 'paid').strip().lower()
+        if mode not in ('issue', 'paid'):
+            return Response({'error': 'نوع الإجراء غير صالح (issue أو paid).'}, status=status.HTTP_400_BAD_REQUEST)
+
         period_label = (request.data.get('period_label') or timezone.now().strftime('%Y-%m-%d')).strip()[:120]
         notes = (request.data.get('notes') or '').strip()[:500]
+        raw_pm = str(request.data.get('payment_method_used') or '').strip().upper()
+        payment_reference = str(request.data.get('payment_reference') or '').strip()[:120]
+        receipt_file = request.FILES.get('payment_receipt')
 
         with transaction.atomic():
+            agency = FleetAgency.objects.select_for_update().get(id=agency.id)
+            if agency.settlements.filter(status__in=OPEN_AGENCY_SETTLEMENT_STATUSES).exists():
+                return Response(
+                    {'error': 'يوجد بالفعل فاتورة تسوية مفتوحة أو طلب قيد المراجعة لهذا المكتب. يرجى مراجعته أولاً.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             trips = list(
                 DeliveryTrip.objects.select_for_update(of=('self',))
-                .filter(agency=agency, status=DeliveryTrip.Status.COMPLETED, is_agency_settled=False)
+                .filter(
+                    agency=agency,
+                    status=DeliveryTrip.Status.COMPLETED,
+                    is_agency_settled=False,
+                    agency_settlement__isnull=True,
+                )
                 .select_related('order')
             )
             if not trips:
-                return Response({'error': 'لا توجد رحلات غير مسوّاة لهذا المكتب.'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({'error': 'لا توجد رحلات مكتملة غير مسوّاة لهذا المكتب.'}, status=status.HTTP_400_BAD_REQUEST)
 
             payout_due = sum((Decimal(str(t.driver_earnings or '0.00')) for t in trips), Decimal('0.00')).quantize(Decimal('0.01'))
             cod_collected = sum(
@@ -1015,43 +1199,207 @@ class SupervisorAgencySettleView(APIView):
             ).quantize(Decimal('0.01'))
             net_amount = (cod_collected - payout_due + adjustments).quantize(Decimal('0.01'))
 
-            settlement = AgencySettlement.objects.create(
-                agency=agency,
-                period_label=period_label,
-                trips_count=len(trips),
-                cod_collected=cod_collected,
-                payout_due=payout_due,
-                adjustments=adjustments,
-                net_amount=net_amount,
-                status=AgencySettlement.Status.PAID,
-                notes=notes,
-                settled_by=request.user,
-                settled_at=timezone.now(),
-            )
-            DeliveryTrip.objects.filter(id__in=[t.id for t in trips]).update(
-                is_agency_settled=True,
-                agency_settlement=settlement,
-            )
+            if mode == 'issue':
+                settlement = AgencySettlement.objects.create(
+                    agency=agency,
+                    period_label=period_label,
+                    trips_count=len(trips),
+                    cod_collected=cod_collected,
+                    payout_due=payout_due,
+                    adjustments=adjustments,
+                    net_amount=net_amount,
+                    status=AgencySettlement.Status.ISSUED,
+                    agency_payout_account=agency.payout_bank_details or '',
+                    initiated_by_agency=False,
+                    notes=notes,
+                )
+                DeliveryTrip.objects.filter(id__in=[t.id for t in trips]).update(
+                    agency_settlement=settlement,
+                )
+                action_code = 'AGENCY_INVOICE_ISSUED'
+                msg = f'تم إصدار فاتورة التسوية ({settlement.invoice_number}) لعدد {len(trips)} رحلة بنجاح.'
+            else:
+                pm_to_use = raw_pm or AgencySettlement.PaymentMethod.CASH
+                if net_amount != Decimal('0.00'):
+                    pm_to_use, proof_err = _validate_agency_payment_proof(pm_to_use, payment_reference, receipt_file)
+                    if proof_err:
+                        return Response({'error': proof_err}, status=status.HTTP_400_BAD_REQUEST)
+
+                settlement = AgencySettlement.objects.create(
+                    agency=agency,
+                    period_label=period_label,
+                    trips_count=len(trips),
+                    cod_collected=cod_collected,
+                    payout_due=payout_due,
+                    adjustments=adjustments,
+                    net_amount=net_amount,
+                    status=AgencySettlement.Status.PAID,
+                    payment_method_used=pm_to_use,
+                    payment_reference=payment_reference,
+                    payment_receipt=receipt_file,
+                    agency_payout_account=agency.payout_bank_details or '',
+                    initiated_by_agency=False,
+                    notes=notes,
+                    settled_by=request.user,
+                    reviewed_by=request.user,
+                    settled_at=timezone.now(),
+                )
+                DeliveryTrip.objects.filter(id__in=[t.id for t in trips]).update(
+                    is_agency_settled=True,
+                    agency_settlement=settlement,
+                )
+                action_code = 'AGENCY_SETTLEMENT_PAID'
+                msg = f'تمت تسوية {len(trips)} رحلة للمكتب بفاتورة ({settlement.invoice_number}) بنجاح.'
+
             log_supervisor_action(
                 request,
-                'AGENCY_SETTLEMENT',
+                action_code,
                 'fleet_agency',
                 str(agency.id),
                 agency.name,
-                {'trips': len(trips), 'cod': float(cod_collected), 'payout': float(payout_due), 'net': float(net_amount)},
+                {
+                    'agency_id': str(agency.id),
+                    'invoice_number': settlement.invoice_number,
+                    'mode': mode,
+                    'trips': len(trips),
+                    'cod': float(cod_collected),
+                    'payout': float(payout_due),
+                    'net': float(net_amount),
+                },
             )
-        return Response({
-            'message': f'تمت تسوية {len(trips)} رحلة للمكتب بنجاح.',
-            'settlement': {
-                'id': str(settlement.id),
-                'trips_count': settlement.trips_count,
-                'cod_collected': float(settlement.cod_collected),
-                'payout_due': float(settlement.payout_due),
-                'adjustments': float(settlement.adjustments),
-                'net_amount': float(settlement.net_amount),
-                'period_label': settlement.period_label,
-            },
-        }, status=status.HTTP_201_CREATED)
+
+        serialized = _serialize_agency_settlement(settlement, request=request)
+        publish_centrifugo_event(f"tracking:agency_{agency.id}", action_code, {
+            'settlement': serialized,
+            'message': msg,
+        })
+        publish_centrifugo_event("supervisor:operations", action_code, {
+            'agency_id': str(agency.id),
+            'invoice_number': settlement.invoice_number,
+            'status': settlement.status,
+        })
+        return Response({'message': msg, 'settlement': serialized}, status=status.HTTP_201_CREATED)
+
+
+class SupervisorAgencySettlementReviewView(APIView):
+    """
+    Admin / Ops Manager approves or rejects an agency withdrawal request or COD remittance invoice.
+    Strictly 403 for regular Supervisor.
+    Enforces Rule A4 (receipt or reference mandatory for INSTAPAY / BANK_TRANSFER, optional for CASH).
+    """
+    permission_classes = [IsOpsManagerOrAdmin]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
+
+    def post(self, request, settlement_id):
+        action = str(request.data.get('action') or '').strip().lower()
+        if action not in ('approve', 'reject'):
+            return Response({'error': 'إجراء غير صالح (approve أو reject).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            settlement = (
+                AgencySettlement.objects.select_for_update(of=('self',))
+                .select_related('agency')
+                .filter(id=settlement_id)
+                .first()
+            )
+            if not settlement:
+                return Response({'error': 'فاتورة التسوية غير موجودة.'}, status=status.HTTP_404_NOT_FOUND)
+            if settlement.status not in OPEN_AGENCY_SETTLEMENT_STATUSES:
+                return Response(
+                    {'error': f'لا يمكن مراجعة هذه الفاتورة في حالتها الحالية ({settlement.get_status_display()}).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            agency = settlement.agency
+
+            if action == 'approve':
+                pm_in = str(request.data.get('payment_method_used') or settlement.payment_method_used or '').strip().upper()
+                ref_in = str(request.data.get('payment_reference') or settlement.payment_reference or '').strip()[:120]
+                receipt_in = request.FILES.get('payment_receipt')
+                admin_notes = str(request.data.get('notes') or '').strip()[:500]
+                effective_receipt = receipt_in or settlement.payment_receipt
+
+                if settlement.direction == AgencySettlement.Direction.PAYABLE_TO_AGENCY:
+                    # Admin is transferring payout to the agency — enforce Rule A4
+                    pm_clean, proof_err = _validate_agency_payment_proof(pm_in, ref_in, effective_receipt)
+                    if proof_err:
+                        return Response({'error': proof_err}, status=status.HTTP_400_BAD_REQUEST)
+                elif settlement.direction == AgencySettlement.Direction.DUE_FROM_AGENCY:
+                    pm_clean, proof_err = _validate_agency_payment_proof(
+                        pm_in or AgencySettlement.PaymentMethod.CASH,
+                        ref_in,
+                        effective_receipt,
+                    )
+                    if proof_err:
+                        return Response({'error': proof_err}, status=status.HTTP_400_BAD_REQUEST)
+                else:
+                    pm_clean = pm_in or settlement.payment_method_used or AgencySettlement.PaymentMethod.CASH
+
+                settlement.status = AgencySettlement.Status.PAID
+                settlement.payment_method_used = pm_clean
+                settlement.payment_reference = ref_in
+                if receipt_in:
+                    settlement.payment_receipt = receipt_in
+                settlement.rejection_reason = ''
+                if admin_notes:
+                    settlement.notes = f"{settlement.notes}\n[اعتماد الإدارة] {admin_notes}".strip() if settlement.notes else admin_notes
+                settlement.reviewed_by = request.user
+                settlement.settled_by = request.user
+                settlement.settled_at = timezone.now()
+                settlement.save()
+
+                DeliveryTrip.objects.filter(agency_settlement=settlement).update(is_agency_settled=True)
+                action_code = 'AGENCY_SETTLEMENT_APPROVED'
+                msg = f'تم اعتماد وإتمام الفاتورة ({settlement.invoice_number}) وتصفية {settlement.trips_count} رحلة بنجاح.'
+            else:
+                reason = str(request.data.get('reason') or request.data.get('rejection_reason') or '').strip()[:255]
+                if not reason:
+                    return Response({'error': 'يرجى إدخال سبب الرفض ليظهر لمدير المكتب.'}, status=status.HTTP_400_BAD_REQUEST)
+                settlement.rejection_reason = reason
+                settlement.reviewed_by = request.user
+                if settlement.initiated_by_agency:
+                    settlement.status = AgencySettlement.Status.REJECTED
+                    settlement.save(update_fields=['status', 'rejection_reason', 'reviewed_by'])
+                    # Release linked trips so the agency can re-submit cleanly
+                    DeliveryTrip.objects.filter(agency_settlement=settlement, is_agency_settled=False).update(
+                        agency_settlement=None,
+                    )
+                    msg = f'تم رفض الطلب ({settlement.invoice_number}) وإعادة الرحلات للرصيد غير المسوّى.'
+                else:
+                    # Admin-issued invoice: return to ISSUED so agency can re-upload valid receipt
+                    settlement.status = AgencySettlement.Status.ISSUED
+                    settlement.save(update_fields=['status', 'rejection_reason', 'reviewed_by'])
+                    msg = f'تم رفض الإيصال وإعادة الفاتورة ({settlement.invoice_number}) لحالة بانتظار السداد.'
+                action_code = 'AGENCY_SETTLEMENT_REJECTED'
+
+            log_supervisor_action(
+                request,
+                action_code,
+                'fleet_agency',
+                str(agency.id),
+                agency.name,
+                {
+                    'agency_id': str(agency.id),
+                    'settlement_id': str(settlement.id),
+                    'invoice_number': settlement.invoice_number,
+                    'action': action,
+                    'direction': settlement.direction,
+                    'net_amount': float(settlement.net_amount),
+                    'reason': settlement.rejection_reason,
+                },
+            )
+
+        serialized = _serialize_agency_settlement(settlement, request=request)
+        publish_centrifugo_event(f"tracking:agency_{agency.id}", action_code, {
+            'settlement': serialized,
+            'message': msg,
+        })
+        publish_centrifugo_event("supervisor:operations", action_code, {
+            'agency_id': str(agency.id),
+            'settlement_id': str(settlement.id),
+            'status': settlement.status,
+        })
+        return Response({'message': msg, 'settlement': serialized})
 
 
 # ── Self-Service Agency Onboarding (from Tager Partner Portal) ──
@@ -1336,21 +1684,269 @@ class AgencyPortalDashboardView(APIView):
             }
             for t in recent_trips
         ]
-        settlements = list(
+        settlements_qs = (
             AgencySettlement.objects.filter(agency=agency)
-            .order_by('-created_at')[:30]
-            .values(
-                'id', 'period_label', 'trips_count', 'cod_collected',
-                'payout_due', 'adjustments', 'net_amount', 'status', 'notes', 'settled_at', 'created_at',
-            )
+            .select_related('agency', 'settled_by', 'reviewed_by')
+            .order_by('-created_at')[:40]
         )
+        settlements = [_serialize_agency_settlement(s, request=request) for s in settlements_qs]
+        has_open_settlement = agency.settlements.filter(status__in=OPEN_AGENCY_SETTLEMENT_STATUSES).exists()
         return Response({
             'agency': _serialize_agency(agency),
             'tracking_channel': f"tracking:agency_{agency.id}",
+            'platform_finance': _platform_finance_info(),
+            'has_open_settlement': has_open_settlement,
             'captains': [_serialize_driver_brief(c, telemetry_map, active_trips_by_driver) for c in captains],
             'active_trips': active_trips_flat,
             'recent_trips': trips_data,
             'settlements': settlements,
+        })
+
+
+class AgencyPortalPayoutSettingsView(APIView):
+    """Agency Manager saves their bank / InstaPay payout account details for withdrawal requests."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request):
+        agency = _get_manager_agency(request.user)
+        if not agency:
+            return Response({'error': 'لا يوجد مكتب توصيل مفعّل مرتبط بحسابك.'}, status=status.HTTP_403_FORBIDDEN)
+
+        payout_details = str(request.data.get('payout_bank_details') or '').strip()[:255]
+        agency.payout_bank_details = payout_details
+        agency.save(update_fields=['payout_bank_details'])
+
+        log_supervisor_action(
+            request,
+            'AGENCY_PAYOUT_SETTINGS_UPDATE',
+            'fleet_agency',
+            str(agency.id),
+            agency.name,
+            {'agency_id': str(agency.id), 'payout_bank_details': payout_details},
+        )
+        return Response({
+            'message': 'تم حفظ بيانات حساب استلام المستحقات بنجاح.',
+            'payout_bank_details': agency.payout_bank_details,
+        })
+
+
+class AgencyPortalRequestSettlementView(APIView):
+    """
+    Agency Manager submits a single-batch settlement request for ALL completed unsettled trips:
+      - If net_amount < 0 (PAYABLE_TO_AGENCY): Withdrawal Request → UNDER_REVIEW until Admin/Ops transfers & uploads proof.
+      - If net_amount > 0 (DUE_FROM_AGENCY): COD Remittance Request → requires Rule A4 proof → UNDER_REVIEW until Admin/Ops verifies.
+    Atomically locks trips (agency_settlement=settlement) to prevent duplicate requests.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
+
+    def post(self, request):
+        agency = _get_manager_agency(request.user)
+        if not agency:
+            return Response({'error': 'لا يوجد مكتب توصيل مفعّل مرتبط بحسابك.'}, status=status.HTTP_403_FORBIDDEN)
+
+        period_label = (request.data.get('period_label') or f"طلب تسوية {timezone.now().strftime('%Y-%m-%d')}").strip()[:120]
+        notes = str(request.data.get('notes') or '').strip()[:500]
+        raw_pm = str(request.data.get('payment_method_used') or '').strip().upper()
+        payment_reference = str(request.data.get('payment_reference') or '').strip()[:120]
+        receipt_file = request.FILES.get('payment_receipt')
+        payout_account = str(request.data.get('agency_payout_account') or agency.payout_bank_details or '').strip()[:255]
+
+        with transaction.atomic():
+            agency = FleetAgency.objects.select_for_update().get(id=agency.id)
+            if agency.settlements.filter(status__in=OPEN_AGENCY_SETTLEMENT_STATUSES).exists():
+                return Response(
+                    {'error': 'يوجد بالفعل فاتورة تسوية مفتوحة أو طلب سحب قيد المراجعة لمكتبك. يرجى استكماله أو انتظار المراجعة أولاً.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            trips = list(
+                DeliveryTrip.objects.select_for_update(of=('self',))
+                .filter(
+                    agency=agency,
+                    status=DeliveryTrip.Status.COMPLETED,
+                    is_agency_settled=False,
+                    agency_settlement__isnull=True,
+                )
+                .select_related('order')
+            )
+            if not trips:
+                return Response(
+                    {'error': 'لا توجد رحلات مكتملة غير مسوّاة لرفع طلب تسوية أو سحب حالياً.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            payout_due = sum((Decimal(str(t.driver_earnings or '0.00')) for t in trips), Decimal('0.00')).quantize(Decimal('0.01'))
+            cod_collected = sum(
+                (Decimal(str(t.order.total_amount or '0.00')) for t in trips if t.order.payment_method == Order.PaymentMethod.COD),
+                Decimal('0.00'),
+            ).quantize(Decimal('0.01'))
+            net_amount = (cod_collected - payout_due).quantize(Decimal('0.01'))
+
+            if net_amount < Decimal('0.00'):
+                # PAYABLE_TO_AGENCY — Withdrawal Request
+                pm_clean = raw_pm or AgencySettlement.PaymentMethod.INSTAPAY
+                if pm_clean not in dict(AgencySettlement.PaymentMethod.choices):
+                    return Response({'error': 'طريقة استلام المستحقات غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+                if pm_clean != AgencySettlement.PaymentMethod.CASH and not payout_account:
+                    return Response(
+                        {'error': 'يرجى إدخال بيانات حساب الاستلام (إنستاباي أو الحساب البنكي) لتقديم طلب السحب.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if payout_account and payout_account != agency.payout_bank_details:
+                    agency.payout_bank_details = payout_account
+                    agency.save(update_fields=['payout_bank_details'])
+                settlement = AgencySettlement.objects.create(
+                    agency=agency,
+                    period_label=period_label,
+                    trips_count=len(trips),
+                    cod_collected=cod_collected,
+                    payout_due=payout_due,
+                    adjustments=Decimal('0.00'),
+                    net_amount=net_amount,
+                    status=AgencySettlement.Status.UNDER_REVIEW,
+                    payment_method_used=pm_clean,
+                    agency_payout_account=payout_account or 'استلام نقدي (كاش)',
+                    initiated_by_agency=True,
+                    submitted_at=timezone.now(),
+                    notes=notes,
+                )
+                msg = f'تم رفع طلب سحب مستحقات المكتب ({settlement.invoice_number}) بمبلغ {abs(float(net_amount)):.2f} ج.م بنجاح — قيد المراجعة المالية.'
+            elif net_amount > Decimal('0.00'):
+                # DUE_FROM_AGENCY — COD Remittance with Rule A4 proof
+                pm_clean, proof_err = _validate_agency_payment_proof(raw_pm, payment_reference, receipt_file)
+                if proof_err:
+                    return Response({'error': proof_err}, status=status.HTTP_400_BAD_REQUEST)
+                settlement = AgencySettlement.objects.create(
+                    agency=agency,
+                    period_label=period_label,
+                    trips_count=len(trips),
+                    cod_collected=cod_collected,
+                    payout_due=payout_due,
+                    adjustments=Decimal('0.00'),
+                    net_amount=net_amount,
+                    status=AgencySettlement.Status.UNDER_REVIEW,
+                    payment_method_used=pm_clean,
+                    payment_reference=payment_reference,
+                    payment_receipt=receipt_file,
+                    agency_payout_account=agency.payout_bank_details or '',
+                    initiated_by_agency=True,
+                    submitted_at=timezone.now(),
+                    notes=notes,
+                )
+                msg = f'تم رفع إيصال سداد العهدة ({settlement.invoice_number}) بمبلغ {float(net_amount):.2f} ج.م بنجاح — قيد المراجعة المالية.'
+            else:
+                settlement = AgencySettlement.objects.create(
+                    agency=agency,
+                    period_label=period_label,
+                    trips_count=len(trips),
+                    cod_collected=cod_collected,
+                    payout_due=payout_due,
+                    adjustments=Decimal('0.00'),
+                    net_amount=Decimal('0.00'),
+                    status=AgencySettlement.Status.UNDER_REVIEW,
+                    payment_method_used=raw_pm or AgencySettlement.PaymentMethod.CASH,
+                    agency_payout_account=agency.payout_bank_details or '',
+                    initiated_by_agency=True,
+                    submitted_at=timezone.now(),
+                    notes=notes,
+                )
+                msg = f'تم رفع طلب تسوية الدفعة المتعادلة ({settlement.invoice_number}) بنجاح — قيد المراجعة المالية.'
+
+            DeliveryTrip.objects.filter(id__in=[t.id for t in trips]).update(
+                agency_settlement=settlement,
+            )
+
+        log_supervisor_action(
+            request,
+            'AGENCY_SETTLEMENT_REQUESTED',
+            'fleet_agency',
+            str(agency.id),
+            agency.name,
+            {
+                'agency_id': str(agency.id),
+                'settlement_id': str(settlement.id),
+                'invoice_number': settlement.invoice_number,
+                'direction': settlement.direction,
+                'trips_count': settlement.trips_count,
+                'net_amount': float(settlement.net_amount),
+            },
+        )
+        serialized = _serialize_agency_settlement(settlement, request=request)
+        publish_centrifugo_event("supervisor:operations", "AGENCY_SETTLEMENT_SUBMITTED", {
+            'agency_id': str(agency.id),
+            'agency_name': agency.name,
+            'settlement': serialized,
+            'message': f"طلب تسوية/سحب جديد من مكتب «{agency.name}» ({settlement.invoice_number})",
+        })
+        return Response({'message': msg, 'settlement': serialized}, status=status.HTTP_201_CREATED)
+
+
+class AgencyPortalSubmitPaymentView(APIView):
+    """Agency Manager uploads COD payment proof (receipt / reference) for an Admin-issued ISSUED invoice."""
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
+
+    def post(self, request, settlement_id):
+        agency = _get_manager_agency(request.user)
+        if not agency:
+            return Response({'error': 'لا يوجد مكتب توصيل مفعّل مرتبط بحسابك.'}, status=status.HTTP_403_FORBIDDEN)
+
+        raw_pm = str(request.data.get('payment_method_used') or '').strip().upper()
+        payment_reference = str(request.data.get('payment_reference') or '').strip()[:120]
+        receipt_file = request.FILES.get('payment_receipt')
+        notes = str(request.data.get('notes') or '').strip()[:500]
+
+        with transaction.atomic():
+            settlement = (
+                AgencySettlement.objects.select_for_update(of=('self',))
+                .select_related('agency')
+                .filter(id=settlement_id, agency=agency)
+                .first()
+            )
+            if not settlement:
+                return Response({'error': 'فاتورة التسوية غير موجودة أو لا تخص مكتبك.'}, status=status.HTTP_404_NOT_FOUND)
+            if settlement.status not in (AgencySettlement.Status.ISSUED, AgencySettlement.Status.PENDING):
+                return Response(
+                    {'error': f'لا يمكن رفع إيصال لهذه الفاتورة في حالتها الحالية ({settlement.get_status_display()}).'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if settlement.direction == AgencySettlement.Direction.PAYABLE_TO_AGENCY:
+                payout_account = str(request.data.get('agency_payout_account') or agency.payout_bank_details or '').strip()[:255]
+                pm_clean = raw_pm or AgencySettlement.PaymentMethod.INSTAPAY
+                if pm_clean not in dict(AgencySettlement.PaymentMethod.choices):
+                    return Response({'error': 'طريقة الاستلام غير صالحة.'}, status=status.HTTP_400_BAD_REQUEST)
+                if pm_clean != AgencySettlement.PaymentMethod.CASH and not payout_account:
+                    return Response({'error': 'يرجى إدخال بيانات حساب الاستلام (إنستاباي أو الحساب البنكي).'}, status=status.HTTP_400_BAD_REQUEST)
+                settlement.payment_method_used = pm_clean
+                settlement.agency_payout_account = payout_account or 'استلام نقدي (كاش)'
+            else:
+                pm_clean, proof_err = _validate_agency_payment_proof(raw_pm, payment_reference, receipt_file)
+                if proof_err:
+                    return Response({'error': proof_err}, status=status.HTTP_400_BAD_REQUEST)
+                settlement.payment_method_used = pm_clean
+                settlement.payment_reference = payment_reference
+                if receipt_file:
+                    settlement.payment_receipt = receipt_file
+
+            settlement.status = AgencySettlement.Status.UNDER_REVIEW
+            settlement.submitted_at = timezone.now()
+            settlement.rejection_reason = ''
+            if notes:
+                settlement.notes = f"{settlement.notes}\n[المكتب] {notes}".strip() if settlement.notes else notes
+            settlement.save()
+
+        serialized = _serialize_agency_settlement(settlement, request=request)
+        publish_centrifugo_event("supervisor:operations", "AGENCY_SETTLEMENT_SUBMITTED", {
+            'agency_id': str(agency.id),
+            'agency_name': agency.name,
+            'settlement': serialized,
+            'message': f"رفع مكتب «{agency.name}» إثبات السداد للفاتورة ({settlement.invoice_number})",
+        })
+        return Response({
+            'message': f'تم إرسال إثبات السداد للفاتورة ({settlement.invoice_number}) للمراجعة المالية بنجاح.',
+            'settlement': serialized,
         })
 
 

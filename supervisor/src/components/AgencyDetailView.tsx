@@ -28,6 +28,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { AgencySettlementsPanel } from './AgencySettlementsPanel';
 import { EntityFleetMiniMap, formatRelativeTimeAr } from './EntityFleetMiniMap';
 
 interface Props {
@@ -865,72 +866,37 @@ export const AgencyDetailView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* TAB 4: Financial Settlements + Print Statement + CSV */}
+      {/* TAB 4: Financial Settlements + Withdrawal Requests + Print Statement + CSV */}
       {tab === 'settlements' && (
         <div className="space-y-4">
-          {!canSettle && (
-            <div className="px-4 py-2.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-2">
-              <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-              <span>تنفيذ التسوية المالية المجمّعة متاح للأدمن ومدير العمليات فقط — يمكنك عرض وطباعة كشف الحساب.</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-5 py-3.5 rounded-2xl border border-slate-200 shadow-xs">
+            <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+              <History className="w-4 h-4 text-emerald-600" /> فواتير التسوية وطلبات السحب لهذا المكتب ({settlements.length})
+            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrintStatement}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" /> طباعة كشف حساب
+              </button>
+              <button
+                type="button"
+                onClick={handleExportSettlementsCsv}
+                className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> تصدير CSV
+              </button>
             </div>
-          )}
-
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                <History className="w-4 h-4 text-emerald-600" /> سجل التسويات المجمّعة ({settlements.length})
-              </h3>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handlePrintStatement}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" /> طباعة كشف حساب
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportSettlementsCsv}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" /> تصدير CSV
-                </button>
-              </div>
-            </div>
-
-            {settlements.length === 0 ? (
-              <div className="p-10 text-center text-xs text-slate-400 font-bold">لم تُنفَّذ أي تسويات مالية لهذا المكتب بعد.</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-right">
-                  <thead className="bg-slate-50 text-slate-500 border-b border-slate-100">
-                    <tr>
-                      <th className="py-2.5 px-4">الفترة</th>
-                      <th className="py-2.5 px-4">الرحلات</th>
-                      <th className="py-2.5 px-4">COD محصّل</th>
-                      <th className="py-2.5 px-4">مستحق المكتب</th>
-                      <th className="py-2.5 px-4">تعديلات</th>
-                      <th className="py-2.5 px-4">الصافي</th>
-                      <th className="py-2.5 px-4">ملاحظات</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {settlements.map((s: any) => (
-                      <tr key={s.id}>
-                        <td className="py-2.5 px-4 font-bold">{s.period_label}</td>
-                        <td className="py-2.5 px-4">{s.trips_count}</td>
-                        <td className="py-2.5 px-4 text-amber-600 font-bold">{fmtEGP(s.cod_collected)}</td>
-                        <td className="py-2.5 px-4 text-emerald-600 font-bold">{fmtEGP(s.payout_due)}</td>
-                        <td className="py-2.5 px-4">{fmtEGP(s.adjustments)}</td>
-                        <td className="py-2.5 px-4 font-black text-slate-900">{fmtEGP(s.net_amount)}</td>
-                        <td className="py-2.5 px-4 text-slate-500">{s.notes || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </div>
+
+          <AgencySettlementsPanel
+            canSettle={canSettle}
+            agencyIdFilter={agency.id}
+            onNotify={onNotify}
+            onMutated={() => void loadDetail()}
+          />
         </div>
       )}
 
@@ -953,6 +919,10 @@ export const AgencyDetailView: React.FC<Props> = ({
               <div className="flex justify-between">
                 <span className="text-slate-500">هاتف المدير:</span>
                 <span className="font-bold" dir="ltr">{agency.manager_phone || '—'}</span>
+              </div>
+              <div className="flex justify-between gap-2 pt-1 border-t border-slate-100">
+                <span className="text-slate-500 shrink-0">حساب الاستلام (إنستاباي/بنكي):</span>
+                <span className="font-bold text-indigo-700 text-left break-all">{agency.payout_bank_details || 'لم يُحدد بعد'}</span>
               </div>
             </div>
             {canEdit && (

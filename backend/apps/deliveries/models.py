@@ -93,6 +93,12 @@ class FleetAgency(models.Model):
     contact_person = models.CharField(max_length=120, blank=True, default='', verbose_name="الشخص المسؤول")
     phone = models.CharField(max_length=30, blank=True, default='', verbose_name="رقم التواصل")
     city_area = models.CharField(max_length=120, blank=True, default='', verbose_name="منطقة التغطية / المدينة")
+    payout_bank_details = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name="بيانات التحويل البنكي / InstaPay للمكتب",
+    )
     notes = models.TextField(blank=True, default='', verbose_name="ملاحظات إضافية")
     manager_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -173,12 +179,28 @@ class FleetAgency(models.Model):
 
 
 class AgencySettlement(models.Model):
-    """Bulk settlement record for a 3PL FleetAgency (replaces per-driver settlement)."""
+    """Single-batch settlement invoice & withdrawal request for a 3PL FleetAgency."""
     class Status(models.TextChoices):
+        ISSUED = 'ISSUED', 'صادرة بانتظار السداد'
         PENDING = 'PENDING', 'معلّقة'
-        PAID = 'PAID', 'تمت التسوية'
+        UNDER_REVIEW = 'UNDER_REVIEW', 'قيد المراجعة المالية'
+        PAID = 'PAID', 'تمت التسوية والتحويل'
+        REJECTED = 'REJECTED', 'مرفوضة'
+        CANCELLED = 'CANCELLED', 'ملغاة'
+
+    class Direction(models.TextChoices):
+        DUE_FROM_AGENCY = 'DUE_FROM_AGENCY', 'توريد عهدة من المكتب للمنصة'
+        PAYABLE_TO_AGENCY = 'PAYABLE_TO_AGENCY', 'سحب مستحقات لصالح المكتب'
+        BALANCED = 'BALANCED', 'متعادل (صفر)'
+
+    class PaymentMethod(models.TextChoices):
+        INSTAPAY = 'INSTAPAY', 'إنستاباي (InstaPay)'
+        BANK_TRANSFER = 'BANK_TRANSFER', 'تحويل بنكي'
+        CASH = 'CASH', 'تحصيل / تسليم نقدي (كاش)'
+        WALLET = 'WALLET', 'محفظة إلكترونية'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    invoice_number = models.CharField(max_length=40, blank=True, default='', db_index=True, verbose_name="رقم فاتورة التسوية")
     agency = models.ForeignKey(
         FleetAgency,
         on_delete=models.PROTECT,
@@ -196,7 +218,37 @@ class AgencySettlement(models.Model):
         default=Decimal('0.00'),
         verbose_name="الصافي (موجب = على المكتب للمنصة، سالب = للمكتب)",
     )
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PAID, verbose_name="الحالة")
+    direction = models.CharField(
+        max_length=24,
+        choices=Direction.choices,
+        default=Direction.BALANCED,
+        db_index=True,
+        verbose_name="اتجاه التسوية",
+    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PAID, db_index=True, verbose_name="الحالة")
+    payment_method_used = models.CharField(
+        max_length=24,
+        choices=PaymentMethod.choices,
+        blank=True,
+        default='',
+        verbose_name="طريقة التحويل / السداد",
+    )
+    payment_reference = models.CharField(max_length=120, blank=True, default='', verbose_name="الرقم المرجعي للتحويل")
+    payment_receipt = models.ImageField(
+        upload_to='agency_settlements/receipts/',
+        null=True,
+        blank=True,
+        verbose_name="صورة إيصال التحويل",
+    )
+    agency_payout_account = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name="حساب استلام المكتب عند الطلب",
+    )
+    initiated_by_agency = models.BooleanField(default=False, verbose_name="طلب مرفوع من المكتب")
+    submitted_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ رفع الإيصال / الطلب")
+    rejection_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب الرفض")
     notes = models.TextField(blank=True, default='', verbose_name="ملاحظات")
     settled_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -205,6 +257,13 @@ class AgencySettlement(models.Model):
         on_delete=models.SET_NULL,
         related_name='settled_agency_batches',
     )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='reviewed_agency_settlements',
+    )
     settled_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -212,6 +271,19 @@ class AgencySettlement(models.Model):
         verbose_name = "تسوية مكتب توصيل"
         verbose_name_plural = "تسويات مكاتب التوصيل (3PL)"
         ordering = ['-created_at']
+
+    def save(self, *args, **kwargs):
+        if not self.invoice_number:
+            dt_str = timezone.now().strftime('%Y%m%d')
+            self.invoice_number = f"AG-INV-{dt_str}-{uuid.uuid4().hex[:5].upper()}"
+        net = Decimal(str(self.net_amount or '0.00'))
+        if net > Decimal('0.00'):
+            self.direction = self.Direction.DUE_FROM_AGENCY
+        elif net < Decimal('0.00'):
+            self.direction = self.Direction.PAYABLE_TO_AGENCY
+        else:
+            self.direction = self.Direction.BALANCED
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"تسوية {self.agency.name} ({self.trips_count} طلب — صافي {self.net_amount})"

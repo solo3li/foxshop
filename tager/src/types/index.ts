@@ -101,6 +101,38 @@ export interface MerchantFleetActiveOrder {
   created_at?: string | null;
 }
 
+export interface AgencySettlementInvoice {
+  id: string;
+  invoice_number: string;
+  agency_id: string;
+  agency_name: string;
+  agency_phone?: string;
+  agency_payout_account?: string;
+  period_label: string;
+  trips_count: number;
+  cod_collected: number;
+  payout_due: number;
+  adjustments: number;
+  net_amount: number;
+  abs_net_amount: number;
+  direction: 'DUE_FROM_AGENCY' | 'PAYABLE_TO_AGENCY' | 'BALANCED';
+  direction_display: string;
+  status: 'ISSUED' | 'PENDING' | 'UNDER_REVIEW' | 'PAID' | 'REJECTED' | 'CANCELLED' | string;
+  status_display: string;
+  payment_method_used?: string;
+  payment_method_display?: string;
+  payment_reference?: string;
+  payment_receipt_url?: string | null;
+  initiated_by_agency?: boolean;
+  submitted_at?: string | null;
+  rejection_reason?: string;
+  notes: string;
+  settled_by_name?: string;
+  reviewed_by_name?: string;
+  settled_at: string | null;
+  created_at: string;
+}
+
 export interface AgencyDashboardData {
   agency: {
     id: string;
@@ -109,6 +141,7 @@ export interface AgencyDashboardData {
     phone: string;
     city_area?: string;
     notes?: string;
+    payout_bank_details?: string;
     approval_status: string;
     manager_username?: string;
     assigned_restaurants: Array<{ id: string; name: string }>;
@@ -126,8 +159,12 @@ export interface AgencyDashboardData {
     unsettled_cod: number;
     unsettled_payout: number;
     unsettled_net: number;
+    open_settlement_count?: number;
+    pending_review_count?: number;
   };
   tracking_channel?: string;
+  platform_finance?: Partial<PlatformFinanceInfo>;
+  has_open_settlement?: boolean;
   captains: PartnerCaptain[];
   active_trips?: FleetActiveTripBrief[];
   recent_trips: Array<{
@@ -145,19 +182,7 @@ export interface AgencyDashboardData {
     offered_at: string | null;
     completed_at: string | null;
   }>;
-  settlements: Array<{
-    id: string;
-    period_label: string;
-    trips_count: number;
-    cod_collected: number;
-    payout_due: number;
-    adjustments: number;
-    net_amount: number;
-    status: string;
-    notes: string;
-    settled_at: string | null;
-    created_at: string;
-  }>;
+  settlements: AgencySettlementInvoice[];
 }
 
 export interface Restaurant {

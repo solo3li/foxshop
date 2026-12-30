@@ -980,6 +980,36 @@ class ApiClient {
     });
   }
 
+  async updateAgencyPayoutSettings(payoutBankDetails: string) {
+    return this.request<{ message: string; payout_bank_details: string }>(
+      '/api/v1/agency/payout-settings/',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ payout_bank_details: payoutBankDetails }),
+      }
+    );
+  }
+
+  async requestAgencySettlement(formData: FormData) {
+    return this.request<{
+      message: string;
+      settlement: import('../types').AgencySettlementInvoice;
+    }>('/api/v1/agency/settlements/request/', {
+      method: 'POST',
+      body: formData,
+    });
+  }
+
+  async submitAgencySettlementPayment(settlementId: string, formData: FormData) {
+    return this.request<{
+      message: string;
+      settlement: import('../types').AgencySettlementInvoice;
+    }>(`/api/v1/agency/settlements/${settlementId}/submit-payment/`, {
+      method: 'POST',
+      body: formData,
+    });
+  }
+
   // --- Merchant Own-Fleet Management ---
   async getMerchantFleet() {
     return this.request<{

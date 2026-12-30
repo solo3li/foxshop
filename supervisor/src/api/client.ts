@@ -1522,12 +1522,89 @@ class SupervisorApiClient {
     });
   }
 
-  async settleFleetAgency(agencyId: string, payload: { period_label: string; adjustments: number; notes: string }) {
+  async settleFleetAgency(
+    agencyId: string,
+    payload: FormData | { period_label: string; adjustments: number; notes: string; mode?: 'issue' | 'paid'; payment_method_used?: string; payment_reference?: string }
+  ) {
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
     return this.request<{ message: string; settlement: any }>(`/api/v1/supervisor/agencies/${agencyId}/settle/`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: isFormData ? payload : JSON.stringify(payload),
     });
   }
+
+  async getAllAgencySettlements(params?: {
+    status?: string;
+    direction?: string;
+    agency_id?: string;
+    search?: string;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.status && params.status !== 'ALL') qs.set('status', params.status);
+    if (params?.direction && params.direction !== 'ALL') qs.set('direction', params.direction);
+    if (params?.agency_id) qs.set('agency_id', params.agency_id);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request<{
+      settlements: AgencySettlementRecord[];
+      kpis: {
+        pending_review_count: number;
+        pending_withdrawals_count: number;
+        pending_withdrawals_total: number;
+        pending_cod_reviews_count: number;
+        pending_cod_reviews_total: number;
+        issued_count: number;
+        issued_total: number;
+        paid_count: number;
+        paid_payout_total: number;
+        paid_cod_total: number;
+      };
+      can_manage_settlements: boolean;
+    }>(`/api/v1/supervisor/agencies/settlements/${suffix}`);
+  }
+
+  async reviewAgencySettlement(settlementId: string, payload: FormData | Record<string, any>) {
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
+    return this.request<{ message: string; settlement: AgencySettlementRecord }>(
+      `/api/v1/supervisor/agencies/settlements/${settlementId}/review/`,
+      {
+        method: 'POST',
+        body: isFormData ? payload : JSON.stringify(payload),
+      }
+    );
+  }
+}
+
+export interface AgencySettlementRecord {
+  id: string;
+  invoice_number: string;
+  agency_id: string;
+  agency_name: string;
+  agency_phone?: string;
+  agency_payout_account?: string;
+  period_label: string;
+  trips_count: number;
+  cod_collected: number;
+  payout_due: number;
+  adjustments: number;
+  net_amount: number;
+  abs_net_amount: number;
+  direction: 'DUE_FROM_AGENCY' | 'PAYABLE_TO_AGENCY' | 'BALANCED';
+  direction_display: string;
+  status: 'ISSUED' | 'PENDING' | 'UNDER_REVIEW' | 'PAID' | 'REJECTED' | 'CANCELLED' | string;
+  status_display: string;
+  payment_method_used?: string;
+  payment_method_display?: string;
+  payment_reference?: string;
+  payment_receipt_url?: string | null;
+  initiated_by_agency?: boolean;
+  submitted_at?: string | null;
+  rejection_reason?: string;
+  notes: string;
+  settled_by_name?: string;
+  reviewed_by_name?: string;
+  settled_at: string | null;
+  created_at: string | null;
 }
 
 export const api = new SupervisorApiClient();

@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowDownCircle,
   ArrowLeftRight,
+  ArrowUpCircle,
   Bike,
   Building2,
   Car,
   CheckCircle2,
+  Clock,
   Copy,
+  FileText,
   Headphones,
   History,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   Loader2,
   Lock,
@@ -18,18 +24,27 @@ import {
   Power,
   Radar,
   RefreshCw,
+  Save,
   ShieldAlert,
   Store,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   Wallet,
+  X,
+  XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api/client';
 import { centrifugo } from '../api/centrifugo';
 import { useAuthStore } from '../store/authStore';
-import type { AgencyDashboardData, FleetActiveTripBrief, PartnerCaptain } from '../types';
+import type {
+  AgencyDashboardData,
+  AgencySettlementInvoice,
+  FleetActiveTripBrief,
+  PartnerCaptain,
+} from '../types';
 import { FleetLiveMap, formatRelativeSeen } from './FleetLiveMap';
 import { SupportCenter } from './SupportCenter';
 
@@ -63,11 +78,29 @@ export const AgencyPortalApp: React.FC = () => {
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Payout settings & Settlement / Withdrawal modal state
+  const [payoutAccountInput, setPayoutAccountInput] = useState('');
+  const [savingPayoutAccount, setSavingPayoutAccount] = useState(false);
+  const [settlementModal, setSettlementModal] = useState<{
+    mode: 'request' | 'submit';
+    invoice?: AgencySettlementInvoice;
+  } | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'INSTAPAY' | 'BANK_TRANSFER' | 'CASH'>('INSTAPAY');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [modalPayoutAccount, setModalPayoutAccount] = useState('');
+  const [modalNotes, setModalNotes] = useState('');
+  const [submittingSettlement, setSubmittingSettlement] = useState(false);
+  const [previewReceiptUrl, setPreviewReceiptUrl] = useState<string | null>(null);
+
   const loadDashboard = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     const res = await api.getAgencyDashboard();
     if (res.data) {
       setData(res.data);
+      setPayoutAccountInput((prev) =>
+        prev === '' && res.data?.agency?.payout_bank_details ? res.data.agency.payout_bank_details : prev
+      );
     } else if (res.error && !silent) {
       toast.error(res.error);
     }
@@ -122,7 +155,16 @@ export const AgencyPortalApp: React.FC = () => {
             ),
           };
         });
-      } else if (evType === 'FLEET_TRIP_UPDATED') {
+      } else if (
+        evType === 'FLEET_TRIP_UPDATED' ||
+        evType === 'AGENCY_INVOICE_ISSUED' ||
+        evType === 'AGENCY_SETTLEMENT_PAID' ||
+        evType === 'AGENCY_SETTLEMENT_APPROVED' ||
+        evType === 'AGENCY_SETTLEMENT_REJECTED'
+      ) {
+        if (payload?.message && evType !== 'FLEET_TRIP_UPDATED') {
+          toast.info(String(payload.message));
+        }
         void loadDashboard(true);
       }
     });
@@ -206,6 +248,78 @@ export const AgencyPortalApp: React.FC = () => {
     void loadDashboard(true);
   };
 
+  const handleSavePayoutAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPayoutAccount(true);
+    const res = await api.updateAgencyPayoutSettings(payoutAccountInput.trim());
+    setSavingPayoutAccount(false);
+    if (res.error) return toast.error(res.error);
+    toast.success(res.data?.message || 'تم حفظ بيانات حساب الاستلام');
+    void loadDashboard(true);
+  };
+
+  const openSettlementModal = (mode: 'request' | 'submit', invoice?: AgencySettlementInvoice) => {
+    setPaymentMethod('INSTAPAY');
+    setPaymentReference('');
+    setReceiptFile(null);
+    setModalPayoutAccount(agency?.payout_bank_details || payoutAccountInput || '');
+    setModalNotes('');
+    setSettlementModal({ mode, invoice });
+  };
+
+  const handleSubmitSettlementModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settlementModal || !agency) return;
+
+    const isPayableToAgency =
+      settlementModal.mode === 'submit'
+        ? settlementModal.invoice?.direction === 'PAYABLE_TO_AGENCY'
+        : agency.unsettled_net < 0;
+
+    const isDueFromAgency =
+      settlementModal.mode === 'submit'
+        ? settlementModal.invoice?.direction === 'DUE_FROM_AGENCY'
+        : agency.unsettled_net > 0;
+
+    if (isPayableToAgency && paymentMethod !== 'CASH' && !modalPayoutAccount.trim()) {
+      return toast.error('يرجى إدخال بيانات حساب استلام المكتب (إنستاباي أو الحساب البنكي).');
+    }
+
+    if (
+      isDueFromAgency &&
+      (paymentMethod === 'INSTAPAY' || paymentMethod === 'BANK_TRANSFER') &&
+      !receiptFile &&
+      !paymentReference.trim()
+    ) {
+      return toast.error('في التحويل البنكي أو إنستاباي، يجب رفع صورة الإيصال أو إدخال الرقم المرجعي.');
+    }
+
+    const fd = new FormData();
+    fd.append('payment_method_used', paymentMethod);
+    if (paymentReference.trim()) fd.append('payment_reference', paymentReference.trim());
+    if (receiptFile) fd.append('payment_receipt', receiptFile);
+    if (modalPayoutAccount.trim()) fd.append('agency_payout_account', modalPayoutAccount.trim());
+    if (modalNotes.trim()) fd.append('notes', modalNotes.trim());
+
+    setSubmittingSettlement(true);
+    const res =
+      settlementModal.mode === 'submit' && settlementModal.invoice
+        ? await api.submitAgencySettlementPayment(settlementModal.invoice.id, fd)
+        : await api.requestAgencySettlement(fd);
+    setSubmittingSettlement(false);
+
+    if (res.error) return toast.error(res.error);
+    toast.success(res.data?.message || 'تم إرسال الطلب للمراجعة المالية بنجاح');
+    setSettlementModal(null);
+    void loadDashboard(true);
+  };
+
+  const copyText = (val: string, label: string) => {
+    if (!val) return;
+    navigator.clipboard?.writeText(val);
+    toast.success(`تم نسخ ${label}`);
+  };
+
   const agency = data?.agency;
   const activeTrips = data?.active_trips || [];
   const activeCaptains = useMemo(
@@ -285,7 +399,15 @@ export const AgencyPortalApp: React.FC = () => {
               icon: Radar,
             },
             { id: 'captains', label: `كباتن المكتب (${data?.captains.length ?? 0})`, icon: Users },
-            { id: 'trips', label: 'الرحلات والتسويات', icon: History },
+            {
+              id: 'trips',
+              label: `الرحلات والتسويات والسحب${
+                (data?.agency?.open_settlement_count ?? 0) > 0
+                  ? ` • ${data?.agency?.open_settlement_count}`
+                  : ''
+              }`,
+              icon: History,
+            },
             { id: 'support', label: 'الدعم الفني', icon: Headphones },
           ] as const
         ).map((t) => {
@@ -507,14 +629,64 @@ export const AgencyPortalApp: React.FC = () => {
               </div>
               <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
                 <div className="text-xs text-slate-500 font-bold">صافي التسوية القادمة</div>
-                <div className={`text-2xl font-black mt-1 ${agency.unsettled_net >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
-                  {fmt(agency.unsettled_net)}
+                <div className={`text-2xl font-black mt-1 ${agency.unsettled_net > 0 ? 'text-amber-700' : agency.unsettled_net < 0 ? 'text-emerald-600' : 'text-slate-900'}`}>
+                  {fmt(Math.abs(agency.unsettled_net))}
                 </div>
                 <div className="text-[11px] text-slate-400 font-bold mt-0.5">
-                  {agency.unsettled_net >= 0 ? 'مطلوب توريده للمنصة' : 'رصيد لصالح مكتبك'}
+                  {agency.unsettled_net > 0
+                    ? 'عهدة مطلوبة للمنصة'
+                    : agency.unsettled_net < 0
+                      ? 'مستحقات لصالح مكتبك (قابلة للسحب)'
+                      : 'الرصيد متعادل'}
                 </div>
               </div>
             </div>
+
+            {/* Quick Financial Action Banner */}
+            {(agency.unsettled_trips_count > 0 || data.has_open_settlement) && (
+              <div
+                className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
+                  data.has_open_settlement
+                    ? 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                    : agency.unsettled_net < 0
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                }`}
+              >
+                <div className="text-xs space-y-0.5">
+                  <div className="font-black text-sm flex items-center gap-1.5">
+                    {data.has_open_settlement ? (
+                      <>
+                        <Clock className="w-4 h-4 text-indigo-600" />
+                        <span>لديك فاتورة تسوية أو طلب سحب مفتوح حالياً</span>
+                      </>
+                    ) : agency.unsettled_net < 0 ? (
+                      <>
+                        <ArrowDownCircle className="w-4 h-4 text-emerald-600" />
+                        <span>مستحقات جاهزة للسحب: {fmt(Math.abs(agency.unsettled_net))}</span>
+                      </>
+                    ) : (
+                      <>
+                        <ArrowUpCircle className="w-4 h-4 text-amber-600" />
+                        <span>عهدة COD جاهزة للتوريد والتسوية: {fmt(agency.unsettled_net)}</span>
+                      </>
+                    )}
+                  </div>
+                  <p className="opacity-80">
+                    {data.has_open_settlement
+                      ? 'تابع حالة الفاتورة أو ارفع إيصال التحويل من قسم «الرحلات والتسويات والسحب».'
+                      : `دفعة واحدة تشمل كل الرحلات المكتملة غير المسوّاة (${agency.unsettled_trips_count} رحلة).`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('trips')}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer shrink-0"
+                >
+                  فتح التسويات وطلبات السحب
+                </button>
+              </div>
+            )}
 
             {/* Quick CTA to Live Radar */}
             <div className="bg-gradient-to-l from-slate-900 to-indigo-950 text-white p-5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
@@ -758,6 +930,320 @@ export const AgencyPortalApp: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-5">
+            {/* Top Financial Grid: Live Unsettled Batch Action + Payout Account Settings */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Unsettled Batch Action Card */}
+              <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                      <Wallet className="w-4 h-4 text-primary" />
+                      <span>الرصيد المعلّق وطلبات السحب / التسوية</span>
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      كل فاتورة تغطي دفعة واحدة رسمية لكل الرحلات المكتملة غير المسوّاة دون تداخل.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-black">
+                    {agency.unsettled_trips_count} رحلة غير مسوّاة
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5 text-center">
+                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-100">
+                    <div className="text-[10px] font-bold text-amber-800">عهدة الكاش (COD)</div>
+                    <div className="text-sm font-black text-amber-700 mt-0.5">{fmt(agency.unsettled_cod)}</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-100">
+                    <div className="text-[10px] font-bold text-emerald-800">مستحق المكتب</div>
+                    <div className="text-sm font-black text-emerald-700 mt-0.5">{fmt(agency.unsettled_payout)}</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-900 text-white">
+                    <div className="text-[10px] font-bold text-slate-300">
+                      {agency.unsettled_net < 0
+                        ? 'صافي مستحق للمكتب'
+                        : agency.unsettled_net > 0
+                          ? 'صافي مطلوب للمنصة'
+                          : 'الصافي'}
+                    </div>
+                    <div className="text-sm font-black mt-0.5">{fmt(Math.abs(agency.unsettled_net))}</div>
+                  </div>
+                </div>
+
+                {data.has_open_settlement ? (
+                  <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex items-start gap-2">
+                    <Clock className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-black">يوجد فاتورة تسوية مفتوحة أو طلب سحب قيد المراجعة حالياً</div>
+                      <p className="text-[11px] opacity-80 mt-0.5">
+                        لا يمكن رفع طلب جديد قبل إغلاق أو مراجعة الفاتورة المفتوحة في السجل أدناه.
+                      </p>
+                    </div>
+                  </div>
+                ) : agency.unsettled_trips_count === 0 ? (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 font-bold text-center">
+                    لا توجد رحلات مكتملة غير مسوّاة حالياً.
+                  </div>
+                ) : agency.unsettled_net < 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-xs text-emerald-950">
+                      <div className="font-black">رصيدك دائن لصالح مكتبك ({fmt(Math.abs(agency.unsettled_net))})</div>
+                      <div className="text-[11px] opacity-80">
+                        ارفع طلب سحب رسمي لتقوم الإدارة بتحويل المستحقات وإرفاق إيصال التحويل.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openSettlementModal('request')}
+                      className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <ArrowDownCircle className="w-4 h-4" />
+                      <span>طلب سحب مستحقات المكتب</span>
+                    </button>
+                  </div>
+                ) : agency.unsettled_net > 0 ? (
+                  <div className="space-y-3">
+                    {/* Platform Bank / InstaPay Details */}
+                    {data.platform_finance && (
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2">
+                        <div className="font-black text-slate-800 flex items-center gap-1.5">
+                          <Landmark className="w-4 h-4 text-primary" />
+                          <span>بيانات حساب المنصة لتوريد العهدة ({data.platform_finance.platform_legal_name || 'ناولني'})</span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                          {(data.platform_finance.platform_instapay_address || data.platform_finance.platform_instapay_phone) && (
+                            <div className="p-2.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-slate-400 font-bold">إنستاباي (InstaPay)</div>
+                                <div className="font-mono font-black text-slate-900 truncate" dir="ltr">
+                                  {data.platform_finance.platform_instapay_address || data.platform_finance.platform_instapay_phone}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(
+                                    data.platform_finance?.platform_instapay_address ||
+                                      data.platform_finance?.platform_instapay_phone ||
+                                      '',
+                                    'حساب إنستاباي'
+                                  )
+                                }
+                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer shrink-0"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                          {data.platform_finance.platform_bank_account && (
+                            <div className="p-2.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-slate-400 font-bold">
+                                  {data.platform_finance.platform_bank_name || 'الحساب البنكي'}
+                                </div>
+                                <div className="font-mono font-black text-slate-900 truncate" dir="ltr">
+                                  {data.platform_finance.platform_bank_account}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(data.platform_finance?.platform_bank_account || '', 'الحساب البنكي')
+                                }
+                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer shrink-0"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                      <div className="text-xs text-amber-950">
+                        <div className="font-black">مطلوب توريد صافي العهدة: {fmt(agency.unsettled_net)}</div>
+                        <div className="text-[11px] opacity-80">
+                          حوّل المبلغ للمنصة وارفع إيصال التحويل أو الرقم المرجعي لاعتماد التصفية.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openSettlementModal('request')}
+                        className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>سداد العهدة ورفع إيصال التحويل</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-xs font-bold text-slate-700">الدفعة متعادلة (الصافي 0 ج.م) — يمكنك إغلاقها للمراجعة.</div>
+                    <button
+                      type="button"
+                      onClick={() => openSettlementModal('request')}
+                      className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer"
+                    >
+                      رفع طلب تسوية
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Saved Payout Account Card */}
+              <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between space-y-3">
+                <div>
+                  <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                    <Landmark className="w-4 h-4 text-indigo-600" />
+                    <span>حساب استلام مستحقات المكتب</span>
+                  </h2>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    احفظ عنوان إنستاباي (InstaPay) أو رقم الحساب البنكي / IBAN أو المحفظة الإلكترونية لتُستخدم تلقائياً عند رفع طلبات السحب.
+                  </p>
+                </div>
+                <form onSubmit={handleSavePayoutAccount} className="space-y-2.5">
+                  <textarea
+                    rows={3}
+                    value={payoutAccountInput}
+                    onChange={(e) => setPayoutAccountInput(e.target.value)}
+                    placeholder="مثال: InstaPay: agency@instapay أو البنك الأهلي المصري IBAN: EG..."
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-primary"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingPayoutAccount}
+                    className="w-full px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingPayoutAccount ? 'جاري الحفظ...' : 'حفظ بيانات حساب الاستلام'}</span>
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            {/* Official Settlements & Withdrawal Requests History */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <h2 className="font-black text-sm text-slate-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-primary" />
+                  <span>فواتير التسوية وطلبات السحب ({data.settlements.length})</span>
+                </h2>
+              </div>
+              {data.settlements.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-400 font-bold">
+                  لا توجد فواتير تسوية أو طلبات سحب مسجلة حتى الآن.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-right">
+                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-100">
+                      <tr>
+                        <th className="py-2.5 px-4">رقم الفاتورة / الفترة</th>
+                        <th className="py-2.5 px-4">النوع</th>
+                        <th className="py-2.5 px-4">الرحلات</th>
+                        <th className="py-2.5 px-4">COD / المستحق</th>
+                        <th className="py-2.5 px-4">الصافي</th>
+                        <th className="py-2.5 px-4">السداد والإيصال</th>
+                        <th className="py-2.5 px-4">الحالة والإجراء</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {data.settlements.map((s) => {
+                        const isPayable = s.direction === 'PAYABLE_TO_AGENCY';
+                        const isDue = s.direction === 'DUE_FROM_AGENCY';
+                        return (
+                          <tr key={s.id} className="align-top">
+                            <td className="py-3 px-4">
+                              <div className="font-mono font-black text-slate-900">{s.invoice_number}</div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">{s.period_label}</div>
+                              {s.rejection_reason && (
+                                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700 font-bold flex items-start gap-1">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                  <span>سبب الرفض: {s.rejection_reason}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  isPayable
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : isDue
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                      : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {isPayable ? 'سحب مستحقات' : isDue ? 'توريد عهدة' : 'متعادل'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-bold">{s.trips_count}</td>
+                            <td className="py-3 px-4 space-y-0.5">
+                              <div className="text-amber-700 font-bold">COD: {fmt(s.cod_collected)}</div>
+                              <div className="text-emerald-700 font-bold">أجر: {fmt(s.payout_due)}</div>
+                            </td>
+                            <td className="py-3 px-4 font-black text-slate-900 whitespace-nowrap">
+                              {fmt(s.abs_net_amount)}
+                            </td>
+                            <td className="py-3 px-4 space-y-1">
+                              {s.payment_method_display && (
+                                <div className="font-bold text-slate-700">{s.payment_method_display}</div>
+                              )}
+                              {s.payment_reference && (
+                                <div className="font-mono text-[10px] text-slate-500">مرجع: {s.payment_reference}</div>
+                              )}
+                              {s.agency_payout_account && isPayable && (
+                                <div className="text-[10px] text-indigo-700 font-bold truncate max-w-[180px]" title={s.agency_payout_account}>
+                                  حساب: {s.agency_payout_account}
+                                </div>
+                              )}
+                              {s.payment_receipt_url && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewReceiptUrl(s.payment_receipt_url || null)}
+                                  className="text-[11px] font-black text-primary hover:underline cursor-pointer"
+                                >
+                                  عرض صورة الإيصال
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 space-y-1.5">
+                              {s.status === 'PAID' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-black">
+                                  <CheckCircle2 className="w-3 h-3" /> تمت التسوية
+                                </span>
+                              ) : s.status === 'UNDER_REVIEW' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-black">
+                                  <Clock className="w-3 h-3" /> قيد المراجعة المالية
+                                </span>
+                              ) : s.status === 'REJECTED' ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 text-[10px] font-black">
+                                  <XCircle className="w-3 h-3" /> مرفوضة
+                                </span>
+                              ) : (
+                                <div className="flex flex-col items-start gap-1.5">
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-black">
+                                    بانتظار السداد
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openSettlementModal('submit', s)}
+                                    className="px-2.5 py-1 rounded-lg bg-primary hover:bg-primary-dark text-white text-[10px] font-black inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Upload className="w-3 h-3" />
+                                    <span>{isPayable ? 'تأكيد حساب الاستلام' : 'رفع إيصال السداد'}</span>
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
             {/* Recent Trips */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-100 font-black text-sm text-slate-900">
@@ -806,52 +1292,209 @@ export const AgencyPortalApp: React.FC = () => {
                 </div>
               )}
             </div>
-
-            {/* Settlements History */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-100 font-black text-sm text-slate-900">
-                سجل التسويات المالية مع المنصة ({data.settlements.length})
-              </div>
-              {data.settlements.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-400 font-bold">
-                  لا توجد تسويات مالية مسجلة حتى الآن.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-right">
-                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-100">
-                      <tr>
-                        <th className="py-2.5 px-4">الفترة</th>
-                        <th className="py-2.5 px-4">الرحلات</th>
-                        <th className="py-2.5 px-4">COD محصّل</th>
-                        <th className="py-2.5 px-4">مستحق المكتب</th>
-                        <th className="py-2.5 px-4">الصافي</th>
-                        <th className="py-2.5 px-4">الحالة</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {data.settlements.map((s) => (
-                        <tr key={s.id}>
-                          <td className="py-2.5 px-4 font-bold">{s.period_label}</td>
-                          <td className="py-2.5 px-4">{s.trips_count}</td>
-                          <td className="py-2.5 px-4 text-amber-600 font-bold">{fmt(s.cod_collected)}</td>
-                          <td className="py-2.5 px-4 text-emerald-600 font-bold">{fmt(s.payout_due)}</td>
-                          <td className="py-2.5 px-4 font-black text-slate-900">{fmt(s.net_amount)}</td>
-                          <td className="py-2.5 px-4">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
-                              <CheckCircle2 className="w-3 h-3" /> مدفوعة
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
           </div>
         )}
       </main>
+
+      {/* Withdrawal Request / COD Remittance Proof Modal */}
+      {settlementModal && agency && (() => {
+        const isPayable =
+          settlementModal.mode === 'submit'
+            ? settlementModal.invoice?.direction === 'PAYABLE_TO_AGENCY'
+            : agency.unsettled_net < 0;
+        const isDue =
+          settlementModal.mode === 'submit'
+            ? settlementModal.invoice?.direction === 'DUE_FROM_AGENCY'
+            : agency.unsettled_net > 0;
+        const displayAmount =
+          settlementModal.mode === 'submit' && settlementModal.invoice
+            ? settlementModal.invoice.abs_net_amount
+            : Math.abs(agency.unsettled_net);
+        const displayTrips =
+          settlementModal.mode === 'submit' && settlementModal.invoice
+            ? settlementModal.invoice.trips_count
+            : agency.unsettled_trips_count;
+        const requiresProof = isDue && (paymentMethod === 'INSTAPAY' || paymentMethod === 'BANK_TRANSFER');
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h3 className="font-black text-sm text-slate-900">
+                    {isPayable
+                      ? 'طلب سحب مستحقات المكتب'
+                      : isDue
+                        ? 'سداد عهدة COD ورفع إيصال التحويل'
+                        : 'رفع طلب تسوية'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {settlementModal.invoice
+                      ? `فاتورة ${settlementModal.invoice.invoice_number} • ${displayTrips} رحلة`
+                      : `دفعة واحدة لعدد ${displayTrips} رحلة مكتملة`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSettlementModal(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitSettlementModal} className="p-5 space-y-4 text-xs">
+                <div
+                  className={`p-3.5 rounded-xl border flex items-center justify-between ${
+                    isPayable
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <span className="font-bold">
+                    {isPayable ? 'المبلغ المطلوب سحبه للمكتب' : 'المبلغ المطلوب توريده للمنصة'}
+                  </span>
+                  <span className="text-base font-black">{fmt(displayAmount)}</span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="font-black text-slate-700 block">
+                    {isPayable ? 'طريقة استلام المستحقات' : 'طريقة التحويل / السداد'}
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'INSTAPAY', label: 'إنستاباي' },
+                        { id: 'BANK_TRANSFER', label: 'تحويل بنكي' },
+                        { id: 'CASH', label: 'نقدي (كاش)' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPaymentMethod(m.id)}
+                        className={`py-2 px-3 rounded-xl border text-xs font-black cursor-pointer transition ${
+                          paymentMethod === m.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {isPayable && paymentMethod !== 'CASH' && (
+                  <div className="space-y-1.5">
+                    <label className="font-black text-slate-700 block">
+                      حساب الاستلام (إنستاباي / رقم الحساب البنكي) *
+                    </label>
+                    <input
+                      required
+                      value={modalPayoutAccount}
+                      onChange={(e) => setModalPayoutAccount(e.target.value)}
+                      placeholder="مثال: agency@instapay أو IBAN..."
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                    />
+                  </div>
+                )}
+
+                {isDue && (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="font-black text-slate-700 block">
+                        الرقم المرجعي للتحويل {requiresProof ? '(إجباري أو صورة الإيصال)' : '(اختياري)'}
+                      </label>
+                      <input
+                        value={paymentReference}
+                        onChange={(e) => setPaymentReference(e.target.value)}
+                        placeholder="رقم عملية التحويل أو المرجع"
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="font-black text-slate-700 block">
+                        صورة إيصال التحويل {requiresProof ? '(إجباري أو الرقم المرجعي)' : '(اختياري للكاش)'}
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
+                        className="w-full px-3 py-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs"
+                      />
+                      {receiptFile && (
+                        <div className="text-[11px] font-bold text-emerald-700">
+                          تم اختيار الملف: {receiptFile.name}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="font-black text-slate-700 block">ملاحظات إضافية (اختياري)</label>
+                  <textarea
+                    rows={2}
+                    value={modalNotes}
+                    onChange={(e) => setModalNotes(e.target.value)}
+                    placeholder="أي توضيحات للإدارة المالية..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setSettlementModal(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingSettlement}
+                    className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {submittingSettlement
+                      ? 'جاري الإرسال...'
+                      : isPayable
+                        ? 'إرسال طلب السحب'
+                        : 'إرسال إثبات السداد للمراجعة'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Receipt Preview Lightbox */}
+      {previewReceiptUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
+          onClick={() => setPreviewReceiptUrl(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+              <span className="font-black text-xs text-slate-900">صورة إيصال التحويل</span>
+              <button
+                type="button"
+                onClick={() => setPreviewReceiptUrl(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-100 flex justify-center max-h-[75vh] overflow-auto">
+              <img src={previewReceiptUrl} alt="إيصال التحويل" className="max-w-full rounded-xl shadow" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

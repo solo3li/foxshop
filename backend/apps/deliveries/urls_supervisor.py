@@ -30,7 +30,9 @@ from .views_agencies import (
     SupervisorAgencyAssignDriverView,
     SupervisorAgencyCreateDriverView,
     SupervisorOwnFleetStoreDetailView,
+    SupervisorAgencySettlementsListView,
     SupervisorAgencySettleView,
+    SupervisorAgencySettlementReviewView,
     SupervisorStoreDeliveryModeView,
 )
 from .views_ops import (
@@ -74,6 +76,8 @@ urlpatterns = [
     path('ops/users/', SupervisorUsersDirectoryView.as_view(), name='ops-users-directory'),
     path('ops/users/<uuid:user_id>/', SupervisorUserDetailView.as_view(), name='ops-user-detail'),
     path('agencies/', SupervisorFleetAgenciesView.as_view(), name='supervisor-agencies-list'),
+    path('agencies/settlements/', SupervisorAgencySettlementsListView.as_view(), name='supervisor-agency-settlements-list'),
+    path('agencies/settlements/<uuid:settlement_id>/review/', SupervisorAgencySettlementReviewView.as_view(), name='supervisor-agency-settlement-review'),
     path('agencies/<uuid:agency_id>/', SupervisorFleetAgencyDetailView.as_view(), name='supervisor-agency-detail'),
     path('agencies/<uuid:agency_id>/action/', SupervisorAgencyActionView.as_view(), name='supervisor-agency-action'),
     path('agencies/<uuid:agency_id>/assign-driver/', SupervisorAgencyAssignDriverView.as_view(), name='supervisor-agency-assign-driver'),

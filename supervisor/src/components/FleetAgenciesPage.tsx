@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Banknote,
   Building2,
   CheckCircle2,
   Loader2,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { AgencyDetailView } from './AgencyDetailView';
+import { AgencySettlementsPanel } from './AgencySettlementsPanel';
 import { OwnFleetStoreDetailView } from './OwnFleetStoreDetailView';
 
 interface TierRate {
@@ -53,6 +55,9 @@ interface FleetAgency {
   unsettled_cod: number;
   unsettled_payout: number;
   unsettled_net: number;
+  payout_bank_details?: string;
+  open_settlement_count?: number;
+  pending_review_count?: number;
   created_at: string;
 }
 
@@ -92,7 +97,7 @@ interface Props {
   onSelectDriver?: (driverId: string) => void;
 }
 
-type FleetSubTab = 'platform' | 'scoped' | 'own_fleet';
+type FleetSubTab = 'platform' | 'scoped' | 'own_fleet' | 'settlements';
 type AgencyFilter = 'all' | 'active' | 'pending' | 'inactive' | 'cod_risk';
 
 const formatEGP = (val: number) => `${Number(val || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ج.م`;
@@ -139,13 +144,17 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
     manager_phone: '',
   });
 
-  // Bulk Settle modal state
+  // Bulk Settle / Issue Official Invoice modal state
   const [settleTargetAgency, setSettleTargetAgency] = useState<FleetAgency | null>(null);
   const [settleForm, setSettleForm] = useState({
+    mode: 'paid' as 'paid' | 'issue',
     period_label: new Date().toISOString().slice(0, 10),
     adjustments: '0',
+    payment_method_used: 'INSTAPAY' as 'INSTAPAY' | 'BANK_TRANSFER' | 'CASH',
+    payment_reference: '',
     notes: '',
   });
+  const [settleReceiptFile, setSettleReceiptFile] = useState<File | null>(null);
   const [settling, setSettling] = useState(false);
 
   const loadAgencies = useCallback(async () => {
@@ -256,17 +265,46 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
   const handleSettle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settleTargetAgency) return;
+
+    const adjNum = Number(settleForm.adjustments || 0);
+    const previewNet = (settleTargetAgency.unsettled_net || 0) + adjNum;
+
+    if (
+      settleForm.mode === 'paid' &&
+      previewNet !== 0 &&
+      (settleForm.payment_method_used === 'INSTAPAY' || settleForm.payment_method_used === 'BANK_TRANSFER') &&
+      !settleReceiptFile &&
+      !settleForm.payment_reference.trim()
+    ) {
+      return onNotify('في حالة إنستاباي أو التحويل البنكي، يجب إرفاق صورة الإيصال أو إدخال الرقم المرجعي.', 'error');
+    }
+
+    const fd = new FormData();
+    fd.append('mode', settleForm.mode);
+    fd.append('period_label', settleForm.period_label.trim() || new Date().toISOString().slice(0, 10));
+    fd.append('adjustments', String(adjNum));
+    fd.append('notes', settleForm.notes.trim());
+    if (settleForm.mode === 'paid') {
+      fd.append('payment_method_used', settleForm.payment_method_used);
+      if (settleForm.payment_reference.trim()) fd.append('payment_reference', settleForm.payment_reference.trim());
+      if (settleReceiptFile) fd.append('payment_receipt', settleReceiptFile);
+    }
+
     setSettling(true);
-    const res = await api.settleFleetAgency(settleTargetAgency.id, {
-      period_label: settleForm.period_label.trim() || new Date().toISOString().slice(0, 10),
-      adjustments: Number(settleForm.adjustments || 0),
-      notes: settleForm.notes.trim(),
-    });
+    const res = await api.settleFleetAgency(settleTargetAgency.id, fd);
     setSettling(false);
     if (res.error) return onNotify(res.error, 'error');
     onNotify(res.data?.message || 'تم تنفيذ التسوية المجمّعة بنجاح', 'success');
     setSettleTargetAgency(null);
-    setSettleForm({ period_label: new Date().toISOString().slice(0, 10), adjustments: '0', notes: '' });
+    setSettleReceiptFile(null);
+    setSettleForm({
+      mode: 'paid',
+      period_label: new Date().toISOString().slice(0, 10),
+      adjustments: '0',
+      payment_method_used: 'INSTAPAY',
+      payment_reference: '',
+      notes: '',
+    });
     await loadAgencies();
     setDetailRefreshTick((x) => x + 1);
   };
@@ -347,9 +385,10 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
           acc.unsettledCod += a.unsettled_cod || 0;
           acc.unsettledPayout += a.unsettled_payout || 0;
           acc.unsettledTrips += a.unsettled_trips_count || 0;
+          acc.pendingReviews += a.pending_review_count || 0;
           return acc;
         },
-        { drivers: 0, unsettledCod: 0, unsettledPayout: 0, unsettledTrips: 0 }
+        { drivers: 0, unsettledCod: 0, unsettledPayout: 0, unsettledTrips: 0, pendingReviews: 0 }
       ),
     [agencies]
   );
@@ -542,20 +581,38 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
                 <Truck className="w-4 h-4" />
                 <span>المطاعم ذات الأسطول الخاص ({ownFleetStores.length})</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setSubTab('settlements')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
+                  subTab === 'settlements' ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Banknote className="w-4 h-4" />
+                <span>التسويات وطلبات السحب</span>
+                {totals.pendingReviews > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
+                    {totals.pendingReviews}
+                  </span>
+                )}
+              </button>
             </div>
 
-            <div className="relative w-full sm:w-64">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={subTab === 'own_fleet' ? 'ابحث باسم المطعم أو المنطقة...' : 'ابحث باسم المكتب أو الهاتف...'}
-                className="w-full pr-9 pl-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-primary"
-              />
-            </div>
+            {subTab !== 'settlements' && (
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={subTab === 'own_fleet' ? 'ابحث باسم المطعم أو المنطقة...' : 'ابحث باسم المكتب أو الهاتف...'}
+                  className="w-full pr-9 pl-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-primary"
+                />
+              </div>
+            )}
           </div>
 
-          {subTab !== 'own_fleet' && (
+          {subTab !== 'own_fleet' && subTab !== 'settlements' && (
             <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-[11px] font-extrabold">
               {(
                 [
@@ -583,8 +640,15 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
           )}
         </div>
 
-        {/* Cards Grid */}
-        {loading ? (
+        {/* Cards Grid / Settlements Panel */}
+        {subTab === 'settlements' ? (
+          <AgencySettlementsPanel
+            canSettle={allowSettle}
+            onNotify={onNotify}
+            onOpenAgency={(id) => setActiveAgencyId(id)}
+            onMutated={() => void loadAgencies()}
+          />
+        ) : loading ? (
           <div className="bg-white p-14 rounded-2xl border border-slate-200 flex justify-center">
             <Loader2 className="w-7 h-7 animate-spin text-primary" />
           </div>
@@ -713,6 +777,11 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
                           ? `${formatEGP(ag.fixed_payout_per_order)} / طلب`
                           : ag.payout_model_label}
                       </span>
+                      {(ag.pending_review_count || 0) > 0 && (
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                          {ag.pending_review_count} طلب سحب/تسوية للمراجعة
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -980,44 +1049,151 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
         </div>
       )}
 
-      {/* Bulk Settlement Modal */}
+      {/* Bulk Settlement / Issue Official Invoice Modal */}
       {settleTargetAgency && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleSettle} className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-xl" dir="rtl">
+          <form
+            onSubmit={handleSettle}
+            className="bg-white rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-xl max-h-[92vh] overflow-y-auto"
+            dir="rtl"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-black text-slate-900 flex items-center gap-2">
                 <Wallet className="w-5 h-5 text-emerald-600" />
-                <span>تسوية مجمّعة — {settleTargetAgency.name}</span>
+                <span>فاتورة تسوية — {settleTargetAgency.name}</span>
               </h3>
-              <button type="button" onClick={() => setSettleTargetAgency(null)} className="p-1 text-slate-400 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setSettleTargetAgency(null);
+                  setSettleReceiptFile(null);
+                }}
+                className="p-1 text-slate-400 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="bg-slate-50 p-3 rounded-xl text-xs space-y-1">
-              <div className="flex justify-between"><span>عدد الرحلات:</span><strong>{settleTargetAgency.unsettled_trips_count}</strong></div>
+
+            <div className="bg-slate-50 p-3.5 rounded-xl text-xs space-y-1">
+              <div className="flex justify-between"><span>عدد الرحلات المكتملة:</span><strong>{settleTargetAgency.unsettled_trips_count}</strong></div>
               <div className="flex justify-between"><span>إجمالي COD المحصّل:</span><strong className="text-amber-600">{formatEGP(settleTargetAgency.unsettled_cod)}</strong></div>
               <div className="flex justify-between"><span>مستحق المكتب:</span><strong className="text-emerald-600">{formatEGP(settleTargetAgency.unsettled_payout)}</strong></div>
-              <div className="flex justify-between border-t border-slate-200 pt-1"><span>الصافي المبدئي:</span><strong>{formatEGP(settleTargetAgency.unsettled_net)}</strong></div>
+              <div className="flex justify-between border-t border-slate-200 pt-1">
+                <span>الصافي المبدئي:</span>
+                <strong>
+                  {formatEGP(Math.abs(settleTargetAgency.unsettled_net))}{' '}
+                  ({settleTargetAgency.unsettled_net < 0 ? 'مستحق للمكتب' : settleTargetAgency.unsettled_net > 0 ? 'على المكتب للمنصة' : 'متعادل'})
+                </strong>
+              </div>
+              {settleTargetAgency.payout_bank_details && (
+                <div className="pt-1 border-t border-slate-200 text-[11px] text-indigo-700 font-bold">
+                  حساب المكتب المسجّل: {settleTargetAgency.payout_bank_details}
+                </div>
+              )}
             </div>
+
             <div className="space-y-3 text-xs">
               <div>
-                <label className="font-bold text-slate-600 block mb-1">اسم/تاريخ الفترة</label>
-                <input
-                  value={settleForm.period_label}
-                  onChange={(e) => setSettleForm((s) => ({ ...s, period_label: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                />
+                <label className="font-black text-slate-700 block mb-1.5">نوع الفاتورة</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSettleForm((s) => ({ ...s, mode: 'paid' }))}
+                    className={`py-2 px-3 rounded-xl border text-xs font-black cursor-pointer ${
+                      settleForm.mode === 'paid'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    تسوية فورية (مدفوعة الآن)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettleForm((s) => ({ ...s, mode: 'issue' }))}
+                    className={`py-2 px-3 rounded-xl border text-xs font-black cursor-pointer ${
+                      settleForm.mode === 'issue'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    إصدار فاتورة بانتظار السداد
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="font-bold text-slate-600 block mb-1">تسويات / خصومات (+/- ج.م)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={settleForm.adjustments}
-                  onChange={(e) => setSettleForm((s) => ({ ...s, adjustments: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
-                />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">اسم/تاريخ الفترة</label>
+                  <input
+                    value={settleForm.period_label}
+                    onChange={(e) => setSettleForm((s) => ({ ...s, period_label: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">تسويات / خصومات (+/- ج.م)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={settleForm.adjustments}
+                    onChange={(e) => setSettleForm((s) => ({ ...s, adjustments: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </div>
               </div>
+
+              {settleForm.mode === 'paid' && (
+                <div className="space-y-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div>
+                    <label className="font-black text-slate-700 block mb-1.5">طريقة التحويل / السداد</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'INSTAPAY', label: 'إنستاباي' },
+                          { id: 'BANK_TRANSFER', label: 'تحويل بنكي' },
+                          { id: 'CASH', label: 'نقدي (كاش)' },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setSettleForm((s) => ({ ...s, payment_method_used: m.id }))}
+                          className={`py-2 px-2 rounded-xl border text-xs font-black cursor-pointer ${
+                            settleForm.payment_method_used === m.id
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">
+                      الرقم المرجعي للتحويل {settleForm.payment_method_used !== 'CASH' ? '(إجباري أو صورة الإيصال)' : '(اختياري)'}
+                    </label>
+                    <input
+                      value={settleForm.payment_reference}
+                      onChange={(e) => setSettleForm((s) => ({ ...s, payment_reference: e.target.value }))}
+                      placeholder="رقم التحويل المرجعي"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-600 block mb-1">
+                      صورة إيصال التحويل {settleForm.payment_method_used !== 'CASH' ? '(إجباري أو الرقم المرجعي)' : '(اختياري للكاش)'}
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setSettleReceiptFile(e.target.files?.[0] || null)}
+                      className="w-full px-3 py-2 rounded-xl border border-dashed border-slate-300 bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="font-bold text-slate-600 block mb-1">ملاحظات</label>
                 <textarea
@@ -1028,12 +1204,28 @@ export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotif
                 />
               </div>
             </div>
+
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-              <button type="button" onClick={() => setSettleTargetAgency(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setSettleTargetAgency(null);
+                  setSettleReceiptFile(null);
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer"
+              >
                 إلغاء
               </button>
-              <button type="submit" disabled={settling} className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer disabled:opacity-50">
-                {settling ? 'جاري التنفيذ...' : 'تأكيد التسوية المجمّعة'}
+              <button
+                type="submit"
+                disabled={settling}
+                className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+              >
+                {settling
+                  ? 'جاري التنفيذ...'
+                  : settleForm.mode === 'issue'
+                    ? 'إصدار الفاتورة للمكتب'
+                    : 'تأكيد التسوية وإغلاق الرحلات'}
               </button>
             </div>
           </form>
