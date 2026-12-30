@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -41,7 +42,15 @@ interface PendingConfirmAction {
 }
 
 export const MerchantFleetPage: React.FC = () => {
-  const [subTab, setSubTab] = useState<FleetSubTab>('dispatch');
+  const { tab: routeFleetTab } = useParams<{ tab?: string }>();
+  const navigate = useNavigate();
+  const subTab: FleetSubTab = routeFleetTab === 'captains' ? 'captains' : 'dispatch';
+  const setSubTab = useCallback(
+    (next: FleetSubTab) => {
+      navigate(next === 'captains' ? '/fleet/captains' : '/fleet');
+    },
+    [navigate]
+  );
   const [loading, setLoading] = useState(true);
   const [captains, setCaptains] = useState<PartnerCaptain[]>([]);
   const [activeOrders, setActiveOrders] = useState<MerchantFleetActiveOrder[]>([]);

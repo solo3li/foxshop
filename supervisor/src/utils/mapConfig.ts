@@ -107,20 +107,27 @@ export function buildMapStyleUrlForVersion(version: number, theme: 'light' | 'da
   return `${apiBase}/api/v1/auth/map-style/${theme}.json?app=supervisor&v=${version || 1}`;
 }
 
-let rtlInitDone = false;
 function ensureSupervisorRtlPlugin() {
-  if (rtlInitDone || typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return;
+  const win = window as any;
+  if (win.__nawlnyRtlInit) return;
+  win.__nawlnyRtlInit = true;
   try {
     if (typeof (maplibregl as any).setWorkerUrl === 'function') {
       (maplibregl as any).setWorkerUrl(maplibreWorkerUrl);
     }
-    const apiBase = API_BASE_URL.replace(/\/$/, '');
-    if (typeof (maplibregl as any).setRTLTextPlugin === 'function') {
-      (maplibregl as any).setRTLTextPlugin(`${apiBase}/api/v1/auth/map-vendor/mapbox-gl-rtl-text.js`, true);
-      rtlInitDone = true;
+    const status =
+      typeof (maplibregl as any).getRTLTextPluginStatus === 'function'
+        ? (maplibregl as any).getRTLTextPluginStatus()
+        : 'unavailable';
+    if (status === 'unavailable' && typeof (maplibregl as any).setRTLTextPlugin === 'function') {
+      const apiBase = API_BASE_URL.replace(/\/$/, '');
+      Promise.resolve(
+        (maplibregl as any).setRTLTextPlugin(`${apiBase}/api/v1/auth/map-vendor/mapbox-gl-rtl-text.js`, true)
+      ).catch(() => {});
     }
   } catch {
-    rtlInitDone = true;
+    // ignore duplicate plugin init
   }
 }
 

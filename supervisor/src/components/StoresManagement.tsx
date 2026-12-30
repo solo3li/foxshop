@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ProgressiveImage } from './ProgressiveImage';
 import {
   Store,
@@ -74,7 +75,19 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
   onOpenStoreOrders,
   onOpenStoreSupport,
 }) => {
-  const [subTab, setSubTab] = useState<SubTab>('directory');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const cleanStoreSeg = location.pathname.replace(/^\/stores\/?/, '').replace(/\/+$/, '');
+  const routeSubTab: SubTab = cleanStoreSeg === 'analytics' ? 'analytics' : 'directory';
+  const routeStoreId = cleanStoreSeg && cleanStoreSeg !== 'analytics' ? cleanStoreSeg : null;
+
+  const subTab: SubTab = routeSubTab;
+  const setSubTab = useCallback(
+    (next: SubTab) => {
+      navigate(next === 'analytics' ? '/stores/analytics' : '/stores');
+    },
+    [navigate]
+  );
   const [days, setDays] = useState<string>('30');
 
   // Directory State
@@ -166,26 +179,41 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
     }
   }, [subTab, loadDirectory, loadAnalytics]);
 
-  const openStoreDetail = async (storeId: string) => {
-    setDetailStoreId(storeId);
-    setDetailData(null);
-    setLoadingDetail(true);
-    const res = await api.getStoreDetail(storeId, days);
-    if (res.data) {
-      setDetailData(res.data);
-      setEditCommRate(
-        res.data.store.commission_rate !== null && res.data.store.commission_rate !== undefined
-          ? String(res.data.store.commission_rate)
-          : ''
-      );
-      setEditDeliveryMode(res.data.store.delivery_mode || 'PLATFORM_MANAGED');
-      setEditReason('');
-    } else {
-      onNotify(res.error || 'تعذر تحميل تفاصيل المتجر', 'error');
+  const openStoreDetail = useCallback(
+    async (storeId: string, syncUrl = true) => {
+      if (syncUrl && routeStoreId !== storeId) {
+        navigate(`/stores/${storeId}`);
+      }
+      setDetailStoreId(storeId);
+      setDetailData(null);
+      setLoadingDetail(true);
+      const res = await api.getStoreDetail(storeId, days);
+      if (res.data) {
+        setDetailData(res.data);
+        setEditCommRate(
+          res.data.store.commission_rate !== null && res.data.store.commission_rate !== undefined
+            ? String(res.data.store.commission_rate)
+            : ''
+        );
+        setEditDeliveryMode(res.data.store.delivery_mode || 'PLATFORM_MANAGED');
+        setEditReason('');
+      } else {
+        onNotify(res.error || 'تعذر تحميل تفاصيل المتجر', 'error');
+        setDetailStoreId(null);
+      }
+      setLoadingDetail(false);
+    },
+    [days, navigate, onNotify, routeStoreId]
+  );
+
+  useEffect(() => {
+    if (routeStoreId && routeStoreId !== detailStoreId) {
+      void openStoreDetail(routeStoreId, false);
+    } else if (!routeStoreId && detailStoreId) {
       setDetailStoreId(null);
+      setDetailData(null);
     }
-    setLoadingDetail(false);
-  };
+  }, [routeStoreId]);
 
   const refreshAfterMutation = async (storeId?: string) => {
     if (subTab === 'directory') await loadDirectory();
@@ -1285,7 +1313,10 @@ export const StoresManagement: React.FC<StoresManagementProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setDetailStoreId(null)}
+                onClick={() => {
+                  setDetailStoreId(null);
+                  navigate('/stores');
+                }}
                 className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500"
               >
                 <X className="w-5 h-5" />

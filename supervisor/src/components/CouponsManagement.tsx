@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Calendar,
@@ -34,7 +35,21 @@ type ScopeTab = 'platform' | 'stores' | 'all' | 'offers' | 'banners';
 type StatusFilter = 'all' | 'active' | 'inactive' | 'expired';
 
 export const CouponsManagement: React.FC<CouponsManagementProps> = ({ onNotify }) => {
-  const [scopeTab, setScopeTab] = useState<ScopeTab>('platform');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const scopeTab: ScopeTab =
+    rawTab && ['platform', 'stores', 'all', 'offers', 'banners'].includes(rawTab)
+      ? (rawTab as ScopeTab)
+      : 'platform';
+  const setScopeTab = useCallback(
+    (next: ScopeTab) => {
+      const nextParams = new URLSearchParams(searchParams);
+      if (next === 'platform') nextParams.delete('tab');
+      else nextParams.set('tab', next);
+      setSearchParams(nextParams);
+    },
+    [searchParams, setSearchParams]
+  );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [fundedFilter, setFundedFilter] = useState<'all' | 'PLATFORM' | 'MERCHANT'>('all');
   const [storeFilter, setStoreFilter] = useState<string>('');

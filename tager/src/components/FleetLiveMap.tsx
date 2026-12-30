@@ -51,23 +51,27 @@ type StatusFilter = 'all' | 'idle' | 'busy' | 'offline';
 
 const DEFAULT_CENTER: [number, number] = [31.615, 30.15]; // [lng, lat] Cairo East / Shorouk
 
-let rtlPluginInitialized = false;
 function ensureRtlTextPlugin() {
-  if (rtlPluginInitialized || typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return;
+  const win = window as any;
+  if (win.__nawlnyRtlInit) return;
+  win.__nawlnyRtlInit = true;
   try {
     if (typeof (maplibregl as any).setWorkerUrl === 'function') {
       (maplibregl as any).setWorkerUrl(maplibreWorkerUrl);
     }
-    const apiBase = API_BASE_URL.replace(/\/$/, '');
-    if (typeof maplibregl.setRTLTextPlugin === 'function') {
-      maplibregl.setRTLTextPlugin(
-        `${apiBase}/api/v1/auth/map-vendor/mapbox-gl-rtl-text.js`,
-        true
-      );
+    const status =
+      typeof (maplibregl as any).getRTLTextPluginStatus === 'function'
+        ? (maplibregl as any).getRTLTextPluginStatus()
+        : 'unavailable';
+    if (status === 'unavailable' && typeof maplibregl.setRTLTextPlugin === 'function') {
+      const apiBase = API_BASE_URL.replace(/\/$/, '');
+      Promise.resolve(
+        maplibregl.setRTLTextPlugin(`${apiBase}/api/v1/auth/map-vendor/mapbox-gl-rtl-text.js`, true)
+      ).catch(() => {});
     }
-    rtlPluginInitialized = true;
   } catch {
-    rtlPluginInitialized = true;
+    // ignore duplicate plugin init
   }
 }
 

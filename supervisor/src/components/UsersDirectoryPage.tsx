@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Search,
   RefreshCw,
@@ -125,6 +126,8 @@ function fmtDate(val?: string | null) {
 export const UsersDirectoryPage: React.FC<{
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }> = ({ onNotify }) => {
+  const { userId: routeUserId } = useParams<{ userId?: string }>();
+  const navigate = useNavigate();
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [searchInput, setSearchInput] = useState('');
@@ -173,22 +176,37 @@ export const UsersDirectoryPage: React.FC<{
     void loadUsers();
   }, [loadUsers]);
 
-  const openDetail = async (userId: string) => {
-    setSelectedId(userId);
-    setDetailLoading(true);
-    setReason('');
-    setDrawerTab('orders');
-    try {
-      const res = await authFetch<UserDetailResponse>(`/api/v1/supervisor/ops/users/${userId}/`);
-      setDetail(res);
-      setEditRole(res.user.role);
-    } catch (e: any) {
-      onNotify(e?.message || 'تعذّر تحميل ملف المستخدم', 'error');
+  const openDetail = useCallback(
+    async (userId: string, syncUrl = true) => {
+      if (syncUrl && routeUserId !== userId) {
+        navigate(`/users/${userId}`);
+      }
+      setSelectedId(userId);
+      setDetailLoading(true);
+      setReason('');
+      setDrawerTab('orders');
+      try {
+        const res = await authFetch<UserDetailResponse>(`/api/v1/supervisor/ops/users/${userId}/`);
+        setDetail(res);
+        setEditRole(res.user.role);
+      } catch (e: any) {
+        onNotify(e?.message || 'تعذّر تحميل ملف المستخدم', 'error');
+        setSelectedId(null);
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [navigate, routeUserId, onNotify]
+  );
+
+  useEffect(() => {
+    if (routeUserId && routeUserId !== selectedId) {
+      void openDetail(routeUserId, false);
+    } else if (!routeUserId && selectedId) {
       setSelectedId(null);
-    } finally {
-      setDetailLoading(false);
+      setDetail(null);
     }
-  };
+  }, [routeUserId]);
 
   const handleToggleActive = async () => {
     if (!detail) return;
@@ -459,6 +477,7 @@ export const UsersDirectoryPage: React.FC<{
                 onClick={() => {
                   setSelectedId(null);
                   setDetail(null);
+                  navigate('/users');
                 }}
                 className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
               >

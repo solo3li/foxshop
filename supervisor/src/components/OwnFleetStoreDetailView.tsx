@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Download,
@@ -34,7 +35,25 @@ export const OwnFleetStoreDetailView: React.FC<Props> = ({
   onNotify,
   onSelectDriver,
 }) => {
-  const [tab, setTab] = useState<StoreDetailTab>('overview');
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const tab: StoreDetailTab = useMemo(() => {
+    const segs = location.pathname.replace(/^\/agencies\/own-fleet\/?/, '').replace(/\/+$/, '').split('/');
+    const maybeTab = segs[1];
+    if (maybeTab && ['overview', 'captains', 'orders', 'audit'].includes(maybeTab)) {
+      return maybeTab as StoreDetailTab;
+    }
+    return 'overview';
+  }, [location.pathname]);
+
+  const setTab = useCallback(
+    (next: StoreDetailTab) => {
+      navigate(next === 'overview' ? `/agencies/own-fleet/${storeId}` : `/agencies/own-fleet/${storeId}/${next}`);
+    },
+    [navigate, storeId]
+  );
+
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getOwnFleetStoreDetail>>['data']>(null);
   const [orderFilter, setOrderFilter] = useState<'all' | 'active' | 'own' | 'overflow'>('all');

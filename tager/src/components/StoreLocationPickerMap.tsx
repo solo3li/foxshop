@@ -31,20 +31,27 @@ const ZONES_SOURCE_ID = 'nawlny-coverage-zones';
 const ZONES_FILL_LAYER_ID = 'nawlny-coverage-zones-fill';
 const ZONES_LINE_LAYER_ID = 'nawlny-coverage-zones-line';
 
-let rtlDone = false;
 function ensureRtl() {
-  if (rtlDone || typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return;
+  const win = window as any;
+  if (win.__nawlnyRtlInit) return;
+  win.__nawlnyRtlInit = true;
   try {
     if (typeof (maplibregl as any).setWorkerUrl === 'function') {
       (maplibregl as any).setWorkerUrl(maplibreWorkerUrl);
     }
-    const apiBase = API_BASE_URL.replace(/\/$/, '');
-    if (typeof maplibregl.setRTLTextPlugin === 'function') {
-      maplibregl.setRTLTextPlugin(`${apiBase}/api/v1/auth/map-vendor/mapbox-gl-rtl-text.js`, true);
+    const status =
+      typeof (maplibregl as any).getRTLTextPluginStatus === 'function'
+        ? (maplibregl as any).getRTLTextPluginStatus()
+        : 'unavailable';
+    if (status === 'unavailable' && typeof maplibregl.setRTLTextPlugin === 'function') {
+      const apiBase = API_BASE_URL.replace(/\/$/, '');
+      Promise.resolve(
+        maplibregl.setRTLTextPlugin(`${apiBase}/api/v1/auth/map-vendor/mapbox-gl-rtl-text.js`, true)
+      ).catch(() => {});
     }
-    rtlDone = true;
   } catch {
-    rtlDone = true;
+    // ignore duplicate plugin init
   }
 }
 

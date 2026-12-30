@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Headphones, 
   Plus, 
@@ -116,6 +117,17 @@ export const SupportCenter: React.FC = () => {
   const addIncomingMessage = useSupportStore((s) => s.addIncomingMessage);
   const applyTicketEvent = useSupportStore((s) => s.applyTicketEvent);
   const { user } = useAuthStore();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const supportBasePath = location.pathname.startsWith('/agency') ? '/agency/support' : '/support';
+  const routeTicketId = (() => {
+    const clean = location.pathname.replace(/\/+$/, '');
+    if (clean.startsWith(`${supportBasePath}/`)) {
+      return clean.slice(supportBasePath.length + 1).split('/')[0] || null;
+    }
+    return null;
+  })();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isNewTicketModalOpen, setIsNewTicketModalOpen] = useState(false);
@@ -162,6 +174,23 @@ export const SupportCenter: React.FC = () => {
   useEffect(() => {
     fetchTickets();
   }, []);
+
+  // Sync URL /:ticketId with active ticket
+  useEffect(() => {
+    if (!routeTicketId) {
+      if (activeTicketIdRef.current) {
+        setActiveTicket(null);
+      }
+      return;
+    }
+    if (activeTicketIdRef.current === routeTicketId) return;
+    const found = tickets.find((t) => t.id === routeTicketId);
+    if (found) {
+      setActiveTicket(found);
+    } else {
+      void fetchTicketDetail(routeTicketId);
+    }
+  }, [routeTicketId, tickets.length]);
 
   // Realtime subscription for merchant's ticket list
   useEffect(() => {
@@ -484,7 +513,10 @@ export const SupportCenter: React.FC = () => {
                 return (
                   <div
                     key={t.id}
-                    onClick={() => setActiveTicket(t)}
+                    onClick={() => {
+                      setActiveTicket(t);
+                      navigate(`${supportBasePath}/${t.id}`);
+                    }}
                     className={`
                       p-3 rounded-xl cursor-pointer transition-all border
                       ${isSelected 
@@ -537,7 +569,10 @@ export const SupportCenter: React.FC = () => {
                 <div className="flex items-center gap-3 min-w-0">
                   {/* Back button for mobile */}
                   <button
-                    onClick={() => setActiveTicket(null)}
+                    onClick={() => {
+                      setActiveTicket(null);
+                      navigate(supportBasePath);
+                    }}
                     className="p-1 rounded-lg text-slate-600 hover:bg-slate-200 md:hidden"
                     title="الرجوع للقائمة"
                   >

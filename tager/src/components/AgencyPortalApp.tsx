@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowDownCircle,
@@ -48,15 +49,41 @@ import type {
 import { FleetLiveMap, formatRelativeSeen } from './FleetLiveMap';
 import { SupportCenter } from './SupportCenter';
 
-type AgencyTab = 'overview' | 'radar' | 'captains' | 'trips' | 'support';
+type AgencyTab = 'overview' | 'radar' | 'captains' | 'trips' | 'settlements' | 'support';
+
+const AGENCY_TAB_TO_PATH: Record<AgencyTab, string> = {
+  overview: '/agency/overview',
+  radar: '/agency/radar',
+  captains: '/agency/captains',
+  trips: '/agency/trips',
+  settlements: '/agency/settlements',
+  support: '/agency/support',
+};
 
 const fmt = (n: number) => `${Number(n || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ج.م`;
 
 export const AgencyPortalApp: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const location = useLocation();
+  const navigate = useNavigate();
 
-  const [tab, setTab] = useState<AgencyTab>('overview');
+  const tab: AgencyTab = useMemo(() => {
+    const clean = location.pathname.replace(/^\/agency\/?/, '').replace(/\/+$/, '');
+    const seg = clean.split('/')[0] || '';
+    if (seg === 'radar' || seg === 'captains' || seg === 'trips' || seg === 'settlements' || seg === 'support') {
+      return seg;
+    }
+    return 'overview';
+  }, [location.pathname]);
+
+  const setTab = useCallback(
+    (next: AgencyTab) => {
+      navigate(AGENCY_TAB_TO_PATH[next]);
+    },
+    [navigate]
+  );
+
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<AgencyDashboardData | null>(null);
   const [isRealtimeLive, setIsRealtimeLive] = useState(false);
@@ -399,14 +426,15 @@ export const AgencyPortalApp: React.FC = () => {
               icon: Radar,
             },
             { id: 'captains', label: `كباتن المكتب (${data?.captains.length ?? 0})`, icon: Users },
+            { id: 'trips', label: `الرحلات (${data?.recent_trips.length ?? 0})`, icon: History },
             {
-              id: 'trips',
-              label: `الرحلات والتسويات والسحب${
+              id: 'settlements',
+              label: `التسويات وطلبات السحب${
                 (data?.agency?.open_settlement_count ?? 0) > 0
                   ? ` • ${data?.agency?.open_settlement_count}`
                   : ''
               }`,
-              icon: History,
+              icon: Wallet,
             },
             { id: 'support', label: 'الدعم الفني', icon: Headphones },
           ] as const
@@ -414,10 +442,9 @@ export const AgencyPortalApp: React.FC = () => {
           const Icon = t.icon;
           const active = tab === t.id;
           return (
-            <button
+            <NavLink
               key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
+              to={AGENCY_TAB_TO_PATH[t.id]}
               className={`px-4 py-3.5 text-xs font-extrabold border-b-2 transition flex items-center gap-2 shrink-0 cursor-pointer ${
                 active
                   ? 'border-primary text-primary'
@@ -426,7 +453,7 @@ export const AgencyPortalApp: React.FC = () => {
             >
               <Icon className="w-4 h-4" />
               <span>{t.label}</span>
-            </button>
+            </NavLink>
           );
         })}
       </nav>
@@ -680,7 +707,7 @@ export const AgencyPortalApp: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setTab('trips')}
+                  onClick={() => setTab('settlements')}
                   className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer shrink-0"
                 >
                   فتح التسويات وطلبات السحب
@@ -928,7 +955,7 @@ export const AgencyPortalApp: React.FC = () => {
               )}
             </div>
           </div>
-        ) : (
+        ) : tab === 'settlements' ? (
           <div className="space-y-5">
             {/* Top Financial Grid: Live Unsettled Batch Action + Payout Account Settings */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1243,8 +1270,10 @@ export const AgencyPortalApp: React.FC = () => {
                 </div>
               )}
             </div>
-
-            {/* Recent Trips */}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Recent Trips (/agency/trips) */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-100 font-black text-sm text-slate-900">
                 أحدث رحلات المكتب ({data.recent_trips.length})

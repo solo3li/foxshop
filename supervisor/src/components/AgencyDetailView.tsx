@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Banknote,
@@ -70,7 +71,25 @@ export const AgencyDetailView: React.FC<Props> = ({
   onSelectDriver,
   refreshSignal = 0,
 }) => {
-  const [tab, setTab] = useState<DetailTab>('overview');
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const tab: DetailTab = useMemo(() => {
+    const segs = location.pathname.replace(/^\/agencies\/?/, '').replace(/\/+$/, '').split('/');
+    const maybeTab = segs[1];
+    if (maybeTab && ['overview', 'drivers', 'trips', 'settlements', 'contract'].includes(maybeTab)) {
+      return maybeTab as DetailTab;
+    }
+    return 'overview';
+  }, [location.pathname]);
+
+  const setTab = useCallback(
+    (next: DetailTab) => {
+      navigate(next === 'overview' ? `/agencies/${agencyId}` : `/agencies/${agencyId}/${next}`);
+    },
+    [navigate, agencyId]
+  );
+
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getFleetAgencyDetail>>['data']>(null);
   const [busyAction, setBusyAction] = useState(false);

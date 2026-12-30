@@ -1,8 +1,10 @@
 import React from 'react';
+import { NavLink } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 
 export interface SidebarNavItem {
   id: string;
+  to: string;
   label: string;
   icon: React.ElementType;
   badge?: number;
@@ -11,7 +13,7 @@ export interface SidebarNavItem {
 
 interface SidebarProps {
   items: SidebarNavItem[];
-  activeId: string;
+  activeId: string | null;
   collapsed: boolean;
   mobileOpen: boolean;
   onSelect: (id: string) => void;
@@ -62,9 +64,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const isActive = activeId === item.id;
             const hasBadge = item.badge !== undefined && item.badge > 0;
             return (
-              <button
+              <NavLink
                 key={item.id}
-                type="button"
+                to={item.to}
                 onClick={() => onSelect(item.id)}
                 title={collapsed ? item.label : undefined}
                 className={`w-full flex items-center rounded-xl transition-all duration-150 group relative ${
@@ -86,7 +88,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {item.badge}
                   </span>
                 )}
-              </button>
+              </NavLink>
             );
           })}
         </nav>

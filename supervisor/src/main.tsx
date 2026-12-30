@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import App from './App';
@@ -14,6 +15,14 @@ window.addEventListener('vite:preloadError', (event) => {
     event.preventDefault();
     sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
     window.location.reload();
+  }
+});
+
+// Ignore benign MapLibre GL worker-termination AbortError emitted when unmounting a map during route transitions
+window.addEventListener('unhandledrejection', (event) => {
+  const reason: any = event.reason;
+  if (reason?.name === 'AbortError' && String(reason?.message || '').includes('workers were terminated')) {
+    event.preventDefault();
   }
 });
 
@@ -32,10 +41,12 @@ const queryClient = new QueryClient({
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <App />
-        <Toaster richColors position="top-center" dir="rtl" />
-      </QueryClientProvider>
+      <BrowserRouter>
+        <QueryClientProvider client={queryClient}>
+          <App />
+          <Toaster richColors position="top-center" dir="rtl" />
+        </QueryClientProvider>
+      </BrowserRouter>
     </ErrorBoundary>
   </React.StrictMode>
 );

@@ -1,4 +1,13 @@
 import React, { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -12,7 +21,7 @@ import {
   CheckSquare,
   BarChart3,
   Headphones,
-  Route,
+  Route as RouteIcon,
   Package,
   Loader2,
   Receipt,
@@ -36,8 +45,16 @@ import { StatsOverview } from './components/StatsOverview';
 import { LoginModal } from './components/LoginModal';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
+import { NotFoundPage } from './components/NotFoundPage';
 import { centrifugo } from './api/centrifugo';
 import { registerSupervisorWebPush, unregisterSupervisorWebPush } from './utils/webPush';
+import {
+  TAB_SUBTITLES,
+  TAB_TO_PATH,
+  pathnameToTab,
+  resolveLegacyTabParam,
+  type TabId,
+} from './routes';
 
 const RadarMap = lazy(() => import('./components/RadarMap').then((m) => ({ default: m.RadarMap })));
 const DispatchBoard = lazy(() => import('./components/DispatchBoard').then((m) => ({ default: m.DispatchBoard })));
@@ -63,33 +80,6 @@ const UsersDirectoryPage = lazy(() => import('./components/UsersDirectoryPage').
 const ReviewsModerationPage = lazy(() => import('./components/ReviewsModerationPage').then((m) => ({ default: m.ReviewsModerationPage })));
 const FleetAgenciesPage = lazy(() => import('./components/FleetAgenciesPage').then((m) => ({ default: m.FleetAgenciesPage })));
 
-type TabId = 'radar' | 'orders' | 'dispatch' | 'cash' | 'settlements' | 'stores' | 'users' | 'reviews' | 'agencies' | 'pricing' | 'map_settings' | 'invoices' | 'coupons' | 'notifications' | 'driver_applications' | 'store_applications' | 'drivers' | 'support' | 'team' | 'audit' | 'approvals' | 'analytics';
-
-const TAB_SUBTITLES: Record<TabId, string> = {
-  radar: 'متابعة الأسطول والمسارات الحية على الخريطة',
-  orders: 'البحث في جميع الطلبات وتفاصيلها وتعيين رحلات الإرجاع',
-  dispatch: 'تعيين وتوزيع الطلبات على الكباتن يدوياً وآلياً',
-  cash: 'مراقبة ومعالجة الكاش والتسويات المباشرة',
-  settlements: 'تتبع رحلات تصفية العهد للمتاجر لحظياً',
-  stores: 'دليل ومراقبة المتاجر وإحصائيات المبيعات والعمولات والجودة',
-  users: 'دليل كافة مستخدمي المنصة (عملاء، كباتن، تجار، مشرفون) بأسلوب Django Admin مع حماية الصلاحيات',
-  reviews: 'مراجعة والرد الرسمي وإخفاء/حذف تقييمات وتعليقات المتاجر والمنتجات والبلاغات',
-  agencies: 'إدارة مكاتب التوصيل الخارجية (3PL)، التسعير المرن، والتسويات المالية المجمّعة',
-  pricing: 'إدارة مناطق التوصيل والمضلعات الجغرافية والمشرفين وتسعير التوصيل والذروة',
-  map_settings: 'التبديل اللحظي بين OpenStreetMap و Google Maps للبلاطات والتوجيه والبحث',
-  invoices: 'توليد واعتماد الفواتير الدورية ومراجعة إيصالات السداد للمتاجر',
-  coupons: 'إدارة كوبونات المنصة ومراقبة والتحكم في كوبونات المتاجر',
-  notifications: 'إنشاء وإرسال إشعارات Push ومركز الإشعارات للعملاء والكباتن والتجار',
-  driver_applications: 'مراجعة بيانات والوثائق وصور المركبات لطلبات التحاق الكباتن الجدد',
-  store_applications: 'مراجعة مستندات الهوية وصور المتاجر والمشاريع المنزلية واعتمادها',
-  drivers: 'سجل الكباتن المعتمدين ومتابعة حالاتهم وعهدهم',
-  support: 'محادثات وتذاكر الدعم المباشرة مع العملاء والسائقين والتجار',
-  approvals: 'اعتماد أو رفض طلبات تسوية الكاش الكبيرة التي تتجاوز سقف المشرف',
-  team: 'إدارة حسابات وصلاحيات فريق المشرفين والزونات',
-  audit: 'سجل الرقابة اللحظي والتدقيق لكافة الإجراءات',
-  analytics: 'مؤشرات الأداء التشغيلي ولوحة شرف المشرفين',
-};
-
 const notify = (msg: string, type: 'success' | 'error' | 'info' = 'info') => {
   if (type === 'success') toast.success(msg);
   else if (type === 'error') toast.error(msg);
@@ -102,18 +92,66 @@ const TabFallback = () => (
   </div>
 );
 
+const RootRedirect: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const legacyTab = searchParams.get('tab');
+  return <Navigate to={resolveLegacyTabParam(legacyTab)} replace />;
+};
+
+const DriverProfileRoute: React.FC<{
+  isOpsManager: boolean;
+  onDriverAction: (
+    driver_id: string,
+    action: 'approve' | 'reject' | 'deactivate' | 'suspend' | 'unsuspend' | 'toggle_approve' | 'toggle_online' | 'toggle_busy' | 'lock_shift_today' | 'unlock_shift' | 'delete_account' | 'cancel_delete',
+    reason?: string
+  ) => Promise<{ success: boolean; message: string }>;
+  onSettleCash: (driver_id: string, amount?: number | string, notes?: string) => Promise<{ success: boolean; message: string }>;
+}> = ({ isOpsManager, onDriverAction, onSettleCash }) => {
+  const { driverId } = useParams<{ driverId: string }>();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const fromTab = (location.state as { fromTab?: TabId } | null)?.fromTab;
+
+  if (!driverId) return <Navigate to="/drivers" replace />;
+
+  const backLabel =
+    fromTab === 'drivers'
+      ? 'العودة لسجل الكباتن'
+      : fromTab === 'cash'
+        ? 'العودة لإدارة الكاش'
+        : fromTab === 'orders'
+          ? 'العودة للطلبات والمرتجعات'
+          : fromTab === 'agencies'
+            ? 'العودة للمكاتب والأساطيل'
+            : 'العودة لسجل الكباتن';
+
+  return (
+    <DriverProfilePage
+      driverId={driverId}
+      backLabel={backLabel}
+      isOpsManager={isOpsManager}
+      onBack={() => {
+        if (window.history.length > 1) navigate(-1);
+        else navigate('/drivers');
+      }}
+      onNotify={notify}
+      onDriverAction={onDriverAction}
+      onSettleCash={onSettleCash}
+      onTrackOnRadar={(id) => navigate(`/radar?driver=${encodeURIComponent(id)}`)}
+      onOpenDriverSupport={(driverQuery) =>
+        navigate(`/support?role=DRIVER&q=${encodeURIComponent(driverQuery)}`)
+      }
+    />
+  );
+};
+
 export function App() {
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
   const [currentUser, setCurrentUser] = useState<User | null>(api.getCurrentUser());
-  const [activeTab, setActiveTab] = useState<TabId>(() => {
-    if (typeof window !== 'undefined') {
-      const param = new URLSearchParams(window.location.search).get('tab');
-      const allowed: TabId[] = ['radar', 'orders', 'dispatch', 'cash', 'settlements', 'stores', 'users', 'reviews', 'agencies', 'pricing', 'map_settings', 'invoices', 'coupons', 'notifications', 'driver_applications', 'store_applications', 'drivers', 'support', 'team', 'audit', 'approvals', 'analytics'];
-      if (param === 'drivers') return 'driver_applications';
-      if (param && allowed.includes(param as TabId)) return param as TabId;
-    }
-    return 'radar';
-  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(centrifugo.isConnected());
@@ -124,21 +162,18 @@ export function App() {
   const [liveOrders, setLiveOrders] = useState<LiveOrderItem[]>([]);
   const [cashData, setCashData] = useState<CashReconciliationData | null>(null);
   const [openSupportTicketsCount, setOpenSupportTicketsCount] = useState(0);
-  const [focusRadarDriverId, setFocusRadarDriverId] = useState<string | null>(null);
   const [settlementRefreshTrigger, setSettlementRefreshTrigger] = useState(0);
-  const [invoiceRestaurantFilter, setInvoiceRestaurantFilter] = useState<string | null>(null);
-  const [ordersSearchShortcut, setOrdersSearchShortcut] = useState<string | null>(null);
-  const [supportSearchShortcut, setSupportSearchShortcut] = useState<string | null>(null);
-  const [supportRoleShortcut, setSupportRoleShortcut] = useState<'ALL' | 'CUSTOMER' | 'DRIVER' | 'MERCHANT' | undefined>(undefined);
-  const [selectedDriverProfile, setSelectedDriverProfile] = useState<{ id: string; returnTab: TabId } | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
-  const activeTabRef = useRef<TabId>(activeTab);
+  const activeTab: TabId | null = pathnameToTab(location.pathname);
+  const activeTabRef = useRef<TabId>(activeTab || 'radar');
   useEffect(() => {
-    activeTabRef.current = activeTab;
+    if (activeTab) activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  const isDriverDetailRoute = /^\/drivers\/[^/]+/.test(location.pathname);
 
   const handleUnauthorized = useCallback(() => {
     api.logout();
@@ -146,7 +181,6 @@ export function App() {
     setCurrentUser(null);
   }, []);
 
-  // Loads KPI stats plus only the data the given tab needs.
   const loadFleetData = useCallback(
     async (tab: TabId = activeTabRef.current) => {
       setIsLoading(true);
@@ -252,7 +286,7 @@ export function App() {
           description: `${payload?.vehicle_type_display || 'كابتن توصيل'} — بانتظار المراجعة والاعتماد`,
           action: {
             label: 'مراجعة الطلب',
-            onClick: () => setActiveTab('driver_applications'),
+            onClick: () => navigate('/applications/drivers'),
           },
         });
       } else if (ev === 'STORE_REGISTERED') {
@@ -260,11 +294,17 @@ export function App() {
           description: `${payload?.owner_name || ''} — بانتظار مراجعة المستندات والاعتماد`,
           action: {
             label: 'مراجعة الطلب',
-            onClick: () => setActiveTab('store_applications'),
+            onClick: () => navigate('/applications/stores'),
+          },
+        });
+      } else if (ev === 'AGENCY_SETTLEMENT_SUBMITTED') {
+        toast(payload?.message || 'طلب تسوية/سحب جديد من مكتب خارجي', {
+          action: {
+            label: 'فتح التسويات',
+            onClick: () => navigate('/agencies/settlements'),
           },
         });
       }
-      // Debounce bursts of events into a single scoped refresh.
       if (opsTimer) clearTimeout(opsTimer);
       opsTimer = setTimeout(() => {
         loadFleetData();
@@ -322,23 +362,36 @@ export function App() {
       offSupport();
       centrifugo.close();
     };
-  }, [userId, loadFleetData, refreshSupportCount]);
+  }, [userId, loadFleetData, refreshSupportCount, navigate, queryClient]);
 
-  // Initial load and reload whenever the tab changes (scoped to the tab).
+  // Initial load and reload whenever the active section changes
   useEffect(() => {
-    if (!userId || !api.getToken()) return;
+    if (!userId || !api.getToken() || !activeTab) return;
     loadFleetData(activeTab);
   }, [userId, activeTab, loadFleetData]);
 
-  const handleAssignOrder = async (data: { order_id?: string; order_ids?: string[]; driver_id?: string; driver_ids?: string[]; mode: 'offer' | 'direct'; timeout_seconds?: number }) => {
+  const handleAssignOrder = async (data: {
+    order_id?: string;
+    order_ids?: string[];
+    driver_id?: string;
+    driver_ids?: string[];
+    mode: 'offer' | 'direct';
+    timeout_seconds?: number;
+  }) => {
     const res = await api.assignOrder(data);
-    if (res.data) { await loadFleetData(); return { success: true, message: res.data.message || 'تم التعيين بنجاح' }; }
+    if (res.data) {
+      await loadFleetData();
+      return { success: true, message: res.data.message || 'تم التعيين بنجاح' };
+    }
     return { success: false, message: res.error || 'فشل التعيين' };
   };
 
   const handleSettleCash = async (driver_id: string, amount?: number | string, notes?: string) => {
     const res = await api.recordSettlement(driver_id, amount, notes);
-    if (res.data) { await loadFleetData(); return { success: true, message: res.data.message }; }
+    if (res.data) {
+      await loadFleetData();
+      return { success: true, message: res.data.message };
+    }
     return { success: false, message: res.error || 'فشل تسجيل التوريد' };
   };
 
@@ -348,7 +401,10 @@ export function App() {
     reason?: string
   ) => {
     const res = await api.driverAction(driver_id, action, reason);
-    if (res.data) { await loadFleetData(); return { success: true, message: res.data.message }; }
+    if (res.data) {
+      await loadFleetData();
+      return { success: true, message: res.data.message };
+    }
     return { success: false, message: res.error || 'فشل الإجراء' };
   };
 
@@ -377,10 +433,18 @@ export function App() {
     api.logout();
     centrifugo.close();
     setCurrentUser(null);
+    navigate('/login', { replace: true });
   };
 
-  const isOpsManager = !!currentUser && (currentUser.role === 'OPS_MANAGER' || currentUser.role === 'ADMIN' || !!currentUser.is_superuser);
-  const canApproveCash = !!currentUser && (['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'].includes(currentUser.role) || !!currentUser.is_superuser || !!currentUser.is_staff);
+  const isOpsManager =
+    !!currentUser &&
+    (currentUser.role === 'OPS_MANAGER' || currentUser.role === 'ADMIN' || !!currentUser.is_superuser);
+  const canApproveCash =
+    !!currentUser &&
+    (['SUPERVISOR', 'OPS_MANAGER', 'ADMIN'].includes(currentUser.role) ||
+      !!currentUser.is_superuser ||
+      !!currentUser.is_staff);
+
   const pendingApprovalsCount = stats?.fleet.pending_approval || 0;
   const pendingStoreApprovalsCount = stats?.stores?.pending_approval || 0;
   const unassignedOrdersCount = stats?.orders.unassigned_orders || 0;
@@ -389,11 +453,20 @@ export function App() {
   const pendingPayoutsCount = cashData?.pending_payouts_count || 0;
   const totalCashActionsCount = overCeilingCount + pendingCashApprovalsCount + pendingPayoutsCount;
 
-  const navItems: { id: TabId; label: string; icon: React.ElementType; badge?: number; badgeColor?: string; managerOnly?: boolean }[] = [
-    { id: 'radar', label: 'رادار العمليات', icon: Radio, badge: radarDrivers.length || undefined },
-    { id: 'orders', label: 'الطلبات والمرتجعات', icon: Package },
+  const navItems: {
+    id: TabId;
+    to: string;
+    label: string;
+    icon: React.ElementType;
+    badge?: number;
+    badgeColor?: string;
+    managerOnly?: boolean;
+  }[] = [
+    { id: 'radar', to: TAB_TO_PATH.radar, label: 'رادار العمليات', icon: Radio, badge: radarDrivers.length || undefined },
+    { id: 'orders', to: TAB_TO_PATH.orders, label: 'الطلبات والمرتجعات', icon: Package },
     {
       id: 'dispatch',
+      to: TAB_TO_PATH.dispatch,
       label: 'توزيع الطلبات',
       icon: Send,
       badge: unassignedOrdersCount > 0 ? unassignedOrdersCount : undefined,
@@ -401,23 +474,25 @@ export function App() {
     },
     {
       id: 'cash',
+      to: TAB_TO_PATH.cash,
       label: 'إدارة الكاش',
       icon: DollarSign,
       badge: totalCashActionsCount > 0 ? totalCashActionsCount : undefined,
       badgeColor: totalCashActionsCount > 0 ? 'bg-rose-500 text-white' : undefined,
     },
-    { id: 'settlements', label: 'تصفية العهد', icon: Route },
-    { id: 'stores', label: 'المتاجر والإحصائيات', icon: Store },
-    { id: 'users', label: 'مستخدمو المنصة', icon: Users },
-    { id: 'reviews', label: 'التقييمات والتعليقات', icon: MessageSquare },
-    { id: 'agencies', label: 'المكاتب والأساطيل الخاصة', icon: Building2 },
-    { id: 'pricing', label: 'المناطق والتسعير', icon: Sliders },
-    { id: 'map_settings', label: 'إعدادات الخرائط', icon: MapIcon },
-    { id: 'coupons', label: 'الكوبونات والعروض', icon: Ticket },
-    { id: 'notifications', label: 'إرسال الإشعارات', icon: Megaphone },
-    ...(canApproveCash ? [{ id: 'invoices' as TabId, label: 'فواتير المتاجر', icon: Receipt }] : []),
+    { id: 'settlements', to: TAB_TO_PATH.settlements, label: 'تصفية العهد', icon: RouteIcon },
+    { id: 'stores', to: TAB_TO_PATH.stores, label: 'المتاجر والإحصائيات', icon: Store },
+    { id: 'users', to: TAB_TO_PATH.users, label: 'مستخدمو المنصة', icon: Users },
+    { id: 'reviews', to: TAB_TO_PATH.reviews, label: 'التقييمات والتعليقات', icon: MessageSquare },
+    { id: 'agencies', to: TAB_TO_PATH.agencies, label: 'المكاتب والأساطيل الخاصة', icon: Building2 },
+    { id: 'pricing', to: TAB_TO_PATH.pricing, label: 'المناطق والتسعير', icon: Sliders },
+    { id: 'map_settings', to: TAB_TO_PATH.map_settings, label: 'إعدادات الخرائط', icon: MapIcon },
+    { id: 'coupons', to: TAB_TO_PATH.coupons, label: 'الكوبونات والعروض', icon: Ticket },
+    { id: 'notifications', to: TAB_TO_PATH.notifications, label: 'إرسال الإشعارات', icon: Megaphone },
+    ...(canApproveCash ? [{ id: 'invoices' as TabId, to: TAB_TO_PATH.invoices, label: 'فواتير المتاجر', icon: Receipt }] : []),
     {
       id: 'driver_applications',
+      to: TAB_TO_PATH.driver_applications,
       label: 'طلبات الكباتن',
       icon: UserPlus,
       badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
@@ -425,61 +500,92 @@ export function App() {
     },
     {
       id: 'store_applications',
+      to: TAB_TO_PATH.store_applications,
       label: 'طلبات المتاجر',
       icon: Store,
       badge: pendingStoreApprovalsCount > 0 ? pendingStoreApprovalsCount : undefined,
       badgeColor: pendingStoreApprovalsCount > 0 ? 'bg-violet-600 text-white' : undefined,
     },
-    {
-      id: 'drivers',
-      label: 'سجل الكباتن',
-      icon: Users,
-    },
+    { id: 'drivers', to: TAB_TO_PATH.drivers, label: 'سجل الكباتن', icon: Users },
     {
       id: 'support',
+      to: TAB_TO_PATH.support,
       label: 'مركز الدعم والتذاكر',
       icon: Headphones,
       badge: openSupportTicketsCount > 0 ? openSupportTicketsCount : undefined,
       badgeColor: openSupportTicketsCount > 0 ? 'bg-primary text-white' : undefined,
     },
     ...(canApproveCash
-      ? [{
-          id: 'approvals' as TabId,
-          label: 'صندوق الاعتمادات',
-          icon: CheckSquare,
-          badge: pendingCashApprovalsCount > 0 ? pendingCashApprovalsCount : undefined,
-          badgeColor: 'bg-rose-500 text-white',
-        }]
+      ? [
+          {
+            id: 'approvals' as TabId,
+            to: TAB_TO_PATH.approvals,
+            label: 'صندوق الاعتمادات',
+            icon: CheckSquare,
+            badge: pendingCashApprovalsCount > 0 ? pendingCashApprovalsCount : undefined,
+            badgeColor: 'bg-rose-500 text-white',
+          },
+        ]
       : []),
     ...(isOpsManager
       ? [
-          { id: 'team' as TabId, label: 'فريق المشرفين', icon: Crown, managerOnly: true },
-          { id: 'audit' as TabId, label: 'سجل الرقابة', icon: FileText, managerOnly: true },
-          { id: 'analytics' as TabId, label: 'مؤشرات العمليات', icon: BarChart3, managerOnly: true },
+          { id: 'team' as TabId, to: TAB_TO_PATH.team, label: 'فريق المشرفين', icon: Crown, managerOnly: true },
+          { id: 'audit' as TabId, to: TAB_TO_PATH.audit, label: 'سجل الرقابة', icon: FileText, managerOnly: true },
+          { id: 'analytics' as TabId, to: TAB_TO_PATH.analytics, label: 'مؤشرات العمليات', icon: BarChart3, managerOnly: true },
         ]
       : []),
   ];
 
-  const handleTabChange = (id: string) => {
-    setMobileSidebarOpen(false);
-    setSelectedDriverProfile(null);
-    setActiveTab(id as TabId);
-  };
-
+  // Unauthenticated gate with redirect-back memory
   if (!currentUser) {
+    const returnTo =
+      (location.state as { from?: string } | null)?.from ||
+      (location.pathname !== '/login' ? `${location.pathname}${location.search}` : '/radar');
+    const safeReturnTo = returnTo && returnTo !== '/login' ? returnTo : '/radar';
+
+    if (location.pathname !== '/login') {
+      return <Navigate to="/login" replace state={{ from: safeReturnTo }} />;
+    }
+
     return (
       <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4" dir="rtl">
         <LoginModal
           isOpen={true}
           canClose={false}
           onClose={() => {}}
-          onSuccess={(user) => setCurrentUser(user)}
+          onSuccess={(user) => {
+            setCurrentUser(user);
+            navigate(safeReturnTo, { replace: true });
+          }}
         />
       </div>
     );
   }
 
-  const activeNav = navItems.find((n) => n.id === activeTab);
+  // Already logged in visiting /login -> redirect back
+  if (location.pathname === '/login') {
+    const returnTo = (location.state as { from?: string } | null)?.from || '/radar';
+    return <Navigate to={returnTo === '/login' ? '/radar' : returnTo} replace />;
+  }
+
+  const activeNav = activeTab ? navItems.find((n) => n.id === activeTab) : undefined;
+  const focusRadarDriverId = searchParams.get('driver');
+  const ordersSearchShortcut = searchParams.get('q');
+  const invoiceRestaurantFilter = searchParams.get('restaurant');
+  const supportSearchShortcut = searchParams.get('q');
+  const rawSupportRole = searchParams.get('role');
+  const supportRoleShortcut =
+    rawSupportRole && ['ALL', 'CUSTOMER', 'DRIVER', 'MERCHANT'].includes(rawSupportRole)
+      ? (rawSupportRole as 'ALL' | 'CUSTOMER' | 'DRIVER' | 'MERCHANT')
+      : undefined;
+
+  const showStatsBanner =
+    !isDriverDetailRoute &&
+    (activeTab === 'radar' || activeTab === 'dispatch' || activeTab === 'cash' || activeTab === 'drivers');
+
+  const openDriverProfile = (driverId: string, fromTab?: TabId) => {
+    navigate(`/drivers/${driverId}`, { state: { fromTab: fromTab || activeTab || 'drivers' } });
+  };
 
   return (
     <div className="h-[100dvh] bg-slate-50 text-slate-900 flex font-sans overflow-hidden" dir="rtl">
@@ -488,7 +594,7 @@ export function App() {
         activeId={activeTab}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
-        onSelect={handleTabChange}
+        onSelect={() => setMobileSidebarOpen(false)}
         onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
@@ -496,8 +602,8 @@ export function App() {
       <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full">
         <Navbar
           user={currentUser}
-          tabTitle={activeNav?.label || ''}
-          tabSubtitle={TAB_SUBTITLES[activeTab]}
+          tabTitle={activeNav?.label || 'غرفة العمليات'}
+          tabSubtitle={activeTab ? TAB_SUBTITLES[activeTab] : ''}
           isManagerOnlyTab={!!activeNav?.managerOnly}
           wsConnected={wsConnected}
           onRefresh={() => loadFleetData()}
@@ -507,169 +613,215 @@ export function App() {
           pendingApprovalsCount={pendingApprovalsCount}
           pendingStoreApprovalsCount={pendingStoreApprovalsCount}
           pendingCashApprovalsCount={pendingCashApprovalsCount}
-          onNavigateToDrivers={() => setActiveTab('driver_applications')}
-          onNavigateToStoreApplications={() => setActiveTab('store_applications')}
-          onNavigateToApprovals={() => setActiveTab('approvals')}
+          onNavigateToDrivers={() => navigate('/applications/drivers')}
+          onNavigateToStoreApplications={() => navigate('/applications/stores')}
+          onNavigateToApprovals={() => navigate('/approvals')}
           errorNotice={errorNotice}
           onDismissError={() => setErrorNotice(null)}
         />
 
         <main className="flex-1 min-h-0 p-3 sm:p-4 md:p-6 overflow-y-auto overflow-x-hidden">
-          {!selectedDriverProfile && (activeTab === 'radar' || activeTab === 'dispatch' || activeTab === 'cash' || activeTab === 'drivers') && (
-            <StatsOverview stats={stats} isLoading={isLoading && !stats} onNavigateTab={(tab) => setActiveTab(tab as TabId)} />
+          {showStatsBanner && (
+            <StatsOverview
+              stats={stats}
+              isLoading={isLoading && !stats}
+              onNavigateTab={(tab) => {
+                const target = TAB_TO_PATH[tab as TabId] || '/radar';
+                navigate(target);
+              }}
+            />
           )}
 
           <Suspense fallback={<TabFallback />}>
-            {selectedDriverProfile ? (
-              <DriverProfilePage
-                driverId={selectedDriverProfile.id}
-                backLabel={
-                  selectedDriverProfile.returnTab === 'drivers'
-                    ? 'العودة لسجل الكباتن'
-                    : selectedDriverProfile.returnTab === 'cash'
-                    ? 'العودة لإدارة الكاش'
-                    : selectedDriverProfile.returnTab === 'orders'
-                    ? 'العودة للطلبات والمرتجعات'
-                    : 'العودة'
+            <Routes>
+              <Route path="/" element={<RootRedirect />} />
+              <Route
+                path="/radar"
+                element={
+                  <RadarMap
+                    drivers={radarDrivers}
+                    codCeiling={codCeiling}
+                    focusDriverId={focusRadarDriverId}
+                    onSelectDriverForDispatch={() => navigate('/dispatch')}
+                    onOpenMapSettings={() => navigate('/map-settings')}
+                  />
                 }
-                isOpsManager={isOpsManager}
-                onBack={() => setSelectedDriverProfile(null)}
-                onNotify={notify}
-                onDriverAction={handleDriverAction}
-                onSettleCash={handleSettleCash}
-                onTrackOnRadar={(driverId) => {
-                  setSelectedDriverProfile(null);
-                  setFocusRadarDriverId(driverId);
-                  setActiveTab('radar');
-                }}
-                onOpenDriverSupport={(driverQuery) => {
-                  setSelectedDriverProfile(null);
-                  setSupportSearchShortcut(driverQuery);
-                  setSupportRoleShortcut('DRIVER');
-                  setActiveTab('support');
-                }}
               />
-            ) : (
-              <>
-            {activeTab === 'radar' && (
-              <RadarMap
-                drivers={radarDrivers}
-                codCeiling={codCeiling}
-                focusDriverId={focusRadarDriverId}
-                onSelectDriverForDispatch={() => setActiveTab('dispatch')}
-                onOpenMapSettings={() => setActiveTab('map_settings')}
+              <Route
+                path="/orders"
+                element={
+                  <OrdersManagement
+                    radarDrivers={radarDrivers}
+                    initialSearch={ordersSearchShortcut}
+                    onSelectDriver={(driverId) => openDriverProfile(driverId, 'orders')}
+                  />
+                }
               />
-            )}
-            {activeTab === 'orders' && (
-              <OrdersManagement
-                radarDrivers={radarDrivers}
-                initialSearch={ordersSearchShortcut}
-                onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'orders' })}
+              <Route
+                path="/dispatch"
+                element={
+                  <DispatchBoard
+                    orders={liveOrders}
+                    drivers={radarDrivers}
+                    onAssignOrder={handleAssignOrder}
+                    onRefresh={() => loadFleetData('dispatch')}
+                  />
+                }
               />
-            )}
-            {activeTab === 'settlements' && (
-              <SettlementRoutesPanel
-                refreshTrigger={settlementRefreshTrigger}
-                onTrackDriverOnRadar={(driverId) => {
-                  setFocusRadarDriverId(driverId);
-                  setActiveTab('radar');
-                }}
+              <Route
+                path="/cash/:tab?"
+                element={
+                  <CashManagement
+                    data={cashData}
+                    isLoading={isLoading && !cashData}
+                    onSettle={handleSettleCash}
+                    onDecideSettlement={handleDecideSettlement}
+                    onDecidePayout={handleDecidePayout}
+                    onRefresh={() => loadFleetData('cash')}
+                    onSelectDriver={(driverId) => openDriverProfile(driverId, 'cash')}
+                  />
+                }
               />
-            )}
-            {activeTab === 'stores' && (
-              <StoresManagement
-                isOpsManager={isOpsManager}
-                onNotify={notify}
-                onOpenStoreInvoices={(restaurantId) => {
-                  setInvoiceRestaurantFilter(restaurantId);
-                  setActiveTab('invoices');
-                }}
-                onOpenStoreOrders={(restaurantName) => {
-                  setOrdersSearchShortcut(restaurantName);
-                  setActiveTab('orders');
-                }}
-                onOpenStoreSupport={(ownerQuery) => {
-                  setSupportSearchShortcut(ownerQuery);
-                  setSupportRoleShortcut('MERCHANT');
-                  setActiveTab('support');
-                }}
+              <Route
+                path="/settlements"
+                element={
+                  <SettlementRoutesPanel
+                    refreshTrigger={settlementRefreshTrigger}
+                    onTrackDriverOnRadar={(driverId) => navigate(`/radar?driver=${encodeURIComponent(driverId)}`)}
+                  />
+                }
               />
-            )}
-            {activeTab === 'invoices' && canApproveCash && (
-              <VendorInvoicesPanel
-                onNotify={notify}
-                initialRestaurantId={invoiceRestaurantFilter}
-                isOpsManager={isOpsManager}
+              <Route
+                path="/stores/*"
+                element={
+                  <StoresManagement
+                    isOpsManager={isOpsManager}
+                    onNotify={notify}
+                    onOpenStoreInvoices={(restaurantId) =>
+                      navigate(`/invoices?restaurant=${encodeURIComponent(restaurantId)}`)
+                    }
+                    onOpenStoreOrders={(restaurantName) =>
+                      navigate(`/orders?q=${encodeURIComponent(restaurantName)}`)
+                    }
+                    onOpenStoreSupport={(ownerQuery) =>
+                      navigate(`/support?role=MERCHANT&q=${encodeURIComponent(ownerQuery)}`)
+                    }
+                  />
+                }
               />
-            )}
-            {activeTab === 'pricing' && <ZonePricingManager onNotify={notify} canEdit={isOpsManager} />}
-            {activeTab === 'users' && <UsersDirectoryPage onNotify={notify} />}
-            {activeTab === 'reviews' && <ReviewsModerationPage onNotify={notify} />}
-            {activeTab === 'agencies' && (
-              <FleetAgenciesPage
-                canEdit={true}
-                canSettle={isOpsManager}
-                onNotify={notify}
-                onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'drivers' })}
+              <Route
+                path="/users/:userId?"
+                element={<UsersDirectoryPage onNotify={notify} />}
               />
-            )}
-            {activeTab === 'map_settings' && <MapSettingsPage onNotify={notify} />}
-            {activeTab === 'coupons' && <CouponsManagement onNotify={notify} />}
-            {activeTab === 'notifications' && <PushNotificationsPanel onNotify={notify} />}
-            {activeTab === 'dispatch' && (
-              <DispatchBoard
-                orders={liveOrders}
-                drivers={radarDrivers}
-                onAssignOrder={handleAssignOrder}
-                onRefresh={() => loadFleetData('dispatch')}
+              <Route
+                path="/reviews"
+                element={<ReviewsModerationPage onNotify={notify} />}
               />
-            )}
-            {activeTab === 'cash' && (
-              <CashManagement
-                data={cashData}
-                isLoading={isLoading && !cashData}
-                onSettle={handleSettleCash}
-                onDecideSettlement={handleDecideSettlement}
-                onDecidePayout={handleDecidePayout}
-                onRefresh={() => loadFleetData('cash')}
-                onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'cash' })}
+              <Route
+                path="/agencies/*"
+                element={
+                  <FleetAgenciesPage
+                    canEdit={true}
+                    canSettle={isOpsManager}
+                    onNotify={notify}
+                    onSelectDriver={(driverId) => openDriverProfile(driverId, 'agencies')}
+                  />
+                }
               />
-            )}
-            {activeTab === 'driver_applications' && (
-              <DriverApplications
-                stats={stats}
-                onDriverAction={handleDriverAction}
+              <Route
+                path="/pricing"
+                element={<ZonePricingManager onNotify={notify} canEdit={isOpsManager} />}
               />
-            )}
-            {activeTab === 'store_applications' && (
-              <StoreApplications
-                onRefreshStats={() => loadFleetData('store_applications')}
+              <Route
+                path="/map-settings"
+                element={<MapSettingsPage onNotify={notify} />}
               />
-            )}
-            {activeTab === 'drivers' && (
-              <DriversRoster
-                stats={stats}
-                isOpsManager={isOpsManager}
-                onDriverAction={handleDriverAction}
-                onSelectDriver={(driverId) => setSelectedDriverProfile({ id: driverId, returnTab: 'drivers' })}
+              <Route
+                path="/coupons"
+                element={<CouponsManagement onNotify={notify} />}
               />
-            )}
-            {activeTab === 'support' && (
-              <SupportDesk
-                currentUser={currentUser}
-                onOpenTicketsCountChange={setOpenSupportTicketsCount}
-                initialSearch={supportSearchShortcut}
-                initialRoleFilter={supportRoleShortcut}
+              <Route
+                path="/notifications"
+                element={<PushNotificationsPanel onNotify={notify} />}
               />
-            )}
-            {activeTab === 'approvals' && canApproveCash && (
-              <PendingApprovals onNotify={notify} onRefreshBadge={() => loadFleetData('approvals')} />
-            )}
-            {activeTab === 'team' && isOpsManager && <SupervisorsManagement onNotify={notify} />}
-            {activeTab === 'audit' && isOpsManager && <AuditLogViewer />}
-            {activeTab === 'analytics' && isOpsManager && <OpsAnalytics onNotify={notify} />}
-              </>
-            )}
+              <Route
+                path="/invoices"
+                element={
+                  canApproveCash ? (
+                    <VendorInvoicesPanel
+                      onNotify={notify}
+                      initialRestaurantId={invoiceRestaurantFilter}
+                      isOpsManager={isOpsManager}
+                    />
+                  ) : (
+                    <Navigate to="/radar" replace />
+                  )
+                }
+              />
+              <Route
+                path="/applications/drivers"
+                element={<DriverApplications stats={stats} onDriverAction={handleDriverAction} />}
+              />
+              <Route
+                path="/applications/stores"
+                element={<StoreApplications onRefreshStats={() => loadFleetData('store_applications')} />}
+              />
+              <Route
+                path="/drivers"
+                element={
+                  <DriversRoster
+                    stats={stats}
+                    isOpsManager={isOpsManager}
+                    onDriverAction={handleDriverAction}
+                    onSelectDriver={(driverId) => openDriverProfile(driverId, 'drivers')}
+                  />
+                }
+              />
+              <Route
+                path="/drivers/:driverId"
+                element={
+                  <DriverProfileRoute
+                    isOpsManager={isOpsManager}
+                    onDriverAction={handleDriverAction}
+                    onSettleCash={handleSettleCash}
+                  />
+                }
+              />
+              <Route
+                path="/support/:ticketId?"
+                element={
+                  <SupportDesk
+                    currentUser={currentUser}
+                    onOpenTicketsCountChange={setOpenSupportTicketsCount}
+                    initialSearch={supportSearchShortcut}
+                    initialRoleFilter={supportRoleShortcut}
+                  />
+                }
+              />
+              <Route
+                path="/approvals"
+                element={
+                  canApproveCash ? (
+                    <PendingApprovals onNotify={notify} onRefreshBadge={() => loadFleetData('approvals')} />
+                  ) : (
+                    <Navigate to="/radar" replace />
+                  )
+                }
+              />
+              <Route
+                path="/team"
+                element={isOpsManager ? <SupervisorsManagement onNotify={notify} /> : <Navigate to="/radar" replace />}
+              />
+              <Route
+                path="/audit"
+                element={isOpsManager ? <AuditLogViewer /> : <Navigate to="/radar" replace />}
+              />
+              <Route
+                path="/analytics"
+                element={isOpsManager ? <OpsAnalytics onNotify={notify} /> : <Navigate to="/radar" replace />}
+              />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
           </Suspense>
         </main>
       </div>

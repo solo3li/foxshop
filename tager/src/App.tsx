@@ -1,4 +1,13 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useCallback } from 'react';
+import {
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
 import { useAuthStore } from './store/authStore';
 import { useOrderStore } from './store/orderStore';
 import { Sidebar } from './components/Sidebar';
@@ -6,9 +15,11 @@ import { Header } from './components/Header';
 import { LoginPage } from './components/LoginPage';
 import { RegisterStorePage } from './components/RegisterStorePage';
 import { PendingApprovalPage } from './components/PendingApprovalPage';
+import { NotFoundPage } from './components/NotFoundPage';
 import { toast } from 'sonner';
 import { centrifugo } from './api/centrifugo';
 import { registerTagerWebPush } from './utils/webPush';
+import { TAGER_TAB_TO_PATH, pathnameToTagerTab } from './routes';
 import type { TagerTab } from './types';
 import {
   Package,
@@ -101,7 +112,32 @@ const MORE_TABS: Array<{
   { id: 'settings', label: 'إعدادات المتجر', icon: Settings },
 ];
 
+const OrderDetailRoute: React.FC<{
+  onOrderStatusUpdated: (order: any) => void;
+  onNavigateToSupport: () => void;
+}> = ({ onOrderStatusUpdated, onNavigateToSupport }) => {
+  const { orderId } = useParams<{ orderId: string }>();
+  const navigate = useNavigate();
+
+  if (!orderId) return <Navigate to="/orders" replace />;
+
+  return (
+    <OrderDetailPage
+      orderId={orderId}
+      onBack={() => {
+        if (window.history.length > 1) navigate(-1);
+        else navigate('/orders');
+      }}
+      onOrderStatusUpdated={onOrderStatusUpdated}
+      onNavigateToSupport={onNavigateToSupport}
+    />
+  );
+};
+
 export function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
+
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const currentUserRole = useAuthStore((s) => s.user?.role);
   const deliveryMode = useAuthStore((s) => s.restaurant?.delivery_mode);
@@ -114,48 +150,51 @@ export function App() {
   const userId = useAuthStore((s) => s.user?.id);
   const restaurantId = useAuthStore((s) => s.restaurant?.id);
 
-  const [authView, setAuthView] = useState<'login' | 'register'>(() => {
-    if (typeof window !== 'undefined') {
-      const sp = new URLSearchParams(window.location.search);
-      if (sp.get('register') === '1' || window.location.hash.includes('register')) {
-        return 'register';
-      }
-    }
-    return 'login';
-  });
-
   const orders = useOrderStore((s) => s.orders);
   const fetchLiveOrders = useOrderStore((s) => s.fetchLiveOrders);
   const upsertOrder = useOrderStore((s) => s.upsertOrder);
 
-  const [activeTab, setActiveTab] = useState<TagerTab>('orders');
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isMoreDrawerOpen, setIsMoreDrawerOpen] = useState(false);
   const [unreadSupportCount, setUnreadSupportCount] = useState(0);
 
+  const activeTab = pathnameToTagerTab(location.pathname);
+  const isOrderDetail = /^\/orders\/[^/]+/.test(location.pathname);
+
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const activeTabRef = useRef<TagerTab>(activeTab);
+  const activeTabRef = useRef<TagerTab | null>(activeTab);
   activeTabRef.current = activeTab;
 
-  const handleTabChange = useCallback((tab: TagerTab) => {
-    setSelectedOrderId(null);
-    setActiveTab(tab);
-    setIsMoreDrawerOpen(false);
-    if (tab === 'support') {
-      setUnreadSupportCount(0);
-    }
-  }, []);
+  const handleTabChange = useCallback(
+    (tab: TagerTab) => {
+      setIsMoreDrawerOpen(false);
+      if (tab === 'support') {
+        setUnreadSupportCount(0);
+      }
+      const target = TAGER_TAB_TO_PATH[tab];
+      if (location.pathname !== target) {
+        navigate(target);
+      }
+    },
+    [navigate, location.pathname]
+  );
 
   // Initialize Auth once on mount
   useEffect(() => {
     loadStoredAuth();
   }, [loadStoredAuth]);
 
-  // Real-time Centrifugo order updates + debounced fetchLiveOrders (300ms)
+  // Clear unread support badge when opening /support
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (activeTab === 'support' && unreadSupportCount > 0) {
+      setUnreadSupportCount(0);
+    }
+  }, [activeTab, unreadSupportCount]);
+
+  // Real-time Centrifugo order updates + debounced fetchLiveOrders (300ms) for Merchants
+  useEffect(() => {
+    if (!isAuthenticated || currentUserRole === 'AGENCY_MANAGER') return;
 
     void registerTagerWebPush((payload) => {
       const notif = payload?.notification || payload?.data || {};
@@ -189,7 +228,8 @@ export function App() {
               description: (data.message_text || 'تم إرسال مرفق جديد').trim(),
               action: {
                 label: 'عرض التذكرة',
-                onClick: () => handleTabChange('support'),
+                onClick: () =>
+                  navigate(data.ticket_id ? `/support/${data.ticket_id}` : '/support'),
               },
             });
           } else if (data.event === 'ticket_status_changed') {
@@ -197,7 +237,8 @@ export function App() {
               description: `الحالة الجديدة: ${data.status_display || data.status || ''}`,
               action: {
                 label: 'عرض التذكرة',
-                onClick: () => handleTabChange('support'),
+                onClick: () =>
+                  navigate(data.ticket_id ? `/support/${data.ticket_id}` : '/support'),
               },
             });
           }
@@ -213,7 +254,12 @@ export function App() {
       unsubSupport();
       centrifugo.close();
     };
-  }, [isAuthenticated, userId, restaurantId, fetchLiveOrders, handleTabChange]);
+  }, [isAuthenticated, currentUserRole, userId, restaurantId, fetchLiveOrders, navigate]);
+
+  // Legacy ?register=1 or #register support
+  const isLegacyRegisterLink =
+    new URLSearchParams(location.search).get('register') === '1' ||
+    location.hash.includes('register');
 
   if (isLoading && !isAuthenticated) {
     return (
@@ -261,21 +307,71 @@ export function App() {
     );
   }
 
+  // Guest / Unauthenticated routes with redirect-back memory
   if (!isAuthenticated) {
-    if (pendingToken) {
-      return <PendingApprovalPage onBackToLogin={() => setAuthView('login')} />;
+    if (isLegacyRegisterLink && location.pathname !== '/register') {
+      return <Navigate to="/register" replace />;
     }
-    if (authView === 'register') {
-      return <RegisterStorePage onBackToLogin={() => setAuthView('login')} />;
+    if (pendingToken && location.pathname !== '/pending-approval') {
+      return <Navigate to="/pending-approval" replace />;
     }
-    return <LoginPage onOpenRegister={() => setAuthView('register')} />;
+
+    const fromPath =
+      (location.state as { from?: string } | null)?.from ||
+      (!['/login', '/register', '/pending-approval', '/'].includes(location.pathname)
+        ? `${location.pathname}${location.search}`
+        : undefined);
+
+    return (
+      <Routes>
+        <Route
+          path="/login"
+          element={<LoginPage onOpenRegister={() => navigate('/register')} />}
+        />
+        <Route
+          path="/register"
+          element={<RegisterStorePage onBackToLogin={() => navigate('/login')} />}
+        />
+        <Route
+          path="/pending-approval"
+          element={
+            pendingToken ? (
+              <PendingApprovalPage onBackToLogin={() => navigate('/login', { replace: true })} />
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
+        />
+        <Route
+          path="*"
+          element={<Navigate to="/login" replace state={fromPath ? { from: fromPath } : undefined} />}
+        />
+      </Routes>
+    );
   }
 
-  // Isolated Partner Portal mode for External 3PL Fleet Agency Managers
+  // Post-login redirect away from guest paths, preserving intended `from` path within role boundary
+  if (['/login', '/register', '/pending-approval'].includes(location.pathname)) {
+    const requested = (location.state as { from?: string } | null)?.from;
+    if (currentUserRole === 'AGENCY_MANAGER') {
+      const target = requested && requested.startsWith('/agency') ? requested : '/agency/overview';
+      return <Navigate to={target} replace />;
+    }
+    const target =
+      requested && !requested.startsWith('/agency') && !['/login', '/register', '/pending-approval'].includes(requested)
+        ? requested
+        : '/orders';
+    return <Navigate to={target} replace />;
+  }
+
+  // Isolated Partner Portal mode for External 3PL Fleet Agency Managers (/agency/*)
   if (currentUserRole === 'AGENCY_MANAGER') {
     return (
       <Suspense fallback={<PageSkeleton />}>
-        <AgencyPortalApp />
+        <Routes>
+          <Route path="/agency/*" element={<AgencyPortalApp />} />
+          <Route path="*" element={<Navigate to="/agency/overview" replace />} />
+        </Routes>
       </Suspense>
     );
   }
@@ -284,7 +380,7 @@ export function App() {
     (o) => o.status === 'PENDING' || o.status === 'CONFIRMED' || o.status === 'PREPARING'
   ).length;
 
-  const isMoreTabActive = MORE_TABS.some((t) => t.id === activeTab);
+  const isMoreTabActive = activeTab ? MORE_TABS.some((t) => t.id === activeTab) : false;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col antialiased text-slate-800">
@@ -306,54 +402,59 @@ export function App() {
       >
         <Header
           activeTab={activeTab}
-          isOrderDetail={Boolean(selectedOrderId)}
+          isOrderDetail={isOrderDetail}
           onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
         />
 
         <main className="flex-1 flex flex-col overflow-hidden">
           <Suspense fallback={<PageSkeleton />}>
-            {activeTab === 'orders' &&
-              (selectedOrderId ? (
-                <OrderDetailPage
-                  orderId={selectedOrderId}
-                  onBack={() => setSelectedOrderId(null)}
-                  onOrderStatusUpdated={upsertOrder}
-                  onNavigateToSupport={() => {
-                    setSelectedOrderId(null);
-                    handleTabChange('support');
-                  }}
-                />
-              ) : (
-                <KanbanBoard
-                  orders={orders}
-                  onNavigateToSupport={() => handleTabChange('support')}
-                  onSelectOrder={(id) => setSelectedOrderId(id)}
-                />
-              ))}
-            {activeTab === 'all_orders' &&
-              (selectedOrderId ? (
-                <OrderDetailPage
-                  orderId={selectedOrderId}
-                  onBack={() => setSelectedOrderId(null)}
-                  onOrderStatusUpdated={upsertOrder}
-                  onNavigateToSupport={() => {
-                    setSelectedOrderId(null);
-                    handleTabChange('support');
-                  }}
-                />
-              ) : (
-                <OrdersArchive onSelectOrder={(id) => setSelectedOrderId(id)} />
-              ))}
-            {activeTab === 'menu' && <MenuManager />}
-            {activeTab === 'fleet' && <MerchantFleetPage />}
-            {activeTab === 'hours' && <OperatingHoursManager />}
-            {activeTab === 'promotions' && <PromotionsPage />}
-            {activeTab === 'reviews' && <MerchantReviewsPage />}
-            {activeTab === 'settlements' && <DriverSettlementsView />}
-            {activeTab === 'invoices' && <MerchantInvoicesView />}
-            {activeTab === 'support' && <SupportCenter />}
-            {activeTab === 'analytics' && <AnalyticsDashboard />}
-            {activeTab === 'settings' && <SettingsPage />}
+            <Routes>
+              <Route path="/" element={<Navigate to="/orders" replace />} />
+              <Route path="/agency/*" element={<Navigate to="/orders" replace />} />
+              <Route
+                path="/orders"
+                element={
+                  <KanbanBoard
+                    orders={orders}
+                    onNavigateToSupport={() => navigate('/support')}
+                    onSelectOrder={(id) => navigate(`/orders/${id}`)}
+                  />
+                }
+              />
+              <Route
+                path="/orders/:orderId"
+                element={
+                  <OrderDetailRoute
+                    onOrderStatusUpdated={upsertOrder}
+                    onNavigateToSupport={() => navigate('/support')}
+                  />
+                }
+              />
+              <Route
+                path="/all-orders"
+                element={<OrdersArchive onSelectOrder={(id) => navigate(`/orders/${id}`)} />}
+              />
+              <Route path="/menu/:tab?" element={<MenuManager />} />
+              <Route
+                path="/fleet/:tab?"
+                element={
+                  deliveryMode === 'STORE_OWN_FLEET' ? (
+                    <MerchantFleetPage />
+                  ) : (
+                    <Navigate to="/orders" replace />
+                  )
+                }
+              />
+              <Route path="/hours" element={<OperatingHoursManager />} />
+              <Route path="/promotions" element={<PromotionsPage />} />
+              <Route path="/reviews" element={<MerchantReviewsPage />} />
+              <Route path="/settlements" element={<DriverSettlementsView />} />
+              <Route path="/invoices" element={<MerchantInvoicesView />} />
+              <Route path="/support/:ticketId?" element={<SupportCenter />} />
+              <Route path="/analytics" element={<AnalyticsDashboard />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="*" element={<NotFoundPage homePath="/orders" homeLabel="لوحة الطلبات" />} />
+            </Routes>
           </Suspense>
         </main>
       </div>
@@ -387,10 +488,13 @@ export function App() {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 return (
-                  <button
-                    type="button"
+                  <NavLink
+                    to={TAGER_TAB_TO_PATH[item.id]}
                     key={item.id}
-                    onClick={() => handleTabChange(item.id)}
+                    onClick={() => {
+                      setIsMoreDrawerOpen(false);
+                      if (item.id === 'support') setUnreadSupportCount(0);
+                    }}
                     className={`min-h-[52px] px-3.5 py-3 rounded-2xl border text-right flex items-center gap-3 text-xs font-extrabold transition-all ${
                       isActive
                         ? 'bg-pink-50 border-primary text-primary'
@@ -399,7 +503,7 @@ export function App() {
                   >
                     <Icon size={18} className="shrink-0" />
                     <span className="truncate">{item.label}</span>
-                  </button>
+                  </NavLink>
                 );
               })}
             </div>
@@ -409,9 +513,8 @@ export function App() {
 
       {/* Mobile Primary Bottom Navigation Bar (5 comfortable >=44px touch targets) */}
       <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-5 gap-1 md:hidden shadow-lg">
-        <button
-          type="button"
-          onClick={() => handleTabChange('orders')}
+        <NavLink
+          to="/orders"
           className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all relative ${
             activeTab === 'orders' ? 'text-primary bg-pink-50/70 font-extrabold' : 'text-slate-500 font-bold'
           }`}
@@ -423,40 +526,37 @@ export function App() {
               {activeOrdersCount}
             </span>
           )}
-        </button>
+        </NavLink>
 
-        <button
-          type="button"
-          onClick={() => handleTabChange('all_orders')}
+        <NavLink
+          to="/all-orders"
           className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all ${
             activeTab === 'all_orders' ? 'text-primary bg-pink-50/70 font-extrabold' : 'text-slate-500 font-bold'
           }`}
         >
           <ClipboardList size={20} />
           <span className="text-[10px]">السجل</span>
-        </button>
+        </NavLink>
 
-        <button
-          type="button"
-          onClick={() => handleTabChange('menu')}
+        <NavLink
+          to="/menu"
           className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all ${
             activeTab === 'menu' ? 'text-primary bg-pink-50/70 font-extrabold' : 'text-slate-500 font-bold'
           }`}
         >
           <ShoppingBag size={20} />
           <span className="text-[10px]">المنتجات</span>
-        </button>
+        </NavLink>
 
-        <button
-          type="button"
-          onClick={() => handleTabChange('analytics')}
+        <NavLink
+          to="/analytics"
           className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-all ${
             activeTab === 'analytics' ? 'text-primary bg-pink-50/70 font-extrabold' : 'text-slate-500 font-bold'
           }`}
         >
           <BarChart3 size={20} />
           <span className="text-[10px]">المبيعات</span>
-        </button>
+        </NavLink>
 
         <button
           type="button"

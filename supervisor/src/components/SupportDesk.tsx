@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Headphones,
   Search,
@@ -179,6 +180,9 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
   initialSearch,
   initialRoleFilter,
 }) => {
+  const { ticketId: routeTicketId } = useParams<{ ticketId?: string }>();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [activeTicket, setActiveTicket] = useState<SupportTicket | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -289,13 +293,34 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
     }
   };
 
-  const selectTicket = async (ticket: SupportTicket) => {
+  const selectTicket = async (ticket: SupportTicket, syncUrl = true) => {
     activeIdRef.current = ticket.id;
     setActiveTicket(ticket);
     setShowReturnForm(false);
+    if (syncUrl && routeTicketId !== ticket.id) {
+      navigate(`/support/${ticket.id}${location.search}`);
+    }
     api.markSupportTicketRead(ticket.id).catch(() => {});
     await refreshActiveTicket(ticket.id);
   };
+
+  useEffect(() => {
+    if (!routeTicketId) {
+      if (activeIdRef.current) {
+        activeIdRef.current = null;
+        setActiveTicket(null);
+      }
+      return;
+    }
+    if (activeIdRef.current === routeTicketId) return;
+    const matched = tickets.find((t) => t.id === routeTicketId);
+    if (matched) {
+      void selectTicket(matched, false);
+    } else {
+      activeIdRef.current = routeTicketId;
+      void refreshActiveTicket(routeTicketId);
+    }
+  }, [routeTicketId, tickets.length]);
 
   useEffect(() => {
     fetchTickets();
@@ -766,7 +791,10 @@ export const SupportDesk: React.FC<SupportDeskProps> = ({
               <div className="min-w-0">
                 <button
                   type="button"
-                  onClick={() => setActiveTicket(null)}
+                  onClick={() => {
+                    setActiveTicket(null);
+                    navigate(`/support${location.search}`);
+                  }}
                   className="lg:hidden mb-2 flex items-center gap-1 text-xs font-bold text-primary"
                 >
                   <ArrowRight className="w-3.5 h-3.5" />

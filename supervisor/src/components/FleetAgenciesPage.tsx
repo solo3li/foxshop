@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Banknote,
@@ -104,17 +105,73 @@ const formatEGP = (val: number) => `${Number(val || 0).toLocaleString('ar-EG', {
 
 export const FleetAgenciesPage: React.FC<Props> = ({ canEdit, canSettle, onNotify, onSelectDriver }) => {
   const allowSettle = canSettle !== undefined ? canSettle : canEdit;
+  const location = useLocation();
+  const navigate = useNavigate();
 
-  const [subTab, setSubTab] = useState<FleetSubTab>('platform');
+  // Derive active view & sub-tab from URL (/agencies, /agencies/scoped, /agencies/own-fleet, /agencies/settlements, /agencies/:id/:tab?, /agencies/own-fleet/:storeId/:tab?)
+  const routeState = useMemo(() => {
+    const clean = location.pathname.replace(/^\/agencies\/?/, '').replace(/\/+$/, '');
+    const segs = clean ? clean.split('/') : [];
+    const first = segs[0] || '';
+    const second = segs[1] || '';
+
+    if (first === 'own-fleet' && second) {
+      return { subTab: 'own_fleet' as FleetSubTab, activeAgencyId: null as string | null, activeOwnStoreId: second };
+    }
+    if (first === 'own-fleet') {
+      return { subTab: 'own_fleet' as FleetSubTab, activeAgencyId: null, activeOwnStoreId: null };
+    }
+    if (first === 'scoped') {
+      return { subTab: 'scoped' as FleetSubTab, activeAgencyId: null, activeOwnStoreId: null };
+    }
+    if (first === 'settlements') {
+      return { subTab: 'settlements' as FleetSubTab, activeAgencyId: null, activeOwnStoreId: null };
+    }
+    if (first && first !== 'platform') {
+      return { subTab: 'platform' as FleetSubTab, activeAgencyId: first, activeOwnStoreId: null };
+    }
+    return { subTab: 'platform' as FleetSubTab, activeAgencyId: null, activeOwnStoreId: null };
+  }, [location.pathname]);
+
+  const subTab = routeState.subTab;
+  const activeAgencyId = routeState.activeAgencyId;
+  const activeOwnStoreId = routeState.activeOwnStoreId;
+
+  const setSubTab = useCallback(
+    (next: FleetSubTab) => {
+      const pathMap: Record<FleetSubTab, string> = {
+        platform: '/agencies',
+        scoped: '/agencies/scoped',
+        own_fleet: '/agencies/own-fleet',
+        settlements: '/agencies/settlements',
+      };
+      navigate(pathMap[next]);
+    },
+    [navigate]
+  );
+
+  const setActiveAgencyId = useCallback(
+    (id: string | null) => {
+      if (id) navigate(`/agencies/${id}`);
+      else navigate('/agencies');
+    },
+    [navigate]
+  );
+
+  const setActiveOwnStoreId = useCallback(
+    (id: string | null) => {
+      if (id) navigate(`/agencies/own-fleet/${id}`);
+      else navigate('/agencies/own-fleet');
+    },
+    [navigate]
+  );
+
   const [agencies, setAgencies] = useState<FleetAgency[]>([]);
   const [ownFleetStores, setOwnFleetStores] = useState<OwnFleetStoreItem[]>([]);
   const [pendingModeRequests, setPendingModeRequests] = useState<PendingModeRequest[]>([]);
   const [restaurants, setRestaurants] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
 
-  // Full-page detail navigation
-  const [activeAgencyId, setActiveAgencyId] = useState<string | null>(null);
-  const [activeOwnStoreId, setActiveOwnStoreId] = useState<string | null>(null);
   const [detailRefreshTick, setDetailRefreshTick] = useState(0);
 
   // Directory search & filters

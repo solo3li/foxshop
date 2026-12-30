@@ -26,7 +26,7 @@ import { useOrderStore } from '../store/orderStore';
 import type { TagerTab } from '../types';
 
 interface HeaderProps {
-  activeTab: TagerTab;
+  activeTab: TagerTab | null;
   isOrderDetail?: boolean;
   onOpenMobileMenu: () => void;
 }
@@ -110,7 +110,9 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, isOrderDetail = false
   const CurrentIcon = statusConfig[currentStatus].icon;
   const pageMeta = isOrderDetail
     ? { title: 'تفاصيل الفاتورة والطلب', icon: FileText }
-    : TAB_TITLES[activeTab];
+    : activeTab
+      ? TAB_TITLES[activeTab]
+      : { title: 'لوحة التاجر', icon: Package };
   const PageIcon = pageMeta.icon;
 
   return (

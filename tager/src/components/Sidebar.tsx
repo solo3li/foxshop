@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { NavLink } from 'react-router-dom';
 import {
   Package,
   ClipboardList,
@@ -20,10 +21,11 @@ import {
 import { useAuthStore } from '../store/authStore';
 import { useOrderStore } from '../store/orderStore';
 import { normalizeMediaUrl } from '../api/client';
+import { TAGER_TAB_TO_PATH } from '../routes';
 import type { TagerTab } from '../types';
 
 interface SidebarProps {
-  activeTab: TagerTab;
+  activeTab: TagerTab | null;
   setActiveTab: (tab: TagerTab) => void;
   isCollapsed: boolean;
   setIsCollapsed: (collapsed: boolean) => void;
@@ -223,8 +225,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
-              <button
-                type="button"
+              <NavLink
+                to={TAGER_TAB_TO_PATH[item.id]}
                 key={item.id}
                 onClick={() => {
                   setActiveTab(item.id);
@@ -256,7 +258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {item.badge}
                   </span>
                 )}
-              </button>
+              </NavLink>
             );
           })}
         </nav>

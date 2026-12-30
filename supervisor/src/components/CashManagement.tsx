@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   DollarSign,
   AlertTriangle,
@@ -51,9 +52,19 @@ export const CashManagement: React.FC<CashManagementProps> = ({
   onRefresh,
   onSelectDriver,
 }) => {
+  const { tab: routeTab } = useParams<{ tab?: string }>();
+  const navigate = useNavigate();
+  const activeTab: 'drivers' | 'history' | 'payouts' =
+    routeTab === 'history' || routeTab === 'payouts' ? routeTab : 'drivers';
+  const setActiveTab = useCallback(
+    (next: 'drivers' | 'history' | 'payouts') => {
+      navigate(next === 'drivers' ? '/cash' : `/cash/${next}`);
+    },
+    [navigate]
+  );
+
   const [filterMode, setFilterMode] = useState<'all' | 'over_debt' | 'has_cash'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'drivers' | 'history' | 'payouts'>('drivers');
   const [selectedDetail, setSelectedDetail] = useState<CashDetailItem | null>(null);
 
   // Settle modal state

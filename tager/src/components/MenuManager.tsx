@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Search,
   Package,
@@ -122,7 +123,15 @@ export const MenuManager: React.FC = () => {
   const deleteMenuItem = useMenuStore((s) => s.deleteMenuItem);
   const toggleAvailability = useMenuStore((s) => s.toggleAvailability);
 
-  const [activeTab, setActiveTab] = useState<'catalog' | 'modifiers'>('catalog');
+  const { tab: routeMenuTab } = useParams<{ tab?: string }>();
+  const navigate = useNavigate();
+  const activeTab: 'catalog' | 'modifiers' = routeMenuTab === 'modifiers' ? 'modifiers' : 'catalog';
+  const setActiveTab = useCallback(
+    (next: 'catalog' | 'modifiers') => {
+      navigate(next === 'modifiers' ? '/menu/modifiers' : '/menu');
+    },
+    [navigate]
+  );
   const [linkModifiersTarget, setLinkModifiersTarget] = useState<
     { type: 'category'; category: MenuCategory } | { type: 'item'; item: MenuItem } | null
   >(null);
