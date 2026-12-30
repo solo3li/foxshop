@@ -801,7 +801,8 @@ const styles = StyleSheet.create({
   floatingGmapsPill: {
     position: 'absolute',
     bottom: 12,
-    left: 12,
+    right: 12,
+    zIndex: 1000,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -813,7 +814,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.14,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
+    elevation: 10,
   },
   floatingGmapsText: {
     fontSize: 12,

@@ -729,9 +729,21 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           coveredCoords={routeProgress.coveredCoords}
           remainingCoords={routeProgress.remainingCoords}
         />
-        <TouchableOpacity onPress={handleRecenter} style={styles.recenterBtn} activeOpacity={0.85}>
-          <Navigation size={18} color="#D70F64" />
-          <Text style={styles.recenterText}>{cameraMode === 'driving' ? 'المسار الكامل' : 'وضع القيادة'}</Text>
+        <TouchableOpacity
+          onPress={handleRecenter}
+          style={[
+            styles.recenterBtn,
+            {
+              backgroundColor: isDark ? '#1E293B' : '#FFFFFF',
+              borderColor: isDark ? '#334155' : '#E2E8F0',
+            },
+          ]}
+          activeOpacity={0.85}
+        >
+          <Navigation size={15} color="#D70F64" />
+          <Text style={[styles.recenterText, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
+            {cameraMode === 'driving' ? 'المسار الكامل' : 'وضع القيادة'}
+          </Text>
         </TouchableOpacity>
       </View>
     );
@@ -754,9 +766,21 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       )}
 
       {leafletReady && (
-        <TouchableOpacity onPress={handleRecenter} style={styles.recenterBtn} activeOpacity={0.85}>
-          <Navigation size={18} color="#D70F64" />
-          <Text style={styles.recenterText}>{cameraMode === 'driving' ? 'المسار الكامل' : 'وضع القيادة'}</Text>
+        <TouchableOpacity
+          onPress={handleRecenter}
+          style={[
+            styles.recenterBtn,
+            {
+              backgroundColor: isDark ? '#1E293B' : '#FFFFFF',
+              borderColor: isDark ? '#334155' : '#E2E8F0',
+            },
+          ]}
+          activeOpacity={0.85}
+        >
+          <Navigation size={15} color="#D70F64" />
+          <Text style={[styles.recenterText, { color: isDark ? '#F8FAFC' : '#0F172A' }]}>
+            {cameraMode === 'driving' ? 'المسار الكامل' : 'وضع القيادة'}
+          </Text>
         </TouchableOpacity>
       )}
     </View>
@@ -796,25 +820,28 @@ const styles = StyleSheet.create({
   },
   recenterBtn: {
     position: 'absolute',
-    bottom: 24,
-    left: 16,
+    bottom: 12,
+    left: 12,
+    height: 36,
     zIndex: 1000,
     elevation: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
+    paddingHorizontal: 13,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
   },
   recenterText: {
     color: '#0F172A',
     fontSize: 12,
+    fontFamily: 'Tajawal_700Bold',
     fontWeight: '700',
   },
   progressPill: {
