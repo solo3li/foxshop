@@ -158,7 +158,15 @@ export function createDriverBaseLayer(L: any, cfg: LiveMapConfig, theme: 'light'
     try {
       if (win.maplibregl && typeof win.maplibregl.setRTLTextPlugin === 'function' && !win.__nawlnyRtlLoaded) {
         win.__nawlnyRtlLoaded = true;
-        win.maplibregl.setRTLTextPlugin(`${getMapVendorBaseUrl()}/mapbox-gl-rtl-text.js`, true);
+        const status =
+          typeof win.maplibregl.getRTLTextPluginStatus === 'function'
+            ? win.maplibregl.getRTLTextPluginStatus()
+            : 'unavailable';
+        if (status === 'unavailable') {
+          Promise.resolve(
+            win.maplibregl.setRTLTextPlugin(`${getMapVendorBaseUrl()}/mapbox-gl-rtl-text.js`, true)
+          ).catch(() => {});
+        }
       }
       return L.maplibreGL({
         style: getMartinStyleUrl(theme, cfg, onTrip),
@@ -201,7 +209,15 @@ export function loadLeafletWithMapLibre(): Promise<any> {
       await loadScriptOnce(`${vendorBase}/leaflet-maplibre-gl.js`, () => typeof win.L?.maplibreGL === 'function');
       if (win.maplibregl && typeof win.maplibregl.setRTLTextPlugin === 'function' && !win.__nawlnyRtlLoaded) {
         win.__nawlnyRtlLoaded = true;
-        win.maplibregl.setRTLTextPlugin(`${vendorBase}/mapbox-gl-rtl-text.js`, true);
+        const status =
+          typeof win.maplibregl.getRTLTextPluginStatus === 'function'
+            ? win.maplibregl.getRTLTextPluginStatus()
+            : 'unavailable';
+        if (status === 'unavailable') {
+          Promise.resolve(
+            win.maplibregl.setRTLTextPlugin(`${vendorBase}/mapbox-gl-rtl-text.js`, true)
+          ).catch(() => {});
+        }
       }
     } catch {
       // Raster fallback remains available

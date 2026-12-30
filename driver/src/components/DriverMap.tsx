@@ -120,6 +120,39 @@ function haversineKm(a: [number, number], b: [number, number]): number {
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
+export function computeDistanceToPolylineMeters(
+  coords: [number, number][],
+  lat?: number | null,
+  lng?: number | null
+): number {
+  if (!coords || coords.length === 0 || lat == null || lng == null) return 0;
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const toMeters = (p: [number, number]): [number, number] => [
+    (p[1] - lng) * 111320 * cosLat,
+    (p[0] - lat) * 111320,
+  ];
+  let minSq = Infinity;
+  if (coords.length === 1) {
+    const [dx, dy] = toMeters(coords[0]);
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+  for (let i = 0; i < coords.length - 1; i++) {
+    const [ax, ay] = toMeters(coords[i]);
+    const [bx, by] = toMeters(coords[i + 1]);
+    const abx = bx - ax;
+    const aby = by - ay;
+    const abLenSq = abx * abx + aby * aby;
+    let t = abLenSq > 0 ? -(ax * abx + ay * aby) / abLenSq : 0;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const px = ax + t * abx;
+    const py = ay + t * aby;
+    const dSq = px * px + py * py;
+    if (dSq < minSq) minSq = dSq;
+  }
+  return Number.isFinite(minSq) ? Math.sqrt(minSq) : 0;
+}
+
 export function computeRouteProgress(
   coords: [number, number][],
   driverLat?: number | null,
@@ -260,6 +293,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     lastCustSig?: string;
     lastStopsSig?: string;
     lastTeamSig?: string;
+    lastArrowsSig?: string;
   }>({});
   const lastNativeRouteSigRef = useRef<string>('');
   const followDriverRef = useRef<boolean>(false);
@@ -378,7 +412,7 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
   const latestDriverRef = useRef({ lat: dLat, lng: dLng, heading: dHeading, isMoving: dIsMoving, hasCoord: hasDriverCoord, mode: cameraMode });
   latestDriverRef.current = { lat: dLat, lng: dLng, heading: dHeading, isMoving: dIsMoving, hasCoord: hasDriverCoord, mode: cameraMode };
 
-  // Helper to apply Light OSM / Dark OSM tile theme on Web Leaflet
+  // Helper to apply Light OSM / Dark OSM tile theme on Web Leaflet (never tears down on hasActiveTrip!)
   const applyWebTileTheme = useCallback((L: any, map: any, dark: boolean) => {
     webTileIsDarkRef.current = dark;
 
@@ -389,12 +423,12 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     }
 
     if (!webTileLayerRef.current) {
-      webTileLayerRef.current = createDriverBaseLayer(L, liveMapConfig, dark ? 'dark' : 'light', hasActiveTrip).addTo(map);
+      webTileLayerRef.current = createDriverBaseLayer(L, liveMapConfig, dark ? 'dark' : 'light', false).addTo(map);
       webTileLayerRef.current.bringToBack?.();
     }
-  }, [liveMapConfig, hasActiveTrip]);
+  }, [liveMapConfig]);
 
-  // Swap Web Leaflet tile layer live when map provider, theme, trip state, or version changes
+  // Swap Web Leaflet tile layer ONLY when map provider, theme, or version changes (NEVER on hasActiveTrip toggle!)
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const map = webMapRef.current;
@@ -403,9 +437,35 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     if (webTileLayerRef.current && map.hasLayer(webTileLayerRef.current)) {
       map.removeLayer(webTileLayerRef.current);
     }
-    webTileLayerRef.current = createDriverBaseLayer(L, liveMapConfig, isDark ? 'dark' : 'light', hasActiveTrip).addTo(map);
+    webTileLayerRef.current = createDriverBaseLayer(L, liveMapConfig, isDark ? 'dark' : 'light', false).addTo(map);
     webTileLayerRef.current.bringToBack?.();
-  }, [isDark, hasActiveTrip, liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
+  }, [isDark, liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
+
+  // Toggle partner store pins in-place via MapLibre setLayoutProperty without reloading style or tiles!
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !isLeafletReady) return;
+    const glMap = webTileLayerRef.current?._glMap;
+    if (!glMap || typeof glMap.setLayoutProperty !== 'function') return;
+
+    const applyStoreVisibility = () => {
+      const visibility = hasActiveTrip ? 'none' : 'visible';
+      for (const layerId of ['nawlny-stores-circle', 'nawlny-stores-label']) {
+        try {
+          if (glMap.getLayer?.(layerId)) {
+            glMap.setLayoutProperty(layerId, 'visibility', visibility);
+          }
+        } catch {
+          // Style may still be initializing; styledata listener will apply once ready
+        }
+      }
+    };
+
+    applyStoreVisibility();
+    glMap.on?.('styledata', applyStoreVisibility);
+    return () => {
+      glMap.off?.('styledata', applyStoreVisibility);
+    };
+  }, [isLeafletReady, hasActiveTrip, isDark, liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version]);
 
   // Web Leaflet Map setup
   useEffect(() => {
@@ -568,99 +628,141 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
       layers.lastCustSig = '';
     }
 
-    if (layers.lead) { map.removeLayer(layers.lead); layers.lead = null; }
-    if (layers.tail) { map.removeLayer(layers.tail); layers.tail = null; }
-    if (layers.covered) { map.removeLayer(layers.covered); layers.covered = null; }
-    if (layers.glow) { map.removeLayer(layers.glow); layers.glow = null; }
-    if (layers.route) { map.removeLayer(layers.route); layers.route = null; }
-    if (Array.isArray(layers.arrows)) {
-      layers.arrows.forEach((m: any) => map.removeLayer(m));
-    }
-    layers.arrows = [];
-    if (Array.isArray(layers.stops)) {
-      layers.stops.forEach((m: any) => map.removeLayer(m));
-    }
-    layers.stops = [];
+    // In-place polyline helper: mutates coordinates via setLatLngs() with ZERO DOM teardown or flicker!
+    const upsertWebLine = (
+      key: 'lead' | 'tail' | 'covered' | 'glow' | 'route',
+      coords: [number, number][] | null,
+      styleOpts: Record<string, any>
+    ) => {
+      const existing = layers[key];
+      if (!coords || coords.length < 2) {
+        if (existing) {
+          map.removeLayer(existing);
+          layers[key] = null;
+        }
+        return;
+      }
+      if (existing && typeof existing.setLatLngs === 'function') {
+        existing.setLatLngs(coords);
+        if (typeof existing.setStyle === 'function') {
+          existing.setStyle(styleOpts);
+        }
+      } else {
+        layers[key] = L.polyline(coords, styleOpts).addTo(map);
+      }
+    };
+
+    const nextStopsSig = (settlementStops || [])
+      .map((s) => `${s.restaurant_id}:${s.stop_order}:${s.settled ? 1 : 0}:${s.latitude ?? ''},${s.longitude ?? ''}:${Math.round(s.total_goods_amount)}`)
+      .join('|') + `:${isDark ? 1 : 0}`;
+    const nextTeamSig = (teamMembers || [])
+      .map((t) => `${t.id}:${t.role}:${t.name}:${Number(t.latitude).toFixed(5)},${Number(t.longitude).toFixed(5)}:${Math.round((t.heading || 0) / 5)}:${Number(t.speed || 0) > 0.5 ? 1 : 0}`)
+      .join('|');
 
     if (settlementStops && settlementStops.length > 0) {
-      const popupTitleColor = isDark ? '#F8FAFC' : '#0F172A';
       settlementStops.forEach((st) => {
-        if (!st.latitude || !st.longitude) return;
-        const bg = st.settled ? '#10B981' : '#EA580C';
-        const innerGlyph = st.settled
-          ? `<svg width="9" height="9" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2.2 6.2 L5 9 L9.8 3.2" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
-          : `${st.stop_order}`;
-        const stopIcon = L.divIcon({
-          className: 'foxshop-slim-pin',
-          html: `<div style="width:20px;height:26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">
-            <div style="width:16px;height:16px;border-radius:8px;background:${bg};border:1px solid #FFFFFF;color:#FFFFFF;font-size:9px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:${MAP_FONT_FAMILY};">${innerGlyph}</div>
-            <div style="width:1.5px;height:9px;background:${bg};border-radius:1px;"></div>
-          </div>`,
-          iconSize: [20, 26],
-          iconAnchor: [10, 26],
-        });
-        const p: [number, number] = [Number(st.latitude), Number(st.longitude)];
-        const marker = L.marker(p, { icon: stopIcon, zIndexOffset: 280 }).addTo(map);
-        marker.bindPopup(
-          `<div style="font-family:${MAP_FONT_FAMILY};text-align:right;font-size:12px;font-weight:700;color:${popupTitleColor};">${escapeHtml(st.restaurant_name)}<br/><span style="color:#FF6B00;">${Math.round(st.total_goods_amount)} ج.م</span></div>`
-        );
-        layers.stops!.push(marker);
-        pts.push(p);
+        if (st.latitude && st.longitude) pts.push([Number(st.latitude), Number(st.longitude)]);
+      });
+    }
+    if (teamMembers && teamMembers.length > 0) {
+      teamMembers.forEach((tm) => {
+        if (tm.latitude && tm.longitude) pts.push([Number(tm.latitude), Number(tm.longitude)]);
       });
     }
 
-    if (teamMembers && teamMembers.length > 0) {
-      teamMembers.forEach((tm, tmIdx) => {
-        if (!tm.latitude || !tm.longitude) return;
-        const isLeader = tm.role === 'LEADER';
-        const cTop = isLeader ? '#FBBF24' : '#60A5FA';
-        const cMid = isLeader ? '#D97706' : '#2563EB';
-        const cBot = isLeader ? '#92400E' : '#1E3A8A';
-        const sz = isLeader ? 34 : 30;
-        const deg = Math.round(tm.heading || 0);
-        const moving = Number(tm.speed || 0) > 0.5;
-        const gid = `tm_${tmIdx}_${String(tm.id).replace(/[^a-zA-Z0-9_-]/g, '')}`;
-        const nose = moving
-          ? `<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="${cMid}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
-          : '';
-        const tmIcon = L.divIcon({
-          className: 'foxshop-slim-pin',
-          html: `<div style="display:flex;flex-direction:column;align-items:center;pointer-events:none;">
-            <svg width="${sz}" height="${sz}" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate(${deg}deg);filter:drop-shadow(0 2px 4px rgba(15,23,42,0.34));">
-              <defs>
-                <linearGradient id="bm_${gid}" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
-                <linearGradient id="bd_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>
-                <linearGradient id="bx_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${cTop}"/><stop offset="50%" stop-color="${cMid}"/><stop offset="100%" stop-color="${cBot}"/></linearGradient>
-                <radialGradient id="hl_${gid}" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
-              </defs>
-              ${nose}
-              <polygon points="20,9 13,1 27,1" fill="url(#bm_${gid})"/>
-              <ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>
-              <rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
-              <rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
-              <path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
-              <circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>
-              <rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#bd_${gid})" stroke="#475569" stroke-width="0.7"/>
-              <rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#bx_${gid})" stroke="#FFFFFF" stroke-width="0.9"/>
-              <line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>
-              <path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>
-              <path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>
-              <circle cx="20" cy="17.5" r="4.6" fill="url(#hl_${gid})" stroke="#0F172A" stroke-width="0.7"/>
-              <path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-            <div style="margin-top:-2px;display:inline-flex;align-items:center;gap:4px;padding:1.5px 6px;border-radius:999px;background:rgba(15,23,42,0.9);color:#FFFFFF;font-size:9.5px;font-weight:700;white-space:nowrap;border:1px solid rgba(255,255,255,0.85);box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:${MAP_FONT_FAMILY};">
-              <span style="width:5px;height:5px;border-radius:50%;background:${cMid};display:inline-block;"></span>
-              <span>${escapeHtml(tm.name)}</span>
-            </div>
-          </div>`,
-          iconSize: [96, 48],
-          iconAnchor: [48, 16],
+    if (layers.lastStopsSig !== nextStopsSig) {
+      layers.lastStopsSig = nextStopsSig;
+      if (Array.isArray(layers.stops)) {
+        layers.stops.forEach((m: any) => map.removeLayer(m));
+      }
+      layers.stops = [];
+
+      if (settlementStops && settlementStops.length > 0) {
+        const popupTitleColor = isDark ? '#F8FAFC' : '#0F172A';
+        settlementStops.forEach((st) => {
+          if (!st.latitude || !st.longitude) return;
+          const bg = st.settled ? '#10B981' : '#EA580C';
+          const innerGlyph = st.settled
+            ? `<svg width="9" height="9" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2.2 6.2 L5 9 L9.8 3.2" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+            : `${st.stop_order}`;
+          const stopIcon = L.divIcon({
+            className: 'foxshop-slim-pin',
+            html: `<div style="width:20px;height:26px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">
+              <div style="width:16px;height:16px;border-radius:8px;background:${bg};border:1px solid #FFFFFF;color:#FFFFFF;font-size:9px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:${MAP_FONT_FAMILY};">${innerGlyph}</div>
+              <div style="width:1.5px;height:9px;background:${bg};border-radius:1px;"></div>
+            </div>`,
+            iconSize: [20, 26],
+            iconAnchor: [10, 26],
+          });
+          const p: [number, number] = [Number(st.latitude), Number(st.longitude)];
+          const marker = L.marker(p, { icon: stopIcon, zIndexOffset: 280 }).addTo(map);
+          marker.bindPopup(
+            `<div style="font-family:${MAP_FONT_FAMILY};text-align:right;font-size:12px;font-weight:700;color:${popupTitleColor};">${escapeHtml(st.restaurant_name)}<br/><span style="color:#FF6B00;">${Math.round(st.total_goods_amount)} ج.م</span></div>`
+          );
+          layers.stops!.push(marker);
         });
-        const p: [number, number] = [Number(tm.latitude), Number(tm.longitude)];
-        const marker = L.marker(p, { icon: tmIcon, zIndexOffset: 350 }).addTo(map);
-        layers.stops!.push(marker);
-        pts.push(p);
-      });
+      }
+    }
+
+    if (layers.lastTeamSig !== nextTeamSig) {
+      layers.lastTeamSig = nextTeamSig;
+      if (Array.isArray(layers.team)) {
+        layers.team.forEach((m: any) => map.removeLayer(m));
+      }
+      layers.team = [];
+
+      if (teamMembers && teamMembers.length > 0) {
+        teamMembers.forEach((tm, tmIdx) => {
+          if (!tm.latitude || !tm.longitude) return;
+          const isLeader = tm.role === 'LEADER';
+          const cTop = isLeader ? '#FBBF24' : '#60A5FA';
+          const cMid = isLeader ? '#D97706' : '#2563EB';
+          const cBot = isLeader ? '#92400E' : '#1E3A8A';
+          const sz = isLeader ? 34 : 30;
+          const deg = Math.round(tm.heading || 0);
+          const moving = Number(tm.speed || 0) > 0.5;
+          const gid = `tm_${tmIdx}_${String(tm.id).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+          const nose = moving
+            ? `<path d="M14.5 5.8 L20 0.6 L25.5 5.8" fill="none" stroke="${cMid}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.2 7.2 L20 3.4 L23.8 7.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
+            : '';
+          const tmIcon = L.divIcon({
+            className: 'foxshop-slim-pin',
+            html: `<div style="display:flex;flex-direction:column;align-items:center;pointer-events:none;">
+              <svg width="${sz}" height="${sz}" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" style="transform:rotate(${deg}deg);filter:drop-shadow(0 2px 4px rgba(15,23,42,0.34));">
+                <defs>
+                  <linearGradient id="bm_${gid}" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#FEF08A" stop-opacity="0.45"/><stop offset="100%" stop-color="#FEF08A" stop-opacity="0"/></linearGradient>
+                  <linearGradient id="bd_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#0F172A"/><stop offset="100%" stop-color="#020617"/></linearGradient>
+                  <linearGradient id="bx_${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${cTop}"/><stop offset="50%" stop-color="${cMid}"/><stop offset="100%" stop-color="${cBot}"/></linearGradient>
+                  <radialGradient id="hl_${gid}" cx="38%" cy="32%" r="65%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="60%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#64748B"/></radialGradient>
+                </defs>
+                ${nose}
+                <polygon points="20,9 13,1 27,1" fill="url(#bm_${gid})"/>
+                <ellipse cx="20" cy="22" rx="7.5" ry="13.5" fill="rgba(2,6,23,0.22)"/>
+                <rect x="18" y="6" width="4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+                <rect x="17.8" y="29" width="4.4" height="7" rx="2" fill="#0F172A" stroke="#475569" stroke-width="0.6"/>
+                <path d="M12.5 12.5 Q20 10 27.5 12.5" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="12.5" cy="12.5" r="1.4" fill="#0F172A"/><circle cx="27.5" cy="12.5" r="1.4" fill="#0F172A"/>
+                <rect x="15.2" y="10" width="9.6" height="19" rx="4.8" fill="url(#bd_${gid})" stroke="#475569" stroke-width="0.7"/>
+                <rect x="14.5" y="23.5" width="11" height="8.5" rx="2.4" fill="url(#bx_${gid})" stroke="#FFFFFF" stroke-width="0.9"/>
+                <line x1="16" y1="25" x2="24" y2="25" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-linecap="round"/>
+                <path d="M14 18.5 C14 14.8 26 14.8 26 18.5 L24.5 22.5 C22 23.5 18 23.5 15.5 22.5 Z" fill="#1E293B" stroke="#64748B" stroke-width="0.6"/>
+                <path d="M14.5 16.5 L14 12.8 M25.5 16.5 L26 12.8" stroke="#334155" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="20" cy="17.5" r="4.6" fill="url(#hl_${gid})" stroke="#0F172A" stroke-width="0.7"/>
+                <path d="M16.5 15.2 Q20 12.6 23.5 15.2" fill="none" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              <div style="margin-top:-2px;display:inline-flex;align-items:center;gap:4px;padding:1.5px 6px;border-radius:999px;background:rgba(15,23,42,0.9);color:#FFFFFF;font-size:9.5px;font-weight:700;white-space:nowrap;border:1px solid rgba(255,255,255,0.85);box-shadow:0 1px 4px rgba(0,0,0,0.28);font-family:${MAP_FONT_FAMILY};">
+                <span style="width:5px;height:5px;border-radius:50%;background:${cMid};display:inline-block;"></span>
+                <span>${escapeHtml(tm.name)}</span>
+              </div>
+            </div>`,
+            iconSize: [96, 48],
+            iconAnchor: [48, 16],
+          });
+          const p: [number, number] = [Number(tm.latitude), Number(tm.longitude)];
+          const marker = L.marker(p, { icon: tmIcon, zIndexOffset: 350 }).addTo(map);
+          layers.team!.push(marker);
+        });
+      }
     }
 
     const lastSettlementStop =
@@ -684,68 +786,99 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
     const arrowCircleFill = isDark ? '#0F172A' : '#FFFFFF';
 
     if (hasActiveTrip && decodedRouteCoords.length > 1) {
-      if (routeProgress.coveredCoords.length > 1) {
-        layers.covered = L.polyline(routeProgress.coveredCoords, {
-          color: '#10B981',
-          weight: 3.5,
-          opacity: 0.9,
-          dashArray: '5, 5',
-        }).addTo(map);
-      }
+      upsertWebLine(
+        'covered',
+        routeProgress.coveredCoords.length > 1 ? routeProgress.coveredCoords : null,
+        { color: '#10B981', weight: 3.5, opacity: 0.9, dashArray: '5, 5' }
+      );
       if (routeProgress.remainingCoords.length > 1) {
         const remStart = routeProgress.remainingCoords[0];
         const remEnd = routeProgress.remainingCoords[routeProgress.remainingCoords.length - 1];
-        if (haversineKm([curDrv.lat, curDrv.lng], remStart) > 0.015) {
-          layers.lead = L.polyline([[curDrv.lat, curDrv.lng], remStart], {
-            color: '#38BDF8',
-            weight: 3.5,
-            opacity: 0.65,
-            dashArray: '4, 8',
-          }).addTo(map);
-        }
-        if (activeTarget && haversineKm(remEnd, activeTarget) > 0.015) {
-          layers.tail = L.polyline([remEnd, activeTarget], {
-            color: '#38BDF8',
-            weight: 3.5,
-            opacity: 0.65,
-            dashArray: '4, 8',
-          }).addTo(map);
-        }
-        layers.glow = L.polyline(routeProgress.remainingCoords, { color: '#EA580C', weight: 8, opacity: isDark ? 0.28 : 0.2 }).addTo(map);
-        layers.route = L.polyline(routeProgress.remainingCoords, { color: '#D70F64', weight: 4, opacity: 0.95 }).addTo(map);
+        upsertWebLine(
+          'lead',
+          haversineKm([curDrv.lat, curDrv.lng], remStart) > 0.015 ? [[curDrv.lat, curDrv.lng], remStart] : null,
+          { color: '#38BDF8', weight: 3.5, opacity: 0.65, dashArray: '4, 8' }
+        );
+        upsertWebLine(
+          'tail',
+          activeTarget && haversineKm(remEnd, activeTarget) > 0.015 ? [remEnd, activeTarget] : null,
+          { color: '#38BDF8', weight: 3.5, opacity: 0.65, dashArray: '4, 8' }
+        );
+        upsertWebLine('glow', routeProgress.remainingCoords, {
+          color: '#EA580C',
+          weight: 8,
+          opacity: isDark ? 0.28 : 0.2,
+        });
+        upsertWebLine('route', routeProgress.remainingCoords, {
+          color: '#D70F64',
+          weight: 4,
+          opacity: 0.95,
+        });
+
         const rem = routeProgress.remainingCoords;
-        const count = rem.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((rem.length - 1) / 3)));
-        for (let k = 1; k <= count; k++) {
-          const idx = Math.min(rem.length - 2, Math.max(0, Math.floor((k * (rem.length - 1)) / (count + 1))));
-          const p1 = rem[idx];
-          const p2 = rem[idx + 1];
-          const segDLat = p2[0] - p1[0];
-          const segDLng = (p2[1] - p1[1]) * Math.cos(((p1[0] + p2[0]) / 2) * (Math.PI / 180));
-          if (segDLat === 0 && segDLng === 0) continue;
-          const deg = Math.round((Math.atan2(segDLng, segDLat) * 180) / Math.PI);
-          const arrowIcon = L.divIcon({
-            className: 'foxshop-slim-pin',
-            html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;pointer-events:none;transform:rotate(${deg}deg)"><svg width="16" height="16" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><circle cx="9" cy="9" r="7.5" fill="${arrowCircleFill}" stroke="#D70F64" stroke-width="1.6"/><path d="M5.8 10.6 L9 6.6 L12.2 10.6" fill="none" stroke="#D70F64" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`,
-            iconSize: [18, 18],
-            iconAnchor: [9, 9],
-          });
-          layers.arrows.push(
-            L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], {
-              icon: arrowIcon,
-              interactive: false,
-              zIndexOffset: 200,
-            }).addTo(map)
-          );
+        const nextArrowsSig = `${isDark ? 1 : 0}:${rem.length}:${rem[0][0].toFixed(4)},${rem[0][1].toFixed(4)}:${rem[rem.length - 1][0].toFixed(4)},${rem[rem.length - 1][1].toFixed(4)}`;
+        if (layers.lastArrowsSig !== nextArrowsSig) {
+          layers.lastArrowsSig = nextArrowsSig;
+          if (Array.isArray(layers.arrows)) {
+            layers.arrows.forEach((m: any) => map.removeLayer(m));
+          }
+          layers.arrows = [];
+          const count = rem.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((rem.length - 1) / 3)));
+          for (let k = 1; k <= count; k++) {
+            const idx = Math.min(rem.length - 2, Math.max(0, Math.floor((k * (rem.length - 1)) / (count + 1))));
+            const p1 = rem[idx];
+            const p2 = rem[idx + 1];
+            const segDLat = p2[0] - p1[0];
+            const segDLng = (p2[1] - p1[1]) * Math.cos(((p1[0] + p2[0]) / 2) * (Math.PI / 180));
+            if (segDLat === 0 && segDLng === 0) continue;
+            const deg = Math.round((Math.atan2(segDLng, segDLat) * 180) / Math.PI);
+            const arrowIcon = L.divIcon({
+              className: 'foxshop-slim-pin',
+              html: `<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;pointer-events:none;transform:rotate(${deg}deg)"><svg width="16" height="16" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><circle cx="9" cy="9" r="7.5" fill="${arrowCircleFill}" stroke="#D70F64" stroke-width="1.6"/><path d="M5.8 10.6 L9 6.6 L12.2 10.6" fill="none" stroke="#D70F64" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`,
+              iconSize: [18, 18],
+              iconAnchor: [9, 9],
+            });
+            layers.arrows.push(
+              L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], {
+                icon: arrowIcon,
+                interactive: false,
+                zIndexOffset: 200,
+              }).addTo(map)
+            );
+          }
+        }
+      } else {
+        upsertWebLine('lead', null, {});
+        upsertWebLine('tail', null, {});
+        upsertWebLine('glow', null, {});
+        upsertWebLine('route', null, {});
+        if (Array.isArray(layers.arrows) && layers.arrows.length > 0) {
+          layers.arrows.forEach((m: any) => map.removeLayer(m));
+          layers.arrows = [];
+          layers.lastArrowsSig = '';
         }
       }
       pts.push(...decodedRouteCoords);
-    } else if (hasActiveTrip && activeTarget && haversineKm([curDrv.lat, curDrv.lng], activeTarget) > 0.008) {
-      layers.tail = L.polyline([[curDrv.lat, curDrv.lng], activeTarget], {
-        color: '#38BDF8',
-        weight: 3.5,
-        opacity: 0.65,
-        dashArray: '4, 8',
-      }).addTo(map);
+    } else {
+      upsertWebLine('covered', null, {});
+      upsertWebLine('lead', null, {});
+      upsertWebLine('glow', null, {});
+      upsertWebLine('route', null, {});
+      if (Array.isArray(layers.arrows) && layers.arrows.length > 0) {
+        layers.arrows.forEach((m: any) => map.removeLayer(m));
+        layers.arrows = [];
+        layers.lastArrowsSig = '';
+      }
+      if (hasActiveTrip && activeTarget && haversineKm([curDrv.lat, curDrv.lng], activeTarget) > 0.008) {
+        upsertWebLine('tail', [[curDrv.lat, curDrv.lng], activeTarget], {
+          color: '#38BDF8',
+          weight: 3.5,
+          opacity: 0.65,
+          dashArray: '4, 8',
+        });
+      } else {
+        upsertWebLine('tail', null, {});
+      }
     }
 
     if (!hasActiveTrip) {
@@ -829,7 +962,19 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
         applyTileTheme(currentDark);
 
         var drvMarker = null, restMarker = null, custMarker = null, leadLine = null, tailLine = null, coveredLine = null, glowLine = null, routeLine = null, arrowMarkers = [], stopMarkers = [], teamMarkers = [];
-        var hasFitted = false, hasFittedRoute = false, lastRemKey = '', lastThemeApplied = currentDark, lastRestSig = '', lastCustSig = '', lastStopsSig = '', lastTeamSig = '';
+        var hasFitted = false, hasFittedRoute = false, lastRemKey = '', lastThemeApplied = currentDark, lastRestSig = '', lastCustSig = '', lastStopsSig = '', lastTeamSig = '', lastArrowsSig = '';
+        function upsertLine(existing, latLngs, opts) {
+          if (!latLngs || latLngs.length < 2) {
+            if (existing) map.removeLayer(existing);
+            return null;
+          }
+          if (existing && typeof existing.setLatLngs === 'function') {
+            existing.setLatLngs(latLngs);
+            if (typeof existing.setStyle === 'function') existing.setStyle(opts);
+            return existing;
+          }
+          return L.polyline(latLngs, opts).addTo(map);
+        }
         var followDriver = false;
         map.on('dragstart', function(){ followDriver = false; if (window.ReactNativeWebView) { window.ReactNativeWebView.postMessage('free'); } });
         function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -942,12 +1087,6 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
             }
             pts.push([cust.lat, cust.lng]);
           } else if (custMarker) { map.removeLayer(custMarker); custMarker = null; lastCustSig = ''; }
-          if (leadLine) { map.removeLayer(leadLine); leadLine = null; }
-          if (tailLine) { map.removeLayer(tailLine); tailLine = null; }
-          if (coveredLine) { map.removeLayer(coveredLine); coveredLine = null; }
-          if (glowLine) { map.removeLayer(glowLine); glowLine = null; }
-          if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
-          if (arrowMarkers.length) { arrowMarkers.forEach(function(m){ map.removeLayer(m); }); arrowMarkers = []; }
           var popupTitleColor = dark ? '#F8FAFC' : '#0F172A';
           var nextStopsSig = (stops && stops.length)
             ? stops.map(function(s){ return s.restaurant_id + ':' + s.stop_order + ':' + (s.settled?1:0) + ':' + (s.latitude||'') + ',' + (s.longitude||'') + ':' + Math.round(s.total_goods_amount||0); }).join('|') + ':' + (dark?1:0)
@@ -1058,49 +1197,67 @@ export const DriverMap: React.FC<DriverMapProps> = React.memo(({
               : (destType === 'RESTAURANT'
                 ? ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null)
                 : ((cust && cust.lat && cust.lng) ? [cust.lat, cust.lng] : ((rest && rest.lat && rest.lng) ? [rest.lat, rest.lng] : null)));
+            coveredLine = upsertLine(coveredLine, (coveredPts && coveredPts.length > 1) ? coveredPts : null, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'});
             if (coveredPts && coveredPts.length > 1) {
-              coveredLine = L.polyline(coveredPts, {color:'#10B981',weight:3.5,opacity:0.9,dashArray:'5, 5'}).addTo(map);
               pts = pts.concat(coveredPts);
             }
             if (remPts && remPts.length > 1) {
+              var leadPts = null;
               if (drv && drv.lat && drv.lng) {
                 var dLatDiff = Math.abs(drv.lat - remPts[0][0]) + Math.abs(drv.lng - remPts[0][1]);
-                if (dLatDiff > 0.00015) {
-                  leadLine = L.polyline([[drv.lat, drv.lng], remPts[0]], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
-                }
+                if (dLatDiff > 0.00015) leadPts = [[drv.lat, drv.lng], remPts[0]];
               }
+              leadLine = upsertLine(leadLine, leadPts, {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'});
+              var tailPts = null;
               if (targetPt) {
                 var rEnd = remPts[remPts.length - 1];
                 var tDiff = Math.abs(rEnd[0] - targetPt[0]) + Math.abs(rEnd[1] - targetPt[1]);
-                if (tDiff > 0.00015) {
-                  tailLine = L.polyline([rEnd, targetPt], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
+                if (tDiff > 0.00015) tailPts = [rEnd, targetPt];
+              }
+              tailLine = upsertLine(tailLine, tailPts, {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'});
+              glowLine = upsertLine(glowLine, remPts, {color:'#EA580C',weight:8,opacity:dark?0.28:0.2});
+              routeLine = upsertLine(routeLine, remPts, {color:'#D70F64',weight:4,opacity:0.95});
+              var nextArrSig = (dark?1:0) + ':' + remPts.length + ':' + remPts[0][0].toFixed(4) + ',' + remPts[0][1].toFixed(4) + ':' + remPts[remPts.length-1][0].toFixed(4) + ',' + remPts[remPts.length-1][1].toFixed(4);
+              if (lastArrowsSig !== nextArrSig) {
+                lastArrowsSig = nextArrSig;
+                if (arrowMarkers.length) { arrowMarkers.forEach(function(m){ map.removeLayer(m); }); arrowMarkers = []; }
+                var cnt = remPts.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((remPts.length - 1) / 3)));
+                for (var k = 1; k <= cnt; k++) {
+                  var idx = Math.min(remPts.length - 2, Math.max(0, Math.floor((k * (remPts.length - 1)) / (cnt + 1))));
+                  var p1 = remPts[idx], p2 = remPts[idx + 1];
+                  var segLat = p2[0] - p1[0];
+                  var segLng = (p2[1] - p1[1]) * Math.cos(((p1[0] + p2[0]) / 2) * (Math.PI / 180));
+                  if (segLat === 0 && segLng === 0) continue;
+                  var deg = Math.round((Math.atan2(segLng, segLat) * 180) / Math.PI);
+                  var aIcon = L.divIcon({
+                    className: 'foxshop-slim-pin',
+                    html: '<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;pointer-events:none;transform:rotate('+deg+'deg)"><svg width="16" height="16" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><circle cx="9" cy="9" r="7.5" fill="'+arrowFill+'" stroke="#D70F64" stroke-width="1.6"/><path d="M5.8 10.6 L9 6.6 L12.2 10.6" fill="none" stroke="#D70F64" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>',
+                    iconSize: [18, 18],
+                    iconAnchor: [9, 9]
+                  });
+                  arrowMarkers.push(L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], {icon: aIcon, interactive: false, zIndexOffset: 200}).addTo(map));
                 }
               }
-              glowLine = L.polyline(remPts, {color:'#EA580C',weight:8,opacity:dark?0.28:0.2}).addTo(map);
-              routeLine = L.polyline(remPts, {color:'#D70F64',weight:4,opacity:0.95}).addTo(map);
-              var cnt = remPts.length === 2 ? 1 : Math.min(8, Math.max(2, Math.floor((remPts.length - 1) / 3)));
-              for (var k = 1; k <= cnt; k++) {
-                var idx = Math.min(remPts.length - 2, Math.max(0, Math.floor((k * (remPts.length - 1)) / (cnt + 1))));
-                var p1 = remPts[idx], p2 = remPts[idx + 1];
-                var segLat = p2[0] - p1[0];
-                var segLng = (p2[1] - p1[1]) * Math.cos(((p1[0] + p2[0]) / 2) * (Math.PI / 180));
-                if (segLat === 0 && segLng === 0) continue;
-                var deg = Math.round((Math.atan2(segLng, segLat) * 180) / Math.PI);
-                var aIcon = L.divIcon({
-                  className: 'foxshop-slim-pin',
-                  html: '<div style="width:18px;height:18px;display:flex;align-items:center;justify-content:center;pointer-events:none;transform:rotate('+deg+'deg)"><svg width="16" height="16" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg"><circle cx="9" cy="9" r="7.5" fill="'+arrowFill+'" stroke="#D70F64" stroke-width="1.6"/><path d="M5.8 10.6 L9 6.6 L12.2 10.6" fill="none" stroke="#D70F64" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>',
-                  iconSize: [18, 18],
-                  iconAnchor: [9, 9]
-                });
-                arrowMarkers.push(L.marker([(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], {icon: aIcon, interactive: false, zIndexOffset: 200}).addTo(map));
-              }
               pts = pts.concat(remPts);
-            } else if (drv && drv.lat && drv.lng && targetPt) {
-              var wDiff = Math.abs(drv.lat - targetPt[0]) + Math.abs(drv.lng - targetPt[1]);
-              if (wDiff > 0.00008) {
-                tailLine = L.polyline([[drv.lat, drv.lng], targetPt], {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'}).addTo(map);
+            } else {
+              leadLine = upsertLine(leadLine, null, {});
+              glowLine = upsertLine(glowLine, null, {});
+              routeLine = upsertLine(routeLine, null, {});
+              if (arrowMarkers.length) { arrowMarkers.forEach(function(m){ map.removeLayer(m); }); arrowMarkers = []; lastArrowsSig = ''; }
+              var fallbackTail = null;
+              if (drv && drv.lat && drv.lng && targetPt) {
+                var wDiff = Math.abs(drv.lat - targetPt[0]) + Math.abs(drv.lng - targetPt[1]);
+                if (wDiff > 0.00008) fallbackTail = [[drv.lat, drv.lng], targetPt];
               }
+              tailLine = upsertLine(tailLine, fallbackTail, {color:'#38BDF8',weight:3.5,opacity:0.65,dashArray:'4, 8'});
             }
+          } else {
+            leadLine = upsertLine(leadLine, null, {});
+            tailLine = upsertLine(tailLine, null, {});
+            coveredLine = upsertLine(coveredLine, null, {});
+            glowLine = upsertLine(glowLine, null, {});
+            routeLine = upsertLine(routeLine, null, {});
+            if (arrowMarkers.length) { arrowMarkers.forEach(function(m){ map.removeLayer(m); }); arrowMarkers = []; lastArrowsSig = ''; }
           }
           if (!active) { hasFittedRoute = false; lastRemKey = ''; }
           var remKey = (stops && stops.length && remPts && remPts.length) ? (remPts.length + ':' + remPts[0][0] + ',' + remPts[remPts.length - 1][0]) : '';

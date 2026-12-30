@@ -38,6 +38,14 @@
       "history_drop_inactive": true,
       "presence": true,
       "allow_subscribe_for_client": true
+    },
+    {
+      "name": "notifications",
+      "history_size": 20,
+      "history_ttl": "300s",
+      "history_drop_inactive": true,
+      "presence": false,
+      "allow_subscribe_for_client": true
     }
   ]
 }

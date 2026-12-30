@@ -35,11 +35,58 @@ export default function SupportTicketPage({
 
   useEffect(() => {
     if (!user?.id) return;
-    const unsub = centrifugo.subscribe(`support:user_${user.id}`, () => {
+    centrifugo.connect();
+
+    const handleRealtimeEvent = (data: any) => {
+      if (!data) return;
+      if (data.message_id && String(data.ticket_id) === String(id)) {
+        queryClient.setQueryData(['support-ticket', id], (prev: any) => {
+          if (!prev) return prev;
+          const msgs = Array.isArray(prev.messages) ? prev.messages : [];
+          if (msgs.some((m: any) => String(m.id) === String(data.message_id))) return prev;
+          return {
+            ...prev,
+            messages: [
+              ...msgs,
+              {
+                id: data.message_id,
+                ticket: data.ticket_id,
+                sender: data.sender_id,
+                sender_name: data.sender_name || (locale === 'ar' ? 'فريق الدعم' : 'Support'),
+                sender_role: data.sender_role || 'STAFF',
+                message_text: data.message_text || '',
+                attachment: data.attachment || null,
+                attachment_url: data.attachment || null,
+                attachment_type: data.attachment_type || null,
+                created_at: data.created_at || new Date().toISOString(),
+              },
+            ],
+          };
+        });
+        return;
+      }
+      if (data.event === 'ticket_status_changed' && String(data.ticket_id) === String(id)) {
+        queryClient.setQueryData(['support-ticket', id], (prev: any) =>
+          prev
+            ? {
+                ...prev,
+                status: data.status || prev.status,
+                status_display: data.status_display || prev.status_display,
+              }
+            : prev
+        );
+        return;
+      }
       queryClient.invalidateQueries({ queryKey: ['support-ticket', id] });
-    });
-    return () => unsub();
-  }, [user?.id, id, queryClient]);
+    };
+
+    const unsubTicket = centrifugo.subscribe(`support:ticket_${id}`, handleRealtimeEvent);
+    const unsubUser = centrifugo.subscribe(`support:user_${user.id}`, handleRealtimeEvent);
+    return () => {
+      unsubTicket();
+      unsubUser();
+    };
+  }, [user?.id, id, locale, queryClient]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });

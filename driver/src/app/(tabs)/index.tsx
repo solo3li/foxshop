@@ -14,7 +14,8 @@ import { useRouter } from 'expo-router';
 import polyline from '@mapbox/polyline';
 import * as Location from 'expo-location';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { Clock, Package, Store, MapPin, Route, RefreshCw, RotateCcw, ExternalLink } from 'lucide-react-native';
+import NetInfo from '@react-native-community/netinfo';
+import { Clock, Package, Store, MapPin, Route, RefreshCw, RotateCcw, ExternalLink, WifiOff } from 'lucide-react-native';
 
 import { useAuthStore } from '../../store/authStore';
 import { useShiftStore } from '../../store/shiftStore';
@@ -25,7 +26,7 @@ import { openExternalNavigation, NavigationApp } from '../../utils/navigation';
 import { Fonts, Radius, Shadows, Spacing } from '../../constants/theme';
 import { formatEGP, formatDistanceKm } from '../../utils/currency';
 import { normalizeMediaUrl } from '../../utils/media';
-import { DriverMap, computeRouteProgress } from '../../components/DriverMap';
+import { DriverMap, computeRouteProgress, computeDistanceToPolylineMeters } from '../../components/DriverMap';
 import { TripOfferModal } from '../../components/TripOfferModal';
 import { ActiveTripCard } from '../../components/ActiveTripCard';
 import { ActiveReturnCard, DriverReturnTask } from '../../components/ActiveReturnCard';
@@ -101,6 +102,14 @@ function ActiveDriverHomeScreen() {
   const [offeredReturn, setOfferedReturn] = useState<DriverReturnTask | null>(null);
   const [isReturnCardOpen, setIsReturnCardOpen] = useState(false);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
+  const isOfflineRef = useRef<boolean>(isOffline);
+  useEffect(() => {
+    isOfflineRef.current = isOffline;
+  }, [isOffline]);
+
   const [returnRoute, setReturnRoute] = useState<{
     polyline?: string;
     distance_km?: number;
@@ -108,6 +117,8 @@ function ActiveDriverHomeScreen() {
     steps?: any[];
     destination?: { latitude: number; longitude: number; name: string; type: 'CUSTOMER' | 'RESTAURANT' };
   } | null>(null);
+  const returnRouteMetaRef = useRef<{ id: string; status: string } | null>(null);
+  const returnRouteReqSeqRef = useRef(0);
 
   // Refs to decouple GPS ticks from callbacks & WebSocket subscriptions
   const coordsRef = useRef<{ lat: number | null; lng: number | null }>({
@@ -124,33 +135,48 @@ function ActiveDriverHomeScreen() {
     lastHeadingRef.current = lastHeading;
   }, [lastHeading]);
 
-  const fetchReturnRoute = useCallback(async (returnId: string) => {
+  const fetchReturnRoute = useCallback(async (returnId: string, returnStatus?: string) => {
+    if (isOfflineRef.current) return;
+    const reqSeq = ++returnRouteReqSeqRef.current;
     const { lat, lng } = coordsRef.current;
     const res = await api.post<any>(`/api/v1/driver/returns/${returnId}/route/`, {
       origin_lat: lat ?? undefined,
       origin_lon: lng ?? undefined,
     });
-    if (res.data) {
+    if (reqSeq !== returnRouteReqSeqRef.current) return;
+    // Never overwrite an existing drawn return route on network error or empty polyline
+    if (!res.error && res.status === 200 && res.data && typeof res.data.polyline === 'string' && res.data.polyline.trim().length > 0) {
       setReturnRoute(res.data);
+      if (returnStatus) {
+        returnRouteMetaRef.current = { id: returnId, status: returnStatus };
+      }
     }
   }, []);
 
   const fetchReturns = useCallback(async () => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || isOfflineRef.current) return;
     const res = await api.get<{ returns: DriverReturnTask[]; offered_returns?: DriverReturnTask[] }>(
       '/api/v1/driver/returns/'
     );
-    if (res.data) {
-      const nextActive = res.data.returns?.[0] || null;
-      const nextOffered = res.data.offered_returns?.[0] || null;
-      setActiveReturn(nextActive);
-      setOfferedReturn(nextOffered);
-      if (nextActive) {
-        fetchReturnRoute(nextActive.id);
-      } else {
-        setReturnRoute(null);
-        setIsReturnCardOpen(false);
+    // Only update/clear return state on confirmed HTTP 200 — never wipe on transient network drop
+    if (res.error || res.status !== 200 || !res.data) {
+      return;
+    }
+    const nextActive = res.data.returns?.[0] || null;
+    const nextOffered = res.data.offered_returns?.[0] || null;
+    setActiveReturn(nextActive);
+    setOfferedReturn(nextOffered);
+    if (nextActive) {
+      const prevMeta = returnRouteMetaRef.current;
+      const needsRoute =
+        !prevMeta || prevMeta.id !== nextActive.id || prevMeta.status !== nextActive.status;
+      if (needsRoute) {
+        fetchReturnRoute(nextActive.id, nextActive.status);
       }
+    } else {
+      returnRouteMetaRef.current = null;
+      setReturnRoute(null);
+      setIsReturnCardOpen(false);
     }
   }, [isAuthenticated, fetchReturnRoute]);
 
@@ -164,7 +190,7 @@ function ActiveDriverHomeScreen() {
         setOfferedReturn(null);
         setActiveReturn(res.data.return);
         setIsReturnCardOpen(true);
-        await Promise.all([fetchReturnRoute(res.data.return.id), syncStatus()]);
+        await Promise.all([fetchReturnRoute(res.data.return.id, res.data.return.status), syncStatus()]);
       }
     },
     [fetchReturnRoute, syncStatus]
@@ -177,6 +203,7 @@ function ActiveDriverHomeScreen() {
 
   const loadSettlementRoute = useCallback(
     async (startMode = false, originOverride?: { lat: number; lng: number }) => {
+      if (isOfflineRef.current && !startMode) return;
       const lat = originOverride?.lat ?? coordsRef.current.lat ?? undefined;
       const lng = originOverride?.lng ?? coordsRef.current.lng ?? undefined;
       const body = { lat, lng };
@@ -187,20 +214,67 @@ function ActiveDriverHomeScreen() {
       const res = startMode
         ? await api.post<SettlementRouteData>('/api/v1/driver/settlement/route/', body)
         : await api.get<SettlementRouteData>(`/api/v1/driver/settlement/route/${qs}`);
-      if (res.data) {
-        setSettlementRoute(res.data);
+      if (!res.error && res.status === 200 && res.data) {
+        const nextData = res.data;
+        setSettlementRoute((prev) => {
+          // Preserve previously drawn polyline if server transiently omitted it while stops remain
+          if (
+            prev?.polyline &&
+            nextData.stops_count > 0 &&
+            (!nextData.polyline || !nextData.polyline.trim())
+          ) {
+            return { ...nextData, polyline: prev.polyline };
+          }
+          return nextData;
+        });
         if (
           startMode ||
-          res.data.is_settling_custody ||
-          (res.data.ceiling_reached && res.data.stops_count > 0)
+          nextData.is_settling_custody ||
+          (nextData.ceiling_reached && nextData.stops_count > 0)
         ) {
-          setIsSettlementMode(res.data.stops_count > 0);
+          setIsSettlementMode(nextData.stops_count > 0);
           if (startMode) syncStatus();
         }
       }
     },
     [syncStatus]
   );
+
+  // Track connectivity for offline navigation resilience & silent sync on reconnect
+  useEffect(() => {
+    let wasOffline = isOfflineRef.current;
+    const handleConnectivity = (offline: boolean) => {
+      isOfflineRef.current = offline;
+      setIsOffline(offline);
+      if (wasOffline && !offline && isAuthenticated) {
+        // Network recovered — silently refresh active state without clearing drawn routes
+        void fetchCurrentTrip();
+        void fetchReturns();
+      }
+      wasOffline = offline;
+    };
+
+    const unsub = NetInfo.addEventListener((state) => {
+      const offline =
+        state.isConnected === false ||
+        (Platform.OS !== 'web' && state.isInternetReachable === false);
+      handleConnectivity(offline);
+    });
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const onOnline = () => handleConnectivity(false);
+      const onOffline = () => handleConnectivity(true);
+      window.addEventListener('online', onOnline);
+      window.addEventListener('offline', onOffline);
+      return () => {
+        unsub();
+        window.removeEventListener('online', onOnline);
+        window.removeEventListener('offline', onOffline);
+      };
+    }
+
+    return () => unsub();
+  }, [isAuthenticated, fetchCurrentTrip, fetchReturns]);
 
   const hasActiveNav = Boolean(activeTrip || activeReturn || isSettlementMode);
 
@@ -721,24 +795,41 @@ function ActiveDriverHomeScreen() {
   }, [activeTrip?.team_role, activeTrip?.leader, activeTrip?.assistants, userId]);
 
   const gpsRouteSyncedKeyRef = useRef<string>('');
+  const offRouteCountRef = useRef<number>(0);
+  const offRouteSinceRef = useRef<number | null>(null);
+  const lastRerouteAtRef = useRef<number>(0);
 
-  // Whenever active trip id or status changes, ensure up-to-date route is fetched
+  // Whenever active trip id or status changes, ensure up-to-date route is fetched (skip redundant calls when cached/offline)
   useEffect(() => {
-    if (activeTrip?.id) {
-      gpsRouteSyncedKeyRef.current = '';
-      useTripStore
-        .getState()
-        .fetchRoute(
-          activeTrip.id,
-          coordsRef.current.lat ?? undefined,
-          coordsRef.current.lng ?? undefined
-        );
+    if (!activeTrip?.id) return;
+    const expectedPhase =
+      activeTrip.status === 'ACCEPTED' || activeTrip.status === 'ARRIVED_AT_STORE'
+        ? 'RESTAURANT'
+        : 'CUSTOMER';
+    const existingRoute = useTripStore.getState().currentRoute;
+    const hasMatchingRoute = Boolean(
+      existingRoute &&
+        existingRoute.polyline &&
+        existingRoute.polyline.trim().length > 0 &&
+        existingRoute.phase === expectedPhase
+    );
+    if (isOfflineRef.current && hasMatchingRoute) {
+      return;
     }
+    gpsRouteSyncedKeyRef.current = '';
+    useTripStore
+      .getState()
+      .fetchRoute(
+        activeTrip.id,
+        coordsRef.current.lat ?? undefined,
+        coordsRef.current.lng ?? undefined,
+        false
+      );
   }, [activeTrip?.id, activeTrip?.status]);
 
   // Re-fetch route once when real GPS arrives if initial route used stale/fallback origin (>150m away)
   useEffect(() => {
-    if (!activeTrip?.id || lastLatitude == null || lastLongitude == null) return;
+    if (isOffline || !activeTrip?.id || lastLatitude == null || lastLongitude == null) return;
     if (!currentRoute?.origin?.latitude || !currentRoute?.origin?.longitude) return;
     const syncKey = `${activeTrip.id}:${activeTrip.status}`;
     if (gpsRouteSyncedKeyRef.current === syncKey) return;
@@ -752,9 +843,11 @@ function ActiveDriverHomeScreen() {
 
     if (distKm > 0.15) {
       gpsRouteSyncedKeyRef.current = syncKey;
+      lastRerouteAtRef.current = Date.now();
       useTripStore.getState().fetchRoute(activeTrip.id, lastLatitude, lastLongitude, true);
     }
   }, [
+    isOffline,
     activeTrip?.id,
     activeTrip?.status,
     lastLatitude,
@@ -824,6 +917,72 @@ function ActiveDriverHomeScreen() {
       return [];
     }
   }, [activePolyline]);
+
+  // Reset off-route tracking whenever the active route or trip changes
+  useEffect(() => {
+    offRouteCountRef.current = 0;
+    offRouteSinceRef.current = null;
+  }, [activeTrip?.id, activeTrip?.status, activeReturn?.id, isSettlementMode, activePolyline]);
+
+  // Smart 100m Off-Route Rerouting:
+  // Re-requests route ONLY when online AND driver deviates >100m from drawn polyline
+  // for 2 consecutive GPS readings (or >=5s), rate-limited by a 20-second cooldown.
+  useEffect(() => {
+    if (
+      isOffline ||
+      !hasActiveNav ||
+      lastLatitude == null ||
+      lastLongitude == null ||
+      decodedRouteCoords.length < 2
+    ) {
+      return;
+    }
+
+    const distMeters = computeDistanceToPolylineMeters(
+      decodedRouteCoords,
+      lastLatitude,
+      lastLongitude
+    );
+
+    if (distMeters > 100) {
+      offRouteCountRef.current += 1;
+      const now = Date.now();
+      if (offRouteSinceRef.current === null) {
+        offRouteSinceRef.current = now;
+      }
+      const offDurationMs = now - offRouteSinceRef.current;
+      const cooldownPassed = now - lastRerouteAtRef.current >= 20_000;
+
+      if ((offRouteCountRef.current >= 2 || offDurationMs >= 5000) && cooldownPassed) {
+        lastRerouteAtRef.current = now;
+        offRouteCountRef.current = 0;
+        offRouteSinceRef.current = null;
+
+        if (activeTrip?.id) {
+          void useTripStore.getState().fetchRoute(activeTrip.id, lastLatitude, lastLongitude, true);
+        } else if (activeReturn?.id) {
+          void fetchReturnRoute(activeReturn.id, activeReturn.status);
+        } else if (isSettlementMode) {
+          void loadSettlementRoute(false, { lat: lastLatitude, lng: lastLongitude });
+        }
+      }
+    } else {
+      offRouteCountRef.current = 0;
+      offRouteSinceRef.current = null;
+    }
+  }, [
+    isOffline,
+    hasActiveNav,
+    lastLatitude,
+    lastLongitude,
+    decodedRouteCoords,
+    activeTrip?.id,
+    activeReturn?.id,
+    activeReturn?.status,
+    isSettlementMode,
+    fetchReturnRoute,
+    loadSettlementRoute,
+  ]);
 
   const settlementMapStops = useMemo(() => {
     if (!isSettlementMode || !settlementRoute) return [];
@@ -1140,6 +1299,16 @@ function ActiveDriverHomeScreen() {
 
       {/* Full-Screen Map (with Side Drawer) OR Inline Full-Page Trip Screen when Map is disabled */}
       <View style={styles.mapFullContainer}>
+        {isOffline && hasActiveNav && !activeTrip ? (
+          <View pointerEvents="none" style={styles.offlineNavPillWrap}>
+            <View style={styles.offlineNavPill}>
+              <WifiOff size={14} color="#92400E" />
+              <Text style={[styles.offlineNavPillText, { fontFamily: Fonts.bold }]}>
+                انقطاع مؤقت للإنترنت — الملاحة مستمرة على آخر مسار محفوظ
+              </Text>
+            </View>
+          </View>
+        ) : null}
         {showInAppMap ? (
           <>
             <DriverMap
@@ -1628,6 +1797,30 @@ const styles = StyleSheet.create({
   mapFullContainer: {
     flex: 1,
     position: 'relative',
+  },
+  offlineNavPillWrap: {
+    position: 'absolute',
+    top: 10,
+    left: 14,
+    right: 14,
+    zIndex: 60,
+    alignItems: 'center',
+  },
+  offlineNavPill: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FEF3C7',
+    borderColor: '#F59E0B',
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+  },
+  offlineNavPillText: {
+    color: '#92400E',
+    fontSize: 11,
   },
   floatingSettlementBtn: {
     position: 'absolute',

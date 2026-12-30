@@ -122,6 +122,7 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
   const colors = isDark ? Colors.dark : Colors.light;
   const cameraRef = useRef<CameraRef>(null);
   const liveMapConfig = useLiveMapConfig();
+  // Keep a single persistent mapStyle across active/idle trip transitions so vector tiles NEVER tear down or flash
   const mapStyle = useMemo(
     () =>
       buildMapStyle(
@@ -129,9 +130,9 @@ export const DriverMapNative: React.FC<DriverMapNativeProps> = React.memo(({
         getOsmTileUrl(liveMapConfig),
         liveMapConfig.effective_map_tiles_provider,
         liveMapConfig,
-        hasActiveTrip,
+        false,
       ),
-    [isDark, hasActiveTrip, liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version],
+    [isDark, liveMapConfig.effective_map_tiles_provider, liveMapConfig.map_config_version],
   );
 
   const hasFittedRef = useRef(false);

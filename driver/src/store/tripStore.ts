@@ -6,6 +6,26 @@ import { bindTripStoreToShift, useShiftStore } from './shiftStore';
 
 const TRIPS_CACHE_KEY = 'foxshop_driver_trips_cache_v1';
 const ANALYTICS_CACHE_KEY = 'foxshop_driver_analytics_cache_v1';
+const ACTIVE_TRIP_CACHE_KEY = 'foxshop_driver_active_trip_cache_v1';
+const ACTIVE_ROUTE_CACHE_KEY = 'foxshop_driver_active_route_cache_v1';
+
+function persistActiveTripCache(trip: DeliveryTrip | null) {
+  if (trip && trip.status !== 'OFFERED' && trip.status !== 'COMPLETED' && trip.status !== 'CANCELLED') {
+    void storage.setItem(ACTIVE_TRIP_CACHE_KEY, JSON.stringify(trip)).catch(() => {});
+  } else {
+    void storage.removeItem(ACTIVE_TRIP_CACHE_KEY).catch(() => {});
+  }
+}
+
+function persistActiveRouteCache(tripId: string | null, route: RouteInfo | null) {
+  if (tripId && route && typeof route.polyline === 'string' && route.polyline.trim().length > 0) {
+    void storage
+      .setItem(ACTIVE_ROUTE_CACHE_KEY, JSON.stringify({ tripId, route, savedAt: Date.now() }))
+      .catch(() => {});
+  } else {
+    void storage.removeItem(ACTIVE_ROUTE_CACHE_KEY).catch(() => {});
+  }
+}
 
 export interface TripTeamLeader {
   id: string;
@@ -220,6 +240,9 @@ let cacheHydrated = false;
 let analyticsInFlight: Promise<void> | null = null;
 let routeInFlightKey: string | null = null;
 let routeInFlightPromise: Promise<RouteInfo | null> | null = null;
+let routeRequestSeq = 0;
+let latestAppliedRouteSeq = 0;
+let latestRouteTripId: string | null = null;
 
 export const useTripStore = create<TripState>((set, get) => ({
   activeTrip: null,
@@ -251,9 +274,11 @@ export const useTripStore = create<TripState>((set, get) => ({
     if (cacheHydrated) return;
     cacheHydrated = true;
     try {
-      const [cachedTripsRaw, cachedAnalyticsRaw] = await Promise.all([
+      const [cachedTripsRaw, cachedAnalyticsRaw, cachedTripRaw, cachedRouteRaw] = await Promise.all([
         storage.getItem(TRIPS_CACHE_KEY),
         storage.getItem(ANALYTICS_CACHE_KEY),
+        storage.getItem(ACTIVE_TRIP_CACHE_KEY),
+        storage.getItem(ACTIVE_ROUTE_CACHE_KEY),
       ]);
       const updates: Partial<TripState> = {};
       if (cachedTripsRaw && get().tripsHistory.length === 0) {
@@ -268,6 +293,27 @@ export const useTripStore = create<TripState>((set, get) => ({
           updates.analytics = parsedAnalytics;
         }
       }
+      if (cachedTripRaw && !get().activeTrip) {
+        const parsedTrip = JSON.parse(cachedTripRaw);
+        if (parsedTrip && parsedTrip.id && parsedTrip.status !== 'COMPLETED' && parsedTrip.status !== 'CANCELLED') {
+          updates.activeTrip = parsedTrip;
+        }
+      }
+      if (cachedRouteRaw && !get().currentRoute) {
+        const parsed = JSON.parse(cachedRouteRaw);
+        const ageMs = Date.now() - Number(parsed?.savedAt || 0);
+        const activeId = (updates.activeTrip || get().activeTrip)?.id;
+        if (
+          parsed?.route?.polyline &&
+          typeof parsed.route.polyline === 'string' &&
+          parsed.route.polyline.trim().length > 0 &&
+          ageMs < 6 * 60 * 60 * 1000 &&
+          (!activeId || String(parsed.tripId) === String(activeId))
+        ) {
+          updates.currentRoute = parsed.route;
+          latestRouteTripId = parsed.tripId || null;
+        }
+      }
       if (Object.keys(updates).length > 0) {
         set(updates);
       }
@@ -279,10 +325,22 @@ export const useTripStore = create<TripState>((set, get) => ({
   fetchCurrentTrip: async () => {
     set((s) => ({ isLoadingTrip: true, isLoading: true || s.isLoadingHistory }));
     const res = await api.get('/api/v1/driver/current-trip/');
-    // DRF RetrieveAPIView returns the object directly (not nested under 'trip')
+
+    // CRITICAL: Never wipe activeTrip / currentRoute on transient network error, timeout, or 5xx!
+    if (res.error || res.status !== 200) {
+      set((s) => ({
+        isLoadingTrip: false,
+        isLoading: s.isLoadingHistory,
+      }));
+      return get().activeTrip;
+    }
+
+    // DRF RetrieveAPIView returns the object directly (not nested under 'trip'), or null with 200 when idle
     const trip: DeliveryTrip | null = res.data?.trip ?? (res.data?.id ? res.data : null);
     if (trip) {
       if (trip.status === 'OFFERED') {
+        persistActiveTripCache(null);
+        persistActiveRouteCache(null, null);
         set((s) => ({
           incomingOffer: trip,
           activeTrip: null,
@@ -291,7 +349,17 @@ export const useTripStore = create<TripState>((set, get) => ({
           isLoading: s.isLoadingHistory,
         }));
       } else {
+        const prevTrip = get().activeTrip;
+        const prevRoute = get().currentRoute;
         const batchList: BatchTripStop[] = Array.isArray(res.data?.active_trips) ? res.data.active_trips : [];
+        const expectedPhase: 'RESTAURANT' | 'CUSTOMER' =
+          trip.status === 'ACCEPTED' || trip.status === 'ARRIVED_AT_STORE' ? 'RESTAURANT' : 'CUSTOMER';
+        const alreadyHasValidRoute =
+          Boolean(prevRoute?.polyline && prevRoute.polyline.trim().length > 0) &&
+          String(latestRouteTripId || prevTrip?.id || '') === String(trip.id) &&
+          prevRoute?.phase === expectedPhase;
+
+        persistActiveTripCache(trip);
         set((s) => ({
           activeTrip: trip,
           activeTrips: batchList,
@@ -299,13 +367,21 @@ export const useTripStore = create<TripState>((set, get) => ({
           isLoadingTrip: false,
           isLoading: s.isLoadingHistory,
         }));
-        // Auto fetch route for active trip
-        get().fetchRoute(trip.id);
+
+        // Only auto-fetch route if we don't already have a valid route for this exact trip & phase
+        if (!alreadyHasValidRoute) {
+          get().fetchRoute(trip.id);
+        }
       }
       return trip;
     } else {
+      // Confirmed HTTP 200 with no active trip -> safe to clear trip & cached route
+      persistActiveTripCache(null);
+      persistActiveRouteCache(null, null);
+      latestRouteTripId = null;
       set((s) => ({
         activeTrip: null,
+        activeTrips: [],
         incomingOffer: null,
         currentRoute: null,
         isLoadingTrip: false,
@@ -321,6 +397,7 @@ export const useTripStore = create<TripState>((set, get) => ({
       return routeInFlightPromise;
     }
 
+    const mySeq = ++routeRequestSeq;
     const shift = useShiftStore.getState();
     const originLat = lat ?? shift.lastLatitude;
     const originLon = lon ?? shift.lastLongitude;
@@ -335,37 +412,53 @@ export const useTripStore = create<TripState>((set, get) => ({
     routeInFlightPromise = (async () => {
       try {
         const res = await api.post(`/api/v1/driver/trips/${tripId}/route/`, payload);
-        if (res.data) {
-          const prev = get().currentRoute;
-          const next = res.data as RouteInfo;
-          const unchanged =
-            prev &&
-            prev.polyline === next.polyline &&
-            prev.phase === next.phase &&
-            prev.destination_name === next.destination_name &&
-            Math.abs(Number(prev.distance_km || 0) - Number(next.distance_km || 0)) < 0.01 &&
-            Math.abs(Number(prev.origin?.latitude || 0) - Number(next.origin?.latitude || 0)) < 0.0001 &&
-            Math.abs(Number(prev.origin?.longitude || 0) - Number(next.origin?.longitude || 0)) < 0.0001;
-          if (!unchanged) {
-            set({ currentRoute: next });
-          }
-          // Only seed shiftStore if driver still has no coordinates at all
-          if (next.origin?.latitude && next.origin?.longitude) {
-            if (shift.lastLatitude === null || shift.lastLongitude === null) {
-              shift.setLocationDirectly(Number(next.origin.latitude), Number(next.origin.longitude));
-            }
-          }
-          return next;
+        // Ignore stale out-of-order responses so route never jumps backwards on flaky networks
+        if (mySeq < latestAppliedRouteSeq) {
+          return get().currentRoute;
         }
+        // Ignore network errors or empty polylines so the drawn route NEVER disappears
+        if (res.error || !res.data || typeof res.data.polyline !== 'string' || !res.data.polyline.trim()) {
+          return get().currentRoute;
+        }
+        // Make sure the trip is still active and matches this tripId
+        const curActive = get().activeTrip;
+        if (curActive && String(curActive.id) !== String(tripId)) {
+          return get().currentRoute;
+        }
+
+        const prev = get().currentRoute;
+        const next = res.data as RouteInfo;
+        latestAppliedRouteSeq = mySeq;
+        latestRouteTripId = tripId;
+        persistActiveRouteCache(tripId, next);
+
+        const unchanged =
+          prev &&
+          prev.polyline === next.polyline &&
+          prev.phase === next.phase &&
+          prev.destination_name === next.destination_name &&
+          Math.abs(Number(prev.distance_km || 0) - Number(next.distance_km || 0)) < 0.01 &&
+          Math.abs(Number(prev.origin?.latitude || 0) - Number(next.origin?.latitude || 0)) < 0.0001 &&
+          Math.abs(Number(prev.origin?.longitude || 0) - Number(next.origin?.longitude || 0)) < 0.0001;
+        if (!unchanged) {
+          set({ currentRoute: next });
+        }
+        // Only seed shiftStore if driver still has no coordinates at all
+        if (next.origin?.latitude && next.origin?.longitude) {
+          if (shift.lastLatitude === null || shift.lastLongitude === null) {
+            shift.setLocationDirectly(Number(next.origin.latitude), Number(next.origin.longitude));
+          }
+        }
+        return next;
       } catch (e) {
-        console.warn('Fetch route failed:', e);
+        console.warn('Fetch route failed (keeping last valid route):', e);
       } finally {
         if (routeInFlightKey === reqKey) {
           routeInFlightKey = null;
           routeInFlightPromise = null;
         }
       }
-      return null;
+      return get().currentRoute;
     })();
 
     return routeInFlightPromise;
@@ -490,6 +583,7 @@ export const useTripStore = create<TripState>((set, get) => ({
     set({ isActionLoading: true });
     const res = await api.post(`/api/v1/driver/trips/${tripId}/accept/`);
     if (res.data?.trip) {
+      persistActiveTripCache(res.data.trip);
       set({
         activeTrip: res.data.trip,
         incomingOffer: null,
@@ -515,11 +609,12 @@ export const useTripStore = create<TripState>((set, get) => ({
     await appendMediaToFormData(formData, 'pickup_photo', photo);
     const res = await api.post(`/api/v1/driver/trips/${tripId}/pickup/`, formData);
     if (res.data?.trip) {
+      persistActiveTripCache(res.data.trip);
       set({
         activeTrip: res.data.trip,
         isActionLoading: false,
       });
-      get().fetchRoute(tripId);
+      get().fetchRoute(tripId, undefined, undefined, true);
       return { success: true };
     }
     set({ isActionLoading: false });
@@ -533,6 +628,9 @@ export const useTripStore = create<TripState>((set, get) => ({
     await appendMediaToFormData(formData, 'pod_photo', photo);
     const res = await api.post(`/api/v1/driver/trips/${tripId}/verify-otp/`, formData);
     if (res.data?.trip) {
+      persistActiveTripCache(null);
+      persistActiveRouteCache(null, null);
+      latestRouteTripId = null;
       set({
         activeTrip: null,
         currentRoute: null,
@@ -553,6 +651,9 @@ export const useTripStore = create<TripState>((set, get) => ({
       note: note || 'تسليم بدون تواصل مع إثبات بالصورة عند الباب',
     });
     if (res.data?.trip) {
+      persistActiveTripCache(null);
+      persistActiveRouteCache(null, null);
+      latestRouteTripId = null;
       set({
         activeTrip: null,
         currentRoute: null,
@@ -598,10 +699,17 @@ export const useTripStore = create<TripState>((set, get) => ({
     const res = await api.post(`/api/v1/driver/assistant-trips/${assistantId}/status/`, { status });
     if (res.data?.trip) {
       if (status === 'DELIVERED') {
+        persistActiveTripCache(null);
+        persistActiveRouteCache(null, null);
+        latestRouteTripId = null;
         set({ activeTrip: null, currentRoute: null, isActionLoading: false });
         get().fetchAnalytics();
       } else {
+        persistActiveTripCache(res.data.trip);
         set({ activeTrip: res.data.trip, isActionLoading: false });
+        if (status === 'PICKED_UP') {
+          get().fetchRoute(res.data.trip.id, undefined, undefined, true);
+        }
       }
       return { success: true };
     }

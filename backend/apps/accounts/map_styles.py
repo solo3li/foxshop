@@ -211,11 +211,32 @@ def _apply_osm_carto_light_overrides(layer: dict) -> dict | None:
     return layer
 
 
+def _sanitize_numeric_filter_expr(expr):
+    """Guard numeric comparisons on nullable properties (e.g. ref_length) so MapLibre GL v6 never warns."""
+    if not isinstance(expr, list) or not expr:
+        return expr
+    op = expr[0]
+    if (
+        op in ('<=', '<', '>=', '>')
+        and len(expr) == 3
+        and isinstance(expr[1], list)
+        and len(expr[1]) == 2
+        and expr[1][0] == 'get'
+        and expr[1][1] == 'ref_length'
+    ):
+        fallback = 9999 if op in ('<=', '<') else -1
+        return [op, ['coalesce', ['to-number', expr[1], fallback], fallback], expr[2]]
+    return [_sanitize_numeric_filter_expr(item) for item in expr]
+
+
 def _rewrite_layer_for_arabic_and_martin(layer: dict, is_dark: bool) -> dict | None:
     lid = layer.get('id', '')
     # Drop external raster natural_earth background layer so zero external HTTP calls exist
     if lid == 'natural_earth' or layer.get('source') == 'ne2_shaded':
         return None
+
+    if 'filter' in layer and isinstance(layer['filter'], list):
+        layer['filter'] = _sanitize_numeric_filter_expr(layer['filter'])
 
     layout = layer.get('layout')
     if isinstance(layout, dict):

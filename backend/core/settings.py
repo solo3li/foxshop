@@ -112,8 +112,10 @@ WSGI_APPLICATION = 'core.wsgi.application'
 ASGI_APPLICATION = 'core.asgi.application'
 
 # Database configuration: PostGIS on Docker / Postgres, with fallback for local dev
+# Under ASGI/Uvicorn, CONN_MAX_AGE must default to 0 so AnyIO worker threads do not hold idle connections
+# and exhaust PostgreSQL max_connections.
 DATABASE_HOST = os.getenv('DATABASE_HOST')
-DB_CONN_MAX_AGE = int(os.getenv('DB_CONN_MAX_AGE', '60'))
+DB_CONN_MAX_AGE = int(os.getenv('DB_CONN_MAX_AGE', '0'))
 if DATABASE_HOST and HAS_GIS:
     DATABASES = {
         'default': {

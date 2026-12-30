@@ -60,6 +60,8 @@ services:
       dockerfile: Dockerfile.centrifugo
     container_name: foxshop_centrifugo
     command: centrifugo -c config.json
+    volumes:
+      - ./backend/centrifugo_config.json:/centrifugo/config.json:ro
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.centrifugo.rule=PathPrefix(`/connection/websocket`)"
