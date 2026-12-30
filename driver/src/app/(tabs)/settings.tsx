@@ -548,14 +548,12 @@ function ActiveDriverSettingsScreen() {
           </View>
         </View>
 
-        {/* Section: Shift Status (rendered directly without double card wrapper) */}
+        {/* Section: Shift Status (Live Command Card) */}
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontFamily: Fonts.medium }]}>
             حالة العمل واستقبال الطلبات
           </Text>
-          <View style={styles.shiftSliderFlush}>
-            <ShiftSlider />
-          </View>
+          <ShiftSlider />
         </View>
 
         {/* Section: Trips & Wallet */}
@@ -1092,9 +1090,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'right',
     paddingHorizontal: 4,
-  },
-  shiftSliderFlush: {
-    marginHorizontal: -Spacing.lg,
   },
   cardGroup: {
     borderRadius: Radius.xl,
