@@ -12,6 +12,40 @@ import {
 
 let lastRegisteredToken: string | null = null;
 let handlerConfigured = false;
+let activeAlertPlayer: ReturnType<typeof createAudioPlayer> | null = null;
+let activeAlertTimeout: ReturnType<typeof setTimeout> | null = null;
+
+function stopForegroundAlertSound() {
+  if (activeAlertTimeout) {
+    clearTimeout(activeAlertTimeout);
+    activeAlertTimeout = null;
+  }
+  if (activeAlertPlayer) {
+    try {
+      activeAlertPlayer.pause();
+      activeAlertPlayer.remove();
+    } catch {}
+    activeAlertPlayer = null;
+  }
+}
+
+function playForegroundAlertSound() {
+  stopForegroundAlertSound();
+  try {
+    setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
+    const player = createAudioPlayer(require('../../assets/sounds/nawlny_order_alert.wav'));
+    activeAlertPlayer = player;
+    player.volume = 0.95;
+    player.play();
+    activeAlertTimeout = setTimeout(() => {
+      if (activeAlertPlayer === player) {
+        stopForegroundAlertSound();
+      }
+    }, 1500);
+  } catch {
+    stopForegroundAlertSound();
+  }
+}
 
 export function ensureNotificationHandler() {
   if (handlerConfigured || Platform.OS === 'web') return;
@@ -135,21 +169,13 @@ export function startCustomerForegroundNotificationFeedback(): () => void {
       Vibration.vibrate([0, 350, 150, 350]);
     } catch {}
     if (AppState.currentState === 'active') {
-      try {
-        setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
-        const player = createAudioPlayer(require('../../assets/sounds/nawlny_order_alert.wav'));
-        player.volume = 0.95;
-        player.play();
-        setTimeout(() => {
-          try {
-            player.pause();
-            player.remove();
-          } catch {}
-        }, 1500);
-      } catch {}
+      playForegroundAlertSound();
     }
   });
-  return () => sub.remove();
+  return () => {
+    sub.remove();
+    stopForegroundAlertSound();
+  };
 }
 
 export async function unregisterCustomerPushToken(): Promise<void> {

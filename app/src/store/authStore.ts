@@ -4,6 +4,7 @@ import { storage } from '../services/storage';
 import { DEFAULT_COORDINATES } from '../constants/config';
 import { useAddressStore } from './addressStore';
 import { unregisterCustomerPushToken } from '../services/pushNotifications';
+import { setMonitoringUser, clearMonitoringUser } from '../services/monitoring';
 
 export interface User {
   id: string;
@@ -178,6 +179,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
     } catch {}
 
+    setMonitoringUser(user);
     set({
       user,
       token: access,
@@ -231,6 +233,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
         }
       } catch {}
 
+      setMonitoringUser(user);
       set({
         user,
         token: access,
@@ -292,6 +295,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     await storage.removeItem('foxshop_refresh_token');
     await storage.removeItem('foxshop_user');
 
+    clearMonitoringUser();
     set({
       user: null,
       token: null,
@@ -336,6 +340,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
             parsedUser = null;
           }
         }
+        if (parsedUser) {
+          setMonitoringUser(parsedUser);
+        }
         set({
           token,
           refreshToken:
@@ -350,6 +357,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           const profileRes = await api.get<User>('/api/v1/auth/profile/');
           if (profileRes.data) {
             await storage.setItem('foxshop_user', JSON.stringify(profileRes.data));
+            setMonitoringUser(profileRes.data);
             set({ user: profileRes.data });
           }
         }

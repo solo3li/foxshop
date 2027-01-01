@@ -5,6 +5,7 @@ import { syncOfferCredentials, clearOfferCredentials } from '../services/offerBa
 import { stopBackgroundLocationTracking } from '../services/locationService';
 import { useSoundStore } from './soundStore';
 import { appendMediaToFormData, type PickedMedia } from '../utils/mediaPicker';
+import { setMonitoringUser, clearMonitoringUser } from '../services/monitoring';
 
 export interface DriverUser {
   id: string;
@@ -458,6 +459,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       });
 
       // Fetch full driver profile & sync native FCM credentials
+      setMonitoringUser(user);
       void syncOfferCredentials(false);
       get().fetchProfile();
       return 'ACTIVE';
@@ -676,6 +678,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
         storage.removeItem('foxshop_driver_tickets_cache_v1'),
       ]);
 
+      clearMonitoringUser();
       set({
         user: null,
         driverProfile: null,
@@ -771,6 +774,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
             isPendingApproval: false,
             isInitialized: true,
           });
+          setMonitoringUser(user);
           void syncOfferCredentials(false);
           get().fetchProfile();
         } else if (storedUser && pendingFlag === '1') {

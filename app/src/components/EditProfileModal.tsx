@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -31,6 +31,16 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [successMsg, setSuccessMsg] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (user && visible) {
@@ -59,7 +69,9 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ visible, onC
 
     if (ok) {
       setSuccessMsg(true);
-      setTimeout(() => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
         setSuccessMsg(false);
         onClose();
       }, 1200);

@@ -163,7 +163,9 @@ class NawlnyFirebaseMessagingService : ExpoFirebaseMessagingService() {
     }
 
     private fun resolveOfferSoundUri(): Uri {
-        val rawId = resources.getIdentifier("nawlny_offer_alert", "raw", packageName)
+        val rawId = runCatching {
+            resources.getIdentifier("nawlny_offer_alert", "raw", packageName)
+        }.getOrDefault(0)
         if (rawId != 0) {
             return Uri.parse("android.resource://$packageName/$rawId")
         }
@@ -173,7 +175,7 @@ class NawlnyFirebaseMessagingService : ExpoFirebaseMessagingService() {
 
     private fun ensureOfferChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
         if (nm.getNotificationChannel(OFFER_CHANNEL_ID) == null) {
             val soundUri = resolveOfferSoundUri()
@@ -224,7 +226,7 @@ class NawlnyFirebaseMessagingService : ExpoFirebaseMessagingService() {
         title: String,
         body: String
     ) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val notifId = OFFER_NOTIFICATION_BASE_ID + (offerId.hashCode() and 0x0FFF)
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
@@ -234,7 +236,9 @@ class NawlnyFirebaseMessagingService : ExpoFirebaseMessagingService() {
             putExtra("offer_id", offerId)
             putExtra("order_number", orderNumber)
         }
-        val openPendingIntent = PendingIntent.getActivity(this, notifId, openIntent, piFlags)
+        val openPendingIntent = openIntent?.let {
+            PendingIntent.getActivity(this, notifId, it, piFlags)
+        }
 
         val acceptIntent = Intent(this, NawlnyOfferActionReceiver::class.java).apply {
             action = NawlnyOfferActionReceiver.ACTION_ACCEPT
@@ -253,13 +257,17 @@ class NawlnyFirebaseMessagingService : ExpoFirebaseMessagingService() {
         val rejectPendingIntent = PendingIntent.getBroadcast(this, notifId + 2, rejectIntent, piFlags)
 
         val soundUri = resolveOfferSoundUri()
-        val smallIconRes = resources.getIdentifier("notification_icon", "drawable", packageName)
-            .let { if (it != 0) it else applicationInfo.icon }
+        val smallIconRes = runCatching {
+            resources.getIdentifier("notification_icon", "drawable", packageName)
+        }.getOrDefault(0).let { if (it != 0) it else applicationInfo.icon }
         val largeBitmap = runCatching { BitmapFactory.decodeResource(resources, applicationInfo.icon) }.getOrNull()
 
         val builder = NotificationCompat.Builder(this, OFFER_CHANNEL_ID)
             .setSmallIcon(smallIconRes)
-            .apply { if (largeBitmap != null) setLargeIcon(largeBitmap) }
+            .apply {
+                if (largeBitmap != null) setLargeIcon(largeBitmap)
+                if (openPendingIntent != null) setContentIntent(openPendingIntent)
+            }
             .setColor(Color.parseColor("#D70F64"))
             .setContentTitle(title)
             .setContentText(body)
@@ -271,7 +279,6 @@ class NawlnyFirebaseMessagingService : ExpoFirebaseMessagingService() {
             .setVibrate(longArrayOf(0, 600, 250, 600, 250, 600))
             .setTimeoutAfter(65_000L)
             .setAutoCancel(true)
-            .setContentIntent(openPendingIntent)
             .addAction(0, "قبول", acceptPendingIntent)
             .addAction(0, "رفض", rejectPendingIntent)
 
@@ -340,6 +347,7 @@ class NawlnyOfferActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_ACCEPT = "com.nawlny.driver.ACTION_ACCEPT_OFFER"
         const val ACTION_REJECT = "com.nawlny.driver.ACTION_REJECT_OFFER"
+        private val actionExecutor = Executors.newSingleThreadExecutor()
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -349,7 +357,7 @@ class NawlnyOfferActionReceiver : BroadcastReceiver() {
         val notifId = intent.getIntExtra("notification_id", -1)
 
         val pendingResult = goAsync()
-        Executors.newSingleThreadExecutor().execute {
+        actionExecutor.execute {
             try {
                 val prefs = context.getSharedPreferences(
                     NawlnyFirebaseMessagingService.PREFS_NAME,
@@ -371,8 +379,8 @@ class NawlnyOfferActionReceiver : BroadcastReceiver() {
                 }
 
                 if (notifId != -1) {
-                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.cancel(notifId)
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.cancel(notifId)
                 }
 
                 if (action == ACTION_ACCEPT) {
@@ -382,7 +390,7 @@ class NawlnyOfferActionReceiver : BroadcastReceiver() {
                         putExtra("offer_id", offerId)
                     }
                     if (launchIntent != null) {
-                        context.startActivity(launchIntent)
+                        runCatching { context.startActivity(launchIntent) }
                     }
                 }
             } catch (_: Throwable) {

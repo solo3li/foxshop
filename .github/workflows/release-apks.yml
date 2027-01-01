@@ -227,10 +227,11 @@ jobs:
       - name: Build ${{ matrix.target.label }} locally with EAS
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
-          EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
+          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL || vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ secrets[matrix.app.sentry_dsn_var] || vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
           NAWLNY_ANDROID_BUILD_TYPE: ${{ matrix.target.build_type }}
           NAWLNY_ANDROID_ABI: ${{ matrix.target.abi }}
+          NAWLNY_MAPPING_DIR: ${{ github.workspace }}/r8-mapping-${{ matrix.app.dir }}-${{ matrix.target.id }}
         run: |
           OUT_FILE="${{ matrix.app.name }}${{ matrix.target.suffix }}"
           for attempt in 1 2 3; do
@@ -252,6 +253,13 @@ jobs:
         with:
           name: ${{ matrix.app.name }}-${{ matrix.target.id }}
           path: ${{ matrix.app.dir }}/${{ matrix.app.name }}${{ matrix.target.suffix }}
+
+      - name: Upload R8 mapping.txt (for deobfuscating Play Console & GlitchTip traces)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app.name }}-${{ matrix.target.id }}-r8-mapping
+          path: ${{ github.workspace }}/r8-mapping-${{ matrix.app.dir }}-${{ matrix.target.id }}/mapping.txt
+          if-no-files-found: ignore
 
   build-ios:
     name: Build ${{ matrix.app.label }} (iOS IPA)
@@ -293,8 +301,8 @@ jobs:
       - name: Prebuild iOS native project
         env:
           CI: '1'
-          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
-          EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
+          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL || vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ secrets[matrix.app.sentry_dsn_var] || vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
         run: |
           npx expo prebuild --platform ios --clean --no-install
           echo "export NODE_BINARY=$(which node)" > ios/.xcode.env.local
@@ -307,8 +315,8 @@ jobs:
       - name: Archive & package iOS IPA (auto-signed if secrets exist, else unsigned)
         env:
           APP_NAME: ${{ matrix.app.name }}
-          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
-          EXPO_PUBLIC_SENTRY_DSN: ${{ vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
+          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL || vars.EXPO_PUBLIC_API_URL || 'https://api-nawlny.169.58.32.179.nip.io' }}
+          EXPO_PUBLIC_SENTRY_DSN: ${{ secrets[matrix.app.sentry_dsn_var] || vars[matrix.app.sentry_dsn_var] || matrix.app.default_sentry_dsn }}
           APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

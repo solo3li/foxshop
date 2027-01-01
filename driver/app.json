@@ -122,6 +122,7 @@
         }
       ],
       "./plugins/withApkSplits",
+      "./plugins/withStabilityRules",
       "./plugins/withOfferFcmService",
       "expo-asset",
       "expo-sqlite",

@@ -1,5 +1,20 @@
 import { Platform } from 'react-native';
 import { storage } from './storage';
+import { addMonitoringBreadcrumb, captureMessage } from './monitoring';
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const TRANSIENT_HTTP_STATUSES = new Set([502, 503, 504]);
+const SERVER_ERROR_REPORT_COOLDOWN_MS = 30_000;
+let lastServerErrorReportAt = 0;
+
+function reportServerError(method: string, endpoint: string, status: number) {
+  addMonitoringBreadcrumb('api', `HTTP ${status} on ${method} ${endpoint}`, { status, method }, 'error');
+  const now = Date.now();
+  if (now - lastServerErrorReportAt > SERVER_ERROR_REPORT_COOLDOWN_MS) {
+    lastServerErrorReportAt = now;
+    captureMessage(`API ${status} on ${method} ${endpoint}`, 'warning', { status, method, endpoint });
+  }
+}
 
 const getBaseUrl = (): string => {
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {
@@ -161,20 +176,74 @@ class ApiClient {
     });
   }
 
+  private async fetchWithTimeout(
+    url: string,
+    options: RequestInit = {},
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
+  ): Promise<Response> {
+    if (typeof AbortController === 'undefined') {
+      return fetch(url, options);
+    }
+
+    const controller = new AbortController();
+    const externalSignal = options.signal;
+    const onExternalAbort = () => controller.abort();
+
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    const timeoutId = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
+
+    try {
+      return await fetch(url, {
+        ...options,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  }
+
   async request<T = any>(
     endpoint: string,
     options: RequestInit = {},
-    isRetry = false
+    isRetry = false,
+    transientRetryCount = 0
   ): Promise<ApiResponse<T>> {
     try {
       const url = `${this.baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+      const method = (options.method || 'GET').toUpperCase();
       const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
       const headers = await this.getHeaders((options.headers as Record<string, string>) || {}, isFormData);
 
       const res: any =
         isFormData && Platform.OS !== 'web'
-          ? await this.sendMultipartXhr(url, options.method || 'POST', options.body as FormData, headers)
-          : await fetch(url, { ...options, headers });
+          ? await this.sendMultipartXhr(url, method, options.body as FormData, headers)
+          : await this.fetchWithTimeout(
+              url,
+              { ...options, headers },
+              isFormData ? 45_000 : DEFAULT_REQUEST_TIMEOUT_MS
+            );
+
+      // Single retry with short backoff for idempotent GETs on transient gateway errors (502/503/504)
+      if (
+        method === 'GET' &&
+        TRANSIENT_HTTP_STATUSES.has(res.status) &&
+        transientRetryCount < 1
+      ) {
+        await new Promise((r) => setTimeout(r, 600 + Math.floor(Math.random() * 300)));
+        return this.request<T>(endpoint, options, isRetry, transientRetryCount + 1);
+      }
 
       // 401 Unauthorized Interceptor with Mutex & Queue
       if (res.status === 401 && !this.isAuthEndpoint(endpoint) && !isRetry) {
@@ -234,6 +303,9 @@ class ApiClient {
       const json = await res.json().catch(() => null);
 
       if (!res.ok) {
+        if (res.status >= 500) {
+          reportServerError(method, endpoint, res.status);
+        }
         let errorMsg = json?.detail || json?.error || json?.message;
         if (!errorMsg && json && typeof json === 'object') {
           const firstKey = Object.keys(json)[0];
@@ -250,6 +322,9 @@ class ApiClient {
 
       return { data: json as T, error: null, status: res.status };
     } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return { data: null, error: 'انتهت مهلة الاتصال بالخادم. تحقق من شبكة الإنترنت.', status: 0 };
+      }
       return { data: null, error: err.message || 'فشل الاتصال بالخادم', status: 0 };
     }
   }

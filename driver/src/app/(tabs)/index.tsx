@@ -416,12 +416,14 @@ function ActiveDriverHomeScreen() {
     })();
   }, [isOnline, updateLocation, setLocationDirectly]);
 
-  // Acquire the driver's real current GPS position immediately on mount (even while offline)
+  // Acquire the driver's real current GPS position immediately on mount (when offline)
   // so the map opens on the driver's actual location instead of a hardcoded default.
+  // When online or actively navigating, startGpsWatch below performs the initial fix to avoid
+  // duplicate concurrent getCurrentPositionAsync() calls.
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || isOnline || hasActiveNav) return;
     requestLiveGps();
-  }, [isAuthenticated, requestLiveGps]);
+  }, [isAuthenticated, isOnline, hasActiveNav, requestLiveGps]);
 
   // Adaptive foreground GPS tracker with strict unmount cancellation
   useEffect(() => {

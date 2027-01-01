@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -106,10 +106,22 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({
   const [reportTarget, setReportTarget] = useState<{ kind: 'order_review' | 'product_review'; id: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) {
+        clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const showNotice = (type: 'ok' | 'err', text: string) => {
     setNotice({ type, text });
-    setTimeout(() => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => {
+      noticeTimerRef.current = null;
       setNotice((prev) => (prev?.text === text ? null : prev));
     }, 3500);
   };

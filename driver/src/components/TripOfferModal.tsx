@@ -146,15 +146,27 @@ const TripOfferModalContent: React.FC<TripOfferModalProps> = React.memo(
           ? playDispatchRingtone(orderSoundEnabled)
           : () => {};
 
+      let expired = false;
+      const appStateSub = AppState.addEventListener('change', (nextState) => {
+        if (nextState !== 'active') {
+          stopAudio();
+        }
+      });
+
       const timer = setInterval(() => {
         setSecondsLeft((prev) => {
           if (prev <= 1) {
-            clearInterval(timer);
-            stopAudio();
-            if (offer) {
-              onRejectRef.current(offer.id);
-            } else if (returnOffer && onRejectReturnRef.current) {
-              onRejectReturnRef.current(returnOffer.id);
+            if (!expired) {
+              expired = true;
+              clearInterval(timer);
+              stopAudio();
+              queueMicrotask(() => {
+                if (offer) {
+                  onRejectRef.current(offer.id);
+                } else if (returnOffer && onRejectReturnRef.current) {
+                  onRejectReturnRef.current(returnOffer.id);
+                }
+              });
             }
             return 0;
           }
@@ -163,6 +175,8 @@ const TripOfferModalContent: React.FC<TripOfferModalProps> = React.memo(
       }, 1000);
 
       return () => {
+        expired = true;
+        appStateSub.remove();
         try {
           pulseLoop?.stop();
         } catch {}

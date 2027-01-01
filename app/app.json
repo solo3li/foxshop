@@ -106,6 +106,7 @@
         }
       ],
       "./plugins/withApkSplits",
+      "./plugins/withStabilityRules",
       "expo-asset",
       "expo-sqlite",
       "@maplibre/maplibre-react-native"

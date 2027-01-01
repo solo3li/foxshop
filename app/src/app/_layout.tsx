@@ -61,7 +61,7 @@ if (typeof window !== 'undefined') {
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClientProvider } from '@tanstack/react-query';
 import ErrorBoundary from '../components/ErrorBoundary';
-import { initMonitoring, queryClient } from '../services/monitoring';
+import { initMonitoring, queryClient, wrapRootComponent } from '../services/monitoring';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { SupportReplyBanner } from '../components/SupportReplyBanner';
 import { centrifugo } from '../services/centrifugo';
@@ -69,9 +69,13 @@ import { centrifugo } from '../services/centrifugo';
 initMonitoring();
 
 // Keep the splash screen visible while we fetch resources
-SplashScreen.preventAutoHideAsync();
+try {
+  SplashScreen.preventAutoHideAsync().catch(() => {});
+} catch {
+  // Ignore on platforms where splash screen is unavailable
+}
 
-export default function RootLayout() {
+function RootLayout() {
   const [loaded, error] = useFonts({
     Tajawal_400Regular,
     Tajawal_500Medium,
@@ -162,3 +166,5 @@ export default function RootLayout() {
     </ErrorBoundary>
   );
 }
+
+export default wrapRootComponent(RootLayout);

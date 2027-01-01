@@ -1,5 +1,19 @@
 import { NativeModules, Platform } from 'react-native';
 import { storage } from './storage';
+import { addMonitoringBreadcrumb, captureMessage } from './monitoring';
+
+const TRANSIENT_HTTP_STATUSES = new Set([502, 503, 504]);
+const SERVER_ERROR_REPORT_COOLDOWN_MS = 30_000;
+let lastServerErrorReportAt = 0;
+
+function reportServerError(method: string, endpoint: string, status: number) {
+  addMonitoringBreadcrumb('api', `HTTP ${status} on ${method} ${endpoint}`, { status, method }, 'error');
+  const now = Date.now();
+  if (now - lastServerErrorReportAt > SERVER_ERROR_REPORT_COOLDOWN_MS) {
+    lastServerErrorReportAt = now;
+    captureMessage(`API ${status} on ${method} ${endpoint}`, 'warning', { status, method, endpoint });
+  }
+}
 
 // Default API Host - dynamically adapts for Android Emulator, iOS Simulator, and Web
 const getBaseUrl = () => {
@@ -38,10 +52,15 @@ class ApiService {
   private cachedAccessToken: string | null | undefined = undefined;
   private cachedPendingToken: string | null | undefined = undefined;
   private unauthorizedListeners: (() => void)[] = [];
+  private isOnlineProvider: (() => boolean) | null = null;
   private failedQueue: Array<{
     resolve: (token: string) => void;
     reject: (err: any) => void;
   }> = [];
+
+  public setIsOnlineProvider(provider: () => boolean): void {
+    this.isOnlineProvider = provider;
+  }
 
   public onUnauthorized(callback: () => void): () => void {
     this.unauthorizedListeners.push(callback);
@@ -163,11 +182,12 @@ class ApiService {
           await storage.setItem('foxshop_driver_refresh_token', json.refresh);
         }
         if (Platform.OS === 'android' && NativeModules.NawlnyOfferService?.updateCredentials) {
+          const isOnlineNow = this.isOnlineProvider ? Boolean(this.isOnlineProvider()) : false;
           NativeModules.NawlnyOfferService.updateCredentials(
             this.baseUrl,
             json.access,
             json.refresh || refresh,
-            true
+            isOnlineNow
           );
         }
         return json.access;
@@ -254,9 +274,11 @@ class ApiService {
     endpoint: string,
     options: RequestInit = {},
     isRetry = false,
-    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    transientRetryCount = 0
   ): Promise<ApiResponse<T>> {
     const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+    const method = (options.method || 'GET').toUpperCase();
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     const headers = await this.getHeaders(isFormData ? '' : 'application/json');
 
@@ -267,7 +289,7 @@ class ApiService {
       };
       const response: any =
         isFormData && Platform.OS !== 'web'
-          ? await this.sendMultipartXhr(url, options.method || 'POST', options.body as FormData, mergedHeaders)
+          ? await this.sendMultipartXhr(url, method, options.body as FormData, mergedHeaders)
           : await this.fetchWithTimeout(
               url,
               {
@@ -276,6 +298,16 @@ class ApiService {
               },
               isFormData ? 45000 : timeoutMs
             );
+
+      // Single retry with short backoff for idempotent GETs on transient gateway errors (502/503/504)
+      if (
+        method === 'GET' &&
+        TRANSIENT_HTTP_STATUSES.has(response.status) &&
+        transientRetryCount < 1
+      ) {
+        await new Promise((r) => setTimeout(r, 600 + Math.floor(Math.random() * 300)));
+        return this.request<T>(endpoint, options, isRetry, timeoutMs, transientRetryCount + 1);
+      }
 
       // 401 Unauthorized Interceptor with Mutex & Queue
       if (response.status === 401 && !this.isAuthEndpoint(endpoint) && !isRetry) {
@@ -343,6 +375,9 @@ class ApiService {
       }
 
       if (!response.ok) {
+        if (response.status >= 500) {
+          reportServerError(method, endpoint, response.status);
+        }
         let errorMsg = 'حدث خطأ غير متوقع';
         if (typeof responseData === 'object' && responseData !== null) {
           if (responseData.error) errorMsg = responseData.error;

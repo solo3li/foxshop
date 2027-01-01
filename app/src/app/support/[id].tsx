@@ -60,6 +60,23 @@ export default function CustomerTicketChatScreen() {
 
   const [messageText, setMessageText] = useState('');
   const [selectedFile, setSelectedFile] = useState<any>(null);
+  const scrollTimeoutsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const scheduleScrollToEnd = (delayMs: number) => {
+    const t = setTimeout(() => {
+      scrollTimeoutsRef.current.delete(t);
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }, delayMs);
+    scrollTimeoutsRef.current.add(t);
+  };
+
+  useEffect(() => {
+    const timers = scrollTimeoutsRef.current;
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
 
   // Audio recording & pre-send preview state
   const [isRecording, setIsRecording] = useState(false);
@@ -126,9 +143,7 @@ export default function CustomerTicketChatScreen() {
         if (data.sender_id && data.sender_id !== user?.id) {
           api.post(`/api/v1/support/tickets/${id}/mark-read/`, {}).catch(() => {});
         }
-        setTimeout(() => {
-          scrollViewRef.current?.scrollToEnd({ animated: true });
-        }, 100);
+        scheduleScrollToEnd(100);
       }
     });
 
@@ -140,9 +155,7 @@ export default function CustomerTicketChatScreen() {
   // Auto scroll on messages change
   useEffect(() => {
     if (activeTicket?.messages && activeTicket.messages.length > 0) {
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: true });
-      }, 200);
+      scheduleScrollToEnd(200);
     }
   }, [activeTicket?.messages?.length]);
 
@@ -187,9 +200,7 @@ export default function CustomerTicketChatScreen() {
     if (ok) {
       setMessageText('');
       clearSelectedFile();
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: true });
-      }, 150);
+      scheduleScrollToEnd(150);
     } else {
       const errMsg = useSupportStore.getState().error || 'تعذر إرسال الرسالة أو المرفق. حاول مرة أخرى.';
       if (Platform.OS === 'web') window.alert(errMsg);

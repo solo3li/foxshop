@@ -6,6 +6,7 @@ import Constants from 'expo-constants';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { api } from './api';
 import { centrifugo } from './centrifugo';
+import { addMonitoringBreadcrumb, captureException } from './monitoring';
 import {
   registerDriverWebPush,
   getStoredDriverWebPushToken,
@@ -19,7 +20,80 @@ export const ACTION_ACCEPT_OFFER = 'ACCEPT_OFFER';
 export const ACTION_REJECT_OFFER = 'REJECT_OFFER';
 export const BACKGROUND_NOTIFICATION_TASK = 'BACKGROUND_DRIVER_OFFER_PUSH_TASK';
 
+const MAX_NOTIFIED_OFFER_IDS = 200;
 const notifiedOfferIds = new Set<string>();
+let backgroundTaskRegistrationPromise: Promise<void> | null = null;
+let backgroundTaskRegistered = false;
+let activeAlertPlayer: ReturnType<typeof createAudioPlayer> | null = null;
+let activeAlertTimeout: ReturnType<typeof setTimeout> | null = null;
+
+function rememberNotifiedOffer(offerId: string) {
+  if (notifiedOfferIds.has(offerId)) {
+    notifiedOfferIds.delete(offerId);
+  }
+  notifiedOfferIds.add(offerId);
+  while (notifiedOfferIds.size > MAX_NOTIFIED_OFFER_IDS) {
+    const oldest = notifiedOfferIds.values().next().value;
+    if (oldest === undefined) break;
+    notifiedOfferIds.delete(oldest);
+  }
+}
+
+function stopForegroundAlertSound() {
+  if (activeAlertTimeout) {
+    clearTimeout(activeAlertTimeout);
+    activeAlertTimeout = null;
+  }
+  if (activeAlertPlayer) {
+    try {
+      activeAlertPlayer.pause();
+      activeAlertPlayer.remove();
+    } catch {}
+    activeAlertPlayer = null;
+  }
+}
+
+function playForegroundAlertSound() {
+  stopForegroundAlertSound();
+  try {
+    setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
+    const player = createAudioPlayer(require('../../assets/sounds/nawlny_offer_alert.wav'));
+    activeAlertPlayer = player;
+    player.volume = 0.8;
+    player.play();
+    activeAlertTimeout = setTimeout(() => {
+      if (activeAlertPlayer === player) {
+        stopForegroundAlertSound();
+      }
+    }, 2200);
+  } catch {
+    stopForegroundAlertSound();
+  }
+}
+
+async function ensureBackgroundNotificationTaskRegistered() {
+  if (Platform.OS === 'web' || backgroundTaskRegistered) return;
+  if (backgroundTaskRegistrationPromise) {
+    return backgroundTaskRegistrationPromise;
+  }
+  backgroundTaskRegistrationPromise = (async () => {
+    try {
+      await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
+      backgroundTaskRegistered = true;
+    } catch (err) {
+      // Task may already be registered on the native side
+      const msg = String(err || '');
+      if (msg.toLowerCase().includes('already')) {
+        backgroundTaskRegistered = true;
+      } else {
+        addMonitoringBreadcrumb('notifications', 'registerTaskAsync warning', { error: msg }, 'warning');
+      }
+    } finally {
+      backgroundTaskRegistrationPromise = null;
+    }
+  })();
+  return backgroundTaskRegistrationPromise;
+}
 
 // Ensure foreground notifications show banner + play sound for normal alerts,
 // while suppressing duplicate tray banners for urgent offers handled by the in-app Offer Modal
@@ -99,16 +173,21 @@ export async function handleOfferActionResponse(
 // Register background notification task so action buttons & incoming data pushes work outside the app
 if (Platform.OS !== 'web' && typeof TaskManager.defineTask === 'function') {
   TaskManager.defineTask(BACKGROUND_NOTIFICATION_TASK, async ({ data, error }: any) => {
-    if (error) {
-      console.warn('[pushOfferService] Background task error:', error);
-      return;
-    }
-    const actionId = data?.actionIdentifier;
-    const notifData = data?.notification?.request?.content?.data || data?.data;
-    const notifId = data?.notification?.request?.identifier;
+    try {
+      if (error) {
+        console.warn('[pushOfferService] Background task error:', error);
+        addMonitoringBreadcrumb('notifications', 'Background notification task error', { error: String(error) }, 'warning');
+        return;
+      }
+      const actionId = data?.actionIdentifier;
+      const notifData = data?.notification?.request?.content?.data || data?.data;
+      const notifId = data?.notification?.request?.identifier;
 
-    if (actionId === ACTION_ACCEPT_OFFER || actionId === ACTION_REJECT_OFFER) {
-      await handleOfferActionResponse(actionId, notifData, notifId);
+      if (actionId === ACTION_ACCEPT_OFFER || actionId === ACTION_REJECT_OFFER) {
+        await handleOfferActionResponse(actionId, notifData, notifId);
+      }
+    } catch (e) {
+      captureException(e, { source: 'BACKGROUND_DRIVER_OFFER_PUSH_TASK' });
     }
   });
 }
@@ -163,11 +242,7 @@ export async function setupOfferNotificationChannelAndCategory() {
     },
   ]);
 
-  try {
-    await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
-  } catch {
-    // Task may already be registered
-  }
+  await ensureBackgroundNotificationTaskRegistered();
 }
 
 export async function scheduleLocalOfferNotification(
@@ -177,7 +252,7 @@ export async function scheduleLocalOfferNotification(
   if (Platform.OS === 'web') return;
   const offerId = String(payload?.id || payload?.trip_id || payload?.return_id || '');
   if (!offerId || notifiedOfferIds.has(offerId)) return;
-  notifiedOfferIds.add(offerId);
+  rememberNotifiedOffer(offerId);
 
   try {
     await setupOfferNotificationChannelAndCategory();
@@ -266,21 +341,13 @@ export function startFcmForegroundOfferFallback(onOffer: () => void): () => void
       Vibration.vibrate([0, 350, 150, 350]);
     } catch {}
     if (AppState.currentState === 'active') {
-      try {
-        setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {});
-        const player = createAudioPlayer(require('../../assets/sounds/nawlny_offer_alert.wav'));
-        player.volume = 0.8;
-        player.play();
-        setTimeout(() => {
-          try {
-            player.pause();
-            player.remove();
-          } catch {}
-        }, 2200);
-      } catch {}
+      playForegroundAlertSound();
     }
   });
-  return () => sub.remove();
+  return () => {
+    sub.remove();
+    stopForegroundAlertSound();
+  };
 }
 
 export async function presentLocalDriverStatusNotification(title: string, body: string): Promise<void> {

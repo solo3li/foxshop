@@ -3,6 +3,7 @@ import { api } from '../services/api';
 import { storage } from '../services/storage';
 import { calculateDistanceKm, LatLng } from '../utils/navigationUtils';
 import { startBackgroundLocationTracking, stopBackgroundLocationTracking } from '../services/locationService';
+import { addMonitoringBreadcrumb } from '../services/monitoring';
 import { syncOfferCredentials } from '../services/offerBackgroundService';
 
 export type ShiftStatus = 'ONLINE' | 'BREAK' | 'OFFLINE';
@@ -112,8 +113,12 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           shiftError: null,
         });
         syncOfferCredentials(Boolean(res.data.is_online));
+        addMonitoringBreadcrumb('shift', 'Shift status changed', {
+          status: res.data.status,
+          is_online: Boolean(res.data.is_online),
+        });
         if (res.data.is_online) {
-          startBackgroundLocationTracking();
+          startBackgroundLocationTracking({ promptPermissions: true });
         } else {
           stopBackgroundLocationTracking();
         }
@@ -244,7 +249,7 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
           });
           syncOfferCredentials(isOnline);
           if (isOnline) {
-            startBackgroundLocationTracking();
+            startBackgroundLocationTracking({ promptPermissions: false });
           }
         }
       } catch (e) {
@@ -257,3 +262,5 @@ export const useShiftStore = create<ShiftState>((set, get) => ({
     return syncInFlight;
   },
 }));
+
+api.setIsOnlineProvider(() => useShiftStore.getState().isOnline);

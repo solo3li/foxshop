@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, Modal, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Platform } from 'react-native';
+import { Image } from 'expo-image';
 import { FileText, Download, X, Film } from 'lucide-react-native';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
 import { normalizeMediaUrl } from '../utils/media';
@@ -67,7 +68,7 @@ export const MediaAttachmentView: React.FC<MediaAttachmentViewProps> = ({
           activeOpacity={0.85}
           style={styles.imageContainer}
         >
-          <Image source={{ uri: normalizedUrl }} style={styles.thumbnail} resizeMode="cover" />
+          <Image source={{ uri: normalizedUrl }} style={styles.thumbnail} contentFit="cover" cachePolicy="memory-disk" />
         </TouchableOpacity>
 
         <Modal visible={isModalOpen} transparent animationType="fade" onRequestClose={() => setIsModalOpen(false)}>
@@ -79,7 +80,7 @@ export const MediaAttachmentView: React.FC<MediaAttachmentViewProps> = ({
             >
               <X size={26} color="#FFFFFF" />
             </TouchableOpacity>
-            <Image source={{ uri: normalizedUrl }} style={styles.fullscreenImage} resizeMode="contain" />
+            <Image source={{ uri: normalizedUrl }} style={styles.fullscreenImage} contentFit="contain" cachePolicy="memory-disk" />
           </View>
         </Modal>
       </>

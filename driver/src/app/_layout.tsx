@@ -28,7 +28,7 @@ import {
 import { useTripStore } from '../store/tripStore';
 import { useShiftStore } from '../store/shiftStore';
 import ErrorBoundary from '../components/ErrorBoundary';
-import { initMonitoring, queryClient } from '../services/monitoring';
+import { initMonitoring, queryClient, wrapRootComponent } from '../services/monitoring';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { SupportReplyBanner } from '../components/SupportReplyBanner';
 import { Fonts } from '../constants/theme';
@@ -45,7 +45,7 @@ try {
 
 initMonitoring();
 
-export default function RootLayout() {
+function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
 
@@ -164,6 +164,13 @@ export default function RootLayout() {
         }
       });
 
+      const isOnPendingScreen = segments[0] === 'auth' && segments[1] === 'pending';
+      if (isOnPendingScreen) {
+        return () => {
+          unsub();
+        };
+      }
+
       const appStateSub = AppState.addEventListener('change', (nextState) => {
         if (nextState === 'active') {
           centrifugo.connect(userId, pendingToken || undefined);
@@ -185,7 +192,7 @@ export default function RootLayout() {
     } else {
       centrifugo.disconnect();
     }
-  }, [isAuthenticated, isPendingApproval, pendingToken, userId, router]);
+  }, [isAuthenticated, isPendingApproval, pendingToken, userId, router, segments]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || (!isAuthenticated && !isPendingApproval)) return;
@@ -281,6 +288,8 @@ export default function RootLayout() {
     </ErrorBoundary>
   );
 }
+
+export default wrapRootComponent(RootLayout);
 
 const styles = StyleSheet.create({
   loadingContainer: {
