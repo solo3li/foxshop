@@ -97,7 +97,7 @@ export default function RegisterScreen() {
       ? 'كلمتا المرور غير متطابقتين'
       : null);
 
-  const isStep1Ready = isPhoneValid && isUsernameValid && usernameAvailability !== 'taken';
+  const isStep1Ready = isPhoneValid && isUsernameValid && usernameAvailability !== 'taken' && usernameAvailability !== 'checking';
   const isStep2Ready = isFirstNameValid && !validatePersonName(lastName, 'اسم العائلة', false);
   const isStep3Ready = isPasswordValid && isConfirmValid;
 
@@ -197,7 +197,8 @@ export default function RegisterScreen() {
       footer={
         step < 3 ? (
           <AnimatedSubmitButton
-            title="التالي"
+            title={step === 1 && usernameAvailability === 'checking' ? 'جارٍ التحقق...' : 'التالي'}
+            loading={step === 1 && usernameAvailability === 'checking'}
             dimmed={step === 1 ? !isStep1Ready : !isStep2Ready}
             onPress={handleNext}
           />

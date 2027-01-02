@@ -86,12 +86,12 @@ export default function DriverResubmitDocumentsScreen() {
     }
     const cleanNid = normalizeDigits(nationalId).replace(/\s+/g, '').trim();
     if (cleanNid) {
-      if (idDocType === 'NATIONAL_ID' && (!/^\d{14}$/.test(cleanNid))) {
-        setFormError('الرقم القومي يجب أن يتكون من 14 رقماً.');
+      if ((idDocType === 'NATIONAL_ID' || idDocType === 'BIRTH_CERTIFICATE') && !/^[23]\d{13}$/.test(cleanNid)) {
+        setFormError('الرقم القومي يجب أن يتكون من 14 رقماً صحيحاً ويبدأ بـ 2 أو 3.');
         return;
       }
-      if (idDocType !== 'NATIONAL_ID' && cleanNid.length < 6) {
-        setFormError('يرجى إدخال رقم الوثيقة بشكل صحيح.');
+      if (idDocType === 'PASSPORT' && !/^[a-zA-Z0-9]{6,20}$/.test(cleanNid)) {
+        setFormError('رقم جواز السفر يجب أن يكون من 6 إلى 20 حرفاً أو رقماً.');
         return;
       }
     }

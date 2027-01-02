@@ -20,18 +20,19 @@ class IsApprovedDriver(permissions.BasePermission):
             return False
         if getattr(user, 'scheduled_deletion_at', None) is not None:
             return False
-        if getattr(user, 'role', '') == 'DRIVER':
-            profile = getattr(user, 'driver_profile', None)
-            if profile is None:
-                from apps.deliveries.models import DriverProfile
-                profile = DriverProfile.objects.filter(user=user).first()
-            if profile is None:
-                return False
-            if getattr(profile, 'approval_status', 'PENDING') != 'APPROVED':
-                return False
-            from apps.deliveries.suspension_service import auto_lift_expired_suspension
-            auto_lift_expired_suspension(profile)
-            if getattr(profile, 'is_suspended', False):
-                return False
-            return True
+        if getattr(user, 'role', '') != 'DRIVER':
+            self.message = 'هذا المسار مخصص لحسابات الكباتن المعتمدة فقط.'
+            return False
+        profile = getattr(user, 'driver_profile', None)
+        if profile is None:
+            from apps.deliveries.models import DriverProfile
+            profile = DriverProfile.objects.filter(user=user).first()
+        if profile is None:
+            return False
+        if getattr(profile, 'approval_status', 'PENDING') != 'APPROVED':
+            return False
+        from apps.deliveries.suspension_service import auto_lift_expired_suspension
+        auto_lift_expired_suspension(profile)
+        if getattr(profile, 'is_suspended', False):
+            return False
         return True

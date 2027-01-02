@@ -17,8 +17,6 @@ import { PasswordKeySvg } from '../../components/DiscoveryIcons';
 import { AnimatedAuthInput, AnimatedSubmitButton } from '../../components/auth/AnimatedAuthFields';
 import { AuthStepShell, IdentityPill } from '../../components/auth/AuthStepShell';
 import {
-  formatEgyptianPhoneInput,
-  looksLikePhoneInput,
   normalizeDigits,
   validateLoginIdentifier,
   validateLoginPassword,
@@ -68,8 +66,12 @@ export default function LoginScreen() {
   const [shakeKey, setShakeKey] = useState(0);
   const [showForgotModal, setShowForgotModal] = useState(false);
 
-  const cleanId = normalizeDigits(identifier).replace(/\s+/g, '').trim();
-  const looksLikePhone = /^\+?\d{4,}$/.test(cleanId.replace(/\s+/g, ''));
+  const rawNormalizedId = normalizeDigits(identifier).trim();
+  const isPurePhoneDigits = /^\+?[\d\s\-()]+$/.test(rawNormalizedId) && rawNormalizedId.replace(/\D/g, '').length >= 4;
+  const cleanId = isPurePhoneDigits
+    ? rawNormalizedId.replace(/[\s\-()]+/g, '')
+    : rawNormalizedId.replace(/\s+/g, '');
+  const looksLikePhone = /^\+?\d{4,}$/.test(cleanId);
 
   const idError = (touched.identifier || submittedStep1) ? validateLoginIdentifier(identifier) : null;
   const passError = (touched.password || submittedStep2) ? validateLoginPassword(password) : null;
@@ -108,11 +110,13 @@ export default function LoginScreen() {
 
       if (res.data && res.data.exists === false) {
         // Unified Uber/Talabat handoff: new user goes straight to multi-step registration with identifier prefilled
+        const digitsOnly = cleanId.replace(/\D/g, '');
+        const prefillAsPhone = Boolean(res.data.is_phone) || (/^\+?\d+$/.test(cleanId) && digitsOnly.length >= 4);
         router.push({
           pathname: '/auth/register',
           params: {
-            prefill: res.data.normalized_phone || cleanId,
-            isPhone: res.data.is_phone ? '1' : '0',
+            prefill: prefillAsPhone ? (res.data.normalized_phone || cleanId) : cleanId,
+            isPhone: prefillAsPhone ? '1' : '0',
           },
         } as any);
         return;
@@ -269,8 +273,7 @@ export default function LoginScreen() {
               onChangeText={(val) => {
                 clearError();
                 if (localError) setLocalError(null);
-                const v = normalizeDigits(val);
-                setIdentifier(looksLikePhoneInput(v) ? formatEgyptianPhoneInput(v) : v);
+                setIdentifier(normalizeDigits(val));
               }}
               onBlur={() => setTouched((t) => ({ ...t, identifier: true }))}
               error={idError}
@@ -279,7 +282,7 @@ export default function LoginScreen() {
               autoFocus
               autoCapitalize="none"
               autoCorrect={false}
-              keyboardType={looksLikePhone ? 'phone-pad' : 'default'}
+              keyboardType="default"
               textContentType="username"
               autoComplete="username"
               returnKeyType="next"

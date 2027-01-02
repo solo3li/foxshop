@@ -24,6 +24,7 @@ from .serializers import (
 
 class RegisterView(generics.CreateAPIView):
     serializer_class = RegisterSerializer
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
     def create(self, request, *args, **kwargs):
@@ -46,6 +47,7 @@ class RegisterView(generics.CreateAPIView):
 
 class DriverRegisterView(generics.CreateAPIView):
     serializer_class = DriverRegisterSerializer
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
@@ -253,6 +255,7 @@ class PartnerCheckStatusView(APIView):
 
 class CheckIdentifierView(APIView):
     """Rate-limited identifier check for unified step-by-step auth (Uber/Talabat flow)."""
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -278,7 +281,7 @@ class CheckIdentifierView(APIView):
 
         field = str(request.data.get('field') or 'any').lower().strip()
         role_filter = str(request.data.get('role') or '').upper().strip()
-        qs = User.objects.all()
+        qs = User.objects.exclude(username__startswith='deleted_')
         if role_filter in ('DRIVER', 'CUSTOMER', 'MERCHANT'):
             qs = qs.filter(role=role_filter)
 
@@ -292,7 +295,9 @@ class CheckIdentifierView(APIView):
             user = qs.filter(email__iexact=login_input).first()
         if not user and field in ('any', 'phone') and len(digits) >= 7:
             normalized_eg = normalize_egyptian_phone(login_input)
-            phone_q = Q(phone_number=login_input) | Q(phone_number=normalized_eg)
+            phone_q = Q(phone_number=login_input)
+            if normalized_eg:
+                phone_q |= Q(phone_number=normalized_eg)
             phone_q |= Q(phone_number__endswith=digits[-10:] if len(digits) >= 10 else digits)
             user = qs.filter(phone_q).first()
 
@@ -313,6 +318,7 @@ class CheckIdentifierView(APIView):
 
 
 class LoginView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -903,26 +909,53 @@ class GeocodeSearchView(APIView):
 
 
 class DriverCheckStatusView(APIView):
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        import re
+        import uuid
+        from django.db.models import Q
         from .pending_tokens import extract_pending_token_from_request, verify_driver_pending_token
+        from .serializers import normalize_digits, normalize_egyptian_phone
         from rest_framework_simplejwt.tokens import RefreshToken
 
         pending_token = extract_pending_token_from_request(request)
         token_user = verify_driver_pending_token(pending_token) if pending_token else None
 
         user_id = request.query_params.get('user_id')
-        username = request.query_params.get('username')
-        phone = request.query_params.get('phone')
+        username = normalize_digits(str(request.query_params.get('username') or '')).strip()
+        phone = normalize_digits(str(request.query_params.get('phone') or '')).strip()
 
         user = token_user
+        if not user and (user_id or username or phone):
+            ip = (request.META.get('HTTP_X_FORWARDED_FOR') or '').split(',')[0].strip() or request.META.get('REMOTE_ADDR') or 'anon'
+            rl_key = f"driver_status_rl:{ip}"
+            cnt = cache.get(rl_key, 0)
+            if cnt >= 25:
+                return Response(
+                    {'error': 'محاولات كثيرة جداً، يرجى المحاولة بعد دقيقة.'},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+            cache.set(rl_key, cnt + 1, timeout=60)
+
         if not user and user_id:
-            user = User.objects.filter(id=user_id, role=User.Roles.DRIVER).first()
+            try:
+                parsed_uid = uuid.UUID(str(user_id).strip())
+                user = User.objects.filter(id=parsed_uid, role=User.Roles.DRIVER).exclude(username__startswith='deleted_').first()
+            except (ValueError, TypeError):
+                return Response({'error': 'معرّف المستخدم غير صالح'}, status=status.HTTP_400_BAD_REQUEST)
         elif not user and username:
-            user = User.objects.filter(username=username, role=User.Roles.DRIVER).first()
+            user = User.objects.filter(username__iexact=username, role=User.Roles.DRIVER).exclude(username__startswith='deleted_').first()
         elif not user and phone:
-            user = User.objects.filter(phone_number=phone, role=User.Roles.DRIVER).first()
+            digits = re.sub(r'\D', '', phone)
+            norm = normalize_egyptian_phone(phone)
+            pq = Q(phone_number=phone)
+            if norm:
+                pq |= Q(phone_number=norm)
+            if len(digits) >= 7:
+                pq |= Q(phone_number__endswith=digits[-10:] if len(digits) >= 10 else digits)
+            user = User.objects.filter(pq, role=User.Roles.DRIVER).exclude(username__startswith='deleted_').first()
 
         if not user:
             return Response({'error': 'لم يتم العثور على حساب السائق'}, status=status.HTTP_404_NOT_FOUND)
@@ -1001,6 +1034,7 @@ class DriverResubmitDocumentsView(APIView):
     to update vehicle/ID details and re-upload KYC documents on the same account,
     returning approval_status back to PENDING for supervisor/admin re-review.
     """
+    authentication_classes = []
     permission_classes = [permissions.AllowAny]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 

@@ -287,9 +287,21 @@ class DriverRegisterSerializer(serializers.ModelSerializer):
                     'selfie_with_vehicle_photo': 'صورة الكابتن مع المركبة واللوحة مطلوبة.'
                 })
 
+        for field_name, label in (
+            ('personal_photo', 'الصورة الشخصية'),
+            ('id_document_front', 'صورة إثبات الهوية (الأمام)'),
+            ('id_document_back', 'صورة إثبات الهوية (الخلف)'),
+            ('vehicle_photo', 'صورة المركبة'),
+            ('plate_photo', 'صورة اللوحة المرورية'),
+            ('selfie_with_vehicle_photo', 'صورة الكابتن مع المركبة واللوحة'),
+        ):
+            if attrs.get(field_name):
+                _validate_kyc_upload(attrs[field_name], label)
+
         return attrs
 
     def create(self, validated_data):
+        from django.db import IntegrityError, transaction
         from apps.deliveries.models import DriverProfile
 
         vehicle_type = validated_data.pop('vehicle_type', 'MOTORCYCLE')
@@ -305,31 +317,42 @@ class DriverRegisterSerializer(serializers.ModelSerializer):
         selfie_with_vehicle_photo = validated_data.pop('selfie_with_vehicle_photo', None)
         password = validated_data.pop('password')
 
-        user = User.objects.create_user(
-            password=password,
-            role=User.Roles.DRIVER,
-            is_active=False,  # pending supervisor approval
-            **validated_data
-        )
+        try:
+            with transaction.atomic():
+                user = User.objects.create_user(
+                    password=password,
+                    role=User.Roles.DRIVER,
+                    is_active=False,  # pending supervisor approval
+                    **validated_data
+                )
 
-        DriverProfile.objects.create(
-            user=user,
-            vehicle_type=vehicle_type,
-            license_plate=license_plate,
-            whatsapp_number=whatsapp_number,
-            national_id=national_id,
-            id_document_type=id_document_type,
-            personal_photo=personal_photo,
-            id_document_front=id_document_front,
-            id_document_back=id_document_back,
-            vehicle_photo=vehicle_photo,
-            plate_photo=plate_photo,
-            selfie_with_vehicle_photo=selfie_with_vehicle_photo,
-            approval_status=DriverProfile.ApprovalStatus.PENDING,
-            is_online=False,
-            is_busy=False
-        )
-        return user
+                DriverProfile.objects.create(
+                    user=user,
+                    vehicle_type=vehicle_type,
+                    license_plate=license_plate,
+                    whatsapp_number=whatsapp_number,
+                    national_id=national_id,
+                    id_document_type=id_document_type,
+                    personal_photo=personal_photo,
+                    id_document_front=id_document_front,
+                    id_document_back=id_document_back,
+                    vehicle_photo=vehicle_photo,
+                    plate_photo=plate_photo,
+                    selfie_with_vehicle_photo=selfie_with_vehicle_photo,
+                    approval_status=DriverProfile.ApprovalStatus.PENDING,
+                    is_online=False,
+                    is_busy=False
+                )
+            return user
+        except IntegrityError as exc:
+            err_str = str(exc).lower()
+            if 'phone_number' in err_str:
+                raise serializers.ValidationError({'phone_number': ['رقم الموبايل هذا مسجل مسبقاً بحساب آخر.']})
+            if 'username' in err_str:
+                raise serializers.ValidationError({'username': ['اسم المستخدم هذا مسجل مسبقاً.']})
+            if 'national_id' in err_str:
+                raise serializers.ValidationError({'national_id': ['الرقم القومي / رقم المستند مسجل بالفعل.']})
+            raise serializers.ValidationError({'detail': 'فشل تسجيل طلب الكابتن، يرجى التحقق من صحة البيانات.'})
 
 
 class LoginSerializer(serializers.Serializer):
@@ -365,7 +388,9 @@ class LoginSerializer(serializers.Serializer):
         digits = re.sub(r'\D', '', login_input)
         if len(digits) >= 7:
             normalized_eg = normalize_egyptian_phone(login_input)
-            phone_query = Q(phone_number=login_input) | Q(phone_number=normalized_eg)
+            phone_query = Q(phone_number=login_input)
+            if normalized_eg:
+                phone_query |= Q(phone_number=normalized_eg)
             if len(digits) >= 10:
                 phone_query |= Q(phone_number__endswith=digits[-10:])
             else:
@@ -441,67 +466,69 @@ class LoginSerializer(serializers.Serializer):
                     from apps.deliveries.suspension_service import auto_lift_expired_suspension
 
                     profile = getattr(user, 'driver_profile', None)
+                    suspension_lifted = False
                     if profile and auto_lift_expired_suspension(profile):
                         user.refresh_from_db()
                         if user.is_active:
-                            return user
+                            suspension_lifted = True
 
-                    approval_status = getattr(profile, 'approval_status', 'PENDING') or 'PENDING'
-                    rejection_reason = (getattr(profile, 'rejection_reason', '') or '').strip()
-                    suspension_type = getattr(profile, 'suspension_type', 'NONE') or 'NONE'
-                    suspension_reason = (getattr(profile, 'suspension_reason', '') or '').strip()
-                    suspended_until = getattr(profile, 'suspended_until', None)
-                    profile_summary = serialize_pending_driver_profile(profile, request=self.context.get('request'))
+                    if not suspension_lifted:
+                        approval_status = getattr(profile, 'approval_status', 'PENDING') or 'PENDING'
+                        rejection_reason = (getattr(profile, 'rejection_reason', '') or '').strip()
+                        suspension_type = getattr(profile, 'suspension_type', 'NONE') or 'NONE'
+                        suspension_reason = (getattr(profile, 'suspension_reason', '') or '').strip()
+                        suspended_until = getattr(profile, 'suspended_until', None)
+                        profile_summary = serialize_pending_driver_profile(profile, request=self.context.get('request'))
 
-                    if approval_status == 'REJECTED':
-                        msg = (
-                            f"تم رفض طلب انضمام الكابتن: {rejection_reason}"
-                            if rejection_reason
-                            else "تم رفض طلب انضمام الكابتن حالياً؛ يرجى التواصل مع الدعم الفني."
-                        )
+                        if approval_status == 'REJECTED':
+                            msg = (
+                                f"تم رفض طلب انضمام الكابتن: {rejection_reason}"
+                                if rejection_reason
+                                else "تم رفض طلب انضمام الكابتن حالياً؛ يرجى التواصل مع الدعم الفني."
+                            )
+                            raise PendingAccountDeletionError({
+                                'code': 'DRIVER_REJECTED',
+                                'error': msg,
+                                'detail': msg,
+                                'approval_status': 'REJECTED',
+                                'rejection_reason': rejection_reason,
+                                'pending_token': make_driver_pending_token(user.id),
+                                'user': UserSerializer(user, context=self.context).data,
+                                'driver_profile': profile_summary,
+                            })
+                        if approval_status == 'PENDING':
+                            msg = "حساب الكابتن قيد المراجعة والاعتماد حالياً من قِبل الإدارة، سيتم إشعارك فور تفعيله."
+                            raise PendingAccountDeletionError({
+                                'code': 'DRIVER_PENDING_APPROVAL',
+                                'error': msg,
+                                'detail': msg,
+                                'approval_status': 'PENDING',
+                                'rejection_reason': '',
+                                'pending_token': make_driver_pending_token(user.id),
+                                'user': UserSerializer(user, context=self.context).data,
+                                'driver_profile': profile_summary,
+                            })
+                        # Approved driver who is suspended (TEMPORARY / INDEFINITE / PERMANENT) or deactivated
+                        effective_susp = suspension_type if suspension_type != 'NONE' else 'INDEFINITE'
+                        if effective_susp == 'PERMANENT':
+                            msg = f"تم تعطيل حساب الكابتن نهائياً: {suspension_reason}" if suspension_reason else "تم تعطيل حساب الكابتن نهائياً من قِبل الإدارة."
+                        elif effective_susp == 'TEMPORARY':
+                            msg = f"حسابك موقوف مؤقتاً عن العمل: {suspension_reason}" if suspension_reason else "حسابك موقوف مؤقتاً عن العمل من قِبل الإدارة."
+                        else:
+                            msg = f"حسابك موقوف عن العمل حالياً: {suspension_reason}" if suspension_reason else "تم إيقاف حساب الكابتن عن العمل من قِبل الإدارة، يمكنك التواصل مع الدعم الفني."
                         raise PendingAccountDeletionError({
-                            'code': 'DRIVER_REJECTED',
+                            'code': 'DRIVER_SUSPENDED',
                             'error': msg,
                             'detail': msg,
-                            'approval_status': 'REJECTED',
-                            'rejection_reason': rejection_reason,
+                            'approval_status': 'APPROVED',
+                            'suspension_type': effective_susp,
+                            'suspended_until': suspended_until.isoformat() if suspended_until else None,
+                            'suspension_reason': suspension_reason,
                             'pending_token': make_driver_pending_token(user.id),
                             'user': UserSerializer(user, context=self.context).data,
                             'driver_profile': profile_summary,
                         })
-                    if approval_status == 'PENDING':
-                        msg = "حساب الكابتن قيد المراجعة والاعتماد حالياً من قِبل الإدارة، سيتم إشعارك فور تفعيله."
-                        raise PendingAccountDeletionError({
-                            'code': 'DRIVER_PENDING_APPROVAL',
-                            'error': msg,
-                            'detail': msg,
-                            'approval_status': 'PENDING',
-                            'rejection_reason': '',
-                            'pending_token': make_driver_pending_token(user.id),
-                            'user': UserSerializer(user, context=self.context).data,
-                            'driver_profile': profile_summary,
-                        })
-                    # Approved driver who is suspended (TEMPORARY / INDEFINITE / PERMANENT) or deactivated
-                    effective_susp = suspension_type if suspension_type != 'NONE' else 'INDEFINITE'
-                    if effective_susp == 'PERMANENT':
-                        msg = f"تم تعطيل حساب الكابتن نهائياً: {suspension_reason}" if suspension_reason else "تم تعطيل حساب الكابتن نهائياً من قِبل الإدارة."
-                    elif effective_susp == 'TEMPORARY':
-                        msg = f"حسابك موقوف مؤقتاً عن العمل: {suspension_reason}" if suspension_reason else "حسابك موقوف مؤقتاً عن العمل من قِبل الإدارة."
-                    else:
-                        msg = f"حسابك موقوف عن العمل حالياً: {suspension_reason}" if suspension_reason else "تم إيقاف حساب الكابتن عن العمل من قِبل الإدارة، يمكنك التواصل مع الدعم الفني."
-                    raise PendingAccountDeletionError({
-                        'code': 'DRIVER_SUSPENDED',
-                        'error': msg,
-                        'detail': msg,
-                        'approval_status': 'APPROVED',
-                        'suspension_type': effective_susp,
-                        'suspended_until': suspended_until.isoformat() if suspended_until else None,
-                        'suspension_reason': suspension_reason,
-                        'pending_token': make_driver_pending_token(user.id),
-                        'user': UserSerializer(user, context=self.context).data,
-                        'driver_profile': profile_summary,
-                    })
-                if user.role == User.Roles.MERCHANT:
+                elif user.role == User.Roles.MERCHANT:
                     from .pending_tokens import make_merchant_pending_token
                     from apps.restaurants.models import Restaurant
 
@@ -546,7 +573,7 @@ class LoginSerializer(serializers.Serializer):
                     raise serializers.ValidationError(
                         "حساب المتجر معطّل حالياً من قِبل الإدارة، يرجى التواصل مع الدعم الفني."
                     )
-                if user.role == User.Roles.AGENCY_MANAGER:
+                elif user.role == User.Roles.AGENCY_MANAGER:
                     from .pending_tokens import make_agency_pending_token
                     from apps.deliveries.models import FleetAgency
 
@@ -589,7 +616,8 @@ class LoginSerializer(serializers.Serializer):
                     raise serializers.ValidationError(
                         "تم تعطيل حساب مكتب التوصيل من قِبل الإدارة، يرجى التواصل مع الدعم الفني."
                     )
-                raise serializers.ValidationError("تم تعطيل هذا الحساب، يرجى التواصل مع الدعم الفني.")
+                else:
+                    raise serializers.ValidationError("تم تعطيل هذا الحساب، يرجى التواصل مع الدعم الفني.")
 
         self.user = user
         refresh = RefreshToken.for_user(user)

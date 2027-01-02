@@ -9,7 +9,6 @@ import { useAuthStore } from '@/store/authStore';
 import { useT } from '@/store/uiStore';
 import { catalogService } from '@/services/catalogService';
 import {
-  formatEgyptianPhoneInput,
   looksLikePhoneInput,
   normalizeDigits,
   normalizeEgyptianPhone,
@@ -58,8 +57,7 @@ export default function LoginPage() {
   }, [pendingDeletion]);
 
   const handleIdentifierChange = (raw: string) => {
-    const next = looksLikePhoneInput(raw) ? formatEgyptianPhoneInput(raw) : raw;
-    setIdentifier(next);
+    setIdentifier(normalizeDigits(raw));
     if (idError) setIdError(null);
     if (formError) setFormError(null);
   };
@@ -67,7 +65,7 @@ export default function LoginPage() {
   const normalizedIdentifierForApi = () => {
     const clean = normalizeDigits(identifier).trim();
     if (looksLikePhoneInput(clean)) {
-      return normalizeEgyptianPhone(clean) || clean.replace(/\s+/g, '');
+      return normalizeEgyptianPhone(clean) || clean.replace(/[\s\-()]+/g, '');
     }
     return clean;
   };
@@ -90,6 +88,17 @@ export default function LoginPage() {
       field: 'any',
     });
     setCheckingId(false);
+
+    if (res.status === 429) {
+      setFormError(
+        res.error ||
+          (locale === 'en'
+            ? 'Too many attempts. Please wait a minute and try again.'
+            : 'محاولات كثيرة جداً، يرجى الانتظار دقيقة ثم المحاولة.')
+      );
+      setShakeKey((k) => k + 1);
+      return;
+    }
 
     if (res.data && res.data.exists === false) {
       const qs = new URLSearchParams();
@@ -246,13 +255,13 @@ export default function LoginPage() {
               }
               value={identifier}
               onChange={handleIdentifierChange}
-              type={looksLikePhoneInput(identifier) ? 'tel' : 'text'}
-              inputMode={looksLikePhoneInput(identifier) ? 'tel' : 'text'}
+              type="text"
+              inputMode="text"
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
               enterKeyHint="next"
-              dir={looksLikePhoneInput(identifier) ? 'ltr' : 'auto'}
+              dir="auto"
               autoFocus
               clearable
               required

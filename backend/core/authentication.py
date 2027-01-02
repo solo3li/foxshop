@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import AuthenticationFailed, InvalidToken
-from core.cache_utils import _redis_client, get_auth_user_cache_key, invalidate_auth_user_cache
+from core.cache_utils import get_auth_user_cache_key, invalidate_auth_user_cache
 
 AUTH_USER_CACHE_TTL = 60
 
@@ -20,27 +20,11 @@ _USER_CACHE_FIELDS = (
 )
 
 
-def _mget_cache(keys: list[str]) -> list:
-    """Fetch multiple Django cache keys in a single Redis MGET round-trip."""
-    client = _redis_client()
-    if client is not None:
-        try:
-            full_keys = [cache.make_key(k) for k in keys]
-            raw_vals = client.mget(full_keys)
-            import pickle
-            out = []
-            for v in raw_vals:
-                if v is None:
-                    out.append(None)
-                else:
-                    try:
-                        out.append(pickle.loads(v))
-                    except Exception:
-                        out.append(None)
-            return out
-        except Exception:
-            pass
-    return [cache.get(k) for k in keys]
+def _mget_cache(keys: list[str]) -> dict:
+    """Fetch multiple Django cache keys in a single round-trip using Django's serializer."""
+    if not keys:
+        return {}
+    return cache.get_many(keys)
 
 
 def _serialize_user_for_cache(user) -> dict:
@@ -88,7 +72,7 @@ class NawlnyJWTAuthentication(JWTAuthentication):
             get_auth_user_cache_key(user_id),
         ]
         fetch_keys = [k for k in keys if k is not None]
-        vals = dict(zip(fetch_keys, _mget_cache(fetch_keys)))
+        vals = _mget_cache(fetch_keys)
 
         if jti and vals.get(f"jwt_revoked_jti:{jti}"):
             raise InvalidToken('تم إنهاء هذه الجلسة، يرجى تسجيل الدخول مرة أخرى.')

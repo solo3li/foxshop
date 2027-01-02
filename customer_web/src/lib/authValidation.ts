@@ -28,6 +28,8 @@ export function formatEgyptianPhoneInput(raw: string): string {
   let digits = normalized.replace(/\D/g, '');
   if (digits.startsWith('0020')) {
     digits = '0' + digits.slice(4);
+  } else if (digits.startsWith('200') && digits.length === 13) {
+    digits = '0' + digits.slice(3);
   } else if (digits.startsWith('20') && digits.length > 10) {
     digits = '0' + digits.slice(2);
   } else if (digits.length === 10 && digits.startsWith('1')) {
@@ -67,10 +69,11 @@ export function validateLoginIdentifier(raw: string, locale: 'ar' | 'en' = 'ar')
       : 'أدخل رقم الموبايل أو اسم المستخدم أو البريد الإلكتروني';
   }
   if (looksLikePhoneInput(clean)) {
-    if (!normalizeEgyptianPhone(clean)) {
+    const digits = clean.replace(/\D/g, '');
+    if (digits.length < 7) {
       return locale === 'en'
-        ? 'Enter a valid Egyptian mobile number (e.g. 010 1234 5678)'
-        : 'أدخل رقم موبايل مصري صحيح (مثال: 010 1234 5678)';
+        ? 'Enter a valid mobile number (e.g. 010 1234 5678)'
+        : 'أدخل رقم موبايل صحيح (مثال: 010 1234 5678)';
     }
     return null;
   }

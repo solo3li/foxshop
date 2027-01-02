@@ -137,10 +137,12 @@ export interface LiveRule {
 /** Formats Egyptian mobile while typing: 010 1234 5678 */
 export function formatEgyptianPhoneInput(raw: string): string {
   let d = normalizeDigits(raw || '').replace(/[^\d+]/g, '');
-  if (d.startsWith('+20')) d = '0' + d.slice(3);
+  if (d.startsWith('+200')) d = '0' + d.slice(4);
+  else if (d.startsWith('+20')) d = '0' + d.slice(3);
   else if (d.startsWith('0020')) d = '0' + d.slice(4);
   d = d.replace(/\D/g, '');
-  if (d.startsWith('20') && d.length > 11) d = '0' + d.slice(2);
+  if (d.startsWith('200') && d.length === 13) d = '0' + d.slice(3);
+  else if (d.startsWith('20') && d.length > 11) d = '0' + d.slice(2);
   d = d.slice(0, 11);
   return [d.slice(0, 3), d.slice(3, 7), d.slice(7, 11)].filter(Boolean).join(' ');
 }

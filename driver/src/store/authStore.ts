@@ -452,6 +452,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
         pendingToken: null,
         approvalStatus: 'APPROVED',
         rejectionReason: null,
+        isSuspended: false,
+        suspensionType: 'NONE',
+        suspendedUntil: null,
+        suspensionReason: null,
         isAuthenticated: true,
         isPendingApproval: false,
         isLoading: false,
@@ -470,7 +474,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
       let pushInfo: { push_token?: string; platform?: string; device_name?: string } = {};
       try {
         const { acquireDriverPushDeviceInfo } = await import('../services/pushOfferService');
-        pushInfo = await acquireDriverPushDeviceInfo();
+        const timeoutPromise = new Promise<{}>((resolve) => setTimeout(() => resolve({}), 5000));
+        pushInfo = await Promise.race([acquireDriverPushDeviceInfo(), timeoutPromise]);
       } catch {
         pushInfo = {};
       }

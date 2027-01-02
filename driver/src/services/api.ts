@@ -154,11 +154,11 @@ class ApiService {
     );
   }
 
-  private async refreshAccessToken(): Promise<string | null> {
+  private async refreshAccessToken(): Promise<{ token: string | null; shouldLogout: boolean }> {
     try {
       const refresh = await storage.getItem('foxshop_driver_refresh_token');
-      if (!refresh) {
-        return null;
+      if (!refresh || refresh === 'undefined' || refresh === 'null') {
+        return { token: null, shouldLogout: true };
       }
 
       const res = await this.fetchWithTimeout(`${this.baseUrl}/api/v1/auth/token/refresh/`, {
@@ -171,7 +171,7 @@ class ApiService {
       });
 
       if (!res.ok) {
-        return null;
+        return { token: null, shouldLogout: res.status === 400 || res.status === 401 };
       }
 
       const json = await res.json().catch(() => null);
@@ -190,11 +190,11 @@ class ApiService {
             isOnlineNow
           );
         }
-        return json.access;
+        return { token: json.access, shouldLogout: false };
       }
-      return null;
+      return { token: null, shouldLogout: false };
     } catch {
-      return null;
+      return { token: null, shouldLogout: false };
     }
   }
 
@@ -338,11 +338,14 @@ class ApiService {
         }
 
         this.isRefreshing = true;
-        let newAccessToken: string | null = null;
+        let refreshResult: { token: string | null; shouldLogout: boolean } = {
+          token: null,
+          shouldLogout: false,
+        };
         try {
-          newAccessToken = await this.refreshAccessToken();
-          if (newAccessToken) {
-            this.processQueue(null, newAccessToken);
+          refreshResult = await this.refreshAccessToken();
+          if (refreshResult.token) {
+            this.processQueue(null, refreshResult.token);
           } else {
             this.processQueue(new Error('Token refresh failed'));
           }
@@ -350,15 +353,17 @@ class ApiService {
           this.isRefreshing = false;
         }
 
-        if (newAccessToken) {
+        if (refreshResult.token) {
           const retryHeaders = {
             ...headers,
             ...(options.headers as Record<string, string>),
-            Authorization: `Bearer ${newAccessToken}`,
+            Authorization: `Bearer ${refreshResult.token}`,
           };
           return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true, timeoutMs);
         } else {
-          await this.clearAuthSession();
+          if (refreshResult.shouldLogout) {
+            await this.clearAuthSession();
+          }
           return {
             error: 'انتهت صلاحية الجلسة، يرجى إعادة تسجيل الدخول',
             status: 401,

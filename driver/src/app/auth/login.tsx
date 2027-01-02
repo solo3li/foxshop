@@ -29,8 +29,6 @@ import { Fonts } from '../../constants/theme';
 import { AnimatedAuthInput, AnimatedSubmitButton } from '../../components/auth/AnimatedAuthFields';
 import { DriverAuthStepShell, DriverIdentityPill } from '../../components/auth/DriverAuthStepShell';
 import {
-  formatEgyptianPhoneInput,
-  looksLikePhoneInput,
   normalizeDigits,
   normalizeEgyptianPhone,
   validateLoginIdentifier,
@@ -74,8 +72,12 @@ export default function DriverLoginScreen() {
   // Forgot password guidance modal
   const [showForgotModal, setShowForgotModal] = useState(false);
 
-  const cleanId = normalizeDigits(identifier).replace(/\s+/g, '').trim();
-  const looksLikePhone = /^\+?\d{4,}$/.test(cleanId.replace(/\s+/g, ''));
+  const rawNormalizedId = normalizeDigits(identifier).trim();
+  const isPurePhoneDigits = /^\+?[\d\s\-()]+$/.test(rawNormalizedId) && rawNormalizedId.replace(/\D/g, '').length >= 4;
+  const cleanId = isPurePhoneDigits
+    ? rawNormalizedId.replace(/[\s\-()]+/g, '')
+    : rawNormalizedId.replace(/\s+/g, '');
+  const looksLikePhone = /^\+?\d{4,}$/.test(cleanId);
 
   const idError = (touched.identifier || submittedS1) ? validateLoginIdentifier(identifier) : null;
   const passError = (touched.password || submittedS2) ? validateLoginPassword(password) : null;
@@ -261,8 +263,7 @@ export default function DriverLoginScreen() {
             placeholder="010 1234 5678"
             value={identifier}
             onChangeText={(val) => {
-              const v = normalizeDigits(val);
-              setIdentifier(looksLikePhoneInput(v) ? formatEgyptianPhoneInput(v) : v);
+              setIdentifier(normalizeDigits(val));
               if (error) clearError();
             }}
             onBlur={() => setTouched((t) => ({ ...t, identifier: true }))}
@@ -272,7 +273,7 @@ export default function DriverLoginScreen() {
             autoFocus
             autoCapitalize="none"
             autoCorrect={false}
-            keyboardType={looksLikePhone ? 'phone-pad' : 'default'}
+            keyboardType="default"
             textContentType="username"
             autoComplete="username"
             returnKeyType="next"
